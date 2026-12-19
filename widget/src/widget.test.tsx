@@ -1,6 +1,6 @@
 import { StrictMode, act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { optInChoice, tellfixTransport, type Report, type Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
@@ -62,6 +62,35 @@ const hostClick = (label: string) =>
 
 let container: HTMLDivElement;
 let root: Root;
+
+// The screens are a lazy chunk, and the first time this file's widget opens
+// it suspends for a tick or more however early the chunk was imported. Open
+// one once before the tests, so none depends on running after another that
+// opened it (they run in random order) and each sees a widget whose screens
+// render on the click that opens it.
+beforeAll(async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const warm = createRoot(host);
+  function OpenOnMount() {
+    const { open } = useTellfixWidget();
+    useEffect(() => open(), [open]);
+    return null;
+  }
+  act(() => {
+    warm.render(
+      <TellfixProvider transport={transport}>
+        <OpenOnMount />
+        <TellfixWidget />
+      </TellfixProvider>,
+    );
+  });
+  for (let i = 0; !shadow()?.querySelector('[role="dialog"], button[aria-label="Close"]') && i < 200; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  }
+  act(() => warm.unmount());
+  host.remove();
+});
 
 beforeEach(() => {
   container = document.createElement("div");
