@@ -3,6 +3,7 @@ import type {
   AzureDevopsDestinationConfig,
   AzureDevopsIterationConfig,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemConfig,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
@@ -11,7 +12,7 @@ import type {
   ProjectDestination,
 } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { useLoaded } from "../lib/use-loaded";
 import {
   bugVisibilityWarning,
@@ -21,15 +22,19 @@ import {
   iterationInput,
   parseLabels,
   stopSendingConfirmationText,
+  syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useDestinationData } from "../lib/use-destination-data";
+import { CopyButton } from "./CopyButton";
 import {
+  Checkbox,
   DESTINATION_SELECT_CLASS,
   DestinationStatusBadge,
   DisconnectButton,
   InlineConfirm,
   SendTest,
+  SendToggle,
   StopSending,
   TestReportLink,
 } from "./DestinationControls";
@@ -77,7 +82,11 @@ export function AzureDevopsDestination({
         <div className="flex items-center gap-2">
           <AzureDevopsMark className="size-4 shrink-0" />
           <span className="text-sm text-emphasis">Azure DevOps</span>
-          <DestinationStatusBadge errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null} active={Boolean(destination)} />
+          <DestinationStatusBadge
+            errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null}
+            active={Boolean(destination)}
+            enabled={destination?.enabled ?? true}
+          />
         </div>
         {connection && (
           <div className="flex items-center gap-1">
@@ -302,11 +311,29 @@ function WorkItemSettings({
   const [assignedTo, setAssignedTo] = useState(saved?.assignedTo ?? "");
   const [bug, setBug] = useState(() => draftOf(saved?.bug, ["tellfix", "feedback"]));
   const [feature, setFeature] = useState(() => draftOf(saved?.feature, ["tellfix", "feature-request"]));
+  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const [syncStatus, setSyncStatus] = useState(() => syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "created" no longer describes what Save would do.
   const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([project, team, areaPath, assignedTo, bug, feature]);
+  const draftKey = JSON.stringify([project, team, areaPath, assignedTo, bug, feature, enabled, syncStatus]);
+
+  // Only fetch the manual Service Hook setup when saved with sync on and no auto-registered hook.
+  const needsManualHook = Boolean(destination && syncsStatus(saved) && !saved?.hook?.id);
+  const webhook = useLoaded(
+    useMemo(
+      () =>
+        needsManualHook
+          ? () =>
+              api.adoWebhook(projectId).catch((err) => {
+                if (err instanceof ApiError && err.status === 404) return null;
+                throw err;
+              })
+          : null,
+      [needsManualHook, projectId],
+    ),
+  );
 
   // Each picker loads from the one before: project, then its teams and types.
   const adoProject = project?.id;
@@ -358,11 +385,11 @@ function WorkItemSettings({
       ...(assignedTo.trim() && { assignedTo: assignedTo.trim() }),
       bug: kindInput(bug, bugType, bugIterationInput, bugInfo.data),
       feature: kindInput(feature, featureType, featureIterationInput, featureInfo.data),
+      syncStatus,
     };
     void run("save", async () => {
       setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "azure-devops", { connectionId: conn, config, enabled: true });
+      await api.saveDestination(projectId, "azure-devops", { connectionId: conn, config, enabled });
       onChanged();
     });
   }
@@ -470,26 +497,43 @@ function WorkItemSettings({
         <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const item = await api.testDestination(projectId, "azure-devops");
-                  setSent({ ...item, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Azure DevOps"}
-        </Button>
+      <div className="flex flex-wrap items-start justify-between gap-4 pt-3">
+        <div className="min-w-0 flex-1 space-y-2">
+          <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+          <div>
+            <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+              Close and reopen work items on both sides
+            </Checkbox>
+            {syncStatus && (
+              <WebhookNote
+                registered={!needsManualHook || Boolean(webhook.data?.registered)}
+                setup={webhook.data}
+                error={webhook.error}
+              />
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {destination && (
+            <>
+              <StopSending disabled={busy} onStop={onRequestStop} />
+              <SendTest
+                disabled={busy}
+                pending={pending === "test"}
+                onTest={() =>
+                  void run("test", async () => {
+                    setSent(null);
+                    const item = await api.testDestination(projectId, "azure-devops");
+                    setSent({ ...item, draft: draftKey });
+                  })
+                }
+              />
+            </>
+          )}
+          <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
+            {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Azure DevOps"}
+          </Button>
+        </div>
       </div>
       {confirmingStop && destination && (
         <div className="pt-2">
@@ -657,6 +701,41 @@ function KindFields({
           )}
         </label>
       ))}
+    </div>
+  );
+}
+
+function WebhookNote({
+  registered,
+  setup,
+  error,
+}: {
+  registered: boolean;
+  setup: AzureDevopsWebhookSetup | null;
+  error: string | null;
+}) {
+  if (error) return <p className="mt-1.5 text-xs text-error">{error}</p>;
+  if (registered || !setup) {
+    return <p className="mt-1 text-xs text-muted">Syncs automatically with Azure DevOps Service Hooks.</p>;
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-lg border border-default bg-surface p-2.5 text-xs text-muted">
+      <p>
+        Your token couldn't register a Service Hook, so Azure DevOps won't notify Tellfix yet when a work item changes
+        state. Outbound sync is still active. Add a <span className="text-default">Web Hooks</span> subscription for{" "}
+        <span className="text-default">Work item updated</span> (filtered on <span className="text-default">State</span>)
+        in <span className="text-default">Project Settings → Service hooks</span> with this URL and HTTP header:
+      </p>
+      <div className="flex items-center gap-2">
+        <span className="w-24 shrink-0">Webhook URL</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-default">{setup.url}</span>
+        <CopyButton text={setup.url} />
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="w-24 shrink-0">HTTP header</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-default">X-Tellfix-Secret: {setup.secret}</span>
+        <CopyButton text={`X-Tellfix-Secret: ${setup.secret}`} />
+      </div>
     </div>
   );
 }

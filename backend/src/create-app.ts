@@ -34,6 +34,7 @@ import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
+  azureDevopsWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
@@ -94,6 +95,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   if (deps.billing) app.route("/webhooks", dodoWebhook);
   if (store.integrations) {
     app.route("/webhooks", githubWebhook);
+    app.route("/webhooks", azureDevopsWebhook);
     app.route("/webhooks", slackWebhook);
     app.route("/webhooks", jiraWebhook);
     app.route("/webhooks", linearWebhook);

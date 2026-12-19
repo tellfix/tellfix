@@ -14,15 +14,52 @@ type Rule = (type: string, fields: Record<string, unknown>) => Reply | null;
 
 const PAT = "fake-pat";
 
+export interface FakeAdoHook {
+  id: string;
+  body: Record<string, unknown>;
+}
+
+const DEFAULT_STATES: Record<string, Array<{ name: string; category: string }>> = {
+  Bug: [
+    { name: "New", category: "Proposed" },
+    { name: "Active", category: "InProgress" },
+    { name: "Resolved", category: "Resolved" },
+    { name: "Closed", category: "Completed" },
+  ],
+  "User Story": [
+    { name: "New", category: "Proposed" },
+    { name: "Active", category: "InProgress" },
+    { name: "Resolved", category: "Resolved" },
+    { name: "Closed", category: "Completed" },
+    { name: "Removed", category: "Removed" },
+  ],
+  Issue: [
+    { name: "To Do", category: "Proposed" },
+    { name: "Doing", category: "InProgress" },
+    { name: "Done", category: "Completed" },
+  ],
+};
+
 /**
  * Stubs global fetch with the slice of Azure DevOps the backend calls, for
  * org `acme`, project `Web` (id p-1) and team `Web Team` (id t-1). Only the
  * token "fake-pat" is accepted. Requests to any other host go to the real
  * fetch. Returns the recorded calls.
  */
-export function fakeAzureDevops(opts: { rule?: Rule; rejectAll?: boolean } = {}) {
+export function fakeAzureDevops(
+  opts: {
+    rule?: Rule;
+    rejectAll?: boolean;
+    rejectHooks?: number;
+    states?: Record<string, Array<{ name: string; category: string }>>;
+  } = {},
+) {
   const calls: AzureDevopsCall[] = [];
+  const items = new Map<number, { type: string; state: string }>();
+  const hooks = new Map<string, FakeAdoHook>();
+  const deletedHooks: string[] = [];
   let nextId = 100;
+  let nextHookId = 1;
 
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -63,6 +100,13 @@ export function fakeAzureDevops(opts: { rule?: Rule; rejectAll?: boolean } = {})
     }
     if (p === "p-1/_apis/wit/workitemtypes") return list([{ name: "Bug" }, { name: "Issue" }, { name: "User Story" }]);
     if (p === "p-1/_apis/wit/workitemtypecategories") return list([]);
+    const statesMatch = /^p-1\/_apis\/wit\/workitemtypes\/([^/]+)\/states$/.exec(p);
+    if (statesMatch) {
+      const type = statesMatch[1] ?? "";
+      const states = opts.states?.[type] ?? DEFAULT_STATES[type];
+      if (!states) return { status: 404, body: { message: `TF201036: Work item type ${type} does not exist` } };
+      return list(states);
+    }
     const fields = /^p-1\/_apis\/wit\/workitemtypes\/([^/]+)\/fields$/.exec(p);
     if (fields) {
       const type = fields[1] ?? "";
@@ -95,10 +139,53 @@ export function fakeAzureDevops(opts: { rule?: Rule; rejectAll?: boolean } = {})
       if (broken) return broken;
       if (url.searchParams.get("validateOnly") === "true") return { status: 200, body: { id: -1 } };
       const id = nextId++;
+      const initialState = (opts.states?.[type] ?? DEFAULT_STATES[type])?.[0]?.name ?? "New";
+      items.set(id, { type, state: initialState });
       return {
         status: 200,
         body: { id, _links: { html: { href: `https://dev.azure.com/acme/Web/_workitems/edit/${id}` } } },
       };
+    }
+    const workItem = /^p-1\/_apis\/wit\/workitems\/(\d+)$/.exec(p);
+    if (workItem) {
+      const id = Number(workItem[1]);
+      const item = items.get(id);
+      if (!item) return { status: 404, body: { message: `TF401232: Work item ${id} does not exist` } };
+      if (method === "GET") {
+        return {
+          status: 200,
+          body: { id, fields: { "System.State": item.state, "System.WorkItemType": item.type } },
+        };
+      }
+      if (method === "PATCH") {
+        for (const op of body as Array<{ path: string; value: unknown }>) {
+          if (op.path === "/fields/System.State" && typeof op.value === "string") {
+            item.state = op.value;
+          }
+        }
+        return {
+          status: 200,
+          body: { id, fields: { "System.State": item.state, "System.WorkItemType": item.type } },
+        };
+      }
+    }
+    if (method === "POST" && p === "_apis/hooks/subscriptions") {
+      if (opts.rejectHooks) {
+        return { status: opts.rejectHooks, body: { message: "VS402390: Service Hooks permission denied." } };
+      }
+      const id = `hook-${nextHookId++}`;
+      hooks.set(id, { id, body: body as Record<string, unknown> });
+      return { status: 200, body: { id } };
+    }
+    const hookDel = /^_apis\/hooks\/subscriptions\/([^/]+)$/.exec(p);
+    if (method === "DELETE" && hookDel) {
+      const id = hookDel[1] ?? "";
+      if (opts.rejectHooks) {
+        return { status: opts.rejectHooks, body: { message: "VS402390: Service Hooks permission denied." } };
+      }
+      hooks.delete(id);
+      deletedHooks.push(id);
+      return { status: 204 };
     }
     return { status: 404, body: { message: `No route for ${url.pathname}` } };
   }
@@ -111,6 +198,13 @@ export function fakeAzureDevops(opts: { rule?: Rule; rejectAll?: boolean } = {})
         .filter((c) => c.method === "POST" && c.path.includes("/_apis/wit/workitems/") && !c.path.includes("validateOnly"))
         .map((c) => ({ type: decodeURIComponent(c.path.split("$")[1]?.split("?")[0] ?? ""), ops: c.body as PatchOp[] })),
     uploads: () => calls.filter((c) => c.method === "POST" && c.path.includes("/_apis/wit/attachments")),
+    stateOf: (id: number) => items.get(id)?.state,
+    setState: (id: number, state: string) => {
+      const item = items.get(id);
+      if (item) item.state = state;
+    },
+    hooks: () => [...hooks.values()],
+    deletedHooks: () => [...deletedHooks],
   };
 }
 

@@ -3,6 +3,7 @@ import type {
   AzureDevopsProject,
   AzureDevopsTeam,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
   BillingPeriod,
@@ -305,6 +306,9 @@ export const api = {
     req<AzureDevopsWorkItemTypeInfo>(
       `/api/integrations/connections/${connectionId}/work-item-type?${new URLSearchParams({ project, type })}`,
     ),
+  /** The Service Hook URL and secret for an Azure DevOps destination, for the Team's admins. */
+  adoWebhook: (projectId: string) =>
+    req<AzureDevopsWebhookSetup>(`/api/projects/${projectId}/destinations/azure-devops/webhook`),
   /** Connects (or reconnects) a Shortcut workspace with an API token; says
    *  whether Tellfix could add the webhook that syncs status back. */
   // `replaces`: the connection a new token is for, refused for another workspace.

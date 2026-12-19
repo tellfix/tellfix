@@ -2,7 +2,12 @@ import { WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@tellfix/integration
 import { Hono } from "hono";
 import { z } from "zod";
 
-import { isValidAdoSegment, prepareDestination } from "../integrations/azure-devops.ts";
+import {
+  adoWebhookSetup,
+  isValidAdoSegment,
+  prepareDestination,
+  removeAzureDevopsHook,
+} from "../integrations/azure-devops.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
 import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
@@ -15,6 +20,8 @@ import { testWebhookMessage } from "../integrations/webhook-events.ts";
 import { PROVIDER_NAME } from "../integrations/registry.ts";
 import { projectAccess } from "../lib/access.ts";
 import { toDestination } from "../lib/serialize.ts";
+import { reportUnreadableToken, unreadableToken } from "../integrations/tokens.ts";
+import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { requireModule } from "../store/modules.ts";
 import type { DestinationRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -63,6 +70,7 @@ const azureDevopsConfig = z.object({
   assignedTo: z.string().trim().min(1).max(256).optional(),
   bug: adoWorkItem,
   feature: adoWorkItem,
+  syncStatus: z.boolean().optional(),
 });
 
 /** A public channel (C...) or a private one (G..., or C... for newer ones).
@@ -485,7 +493,12 @@ export const destinationsRoute = new Hono<AppEnv>()
       return c.json({ error: "Azure DevOps is not configured on this deployment" }, 503);
     }
     if (conn.status === "needs_reauth") return c.json(REJECTED, 409);
-    const prepared = await prepareDestination(ado, conn, input.config);
+    const previous = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === "azure-devops");
+    const prepared = await prepareDestination(ado, conn, input.config, {
+      projectId: access.project.id,
+      publicUrl: deps.options.publicUrl,
+      previous,
+    });
     if (!prepared.ok) {
       if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
       if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
@@ -497,7 +510,36 @@ export const destinationsRoute = new Hono<AppEnv>()
       provider: "azure-devops",
       config: prepared.config,
     });
+    const sameHook =
+      previous?.provider === "azure-devops" &&
+      previous.connectionId === conn.id &&
+      previous.config.project.id === prepared.config.project.id;
+    await removeAzureDevopsHook(ado, integrations, previous, sameHook ? prepared.config.hook?.id : undefined);
     return c.json(toDestination(row));
+  })
+  // Admin-only: the Service Hook URL, per-destination secret, and whether
+  // Tellfix registered it automatically in Azure DevOps.
+  .get("/:id/destinations/azure-devops/webhook", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const deps = c.get("deps");
+    const ado = deps.integrations.azureDevops;
+    if (!ado) return c.json({ error: "Azure DevOps is not configured on this deployment" }, 503);
+    const integrations = requireModule(deps.store, "integrations");
+    const dest = (await integrations.listDestinations(access.project.id)).find(
+      (d): d is Extract<DestinationRecord, { provider: "azure-devops" }> => d.provider === "azure-devops",
+    );
+    if (!dest) return c.json({ error: "Not found" }, 404);
+    try {
+      const setup = await adoWebhookSetup(deps.options.publicUrl, ado, dest);
+      if (!setup) return c.json({ error: "Not found" }, 404);
+      return c.json(setup);
+    } catch (err) {
+      if (!(err instanceof UnreadableCredentialsError)) throw err;
+      const conn = await integrations.getConnection(dest.connectionId);
+      if (conn) reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken("azure-devops"), code: "credentials_unreadable" }, 409);
+    }
   })
   // Sends a made-up report through the saved destination, paused or not, and
   // links to what it made (a webhook keeps no page: its message id only).
@@ -545,6 +587,12 @@ export const destinationsRoute = new Hono<AppEnv>()
         (d) => d.provider === "gitlab" && (connectionId === undefined || d.connectionId === connectionId),
       );
       await removeGitlabHook(deps.integrations.gitlab, integrations, dest);
+    }
+    if (prov.data === "azure-devops") {
+      const dest = (await integrations.listDestinations(access.project.id)).find(
+        (d) => d.provider === "azure-devops" && (connectionId === undefined || d.connectionId === connectionId),
+      );
+      await removeAzureDevopsHook(deps.integrations.azureDevops, integrations, dest);
     }
     // A ClickUp destination's webhook goes with it: read now, while the row
     // that names it is there, and only for the destination that goes.

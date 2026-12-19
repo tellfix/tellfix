@@ -1,6 +1,9 @@
 import {
   AzureDevopsApiError,
   azureDevops,
+  createAzureDevopsHook,
+  deleteAzureDevopsHook,
+  pickAzureDevopsSyncStates,
   validateWorkItem,
   type AzureDevopsAuth,
   type AzureDevopsCatalog,
@@ -9,13 +12,21 @@ import {
 } from "@tellfix/integrations";
 import type {
   AzureDevopsDestinationConfig,
+  AzureDevopsHookConfig,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemConfig,
+  AzureDevopsWorkItemState,
   AzureDevopsWorkItemTypeInfo,
   DestinationInputs,
 } from "@tellfix/shared";
 
-import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import {
+  asSealedCredentials,
+  openCredentials,
+  sealCredentials,
+  UnreadableCredentialsError,
+} from "../store/credentials.ts";
+import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
 import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
 
 // The backend's side of Azure DevOps: a connection's token, sealed at rest,
@@ -34,6 +45,70 @@ export interface AzureDevopsSettings {
 }
 
 const AZURE_DEVOPS_URL = "https://dev.azure.com";
+
+export function baseUrlOf(settings: AzureDevopsSettings): string {
+  return settings.url ?? AZURE_DEVOPS_URL;
+}
+
+/** Where Azure DevOps Service Hooks post workitem.updated events for a project. */
+export function adoWebhookUrl(publicUrl: string, projectId: string): string {
+  return `${publicUrl}/webhooks/azure-devops/${encodeURIComponent(projectId)}`;
+}
+
+/** A new per-destination webhook secret: 32 random bytes as hex. */
+export function newAdoWebhookSecret(): string {
+  return [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function adoWebhookContext(projectId: string, connectionId: string): string {
+  return `azure-devops-hook:${projectId}:${connectionId}`;
+}
+
+export function sealAdoWebhookSecret(
+  settings: AzureDevopsSettings,
+  projectId: string,
+  connectionId: string,
+  secret: string,
+): Promise<string> {
+  return sealCredentials(secret, {
+    key: settings.encryptionKey,
+    context: adoWebhookContext(projectId, connectionId),
+  });
+}
+
+export async function openAdoWebhookSecret(
+  settings: AzureDevopsSettings,
+  projectId: string,
+  connectionId: string,
+  sealed: string,
+): Promise<string> {
+  let valid;
+  try {
+    valid = asSealedCredentials(sealed);
+  } catch (err) {
+    throw new UnreadableCredentialsError("the stored Azure DevOps webhook secret is not sealed", { cause: err });
+  }
+  return openCredentials(valid, {
+    key: settings.encryptionKey,
+    context: adoWebhookContext(projectId, connectionId),
+  });
+}
+
+/** The webhook setup an admin needs for a destination (URL, secret, and whether auto-registered). */
+export async function adoWebhookSetup(
+  publicUrl: string,
+  settings: AzureDevopsSettings,
+  dest: DestinationRecord & { provider: "azure-devops" },
+): Promise<AzureDevopsWebhookSetup | null> {
+  const sealed = dest.config.hook?.secret;
+  if (!sealed) return null;
+  const secret = await openAdoWebhookSecret(settings, dest.projectId, dest.connectionId, sealed);
+  return {
+    url: adoWebhookUrl(publicUrl, dest.projectId),
+    secret,
+    registered: Boolean(dest.config.hook?.id),
+  };
+}
 
 /** A PAT connection's external id: one connection per organization per Team. */
 export function patExternalId(organization: string): string {
@@ -124,14 +199,19 @@ type PreparedDestination =
 
 /**
  * What the dashboard picked, completed with what only Azure DevOps knows
- * (where each type's report goes, whether it has a Priority) and proved by a
- * dry-run create of each kind. `rejected`: the token no longer works.
+ * (where each type's report goes, whether it has a Priority, its workflow
+ * states for status sync) and proved by a dry-run create of each kind.
+ * When `context` is given and status sync is on, also provisions a Service
+ * Hook for `workitem.updated` (falling back to a manual setup secret when
+ * the PAT lacks Service Hooks write scope).
+ * `rejected`: the token no longer works.
  * `unreadable`: the stored token can't be opened (`unreadableToken()`).
  */
 export async function prepareDestination(
   settings: AzureDevopsSettings,
   conn: ConnectionRecord,
   input: DestinationInputs["azure-devops"],
+  context?: { projectId: string; publicUrl: string; previous?: DestinationRecord },
 ): Promise<PreparedDestination> {
   let auth: AzureDevopsAuth;
   try {
@@ -142,43 +222,134 @@ export async function prepareDestination(
     return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
   }
   const organization = organizationOf(conn);
-  let types: [AzureDevopsWorkItemTypeInfo, AzureDevopsWorkItemTypeInfo];
+  let types: [
+    AzureDevopsWorkItemTypeInfo,
+    AzureDevopsWorkItemTypeInfo,
+    AzureDevopsWorkItemState[],
+    AzureDevopsWorkItemState[],
+  ];
   try {
     const catalog = catalogFor(settings, auth);
     types = await Promise.all([
       catalog.workItemType(organization, input.project.id, input.bug.type),
       catalog.workItemType(organization, input.project.id, input.feature.type),
+      catalog.workItemTypeStates(organization, input.project.id, input.bug.type),
+      catalog.workItemTypeStates(organization, input.project.id, input.feature.type),
     ]);
   } catch (err) {
     if (!(err instanceof AzureDevopsApiError)) throw err;
     return { ok: false, rejected: err.status === 401, status: err.status === 404 ? 422 : 502, error: err.message };
   }
-  const [bug, feature] = types;
+  const [bug, feature, bugStates, featureStates] = types;
   const config: AzureDevopsDestinationConfig = {
     ...input,
     organization,
-    bug: completed(input.bug, bug),
-    feature: completed(input.feature, feature),
+    bug: completed(input.bug, bug, bugStates),
+    feature: completed(input.feature, feature, featureStates),
   };
   const check = await validateWorkItem(workItemsOptions(settings, config, auth));
-  if (check.ok) return { ok: true, config };
-  return {
-    ok: false,
-    rejected: check.status === 401,
-    status: check.status === 400 || check.status === 404 ? 422 : 502,
-    error: check.error,
-  };
+  if (!check.ok) {
+    return {
+      ok: false,
+      rejected: check.status === 401,
+      status: check.status === 400 || check.status === 404 ? 422 : 502,
+      error: check.error,
+    };
+  }
+  if (context && input.syncStatus !== false) {
+    const hook = await provisionHook(settings, conn, organization, input.project.id, auth, context);
+    return { ok: true, config: { ...config, hook } };
+  }
+  return { ok: true, config };
+}
+
+async function provisionHook(
+  settings: AzureDevopsSettings,
+  conn: ConnectionRecord,
+  organization: string,
+  adoProjectId: string,
+  auth: AzureDevopsAuth,
+  context: { projectId: string; publicUrl: string; previous?: DestinationRecord },
+): Promise<AzureDevopsHookConfig> {
+  const prev =
+    context.previous?.provider === "azure-devops" && context.previous.connectionId === conn.id
+      ? context.previous
+      : undefined;
+  let secret: string | undefined;
+  let sealed: string | undefined;
+  if (prev?.config.hook?.secret) {
+    try {
+      secret = await openAdoWebhookSecret(settings, context.projectId, conn.id, prev.config.hook.secret);
+      sealed = prev.config.hook.secret;
+    } catch {
+      // Unreadable or rotated key: mint a fresh secret below.
+    }
+  }
+  if (!secret || !sealed) {
+    secret = newAdoWebhookSecret();
+    sealed = await sealAdoWebhookSecret(settings, context.projectId, conn.id, secret);
+  }
+  if (prev?.config.hook?.id && prev.config.project.id === adoProjectId && sealed === prev.config.hook.secret) {
+    return { id: prev.config.hook.id, secret: sealed };
+  }
+  try {
+    const id = await createAzureDevopsHook({
+      organization,
+      projectId: adoProjectId,
+      url: adoWebhookUrl(context.publicUrl, context.projectId),
+      secret,
+      auth,
+      baseUrl: baseUrlOf(settings),
+    });
+    return { id, secret: sealed };
+  } catch (err) {
+    if (!(err instanceof AzureDevopsApiError)) throw err;
+    console.warn(
+      `[azure-devops] could not create Service Hook for ${organization}/${adoProjectId} (${err.status}): ${err.message}`,
+    );
+    return { secret: sealed };
+  }
+}
+
+/** Removes an Azure DevOps Service Hook if the destination registered one. Best-effort: never throws. */
+export async function removeAzureDevopsHook(
+  settings: AzureDevopsSettings | null,
+  store: IntegrationStore,
+  dest: DestinationRecord | undefined,
+  keepHookId?: string,
+): Promise<void> {
+  if (!settings || !dest || dest.provider !== "azure-devops") return;
+  const hookId = dest.config.hook?.id;
+  if (!hookId || (keepHookId && hookId === keepHookId)) return;
+  try {
+    const conn = await store.getConnection(dest.connectionId);
+    if (!conn) return;
+    const auth = await authFor(settings, conn);
+    await deleteAzureDevopsHook({
+      organization: dest.config.organization,
+      subscriptionId: hookId,
+      auth,
+      baseUrl: baseUrlOf(settings),
+    });
+  } catch (err) {
+    console.warn(`[azure-devops] could not delete Service Hook ${hookId}:`, err);
+  }
 }
 
 function completed(
   item: DestinationInputs["azure-devops"]["bug"],
   info: AzureDevopsWorkItemTypeInfo,
+  states: AzureDevopsWorkItemState[],
 ): AzureDevopsWorkItemConfig {
   const { priority, ...rest } = item;
+  const syncStates = pickAzureDevopsSyncStates(states);
   return {
     ...rest,
     ...(info.hasPriority && priority !== undefined && { priority }),
     bodyField: info.bodyField,
     ...(info.systemInfoField && { systemInfoField: info.systemInfoField }),
+    ...(syncStates.doneState && { doneState: syncStates.doneState }),
+    ...(syncStates.reopenState && { reopenState: syncStates.reopenState }),
+    ...(states.length > 0 && { states }),
   };
 }

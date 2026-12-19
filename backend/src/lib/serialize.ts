@@ -209,6 +209,13 @@ export function toDestination(row: DestinationRow): ProjectDestination {
     ...(autoPaused && { autoPaused: { ...autoPaused, at: autoPaused.at.toISOString() } }),
     createdAt: row.createdAt.toISOString(),
   } as ProjectDestination;
+  // An Azure DevOps hook's secret, sealed or not, stays in the backend.
+  if (out.provider === "azure-devops" && out.config.hook) {
+    return {
+      ...out,
+      config: { ...out.config, hook: out.config.hook.id ? { id: out.config.hook.id } : {} },
+    };
+  }
   // A ClickUp webhook's secret, sealed or not, stays in the backend.
   if (out.provider === "clickup" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };

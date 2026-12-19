@@ -55,12 +55,27 @@ export { GithubApiError } from "./github/client.ts";
 
 export {
   azureDevopsWorkItems,
+  getAzureDevopsWorkItemState,
+  isAzureDevopsDoneCategory,
+  pickAzureDevopsSyncStates,
+  setAzureDevopsWorkItemState,
   validateWorkItem,
   type AzureDevopsIteration,
+  type AzureDevopsWorkItemCall,
+  type AzureDevopsWorkItemNow,
+  type AzureDevopsWorkItemRead,
   type AzureDevopsWorkItemShape,
+  type AzureDevopsWorkItemUpdate,
   type AzureDevopsWorkItemsOptions,
   type ValidationResult,
 } from "./azure-devops/workitems.ts";
+export {
+  AZURE_DEVOPS_SECRET_HEADER,
+  createAzureDevopsHook,
+  deleteAzureDevopsHook,
+  verifyAzureDevopsSecret,
+  type AzureDevopsHookOptions,
+} from "./azure-devops/hooks.ts";
 export { azureDevops, type AzureDevopsCatalog, type AzureDevopsCatalogOptions } from "./azure-devops/catalog.ts";
 export { AzureDevopsApiError, type AzureDevopsAuth } from "./azure-devops/client.ts";
 export {
