@@ -243,7 +243,8 @@ export function AssigneeMenu({
       <DropdownMenuItem onSelect={() => onChange({ assigneeId: null })}>
         <UserX aria-hidden className="size-3.5 shrink-0 text-muted" />
         Unassigned
-        {!assigneeId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
+        {/* undefined, as in the bulk bar, is "no one value": nothing is current */}
+        {assigneeId === null && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
       </DropdownMenuItem>
       {members.map((m) => (
         <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>

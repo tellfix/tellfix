@@ -1,9 +1,17 @@
 import { v } from "convex/values";
 
+import type { Doc } from "./_generated/dataModel";
 import { serverMutation, serverQuery, strip } from "./lib/server.ts";
 import { nullable } from "./validators.ts";
 
 // Store.collaboration. See src/store/types.ts for the contract.
+
+/** A comment as the store returns it: without Convex's fields or the
+ *  projectId kept only for the unresolved-threads index. */
+function toComment(row: Doc<"issueComments">, mentionedUserIds: string[]) {
+  const { projectId: _projectId, ...comment } = strip(row);
+  return { ...comment, mentionedUserIds };
+}
 
 export const listTags = serverQuery({
   args: { projectId: v.string() },
@@ -41,7 +49,9 @@ export const createTag = serverMutation({
       .query("projectTags")
       .withIndex("by_project_slug", (q) => q.eq("projectId", projectId).eq("slug", slug))
       .unique();
-    if (existing) throw new Error(`Tag "${slug}" already exists in this project`);
+    // a result, not a throw: production Convex hides a thrown Error's message,
+    // so the store (src/store/convex.ts) could not tell a conflict from a crash
+    if (existing) return { conflict: true as const };
     const record = {
       id: crypto.randomUUID(),
       projectId,
@@ -51,7 +61,7 @@ export const createTag = serverMutation({
       createdAt: Date.now(),
     };
     await ctx.db.insert("projectTags", record);
-    return record;
+    return { conflict: false as const, tag: record };
   },
 });
 
@@ -68,15 +78,13 @@ export const updateTag = serverMutation({
       .query("projectTags")
       .withIndex("with_id", (q) => q.eq("id", tagId))
       .unique();
-    if (!row || row.projectId !== projectId) return null;
+    if (!row || row.projectId !== projectId) return { conflict: false as const, tag: null };
     if (slug !== undefined && slug !== row.slug) {
       const conflict = await ctx.db
         .query("projectTags")
         .withIndex("by_project_slug", (q) => q.eq("projectId", projectId).eq("slug", slug))
         .unique();
-      if (conflict && conflict.id !== tagId) {
-        throw new Error(`Tag "${slug}" already exists in this project`);
-      }
+      if (conflict && conflict.id !== tagId) return { conflict: true as const };
     }
     await ctx.db.patch(row._id, {
       ...(name !== undefined && { name }),
@@ -84,7 +92,7 @@ export const updateTag = serverMutation({
       ...(description !== undefined && { description }),
     });
     const updated = await ctx.db.get(row._id);
-    return updated && strip(updated);
+    return { conflict: false as const, tag: updated && strip(updated) };
   },
 });
 
@@ -291,7 +299,7 @@ export const listComments = serverQuery({
           .query("commentMentions")
           .withIndex("by_comment", (q) => q.eq("commentId", row.id))
           .collect();
-        return { ...strip(row), mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+        return toComment(row, mentions.map((m) => m.mentionedUserId));
       }),
     );
   },
@@ -309,7 +317,7 @@ export const getComment = serverQuery({
       .query("commentMentions")
       .withIndex("by_comment", (q) => q.eq("commentId", id))
       .collect();
-    return { ...strip(row), mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+    return toComment(row, mentions.map((m) => m.mentionedUserId));
   },
 });
 
@@ -334,6 +342,11 @@ export const createComment = serverMutation({
         throw new Error("Replies cannot be nested more than one level");
       }
     }
+    const issue = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", issueId))
+      .unique();
+    if (!issue) throw new Error("Issue not found");
     const now = Date.now();
     const record = {
       id: crypto.randomUUID(),
@@ -346,7 +359,7 @@ export const createComment = serverMutation({
       createdAt: now,
       updatedAt: now,
     };
-    await ctx.db.insert("issueComments", record);
+    await ctx.db.insert("issueComments", { ...record, projectId: issue.projectId });
     const uniqueMentions = [...new Set(mentionedUserIds)];
     for (const mentionedUserId of uniqueMentions) {
       await ctx.db.insert("commentMentions", { commentId: record.id, mentionedUserId, createdAt: now });
@@ -379,7 +392,7 @@ export const updateComment = serverMutation({
       await ctx.db.insert("commentMentions", { commentId: id, mentionedUserId, createdAt: now });
     }
     const updated = await ctx.db.get(row._id);
-    return updated ? { ...strip(updated), mentionedUserIds: uniqueMentions } : null;
+    return updated ? toComment(updated, uniqueMentions) : null;
   },
 });
 
@@ -435,7 +448,7 @@ export const setCommentResolved = serverMutation({
       .query("commentMentions")
       .withIndex("by_comment", (q) => q.eq("commentId", id))
       .collect();
-    return { ...strip(updated), mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+    return toComment(updated, mentions.map((m) => m.mentionedUserId));
   },
 });
 

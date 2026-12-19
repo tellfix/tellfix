@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { asSealedCredentials } from "../store/credentials.ts";
 import { DELIVERY_LEASE_MS } from "../store/delivery-rules.ts";
+import { TagConflictError } from "../store/tag-conflict.ts";
 import type { NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
 
 // What every Store must do, checked against the store itself rather than
@@ -2319,7 +2320,26 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
         slug: "checkout-flow",
         description: null,
       }),
-    ).rejects.toThrow();
+    ).rejects.toBeInstanceOf(TagConflictError);
+    // and so does renaming another tag onto it (the route answers 409 for both)
+    const other = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Other",
+      slug: "other",
+      description: null,
+    });
+    await expect(
+      store.collaboration.updateTag(project.id, other.id, { name: "Checkout flow", slug: "checkout-flow" }),
+    ).rejects.toBeInstanceOf(TagConflictError);
+    await store.collaboration.deleteTag(project.id, other.id);
+    // the same slug in another project is fine
+    const elsewhere = await newProject(store);
+    await store.collaboration.createTag({
+      projectId: elsewhere.id,
+      name: "Checkout Flow",
+      slug: "checkout-flow",
+      description: null,
+    });
 
     // Attach tag to issue and verify batched read
     await store.collaboration.setIssueTags(issue.id, [t1.id], null);
@@ -2410,8 +2430,34 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(countsBefore.get(i1.id)).toBe(1);
     expect(countsBefore.get(i2.id) ?? 0).toBe(0);
 
+    // an open thread in another project doesn't count here
+    const otherProject = await newProject(store);
+    const otherIssue = await newIssue(store, otherProject.id);
+    const otherRoot = await store.collaboration.createComment({
+      issueId: otherIssue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Elsewhere",
+      mentionedUserIds: [],
+    });
+    expect(Object.keys(otherRoot).sort()).toEqual(
+      [
+        "authorId",
+        "body",
+        "createdAt",
+        "id",
+        "issueId",
+        "mentionedUserIds",
+        "parentCommentId",
+        "resolvedAt",
+        "resolvedBy",
+        "updatedAt",
+      ].sort(),
+    );
+
     const unresolvedOnly = await store.issues.listForProject(project.id, { unresolved: true });
     expect(unresolvedOnly.map((i) => i.id)).toEqual([i1.id]);
+    expect(await store.issues.countForProject(project.id, { unresolved: true })).toBe(1);
 
     // Resolve thread
     const resolved = must(await store.collaboration.setCommentResolved(root.id, true, null));

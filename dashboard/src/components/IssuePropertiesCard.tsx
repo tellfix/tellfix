@@ -29,6 +29,7 @@ export function IssuePropertiesCard({
   projectTags,
   busy,
   collaborationOn,
+  canManageTags,
   onTriage,
   onProjectTagCreated,
 }: {
@@ -38,6 +39,8 @@ export function IssuePropertiesCard({
   projectTags: readonly ProjectTag[];
   busy: boolean;
   collaborationOn: boolean;
+  /** Team owners and admins create project tags; members pick from them. */
+  canManageTags: boolean;
   onTriage: (patch: IssueTriagePatch) => void;
   onProjectTagCreated: (tag: ProjectTag) => void;
 }) {
@@ -175,13 +178,13 @@ export function IssuePropertiesCard({
                     onChange={(e) => setSearch(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === "Escape") setPopoverOpen(false);
-                      if (e.key === "Enter" && !exactMatch && search.trim()) {
+                      if (e.key === "Enter" && canManageTags && !exactMatch && search.trim()) {
                         e.preventDefault();
                         void createAndAttach();
                       }
                     }}
-                    placeholder="Search or create tag…"
-                    aria-label="Search or create project tag"
+                    placeholder={canManageTags ? "Search or create tag…" : "Search tags…"}
+                    aria-label={canManageTags ? "Search or create project tag" : "Search project tags"}
                     className="w-full min-w-0 bg-transparent text-xs text-emphasis outline-none placeholder:text-muted"
                   />
                 </label>
@@ -212,7 +215,7 @@ export function IssuePropertiesCard({
                   )}
                 </ul>
 
-                {!exactMatch && search.trim() && (
+                {canManageTags && !exactMatch && search.trim() && (
                   <button
                     type="button"
                     disabled={creating || busy}

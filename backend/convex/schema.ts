@@ -193,6 +193,9 @@ export default defineSchema({
   issueComments: defineTable({
     id: v.string(),
     issueId: v.string(),
+    // the issue's project, so the "unresolved" filter reads a project's open
+    // threads in one index range instead of one query per issue
+    projectId: v.string(),
     authorId: nullable(v.string()),
     parentCommentId: nullable(v.string()),
     body: v.string(),
@@ -203,7 +206,8 @@ export default defineSchema({
   })
     .index("with_id", ["id"])
     .index("by_issue", ["issueId", "createdAt"])
-    .index("by_parent", ["parentCommentId"]),
+    .index("by_parent", ["parentCommentId"])
+    .index("by_project_open_root", ["projectId", "parentCommentId", "resolvedAt"]),
 
   // Teammates @mentioned in comments.
   commentMentions: defineTable({

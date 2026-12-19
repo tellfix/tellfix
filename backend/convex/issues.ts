@@ -43,7 +43,21 @@ async function* matching(
         )
       : null;
 
-  const matchesRow = async (row: Doc<"issues">) => {
+  // the issues with an open thread: one index range for the whole project
+  const openThreadIds = unresolved
+    ? new Set(
+        (
+          await ctx.db
+            .query("issueComments")
+            .withIndex("by_project_open_root", (q) =>
+              q.eq("projectId", projectId).eq("parentCommentId", null).eq("resolvedAt", null),
+            )
+            .collect()
+        ).map((c) => c.issueId),
+      )
+    : null;
+
+  const matchesRow = (row: Doc<"issues">) => {
     if (taggedIds && !taggedIds.has(row.id)) return false;
     if (
       !matches({
@@ -57,13 +71,7 @@ async function* matching(
     ) {
       return false;
     }
-    if (unresolved) {
-      const comments = await ctx.db
-        .query("issueComments")
-        .withIndex("by_issue", (q) => q.eq("issueId", row.id))
-        .collect();
-      if (!comments.some((c) => c.parentCommentId === null && c.resolvedAt === null)) return false;
-    }
+    if (openThreadIds && !openThreadIds.has(row.id)) return false;
     return true;
   };
 
@@ -80,7 +88,7 @@ async function* matching(
       if (after && (row.createdAt > after.createdAt || (row.createdAt === after.createdAt && row.id >= after.id))) {
         continue;
       }
-      if (await matchesRow(row)) yield row;
+      if (matchesRow(row)) yield row;
     }
     return;
   }
@@ -94,7 +102,7 @@ async function* matching(
   for await (const row of rows) {
     // of the issues as old as `after`, only those with a lower id come after it
     if (after && row.createdAt === after.createdAt && row.id >= after.id) continue;
-    if (await matchesRow(row)) yield row;
+    if (matchesRow(row)) yield row;
   }
 }
 

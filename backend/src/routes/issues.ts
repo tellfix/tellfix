@@ -96,7 +96,7 @@ async function validateAssignee(
   return null;
 }
 
-/** Validates tagIds / addTagIds / removeTagIds against each affected project's tag catalog. */
+/** Validates the tags a patch attaches (tagIds / addTagIds) against each affected project's tag catalog. */
 async function validateTagPatch(
   c: Context<AppEnv>,
   projects: readonly ProjectRecord[],
@@ -108,9 +108,9 @@ async function validateTagPatch(
   }
   const collab = c.get("store").collaboration;
   if (!collab) return c.json({ error: "Collaboration module is not available" }, 404);
-  const referenced = [
-    ...new Set([...(patch.tagIds ?? []), ...(patch.addTagIds ?? []), ...(patch.removeTagIds ?? [])]),
-  ];
+  // only tags being attached must be the project's own; detaching an id the
+  // issue doesn't carry (a tag deleted meanwhile, or another project's) does nothing
+  const referenced = [...new Set([...(patch.tagIds ?? []), ...(patch.addTagIds ?? [])])];
   if (referenced.length === 0) return null;
   const uniqueProjects = [...new Map(projects.map((p) => [p.id, p])).values()];
   for (const project of uniqueProjects) {

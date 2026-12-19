@@ -13,6 +13,7 @@ import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueT
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
+import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
@@ -188,7 +189,10 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const triageOn = has("triage");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
-  const teamId = useMemo(() => projects.find((p) => p.id === projectId)?.team.id, [projects, projectId]);
+  const team = useMemo(() => projects.find((p) => p.id === projectId)?.team, [projects, projectId]);
+  const teamId = team?.id;
+  // owners and admins govern project tags and may delete anyone's comment
+  const teamAdmin = team ? canAdmin(team.role) : false;
   // An app's steps: loaded once per report, not again each time a poll
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
@@ -654,6 +658,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               projectTags={projectTags}
               busy={triage.busy}
               collaborationOn={collaborationOn}
+              canManageTags={teamAdmin}
               onTriage={(patch) => void changeTriage(patch)}
               onProjectTagCreated={(tag) =>
                 setProjectTags((prev) =>
@@ -670,6 +675,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             events={events}
             members={members}
             currentUserId={currentUserId}
+            teamAdmin={teamAdmin}
             collaborationOn={collaborationOn}
             onCommentsChange={(next) => {
               setComments(next);

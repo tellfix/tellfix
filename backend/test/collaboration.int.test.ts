@@ -163,6 +163,57 @@ describe("project tags, assignment, and threaded discussions", () => {
     expect(bulkRemove.status).toBe(200);
     const removedIssues = (await bulkRemove.json()) as Issue[];
     expect(removedIssues[0]!.tags?.map((t) => t.id)).toEqual([t2.id]);
+
+    // Detaching is never refused over the tag: across projects, or a tag deleted meanwhile
+    const i3 = await makeIssue(p2.id);
+    expect((await jsonReq(`/api/issues/${i3.id}`, "PATCH", cookie, { tagIds: [foreignTag.id] })).status).toBe(200);
+    const acrossProjects = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i2.id, i3.id],
+      patch: { removeTagIds: [t1.id, foreignTag.id] },
+    });
+    expect(acrossProjects.status).toBe(200);
+    const across = (await acrossProjects.json()) as Issue[];
+    expect(across.find((i) => i.id === i2.id)?.tags?.map((t) => t.id)).toEqual([t2.id]);
+    expect(across.find((i) => i.id === i3.id)?.tags).toEqual([]);
+    expect((await jsonReq(`/api/projects/${p1.id}/tags/${t2.id}`, "DELETE", cookie)).status).toBe(200);
+    const goneTag = await jsonReq(`/api/issues`, "PATCH", cookie, { ids: [i1.id], patch: { removeTagIds: [t2.id] } });
+    expect(goneTag.status).toBe(200);
+    // attaching a tag that isn't the project's own still is
+    const attachForeign = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id],
+      patch: { addTagIds: [foreignTag.id] },
+    });
+    expect(attachForeign.status).toBe(400);
+  });
+
+  it("emails only the teammates an edit newly mentions", async () => {
+    const alice = await makeUser("alice@edit.test");
+    const bob = await makeUser("bob@edit.test");
+    const carol = await makeUser("carol@edit.test");
+    const team = await makeTeam(alice.id, "Edit");
+    await addMember(team.id, bob.id, "member");
+    await addMember(team.id, carol.id, "member");
+    const project = await makeTeamProject(team.id);
+    const issue = await makeIssue(project.id);
+    const cookie = await authCookie(alice.id, "alice@edit.test");
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_edit" });
+
+    try {
+      const root = (await (
+        await jsonReq(`/api/issues/${issue.id}/comments`, "POST", cookie, { body: "@bob can you look?" })
+      ).json()) as IssueComment;
+      expect(sendSpy.mock.calls.map(([msg]) => msg.to)).toEqual(["bob@edit.test"]);
+      sendSpy.mockClear();
+
+      const editRes = await jsonReq(`/api/issues/${issue.id}/comments/${root.id}`, "PATCH", cookie, {
+        body: "@bob can you look? @carol too",
+      });
+      expect(editRes.status).toBe(200);
+      expect(((await editRes.json()) as IssueComment).mentionedUserIds.sort()).toEqual([bob.id, carol.id].sort());
+      expect(sendSpy.mock.calls.map(([msg]) => msg.to)).toEqual(["carol@edit.test"]);
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 
   it("supports 1-level threaded comments, @mention email alerts, thread resolution, and separates Discussion from Activity", async () => {

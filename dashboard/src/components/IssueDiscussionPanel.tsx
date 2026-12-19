@@ -3,6 +3,7 @@ import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } f
 import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
 import { Button } from "./ui/button";
@@ -49,6 +50,7 @@ export function IssueDiscussionPanel({
   events,
   members,
   currentUserId,
+  teamAdmin,
   collaborationOn,
   onCommentsChange,
 }: {
@@ -57,6 +59,8 @@ export function IssueDiscussionPanel({
   events: readonly IssueEvent[];
   members: readonly TeamMember[];
   currentUserId?: string;
+  /** Owners and admins may delete anyone's comment; others only their own. */
+  teamAdmin: boolean;
   collaborationOn: boolean;
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
@@ -99,7 +103,7 @@ export function IssueDiscussionPanel({
   }, [mentionQuery, members]);
 
   function insertMention(member: TeamMember) {
-    const handle = member.email.split("@")[0] || member.name?.replace(/\s+/g, "") || member.email;
+    const handle = mentionHandle(member);
     setDraft((prev) => prev.replace(/@([a-zA-Z0-9._-]*)$/, `@${handle} `));
     setMentionedIds((prev) => (prev.includes(member.userId) ? prev : [...prev, member.userId]));
   }
@@ -111,9 +115,10 @@ export function IssueDiscussionPanel({
     setBusy(true);
     setError(null);
     try {
+      const mentioned = mentionsInBody(body, mentionedIds, members);
       const created = await api.createIssueComment(issue.id, {
         body,
-        mentionedUserIds: mentionedIds.length > 0 ? mentionedIds : undefined,
+        mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
       onCommentsChange([...comments, created]);
       setDraft("");
@@ -299,15 +304,17 @@ export function IssueDiscussionPanel({
                             <Pencil className="size-3" />
                           </button>
                         )}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void removeComment(root)}
-                          aria-label="Delete thread"
-                          className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
-                        >
-                          <Trash2 className="size-3" />
-                        </button>
+                        {(isAuthor || teamAdmin) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void removeComment(root)}
+                            aria-label="Delete thread"
+                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -365,15 +372,17 @@ export function IssueDiscussionPanel({
                                       <Pencil className="size-3" />
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => void removeComment(reply)}
-                                    aria-label="Delete reply"
-                                    className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
-                                  >
-                                    <Trash2 className="size-3" />
-                                  </button>
+                                  {(isReplyAuthor || teamAdmin) && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void removeComment(reply)}
+                                      aria-label="Delete reply"
+                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
+                                    >
+                                      <Trash2 className="size-3" />
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                               {editingId === reply.id ? (

@@ -78,7 +78,7 @@ export function resolveMentionedUserIds(
       continue;
     }
     const localPart = member.email.split("@")[0]?.toLowerCase();
-    if (localPart && new RegExp(`@${escapeRegex(localPart)}(?![a-z0-9._-])`, "i").test(body)) {
+    if (localPart && new RegExp(`@${escapeRegex(localPart)}(?!\\.?[a-z0-9_-])`, "i").test(body)) {
       matched.add(member.userId);
       continue;
     }

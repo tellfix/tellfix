@@ -6,8 +6,10 @@ import { api, isAuthRedirect } from "../lib/api";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
-/** Project-level governed tags catalog editor for Settings. */
-export function ProjectTagsSettings({ projectId }: { projectId: string }) {
+/** Project-level governed tags catalog editor for Settings. Only team owners
+ *  and admins may change it (the backend refuses anyone else); members see
+ *  the list. */
+export function ProjectTagsSettings({ projectId, canManage }: { projectId: string; canManage: boolean }) {
   const [tags, setTags] = useState<ProjectTag[] | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -90,34 +92,40 @@ export function ProjectTagsSettings({ projectId }: { projectId: string }) {
 
   return (
     <div className="rounded-xl bg-elevated p-4 space-y-4">
-      <form onSubmit={(e) => void addTag(e)} className="flex flex-wrap items-center gap-2">
-        <Input
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="Tag name (e.g. Checkout, iOS)"
-          aria-label="New tag name"
-          disabled={busy}
-          className="min-w-44 flex-1"
-        />
-        <Input
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          placeholder="Optional description"
-          aria-label="New tag description"
-          disabled={busy}
-          className="min-w-44 flex-1"
-        />
-        <Button type="submit" size="sm" disabled={busy || !name.trim()}>
-          <Plus className="size-3.5" /> Add tag
-        </Button>
-      </form>
+      {canManage && (
+        <form onSubmit={(e) => void addTag(e)} className="flex flex-wrap items-center gap-2">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Tag name (e.g. Checkout, iOS)"
+            aria-label="New tag name"
+            disabled={busy}
+            className="min-w-44 flex-1"
+          />
+          <Input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Optional description"
+            aria-label="New tag description"
+            disabled={busy}
+            className="min-w-44 flex-1"
+          />
+          <Button type="submit" size="sm" disabled={busy || !name.trim()}>
+            <Plus className="size-3.5" /> Add tag
+          </Button>
+        </form>
+      )}
 
       {error && <p className="text-xs text-error">{error}</p>}
 
       {tags === null ? (
         <p className="text-xs text-muted">Loading tags…</p>
       ) : tags.length === 0 ? (
-        <p className="text-xs text-muted">No project tags yet. Add one above to label reports consistently.</p>
+        <p className="text-xs text-muted">
+          {canManage
+            ? "No project tags yet. Add one above to label reports consistently."
+            : "No project tags yet. A team admin can add them."}
+        </p>
       ) : (
         <ul className="space-y-2">
           {tags.map((tag) => (
@@ -161,30 +169,32 @@ export function ProjectTagsSettings({ projectId }: { projectId: string }) {
                     </div>
                     {tag.description && <p className="mt-0.5 truncate text-xs text-muted">{tag.description}</p>}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setEditingId(tag.id);
-                        setEditName(tag.name);
-                        setEditDescription(tag.description ?? "");
-                      }}
-                      aria-label={`Rename tag ${tag.name}`}
-                      className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
-                    >
-                      <Pencil className="size-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void deleteTag(tag.id)}
-                      aria-label={`Delete tag ${tag.name}`}
-                      className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
+                  {canManage && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingId(tag.id);
+                          setEditName(tag.name);
+                          setEditDescription(tag.description ?? "");
+                        }}
+                        aria-label={`Rename tag ${tag.name}`}
+                        className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void deleteTag(tag.id)}
+                        aria-label={`Delete tag ${tag.name}`}
+                        className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </li>

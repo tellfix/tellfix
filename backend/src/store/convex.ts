@@ -4,6 +4,7 @@ import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
+import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
   ConnectionRecord,
@@ -224,10 +225,14 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
       },
       async createTag(input) {
-        return toProjectTag(await convex.mutation(api.collaboration.createTag, input));
+        const result = await convex.mutation(api.collaboration.createTag, input);
+        if (result.conflict) throw new TagConflictError(input.slug);
+        return toProjectTag(result.tag);
       },
       async updateTag(projectId, tagId, patch) {
-        return maybe(await convex.mutation(api.collaboration.updateTag, { projectId, tagId, ...patch }), toProjectTag);
+        const result = await convex.mutation(api.collaboration.updateTag, { projectId, tagId, ...patch });
+        if (result.conflict) throw new TagConflictError(patch.slug ?? tagId);
+        return maybe(result.tag, toProjectTag);
       },
       async deleteTag(projectId, tagId) {
         return convex.mutation(api.collaboration.deleteTag, { projectId, tagId });

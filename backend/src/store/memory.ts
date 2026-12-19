@@ -1,4 +1,5 @@
 import { issueFilter } from "../lib/issue-search.ts";
+import { TagConflictError } from "./tag-conflict.ts";
 import type {
   IdempotencyKey,
   IssueCommentRecord,
@@ -212,7 +213,7 @@ export function createMemoryStore(): Store {
       },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
-          throw new Error(`Tag "${input.slug}" already exists in this project`);
+          throw new TagConflictError(input.slug);
         }
         const row: ProjectTagRecord = { ...input, id: crypto.randomUUID(), createdAt: new Date() };
         projectTags.push(row);
@@ -226,7 +227,7 @@ export function createMemoryStore(): Store {
           patch.slug !== row.slug &&
           projectTags.some((t) => t.projectId === projectId && t.slug === patch.slug && t.id !== tagId)
         ) {
-          throw new Error(`Tag "${patch.slug}" already exists in this project`);
+          throw new TagConflictError(patch.slug);
         }
         if (patch.name !== undefined) row.name = patch.name;
         if (patch.slug !== undefined) row.slug = patch.slug;

@@ -12,6 +12,7 @@ import {
 } from "../lib/collaboration.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
+import { TagConflictError } from "../store/tag-conflict.ts";
 import type { TeamMemberProfile } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -42,13 +43,6 @@ const resolveCommentSchema = z.object({
   resolved: z.boolean().optional(),
 });
 
-function isConflictError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message.toLowerCase() : "";
-  const code = (err as { code?: string; cause?: { code?: string } } | null)?.code ??
-    (err as { cause?: { code?: string } } | null)?.cause?.code;
-  return code === "23505" || msg.includes("already exists") || msg.includes("unique");
-}
-
 /** Governed project tags: mounted under `/api/projects`. */
 export const projectTagsRoute = new Hono<AppEnv>()
   .get("/:id/tags", async (c) => {
@@ -75,7 +69,7 @@ export const projectTagsRoute = new Hono<AppEnv>()
       });
       return c.json(toProjectTag(created), 201);
     } catch (err) {
-      if (isConflictError(err)) return c.json({ error: "A tag with this name already exists" }, 409);
+      if (err instanceof TagConflictError) return c.json({ error: "A tag with this name already exists" }, 409);
       throw err;
     }
   })
@@ -100,7 +94,7 @@ export const projectTagsRoute = new Hono<AppEnv>()
       if (!updated) return c.json({ error: "Tag not found" }, 404);
       return c.json(toProjectTag(updated));
     } catch (err) {
-      if (isConflictError(err)) return c.json({ error: "A tag with this name already exists" }, 409);
+      if (err instanceof TagConflictError) return c.json({ error: "A tag with this name already exists" }, 409);
       throw err;
     }
   })
@@ -245,6 +239,23 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     const updated = await collab.updateComment(existing.id, parsed.data.body, mentionedUserIds);
     if (!updated) return c.json({ error: "Comment not found" }, 404);
     const users = await loadCommentUsers(store, access.project.teamId, [updated.authorId, updated.resolvedBy]);
+    // an edit tells only the teammates it newly mentions; the rest were told when it was posted
+    const before = new Set(existing.mentionedUserIds);
+    const newlyMentioned = members.filter((m) => mentionedUserIds.includes(m.userId) && !before.has(m.userId));
+    if (newlyMentioned.length > 0) {
+      const author = users.get(access.uid);
+      runInBackground(
+        c,
+        sendMentionEmails(c.get("deps"), {
+          issue: access.issue,
+          project: access.project,
+          commentBody: updated.body,
+          authorId: access.uid,
+          authorName: author?.name ?? author?.email ?? "A teammate",
+          mentionedMembers: newlyMentioned,
+        }),
+      );
+    }
     return c.json(toIssueComment(updated, users));
   })
   .delete("/:id/comments/:commentId", async (c) => {

@@ -203,7 +203,7 @@ export function Settings() {
           label="Tags"
           hint="Governed labels shared across this project's reports. Renaming or deleting a tag updates every report immediately."
         >
-          <ProjectTagsSettings key={`tags:${project.id}`} projectId={project.id} />
+          <ProjectTagsSettings key={`tags:${project.id}`} projectId={project.id} canManage={admin} />
         </SettingsSection>
       )}
 

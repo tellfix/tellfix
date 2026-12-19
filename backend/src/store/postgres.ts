@@ -36,6 +36,7 @@ import { searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
+import { isUniqueViolation, TagConflictError } from "./tag-conflict.ts";
 import { leavesNoOwner, mayManage } from "./team-rules.ts";
 import {
   nextWebhookHealth,
@@ -582,17 +583,27 @@ export function createPostgresStore(db: DB): FullStore {
         return row ?? null;
       },
       async createTag(input) {
-        const [row] = await db.insert(projectTags).values(input).returning();
-        if (!row) throw new Error("project tag insert returned no row");
-        return row;
+        try {
+          const [row] = await db.insert(projectTags).values(input).returning();
+          if (!row) throw new Error("project tag insert returned no row");
+          return row;
+        } catch (err) {
+          if (isUniqueViolation(err)) throw new TagConflictError(input.slug, { cause: err });
+          throw err;
+        }
       },
       async updateTag(projectId, tagId, patch) {
-        const [row] = await db
-          .update(projectTags)
-          .set(patch)
-          .where(and(eq(projectTags.id, tagId), eq(projectTags.projectId, projectId)))
-          .returning();
-        return row ?? null;
+        try {
+          const [row] = await db
+            .update(projectTags)
+            .set(patch)
+            .where(and(eq(projectTags.id, tagId), eq(projectTags.projectId, projectId)))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          if (isUniqueViolation(err)) throw new TagConflictError(patch.slug ?? tagId, { cause: err });
+          throw err;
+        }
       },
       async deleteTag(projectId, tagId) {
         const deleted = await db
