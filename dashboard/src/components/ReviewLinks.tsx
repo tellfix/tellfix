@@ -18,19 +18,23 @@ import {
   reviewLinkDetail,
   reviewLinkStatus,
   reviewLinkUrl,
+  showWildcardHint,
 } from "../lib/review-links";
 import { expiresInDays } from "../lib/tokens";
 
 const SELECT_CLASS =
   "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36";
 
+/** Expired in red, as expired tokens and invites are; revoked keeps its
+ *  stronger text so it doesn't read as active. */
+const BADGE_VARIANTS = { active: "default", expired: "error", revoked: "strong" } as const;
+
 /** The link just made, with its secret: shown this once, on the page the
  *  admin picks. */
 function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allowedOrigins: string[] }) {
   const [page, setPage] = useState(() => defaultReviewPage(allowedOrigins));
   const url = reviewLinkUrl(page, link.token);
-  const showWildcardHint =
-    !url && (page.includes("*") || (page.trim() === "" && allowedOrigins.some((origin) => origin.includes("*"))));
+  const wildcardHint = !url && showWildcardHint(page, allowedOrigins);
   return (
     <div className="mt-3 space-y-2">
       <p className="text-sm text-default">
@@ -43,10 +47,8 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
         placeholder="https://staging.client.com/"
         aria-label="Page the link opens"
       />
-      {showWildcardHint && (
-        <p className="text-xs text-muted">
-          Wildcard origins like *.myapp.com cannot be used directly. Enter a specific page URL to generate the link.
-        </p>
+      {wildcardHint && (
+        <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>
       )}
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
         <code className={`truncate text-xs ${url ? "text-default" : "text-muted"}`} aria-label="New review link">
@@ -190,10 +192,12 @@ export function ReviewLinks({
     }
   }
 
-  const activeCount = state ? state.links.filter((link) => reviewLinkStatus(link) === "active").length : 0;
+  /** Counted when asked, so a link that expired since the last render counts
+   *  as gone. */
+  const countActive = () => state?.links.filter((link) => reviewLinkStatus(link) === "active").length ?? 0;
 
   function revoke(link: ReviewLink) {
-    const isLastActive = Boolean(state?.required) && reviewLinkStatus(link) === "active" && activeCount === 1;
+    const isLastActive = Boolean(state?.required) && reviewLinkStatus(link) === "active" && countActive() === 1;
     const message = isLastActive
       ? `Revoke ${link.name}'s link? No active review links will remain, so the widget will be hidden for all visitors and all reports will be refused until you create a new link.`
       : `Revoke ${link.name}'s link? It stops working at once.`;
@@ -207,7 +211,7 @@ export function ReviewLinks({
   function setRequired(required: boolean) {
     if (
       required &&
-      activeCount === 0 &&
+      countActive() === 0 &&
       !window.confirm(
         "No active review links exist. Turning this on hides the widget for all visitors and refuses all reports until you create a link. Continue?",
       )
@@ -267,7 +271,7 @@ export function ReviewLinks({
                     <span className="block truncate text-sm text-emphasis">{link.name}</span>
                     <span className="block truncate text-xs text-muted">{reviewLinkDetail(link)}</span>
                   </span>
-                  <Badge variant={status === "expired" ? "error" : "default"}>{REVIEW_STATUS_LABELS[status]}</Badge>
+                  <Badge variant={BADGE_VARIANTS[status]}>{REVIEW_STATUS_LABELS[status]}</Badge>
                   {admin && status !== "revoked" && (
                     <Button
                       variant="ghost"
@@ -294,10 +298,10 @@ export function ReviewLinks({
         <p className="mt-1 pl-6 text-xs text-muted">
           Everyone else sees no widget, and reports without a working link are refused.
         </p>
-        {state.required && activeCount === 0 && (
+        {state.required && countActive() === 0 && (
           <p className="mt-3 text-xs text-error" role="alert">
             No active review links exist. The widget is currently hidden for all visitors and all reports will be
-            refused. Create a link above or turn off link-only mode.
+            refused.{admin && " Create a link above or turn off link-only mode."}
           </p>
         )}
       </div>

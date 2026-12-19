@@ -56,6 +56,24 @@ export function defaultReviewPage(allowedOrigins: readonly string[]): string {
   return first ? `${first}/` : "";
 }
 
+/** Whether a page address is an http(s) one with a "*" in its host or port,
+ *  as an allowed-origin pattern has (`https://*.myapp.com`,
+ *  `http://localhost:*`). No page lives at one, so it can't take a link. */
+export function hasWildcardHost(page: string): boolean {
+  return /^https?:\/\/[^/?#]*\*/i.test(page.trim());
+}
+
+/** Whether to say why no link shows: the page typed is an origin pattern, or
+ *  it's empty because every allowed site the project has is one. */
+export function showWildcardHint(page: string, allowedOrigins: readonly string[]): boolean {
+  if (hasWildcardHost(page)) return true;
+  return (
+    page.trim() === "" &&
+    defaultReviewPage(allowedOrigins) === "" &&
+    allowedOrigins.some((origin) => origin.includes("*"))
+  );
+}
+
 function day(iso: string): string {
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }

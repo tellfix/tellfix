@@ -40,7 +40,7 @@ function setInputValue(input: HTMLInputElement, value: string) {
 }
 
 describe("ReviewLinks", () => {
-  it("renders Expired badge with text-error and Active/Revoked badges with text-muted", async () => {
+  it("renders Expired in red, Revoked in stronger text, and Active muted", async () => {
     const state: ReviewLinksState = {
       required: false,
       links: [
@@ -73,7 +73,7 @@ describe("ReviewLinks", () => {
     expect(badges.map((b) => b.textContent)).toEqual(["Active", "Expired", "Revoked"]);
     expect(badges[0]?.className).toContain("text-muted");
     expect(badges[1]?.className).toContain("text-error");
-    expect(badges[2]?.className).toContain("text-muted");
+    expect(badges[2]?.className).toContain("text-emphasis");
   });
 
   it("hides Copy link and shows inline guidance for wildcard origins while preserving the one-time token", async () => {
@@ -160,6 +160,18 @@ describe("ReviewLinks", () => {
     const alert = host.querySelector('[role="alert"]');
     expect(alert?.className).toContain("text-error");
     expect(alert?.textContent).toContain("No active review links exist.");
+    expect(alert?.textContent).toContain("Create a link above");
+  });
+
+  it("doesn't tell a member to do what only an admin can about the lockout", async () => {
+    vi.spyOn(api, "listReviewLinks").mockResolvedValue({ required: true, links: [] });
+
+    const host = render(createElement(ReviewLinks, { projectId: "p1", allowedOrigins: [], admin: false }));
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("No active review links exist.");
+    expect(alert?.textContent).not.toContain("Create a link above");
   });
 
   it("warns in the revoke prompt when revoking the last active link while link-only mode is enabled", async () => {
