@@ -1,14 +1,17 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
+import { DiscordDestination, TeamsDestination } from "./ChatDestination";
 import { GithubDestination } from "./GithubDestination";
+import { GitlabDestination } from "./GitlabDestination";
 import { JiraDestination } from "./JiraDestination";
 import { LinearDestination } from "./LinearDestination";
+import { ReviewLinks } from "./ReviewLinks";
 import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
 import { WebhookDestination } from "./WebhookDestination";
@@ -486,6 +489,75 @@ describe("destination card inline confirmations and per-action busy state", () =
       removeGate.resolve({ ok: true });
     });
     await flush();
+  });
+
+  it.each([
+    [
+      "GithubDestination",
+      () => createElement(GithubDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "SlackDestination",
+      () => createElement(SlackDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "AzureDevopsDestination",
+      () => createElement(AzureDevopsDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "WebhookDestination",
+      () => createElement(WebhookDestination, { projectId: "p1", projectName: "Web App", teamId: "t1" }),
+    ],
+    [
+      "LinearDestination",
+      () => createElement(LinearDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "ShortcutDestination",
+      () => createElement(ShortcutDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "GitlabDestination",
+      () => createElement(GitlabDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    ["TeamsDestination", () => createElement(TeamsDestination, { projectId: "p1", teamId: "t1" })],
+    ["DiscordDestination", () => createElement(DiscordDestination, { projectId: "p1", teamId: "t1" })],
+  ])("%s renders LoadError with role=alert and retries on Try again", async (_name, renderCard) => {
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockRejectedValueOnce(new Error("Integrations unavailable"))
+      .mockResolvedValueOnce(makeState([]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click } = mount(renderCard());
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Integrations unavailable");
+
+    await click("Try again");
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("ReviewLinks retries a failed first load on Try again", async () => {
+    const listReviewLinks = vi
+      .spyOn(api, "listReviewLinks")
+      .mockRejectedValueOnce(new Error("Review links unavailable"))
+      .mockResolvedValueOnce({ required: false, links: [] });
+
+    const { host, click } = mount(createElement(ReviewLinks, { projectId: "p1", allowedOrigins: [], admin: true }));
+    await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Review links unavailable");
+
+    await click("Try again");
+    await flush();
+
+    expect(listReviewLinks).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("No review links yet.");
   });
 
   it("LinearDestination requires confirmation for Disconnect, closes on workspace switch, and shows Disconnecting… while in flight", async () => {

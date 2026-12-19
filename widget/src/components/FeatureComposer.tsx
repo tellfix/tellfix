@@ -33,12 +33,16 @@ export interface FeatureComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
-  /** Called when the form's unsaved-input state changes. */
+  /** Whether the form holds something the user typed, said or picked, each
+   *  time that changes. */
   onDirtyChange?: (dirty: boolean) => void;
   /** Persist typed text and importance in `sessionStorage` across reloads. Off
    *  for standalone screens; the built-in widget flow enables it and clears
    *  storage on submit or confirmed discard. */
   persistDraft?: boolean;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -55,6 +59,7 @@ export function FeatureComposer({
   caption,
   onDirtyChange,
   persistDraft = false,
+  active = true,
 }: FeatureComposerProps) {
   const [restored] = useState(() => (persistDraft ? loadStoredDraft("feature") : null));
   const [text, setText] = useState(restored?.text ?? "");
@@ -87,7 +92,6 @@ export function FeatureComposer({
     setImportance(next);
     if (persistDraft) saveStoredDraft({ kind: "feature", text, importance: next });
   };
-
   const canSend = !voiceBusy && (!!text.trim() || !!audio);
   const hasShot = !!screenshotUrl || !!capturePending;
 
@@ -123,6 +127,7 @@ export function FeatureComposer({
           onChange={setAudio}
           prompt="Or say it out loud"
           onPhaseChange={setVoicePhase}
+          active={active}
         />
       </div>
 

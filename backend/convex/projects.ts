@@ -96,6 +96,28 @@ export const update = serverMutation({
   },
 });
 
+export const recordInstallSignal = serverMutation({
+  args: {
+    id: v.string(),
+    origin: nullable(v.string()),
+    outcome: v.union(v.literal("ok"), v.literal("origin_blocked")),
+    seenAt: v.number(),
+  },
+  handler: async (ctx, { id, origin, outcome, seenAt }) => {
+    const row = await ctx.db
+      .query("projects")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(
+      row._id,
+      outcome === "ok"
+        ? { installOkOrigin: origin, installOkAt: seenAt }
+        : { installBlockedOrigin: origin, installBlockedAt: seenAt },
+    );
+  },
+});
+
 /** Removes the project with its issues, their deliveries and events, and its
  *  destinations, and unsets it on any Shopify store that reported to it. */
 export const remove = serverMutation({
@@ -122,8 +144,38 @@ export const remove = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const tags = await ctx.db
+        .query("issueTags")
+        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
+        .collect();
+      for (const tag of tags) await ctx.db.delete(tag._id);
+      const comments = await ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
+        .collect();
+      for (const comment of comments) {
+        const mentions = await ctx.db
+          .query("commentMentions")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const m of mentions) await ctx.db.delete(m._id);
+        await ctx.db.delete(comment._id);
+      }
       await clearDuplicatesOf(ctx.db, issue.id);
       await ctx.db.delete(issue._id);
+    }
+
+    const projectTags = await ctx.db
+      .query("projectTags")
+      .withIndex("by_project", (q) => q.eq("projectId", id))
+      .collect();
+    for (const tag of projectTags) {
+      const links = await ctx.db
+        .query("issueTags")
+        .withIndex("by_tag", (q) => q.eq("tagId", tag.id))
+        .collect();
+      for (const link of links) await ctx.db.delete(link._id);
+      await ctx.db.delete(tag._id);
     }
 
     const features = await ctx.db

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { isProjectMember } from "../lib/access.ts";
 import { createRateLimit } from "../lib/rate-limit.ts";
 import type { AppEnv } from "../types.ts";
-import { acceptReport } from "./ingest.ts";
+import { acceptReport, ingestBodyLimit } from "./ingest.ts";
 
 // Reports from the Tellfix browser extension (extension/ in this repo).
 //
@@ -30,7 +30,7 @@ const WINDOW_MS = 60_000;
 /** One per app, with its own rate limit. */
 export function createExtensionRoute() {
   const limit = createRateLimit(EXTENSION_REPORTS_PER_WINDOW, WINDOW_MS);
-  return new Hono<AppEnv>().post("/reports", async (c) => {
+  return new Hono<AppEnv>().post("/reports", ingestBodyLimit, async (c) => {
     // A token only: this route skips the origin allowlist, which a page
     // borrowing the dashboard's cookie must never get to do.
     if (c.get("authVia") !== "token") {

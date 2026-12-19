@@ -4,7 +4,8 @@
    control's own, no motion, red only for an error. */
 @import "@rrweb/replay/dist/style.css";
 
-.bb-replay {
+.bb-replay,
+.bb-replay__error {
   --bb-replay-bg: #0a0a0a;
   --bb-replay-frame-bg: #000;
   --bb-replay-fg: #e5e5e5;
@@ -15,11 +16,20 @@
   --bb-replay-error-bg: rgba(239, 68, 68, 0.1);
   --bb-replay-error-fg: #f87171;
   --bb-replay-radius: 12px;
+}
 
+.bb-replay {
+  /* the bar lays itself out by the player's width, not the window's */
+  container: bb-replay / inline-size;
   overflow: hidden;
   border-radius: var(--bb-replay-radius);
   background: var(--bb-replay-bg);
   color: var(--bb-replay-fg);
+}
+
+.bb-replay:focus-visible {
+  outline: 2px solid var(--bb-replay-muted);
+  outline-offset: -2px;
 }
 
 /* Kept mounted under an error, so the next recording has a frame to load into. */
@@ -27,11 +37,32 @@
   display: none;
 }
 
+/* Height follows the recorded viewport's aspect ratio (set inline from
+   vw/vh), within these bounds. */
 .bb-replay__frame {
   position: relative;
   width: 100%;
+  min-height: 240px;
+  max-height: 560px;
   overflow: hidden;
   background: var(--bb-replay-frame-bg);
+}
+
+.bb-replay__stage {
+  position: absolute;
+  inset: 0;
+}
+
+.bb-replay__status {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--bb-replay-muted);
+  pointer-events: none;
 }
 
 /* The recorded pointer, drawn by @rrweb/replay: it jumps from one recorded
@@ -84,6 +115,7 @@
 
 /* Still loading: nothing to play or seek yet. */
 .bb-replay__btn:disabled,
+.bb-replay__text-btn:disabled,
 .bb-replay__range:disabled {
   opacity: 0.5;
   cursor: default;
@@ -102,11 +134,97 @@
   }
 }
 
+.bb-replay__text-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bb-replay-muted);
+  padding: 4px 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.bb-replay__text-btn--speed {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--bb-replay-fg);
+}
+
+.bb-replay__text-btn[aria-pressed="true"] {
+  color: var(--bb-replay-fg);
+  font-weight: 700;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bb-replay__text-btn:hover {
+    color: var(--bb-replay-fg);
+  }
+}
+
+.bb-replay__scrubber {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
 .bb-replay__range {
   width: 100%;
   accent-color: var(--bb-replay-accent);
   /* A sideways drag scrubs at once; an up-and-down one still scrolls the page. */
   touch-action: pan-y;
+}
+
+.bb-replay__markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bb-replay__marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: var(--bb-replay-muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.bb-replay__marker--error {
+  background: var(--bb-replay-error-fg);
+}
+
+/* Too narrow for the timeline beside every control (a phone): the timeline
+   takes a row of its own above them. */
+@container bb-replay (max-width: 440px) {
+  .bb-replay__bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .bb-replay__scrubber {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .bb-replay__clock {
+    margin-right: auto;
+  }
 }
 
 .bb-replay__clock {
@@ -117,10 +235,38 @@
 }
 
 .bb-replay__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0;
   padding: 12px;
   border-radius: 8px;
   background: var(--bb-replay-error-bg);
   color: var(--bb-replay-error-fg);
   font-size: 12px;
+}
+
+.bb-replay__error-text {
+  margin: 0;
+}
+
+.bb-replay__retry {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: var(--bb-replay-bg);
+  color: var(--bb-replay-fg);
+  font-size: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bb-replay__retry:hover {
+    background: var(--bb-replay-frame-bg);
+  }
 }

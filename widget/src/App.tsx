@@ -32,11 +32,15 @@ import { panelClass, type Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
-import { useDismissLayer } from "./lib/use-dismiss-layer.ts";
+import { FormHiddenContext, useDismissLayer } from "./lib/use-dismiss-layer.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
+
+/** The longest a recording runs. Given to `startRecording` and to the
+ *  recording bar, so the clock's cap is the one that actually stops it. */
+const RECORDING_MAX_MS = 60_000;
 
 const reason = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -120,8 +124,26 @@ export function App({
   // One draft for the lifetime of the widget; `cancel()` resets it between runs.
   const draft = useMemo(() => tellfix.draft({ exclude: hostEl }), [tellfix, hostEl]);
   const report = useDraft(draft);
-  const [formDirty, setFormDirty] = useState(false);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+
+  // A host's `close()` with the user's work in the form puts the panel away
+  // instead of throwing the report out, and its next `open()` brings it back
+  // as it was. The form says whether it holds words or a voice note; marks
+  // are known here, once drawn.
+  const formDirtyRef = useRef(false);
+  const [formDirty, setFormDirtyState] = useState(false);
+  const setFormDirty = useCallback((dirty: boolean) => {
+    formDirtyRef.current = dirty;
+    setFormDirtyState(dirty);
+  }, []);
+  const marked = useRef(false);
+  const [parked, setParked] = useState(false);
+  const parkedRef = useRef(false);
+  const park = useCallback((next: boolean) => {
+    parkedRef.current = next;
+    setParked(next);
+    if (next) setConfirmingDiscard(false);
+  }, []);
 
   // Comments sent this session, pinned to the page. Per instance, like the
   // open state, so they outlive this component.
@@ -129,6 +151,7 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
+  const [commentPicked, setCommentPicked] = useState(false);
 
   // Closing the store notifies the listener below, which resets: the guard
   // keeps a reset from running itself a second time on the way.
@@ -141,31 +164,63 @@ export function App({
       setFormDirty(false);
       draft.cancel();
       pointed.current = null;
+      setCommentPicked(false);
+      marked.current = false;
+      park(false);
       dispatch({ type: "reset" });
       ui.close();
     } finally {
       resetting.current = false;
     }
-  }, [draft, dispatch, ui]);
+  }, [draft, dispatch, park, setFormDirty, ui]);
+
+  /** Whether the report holds work of the user's that a close would lose:
+   *  words or a voice note in the form, marks, a recording, a screenshot
+   *  they attached to a feature request. A bug report's screenshot alone
+   *  doesn't count: the flow took it. Not while sending, nor for comments,
+   *  which close as before. */
+  const holdsWork = useCallback(() => {
+    const f = flowRef.current;
+    if (f.comment || f.step.name === "submitting" || !formMounted(f)) return false;
+    const s = draft.getState();
+    return (
+      formDirtyRef.current ||
+      marked.current ||
+      s.hasSession ||
+      s.hasVoice ||
+      (f.kind === "feature" && (!!s.screenshotUrl || s.screenshotPending))
+    );
+  }, [draft]);
 
   // Fetch the capture libraries while the user is still choosing, so the
   // screenshot or recording they pick isn't waiting on the network.
-  const open = step.name !== "idle";
+  const open = step.name !== "idle" && !parked;
   useEffect(() => {
     if (open) tellfix.preloadCapture();
   }, [open, tellfix]);
 
-  // Not a dialog while recording or commenting: then the user is working in
-  // the host page.
-  const modal = open && step.name !== "recording" && step.name !== "commenting";
+  // Not a dialog while recording, or while picking a comment target on the
+  // host page. Once a target is picked, the built-in comment popover is modal
+  // (it covers the page with its backdrop). A host's own CommentOverlay keeps
+  // the page usable after a pick, as it always has.
+  const modal =
+    open &&
+    step.name !== "recording" &&
+    (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) draft.captureScreenshot();
   }, [draft, dispatch]);
 
+  const retryCapture = useCallback(() => {
+    draft.captureScreenshot();
+  }, [draft]);
+
   const onMarksDone = useCallback(
     (marks: Mark[]) => {
-      if (dispatch({ type: "marked" })) draft.markUp(marks);
+      if (!dispatch({ type: "marked" })) return;
+      marked.current = marks.length > 0;
+      draft.markUp(marks);
     },
     [draft, dispatch],
   );
@@ -186,6 +241,7 @@ export function App({
       const at = draft.pointAt(target);
       if (!at) draft.cancel();
       pointed.current = at;
+      setCommentPicked(!!at);
       return at?.comment ?? null;
     },
     [draft],
@@ -194,12 +250,15 @@ export function App({
   const unpickComment = useCallback(() => {
     draft.cancel();
     pointed.current = null;
+    setCommentPicked(false);
   }, [draft]);
 
   // Back to the form without the screenshot. The draft holds nothing else of a
   // feature request; its words live in the form.
   const dropScreenshot = useCallback(() => {
-    if (dispatch({ type: "dropScreenshot" })) draft.cancel();
+    if (!dispatch({ type: "dropScreenshot" })) return;
+    marked.current = false;
+    draft.cancel();
   }, [draft, dispatch]);
 
   const finishRecording = useCallback(
@@ -222,7 +281,10 @@ export function App({
     if (!canStart(flowRef.current)) return;
     let rec: Recording;
     try {
-      rec = draft.startRecording({ onAutoStop: () => void finishRecording(rec) });
+      rec = draft.startRecording({
+        maxMs: RECORDING_MAX_MS,
+        onAutoStop: () => void finishRecording(rec),
+      });
     } catch {
       dispatch({ type: "open" });
       return;
@@ -240,7 +302,16 @@ export function App({
   // feature request, unless a report is already under way.
   useEffect(() => {
     const sync = () => {
-      if (!ui.isOpen()) return reset();
+      if (!ui.isOpen()) {
+        if (resetting.current) return;
+        return holdsWork() ? park(true) : reset();
+      }
+      if (parkedRef.current) {
+        // Back as it was. A `start(mode)` doesn't begin another report over
+        // this one, as it wouldn't while the panel was up.
+        ui.takeStart();
+        return park(false);
+      }
       const mode = ui.takeStart();
       if (!mode) return void dispatch({ type: "open" });
       if (!canStart(flowRef.current)) return;
@@ -262,7 +333,7 @@ export function App({
       live = false;
       unsubscribe();
     };
-  }, [ui, reset, dispatch, startMarkup, startRecord, startFeature, startComment]);
+  }, [ui, reset, holdsWork, park, dispatch, startMarkup, startRecord, startFeature, startComment]);
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
@@ -279,7 +350,7 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch],
+    [draft, dispatch, setFormDirty],
   );
 
   const sendComment = useCallback(
@@ -291,6 +362,7 @@ export function App({
         // Sent: a fresh draft for the next comment, which the user picks now.
         draft.cancel();
         pointed.current = null;
+        setCommentPicked(false);
         if (!at) return;
         pins.add({
           id: id || `local-${pins.list().length + 1}`,
@@ -331,29 +403,31 @@ export function App({
   }, [reset]);
 
   // The form stays mounted, hidden, through the steps that come back to it
-  // (the feature request's markup, sending, a failed send, discard confirm),
-  // so what the user typed or said is still there.
+  // (the feature request's markup, sending, a failed send, discard confirm)
+  // and while it is put away, so what the user typed or said is still there.
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
-  const formHidden = step.name !== formStep || confirmingDiscard;
+  const formHidden = step.name !== formStep || parked || confirmingDiscard;
 
   const { onBeforeCommit } = useModalDialog({
     hostEl,
     open,
     modal,
-    stepName: step.name,
+    // Put away reads as closed: focus goes back where it came from.
+    stepName: parked ? "idle" : step.name,
     formHidden,
     confirming: confirmingDiscard,
     trigger,
   });
 
   const modalDismissible =
-    step.name === "choosing" ||
-    step.name === "composing" ||
-    step.name === "requesting" ||
-    step.name === "done" ||
-    step.name === "error" ||
-    step.name === "marking";
+    !parked &&
+    (step.name === "choosing" ||
+      step.name === "composing" ||
+      step.name === "requesting" ||
+      step.name === "done" ||
+      step.name === "error" ||
+      step.name === "marking");
   const onModalDismiss =
     step.name === "marking" && kind === "feature" ? dropScreenshot : requestDismiss;
 
@@ -367,9 +441,11 @@ export function App({
         commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot. */}
-      {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
-      {trigger === "floating" && step.name === "idle" && (
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          Keyed by step, so a card left open closes when a panel opens and
+          never takes that panel's Escape. */}
+      {step.name !== "marking" && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
+      {trigger === "floating" && (step.name === "idle" || parked) && (
         <Launcher
           position={corner}
           onClick={ui.open}
@@ -388,11 +464,12 @@ export function App({
           caption={caption}
         />
       )}
-      {step.name === "marking" && (
+      {step.name === "marking" && !parked && (
         <MarkupOverlay
           screenshotUrl={report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
+          onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : reset}
         />
@@ -401,22 +478,26 @@ export function App({
         <RecordOverlay
           annotations={step.recording.annotations}
           onStop={() => void finishRecording(step.recording)}
+          onCancel={reset}
+          maxMs={RECORDING_MAX_MS}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
         />
       )}
       {flow.comment && showForm && (
-        <div hidden={formHidden}>
-          <CommentOverlay
-            // Afresh for each comment: picking again, its form empty.
-            key={flow.commentsSent ?? 0}
-            sent={flow.commentsSent ?? 0}
-            onPick={pickForComment}
-            onUnpick={unpickComment}
-            onSubmit={sendComment}
-            onCancel={reset}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <CommentOverlay
+              // Afresh for each comment: picking again, its form empty.
+              key={flow.commentsSent ?? 0}
+              sent={flow.commentsSent ?? 0}
+              onPick={pickForComment}
+              onUnpick={unpickComment}
+              onSubmit={sendComment}
+              onCancel={reset}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {kind === "bug" && !flow.comment && showForm && (
         <div hidden={formHidden}>
@@ -431,6 +512,7 @@ export function App({
             onSubmit={(text, audio) => void send({ text, audio })}
             onDirtyChange={setFormDirty}
             persistDraft
+            active={!parked}
             caption={caption}
           />
         </div>
@@ -450,11 +532,12 @@ export function App({
             }
             onDirtyChange={setFormDirty}
             persistDraft
+            active={!parked}
             caption={caption}
           />
         </div>
       )}
-      {confirmingDiscard && (
+      {confirmingDiscard && !parked && (
         <DiscardConfirmPanel
           position={corner}
           onKeep={cancelDiscard}
@@ -464,7 +547,7 @@ export function App({
       {/* One slot for every result, so "Sending…" turning into "Thanks" is
           the same panel changing its words, not a second one popping in over
           the corner the first just left. */}
-      {step.name === "stopping" ? (
+      {parked ? null : step.name === "stopping" ? (
         <Result kind="loading" message="Finishing the recording…" position={corner} />
       ) : step.name === "submitting" ? (
         <Result kind="loading" position={corner} />

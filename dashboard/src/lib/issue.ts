@@ -1,11 +1,11 @@
 import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
-import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
+import { issueTitle as sharedIssueTitle, pageLabel as sharedPageLabel } from "@tellfix/cli/src/title.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
 
 export { isAppReport };
 
-import { cleanIdentity } from "./reporter";
+import { cleanIdentity, fieldHref } from "./reporter";
 
 /** Precomputed display and search fields for a report row, built once per
  *  Issue so keystrokes and row renders avoid repeated URL parsing and string
@@ -49,15 +49,10 @@ function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTi
     .toLowerCase();
 }
 
-/** One-line label for a report: the end-user's note if they wrote one, else
- *  the page's document title. The bare host+path is a last resort - inside a
- *  project the domain is constant context, not a title. */
+/** One-line label for a report: see `issueTitle` in the CLI's title.ts,
+ *  shared with the API so a merge names its target as the lists do. */
 export function issueTitle(issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "crash">>): string {
-  const text = issue.text?.trim();
-  if (text) return text;
-  // Nothing said: a crash names itself, as its ticket does.
-  if (issue.crash) return `${crashKindLabel(issue.crash.kind).split(" ")[0]}: ${crashHeadline(issue.crash)}`;
-  return issue.metadata.title || pageLabel(issue.metadata.url) || issue.metadata.app?.name || "Untitled report";
+  return sharedIssueTitle(issue);
 }
 
 /** The tool an imported report came from, named as people write it; one
@@ -65,11 +60,6 @@ export function issueTitle(issue: Pick<Issue, "text" | "metadata"> & Partial<Pic
 export function importSourceName(source: string): string {
   const known: Record<string, string> = { bugherd: "BugHerd", markerio: "Marker.io" };
   return known[source] ?? source;
-}
-
-/** Reports is for what's broken; feature requests live under Features. */
-export function isBugReport(issue: Pick<Issue, "kind">): boolean {
-  return issue.kind !== "feature";
 }
 
 /** The Reports-page filter pills: what each report carries. */
@@ -89,14 +79,6 @@ export function shownFilters(issues: Issue[]): typeof REPORT_FILTERS[number][] {
   return REPORT_FILTERS.filter((f) => f.key === "all" || issues.some(f.match));
 }
 
-/** The filter in force: the one picked, unless its pill isn't shown for this
- *  list (another project with no recordings, say) - then All, rather than an
- *  empty list filtered by a pill nobody can see to turn off. */
-export function activeFilter(picked: ReportFilterKey, issues: Issue[] | null): ReportFilterKey {
-  if (!issues) return picked;
-  return shownFilters(issues).some((f) => f.key === picked) ? picked : "all";
-}
-
 const IMPORTANCE_LABEL: Record<Importance, string> = {
   nice: "Nice to have",
   important: "Important",
@@ -107,18 +89,6 @@ const IMPORTANCE_LABEL: Record<Importance, string> = {
  *  without. The same words as the ticket. */
 export function importanceLabel(importance: Importance): string {
   return IMPORTANCE_LABEL[importance];
-}
-
-/** The full list pipeline: project untick (all view) → type filter → search. */
-export function visibleReports(
-  issues: Issue[],
-  opts: { filter: ReportFilterKey; query: string; hiddenProjects?: ReadonlySet<string> },
-): Issue[] {
-  const active = REPORT_FILTERS.find((f) => f.key === opts.filter) ?? REPORT_FILTERS[0];
-  return issues
-    .filter((i) => !opts.hiddenProjects?.has(i.projectId))
-    .filter(active.match)
-    .filter((i) => matchesIssue(i, opts.query));
 }
 
 /** Newest first by createdAt (ISO strings compare lexically). Needed when
@@ -139,12 +109,7 @@ export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: str
 
 /** "app.example.com/settings" from a full URL; returns the input if unparseable. */
 export function pageLabel(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return url;
-  }
+  return sharedPageLabel(url);
 }
 
 /** Just the path ("/settings") - the part that varies inside one project,
@@ -169,10 +134,10 @@ export function placeLine(issue: Pick<Issue, "text" | "metadata">): string {
   return isAppReport(metadata) ? metadata.title.trim() : pagePath(metadata.url);
 }
 
-/** The address to open from the report's header: a web page's, never an
- *  app's deep link, which a browser can't open. */
+/** The address to open from the report's header: only a valid http(s) URL,
+ *  never a deep link, custom scheme, relative path, or unparseable value. */
 export function openableUrl(metadata: Pick<CapturedMetadata, "url">): string | null {
-  return /^https?:\/\//i.test(metadata.url) ? metadata.url : null;
+  return fieldHref({ type: "url", value: metadata.url });
 }
 
 /** The report's Environment rows in the side panel: where it was sent from

@@ -27,12 +27,16 @@ export interface ComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
-  /** Called when the form's unsaved-input state changes. */
+  /** Whether the form holds something the user typed or said, each time
+   *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
   /** Persist typed text in `sessionStorage` across reloads. Off for standalone
    *  screens; the built-in widget flow enables it and clears storage on submit
    *  or confirmed discard. */
   persistDraft?: boolean;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 export function Composer({
@@ -47,6 +51,7 @@ export function Composer({
   caption,
   onDirtyChange,
   persistDraft = false,
+  active = true,
 }: ComposerProps) {
   const [initialText] = useState(() => (persistDraft ? (loadStoredDraft("bug")?.text ?? "") : ""));
   const [text, setText] = useState(initialText);
@@ -76,7 +81,6 @@ export function Composer({
     setText(next);
     if (persistDraft) saveStoredDraft({ kind: "bug", text: next });
   };
-
   const canSend =
     !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
 
@@ -148,6 +152,7 @@ export function Composer({
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             autoFocus={!typing}
+            active={active}
           />
         )}
         {typing && (
