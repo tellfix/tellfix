@@ -48,7 +48,7 @@ const LINEAR_API = "https://api.linear.app";
 
 /** Where Linear sends the browser back after someone approves the app. One
  *  of the Linear app's callback URLs has to be this. */
-export function linearRedirectUri(publicUrl: string): string {
+function linearRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/linear/callback`;
 }
 
@@ -175,7 +175,7 @@ export function issuesOptions(
   };
 }
 
-export type PreparedLinearDestination =
+type PreparedLinearDestination =
   | { ok: true; config: LinearDestinationConfig }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
   | {

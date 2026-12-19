@@ -3,7 +3,7 @@ import type { ApiToken, ApiTokenKind } from "@tellfix/shared";
 import { fromBrowserExtension } from "./cli-login";
 import { timeAgo } from "./utils";
 
-export const TOKEN_KIND_LABELS: Record<ApiTokenKind, string> = {
+const TOKEN_KIND_LABELS: Record<ApiTokenKind, string> = {
   cli: "CLI login",
   personal: "Personal token",
 };

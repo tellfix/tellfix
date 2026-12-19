@@ -8,6 +8,7 @@ import { api } from "../lib/api";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { GithubDestination } from "./GithubDestination";
 import { JiraDestination } from "./JiraDestination";
+import { LinearDestination } from "./LinearDestination";
 import { SlackDestination } from "./SlackDestination";
 import { WebhookDestination } from "./WebhookDestination";
 
@@ -65,6 +66,7 @@ function makeState(connections: IntegrationConnection[]): IntegrationsState {
   return {
     github: { available: true },
     azureDevops: { available: true },
+    linear: { available: true },
     slack: { available: true },
     webhook: { available: true },
     jira: { available: true },
@@ -472,5 +474,221 @@ describe("destination card inline confirmations and per-action busy state", () =
       removeGate.resolve({ ok: true });
     });
     await flush();
+  });
+
+  it("LinearDestination requires confirmation for Disconnect, closes on workspace switch, and shows Disconnecting… while in flight", async () => {
+    const connections: IntegrationConnection[] = [
+      {
+        id: "lin-1",
+        provider: "linear",
+        externalId: "org-1",
+        label: "Acme Linear",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        usedByProjects: [
+          { id: "p1", name: "Web App" },
+          { id: "p2", name: "Mobile" },
+        ],
+      },
+      {
+        id: "lin-2",
+        provider: "linear",
+        externalId: "org-2",
+        label: "Other Linear",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        usedByProjects: [],
+      },
+    ];
+    const dest: ProjectDestination = {
+      id: "d-lin",
+      projectId: "p1",
+      connectionId: "lin-1",
+      provider: "linear",
+      config: {
+        team: { id: "lt-1", name: "Engineering", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncStatus: true,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState(connections));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "listLinearTeams").mockResolvedValue([{ id: "lt-1", name: "Engineering", key: "ENG" }]);
+    vi.spyOn(api, "getLinearTeam").mockResolvedValue({
+      id: "lt-1",
+      name: "Engineering",
+      key: "ENG",
+      projects: [],
+      labels: [],
+      states: [],
+    });
+    const disconnectGate = deferred<{ ok: true }>();
+    const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
+
+    const { host, button, findButton, click } = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    // Clicking Disconnect opens inline confirmation without calling API, and
+    // hides the settings below it (the logo's svg is aria-hidden throughout)
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    await click("Disconnect");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
+    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+
+    // Switching workspace closes the inline confirmation
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"][aria-label="Linear workspace"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const other = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Other Linear");
+    expect(other).toBeDefined();
+    await act(async () => {
+      other?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    // Switch back to Acme Linear, cancel once, then confirm disconnect
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"][aria-label="Linear workspace"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const acme = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Acme Linear");
+    await act(async () => {
+      acme?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+
+    await click("Disconnect");
+    await click("Cancel");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await click("Disconnect");
+    await click("Disconnect from team");
+    expect(deleteConn).toHaveBeenCalledWith("lin-1");
+    expect(findButton("Disconnecting…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+
+    await act(async () => {
+      disconnectGate.resolve({ ok: true });
+    });
+    await flush();
+  });
+
+  it("LinearDestination shows needs_reauth reconnect UI with Needs reconnecting badge and hides Add workspace", async () => {
+    const conn: IntegrationConnection = {
+      id: "lin-expired",
+      provider: "linear",
+      externalId: "org-1",
+      label: "Acme Linear",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-lin",
+      projectId: "p1",
+      connectionId: "lin-expired",
+      provider: "linear",
+      config: {
+        team: { id: "lt-1", name: "Engineering", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncStatus: true,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    const listTeams = vi.spyOn(api, "listLinearTeams").mockResolvedValue([]);
+    const startGate = deferred<{ url: string }>();
+    const startInstall = vi.spyOn(api, "startLinearInstall").mockReturnValue(startGate.promise);
+
+    const { host, findButton, click } = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain(
+      "Linear no longer accepts Tellfix in Acme Linear: its access was revoked, or has expired. Reports aren't being filed. Connect Linear again; the team and labels you picked stay as they are.",
+    );
+    expect(findButton("Add workspace")).toBeNull();
+    expect(findButton("Reconnect Linear")).not.toBeNull();
+    expect(listTeams).not.toHaveBeenCalled();
+
+    // Clicking Reconnect Linear starts Linear OAuth install and shows Connecting…
+    await click("Reconnect Linear");
+    expect(startInstall).toHaveBeenCalledWith("p1");
+    expect(findButton("Connecting…")).not.toBeNull();
+  });
+
+  it("SlackDestination shows needs_reauth reconnect UI with Needs reconnecting badge and hides Add workspace", async () => {
+    const conn: IntegrationConnection = {
+      id: "sl-expired",
+      provider: "slack",
+      externalId: "T1",
+      label: "Acme Workspace",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-sl",
+      projectId: "p1",
+      connectionId: "sl-expired",
+      provider: "slack",
+      config: { channel: { id: "C1", name: "bug-reports" } },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    const listChannels = vi.spyOn(api, "listSlackChannels").mockResolvedValue([]);
+
+    const { host, findButton } = mount(
+      createElement(SlackDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain(
+      "Slack no longer accepts Tellfix in Acme Workspace: the app was removed, or its access was revoked. Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.",
+    );
+    expect(findButton("Add workspace")).toBeNull();
+    expect(findButton("Reconnect Slack")).not.toBeNull();
+    expect(listChannels).not.toHaveBeenCalled();
   });
 });

@@ -21,7 +21,7 @@ function isLinearDone(state: LinearWorkflowState): boolean {
 
 /** Where a report's status asks its Linear issue to go; null when the issue
  *  is already on that side, or its team has no state for it. */
-export function linearStateFor(status: IssueStatus, issue: LinearIssueNow): LinearWorkflowState | null {
+function linearStateFor(status: IssueStatus, issue: LinearIssueNow): LinearWorkflowState | null {
   if (isDone(status) === isLinearDone(issue.state)) return null;
   const types: LinearStateType[] =
     status === "resolved" ? ["completed"] : status === "closed" ? ["canceled", "completed"] : ["unstarted", "backlog", "triage"];
