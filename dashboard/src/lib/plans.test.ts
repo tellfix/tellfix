@@ -30,6 +30,27 @@ describe("plan catalogue", () => {
   it("features exactly one plan", () => {
     expect(PLAN_OPTIONS.filter((p) => p.featured)).toHaveLength(1);
   });
+
+  it("advertises all 12 shipped integrations and two-way status sync on Pro", () => {
+    const features = pro.features.join("\n");
+    for (const integration of [
+      "GitHub Issues",
+      "GitLab",
+      "Jira",
+      "Linear",
+      "Shortcut",
+      "ClickUp",
+      "Trello",
+      "Azure DevOps",
+      "Slack",
+      "Microsoft Teams",
+      "Discord",
+      "Webhooks",
+    ]) {
+      expect(features, integration).toContain(integration);
+    }
+    expect(features).toContain("two-way status sync");
+  });
 });
 
 describe("displayPriceCents", () => {
