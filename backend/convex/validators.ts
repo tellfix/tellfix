@@ -122,6 +122,7 @@ export const issueStatus = v.union(
   v.literal("resolved"),
   v.literal("closed"),
 );
+export const emailCaptureMode = v.union(v.literal("off"), v.literal("optional"), v.literal("required"));
 export const issuePriority = v.union(
   v.literal("none"),
   v.literal("low"),
@@ -180,6 +181,13 @@ export const githubConfig = v.object({
   syncStatus: v.optional(v.boolean()),
 });
 const named = v.object({ id: v.string(), name: v.string() });
+const azureDevopsStateCategory = v.union(
+  v.literal("Proposed"),
+  v.literal("InProgress"),
+  v.literal("Resolved"),
+  v.literal("Completed"),
+  v.literal("Removed"),
+);
 const azureDevopsWorkItem = v.object({
   type: v.string(),
   iteration: v.union(
@@ -192,6 +200,9 @@ const azureDevopsWorkItem = v.object({
   fields: v.array(v.object({ referenceName: v.string(), value: v.string() })),
   bodyField: v.string(),
   systemInfoField: v.optional(v.string()),
+  doneState: v.optional(v.string()),
+  reopenState: v.optional(v.string()),
+  states: v.optional(v.array(v.object({ name: v.string(), category: azureDevopsStateCategory }))),
 });
 export const azureDevopsConfig = v.object({
   organization: v.string(),
@@ -201,6 +212,8 @@ export const azureDevopsConfig = v.object({
   assignedTo: v.optional(v.string()),
   bug: azureDevopsWorkItem,
   feature: azureDevopsWorkItem,
+  syncStatus: v.optional(v.boolean()),
+  hook: v.optional(v.object({ id: v.optional(v.string()), secret: v.optional(v.string()) })),
 });
 const shortcutState = v.object({ id: v.number(), name: v.string() });
 export const shortcutConfig = v.object({
@@ -363,6 +376,8 @@ export const issueFields = {
   // before imports have neither, and read as not imported.
   importSource: v.optional(nullable(v.string())),
   importId: v.optional(nullable(v.string())),
+  receiptEmailSentAt: v.optional(nullable(v.number())),
+  resolutionEmailSentAt: v.optional(nullable(v.number())),
 };
 
 export const featureFields = {

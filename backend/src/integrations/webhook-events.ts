@@ -36,6 +36,7 @@ import { noteWebhookReport } from "./webhook-health.ts";
 type ChangeActor =
   | { type: "user"; id: string | null }
   | { type: "github" }
+  | { type: "azure-devops" }
   | { type: "linear" }
   | { type: "shortcut" }
   | { type: "gitlab" }
@@ -237,6 +238,7 @@ async function send(
  *  own. Null for an Account that is gone. */
 async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActor> {
   if (actor.type === "github") return { type: "github", id: null, name: "GitHub" };
+  if (actor.type === "azure-devops") return { type: "azure-devops", id: null, name: "Azure DevOps" };
   if (actor.type === "linear") return { type: "linear", id: null, name: "Linear" };
   if (actor.type === "shortcut") return { type: "shortcut", id: null, name: "Shortcut" };
   if (actor.type === "gitlab") return { type: "gitlab", id: null, name: "GitLab" };
