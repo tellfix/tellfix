@@ -1078,6 +1078,27 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect(await store.triage.listEvents(issue.id)).toEqual([]);
     await store.triage.setEmbedding(crypto.randomUUID(), [1]);
   });
+
+  it("assigns, tags, and appends triage notes on issues", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    expect(issue.assigneeId).toBeNull();
+    expect(issue.tags).toEqual([]);
+
+    const [tagged] = await store.triage.apply([issue.id], { tags: ["Checkout", "payments"] }, null);
+    expect(tagged?.tags).toEqual(["checkout", "payments"]);
+    expect((await store.issues.get(issue.id))?.tags).toEqual(["checkout", "payments"]);
+
+    const note = await store.triage.addNote(issue.id, "Reproduced on Safari 18", null);
+    expect(note).toMatchObject({ issueId: issue.id, kind: "note", from: null, to: "Reproduced on Safari 18", actorId: null });
+
+    const events = await store.triage.listEvents(issue.id);
+    expect(events.map((e) => [e.kind, e.from, e.to])).toEqual([
+      ["tags", null, "checkout,payments"],
+      ["note", null, "Reproduced on Safari 18"],
+    ]);
+  });
 }
 
 function featureTests(get: () => StoreWith<"features">) {

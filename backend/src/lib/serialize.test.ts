@@ -60,6 +60,8 @@ describe("toIssue", () => {
     closeReason: null,
     statusChangedAt: null,
     duplicateOf: null,
+    assigneeId: null,
+    tags: [],
     embedding: null,
     kind: "bug",
     importance: null,

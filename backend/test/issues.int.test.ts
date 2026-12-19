@@ -315,4 +315,103 @@ describe("issue triage", () => {
     await getStore().projects.delete(project.id);
     expect(await getStore().triage.listEvents(issue.id)).toEqual([]);
   });
+
+  it("assigns, unassigns, and tags issues individually and in bulk, rejecting non-team assignees", async () => {
+    const owner = await makeUser("owner@example.com");
+    const teammate = await makeUser("teammate@example.com");
+    const outsider = await makeUser("outsider@example.com");
+    const team = await makeTeam(owner.id, "Core");
+    await addMember(team.id, teammate.id, "member");
+    const project = await makeTeamProject(team.id);
+    const a = await makeIssue(project.id);
+    const b = await makeIssue(project.id);
+    const cookie = await authCookie(owner.id);
+
+    // Non-team assignee rejected with 400 (single and bulk)
+    expect((await patch(`/api/issues/${a.id}`, cookie, { assigneeId: outsider.id })).status).toBe(400);
+    expect(
+      (await patch("/api/issues", cookie, { ids: [a.id, b.id], patch: { assigneeId: outsider.id } })).status,
+    ).toBe(400);
+
+    // Invalid tags or >10 tags rejected with 400
+    expect((await patch(`/api/issues/${a.id}`, cookie, { tags: ["bad tag!"] })).status).toBe(400);
+    expect(
+      (await patch(`/api/issues/${a.id}`, cookie, { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) })).status,
+    ).toBe(400);
+
+    // Single assign + tag
+    const res = await patch(`/api/issues/${a.id}`, cookie, {
+      assigneeId: teammate.id,
+      tags: ["Checkout", "payments", "checkout"],
+    });
+    expect(res.status).toBe(200);
+    const updated = (await res.json()) as { assigneeId?: string; tags?: string[] };
+    expect(updated.assigneeId).toBe(teammate.id);
+    expect(updated.tags).toEqual(["checkout", "payments"]);
+
+    // Bulk assign + tag
+    const bulkRes = await patch("/api/issues", cookie, {
+      ids: [a.id, b.id],
+      patch: { assigneeId: owner.id, tags: ["billing"] },
+    });
+    expect(bulkRes.status).toBe(200);
+    expect((await stored.issues(a.id))[0]).toMatchObject({ assigneeId: owner.id, tags: ["billing"] });
+    expect((await stored.issues(b.id))[0]).toMatchObject({ assigneeId: owner.id, tags: ["billing"] });
+
+    // Unassign
+    const unassignRes = await patch(`/api/issues/${a.id}`, cookie, { assigneeId: null });
+    expect(unassignRes.status).toBe(200);
+    expect(((await unassignRes.json()) as { assigneeId?: string }).assigneeId).toBeUndefined();
+
+    const activity = await app.request(`/api/issues/${a.id}/activity`, { headers: { cookie } });
+    const events = (await activity.json()) as Array<{ kind: string; from: string | null; to: string | null }>;
+    expect(events.map((e) => [e.kind, e.from, e.to])).toEqual([
+      ["assignee", null, teammate.id],
+      ["tags", null, "checkout,payments"],
+      ["assignee", teammate.id, owner.id],
+      ["tags", "checkout,payments", "billing"],
+      ["assignee", owner.id, null],
+    ]);
+  });
+
+  it("appends triage notes via POST /api/issues/:id/notes and validates length and access", async () => {
+    const me = await makeUser("ada@example.com");
+    const other = await makeUser("other@example.com");
+    const project = await makeProject(me.id);
+    const issue = await makeIssue(project.id);
+    const cookie = await authCookie(me.id);
+    const otherCookie = await authCookie(other.id);
+
+    const postNote = (id: string, c: string, body: unknown) =>
+      app.request(`/api/issues/${id}/notes`, {
+        method: "POST",
+        headers: { cookie: c, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+
+    expect((await postNote(issue.id, cookie, { text: "   " })).status).toBe(400);
+    expect((await postNote(issue.id, cookie, { text: "x".repeat(501) })).status).toBe(400);
+    expect((await postNote(issue.id, otherCookie, { text: "Nope" })).status).toBe(404);
+
+    const created = await postNote(issue.id, cookie, { text: "  Reproduced on Safari 18  " });
+    expect(created.status).toBe(201);
+    const noteEvent = (await created.json()) as {
+      kind: string;
+      from: string | null;
+      to: string | null;
+      actor?: { id: string; name?: string };
+    };
+    expect(noteEvent).toMatchObject({
+      kind: "note",
+      from: null,
+      to: "Reproduced on Safari 18",
+      actor: { id: me.id, name: "Test" },
+    });
+
+    const activity = await app.request(`/api/issues/${issue.id}/activity`, { headers: { cookie } });
+    expect(activity.status).toBe(200);
+    const events = (await activity.json()) as Array<{ kind: string; to: string | null }>;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "note", to: "Reproduced on Safari 18" });
+  });
 });

@@ -5,7 +5,42 @@ import type {
   IssuePriority,
   IssueStatus,
   IssueTriagePatch,
+  TeamMember,
 } from "@tellfix/shared";
+
+export const MAX_ISSUE_TAGS = 10;
+export const MAX_TAG_LENGTH = 32;
+export const MAX_TRIAGE_NOTE_LENGTH = 500;
+export const TAG_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/** Normalizes a single user-entered tag to lowercase trimmed form. */
+export function normalizeTag(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+/** Returns an error message when a tag is invalid, or null when valid. */
+export function validateTag(raw: string): string | null {
+  const tag = normalizeTag(raw);
+  if (!tag) return "Enter a tag";
+  if (tag.length > MAX_TAG_LENGTH) return `Tags must be ${MAX_TAG_LENGTH} characters or fewer`;
+  if (!TAG_PATTERN.test(tag)) return "Use lowercase letters, numbers, hyphens, or underscores";
+  return null;
+}
+
+/** Display label for a team member: their name, falling back to email. */
+export function memberLabel(member: Pick<TeamMember, "name" | "email">): string {
+  return member.name?.trim() || member.email;
+}
+
+/** Two-character initials for a team member avatar. */
+export function memberInitials(member: Pick<TeamMember, "name" | "email">): string {
+  const source = member.name?.trim() || member.email.split("@")[0] || "?";
+  const parts = source.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
 
 /** Every status in workflow order, with how the dashboard names and marks it.
  *  The mark is a shade of the one neutral (no status colours): the brightest
@@ -82,7 +117,14 @@ export function applyTriage(issue: Issue, patch: IssueTriagePatch): Issue {
       : patch.duplicateOf !== undefined
         ? (patch.duplicateOf ?? undefined)
         : issue.duplicateOf;
-  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf };
+  const assigneeId =
+    patch.assigneeId !== undefined ? (patch.assigneeId ?? undefined) : issue.assigneeId;
+  let tags = issue.tags;
+  if (patch.tags !== undefined) {
+    const normalized = [...new Set(patch.tags.map(normalizeTag).filter(Boolean))];
+    tags = normalized.length > 0 ? normalized : undefined;
+  }
+  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf, assigneeId, tags };
 }
 
 /** Whether `patch` can change the status: a merge closes. */
@@ -102,7 +144,7 @@ function touchesClosing(patch: IssueTriagePatch): boolean {
  *  may have changed while the request was out and is kept. */
 export function revertTriage(
   current: Issue,
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">,
   patch: IssueTriagePatch,
 ): Issue {
   const next = { ...current };
@@ -112,13 +154,15 @@ export function revertTriage(
     next.closeReason = before.closeReason;
     next.duplicateOf = before.duplicateOf;
   }
+  if (patch.assigneeId !== undefined) next.assigneeId = before.assigneeId;
+  if (patch.tags !== undefined) next.tags = before.tags;
   return next;
 }
 
 /** The patch that puts back what `patch` changed, for an Undo after the
  *  screen has moved on. Same fields as `revertTriage`. */
 export function undoPatch(
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">,
   patch: IssueTriagePatch,
 ): IssueTriagePatch {
   const undo: IssueTriagePatch = {};
@@ -129,13 +173,27 @@ export function undoPatch(
     // a merge undone points back where it did, or nowhere
     if (before.duplicateOf || patch.duplicateOf !== undefined) undo.duplicateOf = before.duplicateOf ?? null;
   }
+  if (patch.assigneeId !== undefined) undo.assigneeId = before.assigneeId ?? null;
+  if (patch.tags !== undefined) undo.tags = before.tags ?? [];
   return undo;
 }
 
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
  *  "Ada set the close reason to Duplicate". */
-export function describeEvent(event: IssueEvent): string {
+export function describeEvent(event: IssueEvent, memberNames?: ReadonlyMap<string, string>): string {
   const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
+  if (event.kind === "note") {
+    return `${who} noted: ${event.to ?? ""}`;
+  }
+  if (event.kind === "assignee") {
+    if (event.to === null) return `${who} unassigned it`;
+    const name = memberNames?.get(event.to) ?? "a teammate";
+    return `${who} assigned to ${name}`;
+  }
+  if (event.kind === "tags") {
+    if (event.to === null) return `${who} cleared tags`;
+    return `${who} tagged ${event.to.split(",").join(", ")}`;
+  }
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
     return `${who} merged it into another report`;

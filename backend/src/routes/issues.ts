@@ -9,9 +9,9 @@ import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
-import { triageError } from "../store/issue-triage.ts";
+import { MAX_ISSUE_TAGS, MAX_TRIAGE_NOTE_LENGTH, triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
-import type { IssueRecord } from "../store/types.ts";
+import type { IssueRecord, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 const featureLink = z.object({ featureId: z.string().min(1).nullable() });
@@ -34,12 +34,56 @@ const triageSchema = z
     closeReason: z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"]).nullable().optional(),
     /** Merge into this report: closes as a duplicate pointing there. */
     duplicateOf: z.string().min(1).nullable().optional(),
+    /** Team member assigned to this report; null unassigns it. */
+    assigneeId: z.string().min(1).nullable().optional(),
+    /** Freeform lowercase slug tags (up to 10 tags, max 32 chars each). */
+    tags: z.array(z.string()).max(MAX_ISSUE_TAGS).optional(),
   })
   .refine(
     (p) =>
-      p.status !== undefined || p.priority !== undefined || p.closeReason !== undefined || p.duplicateOf !== undefined,
+      p.status !== undefined ||
+      p.priority !== undefined ||
+      p.closeReason !== undefined ||
+      p.duplicateOf !== undefined ||
+      p.assigneeId !== undefined ||
+      p.tags !== undefined,
     { message: "nothing to update" },
   );
+
+const noteSchema = z.object({
+  text: z
+    .string()
+    .trim()
+    .min(1, "Note cannot be empty")
+    .max(MAX_TRIAGE_NOTE_LENGTH, `Note must be ${MAX_TRIAGE_NOTE_LENGTH} characters or fewer`),
+});
+
+/** Verify that any assigned `assigneeId` is a member of every owning project's team. */
+async function checkAssignee(
+  c: Context<AppEnv>,
+  projects: readonly ProjectRecord[],
+  patch: IssueTriagePatch,
+): Promise<Response | null> {
+  if (typeof patch.assigneeId !== "string") return null;
+  const store = c.get("store");
+  if (store.teams) {
+    const teamIds = [...new Set(projects.map((p) => p.teamId))];
+    for (const teamId of teamIds) {
+      const member = await store.teams.membership(teamId, patch.assigneeId);
+      if (!member) {
+        return c.json({ error: "Assignee must be a member of the project's team" }, 400);
+      }
+    }
+    return null;
+  }
+  if (store.auth) {
+    const user = await store.auth.adapter().getUser?.(patch.assigneeId);
+    if (!user) {
+      return c.json({ error: "Assignee not found" }, 400);
+    }
+  }
+  return null;
+}
 
 /** How far a chain of merges is followed to the report at its end. */
 const MAX_MERGE_HOPS = 10;
@@ -126,6 +170,8 @@ export const triageRoute = new Hono<AppEnv>()
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const error = triageError(access.issue, parsed.data);
     if (error) return c.json({ error }, 400);
+    const assigneeErr = await checkAssignee(c, [access.project], parsed.data);
+    if (assigneeErr) return assigneeErr;
     const patch = await mergeTarget(c, [access.issue], parsed.data);
     if (patch instanceof Response) return patch;
     const triage = requireModule(c.get("store"), "triage");
@@ -162,6 +208,8 @@ export const triageRoute = new Hono<AppEnv>()
       sentryOrgs.set(id, access.projects.get(issue.projectId)?.sentryOrg ?? null);
       found.push(issue);
     }
+    const assigneeErr = await checkAssignee(c, [...access.projects.values()], parsed.data.patch);
+    if (assigneeErr) return assigneeErr;
     const patch = await mergeTarget(c, found, parsed.data.patch);
     if (patch instanceof Response) return patch;
     const updated = await requireModule(c.get("store"), "triage").apply(unique, patch, access.uid);
@@ -196,6 +244,19 @@ export const triageRoute = new Hono<AppEnv>()
       if (name) names.set(actorId, name);
     }
     return c.json(events.map((e) => toIssueEvent(e, names)));
+  })
+  .post("/:id/notes", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const parsed = noteSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const store = c.get("store");
+    const event = await requireModule(store, "triage").addNote(access.issue.id, parsed.data.text, access.uid);
+    const names = new Map<string, string>();
+    const user = await requireModule(store, "auth").adapter().getUser?.(access.uid);
+    const name = user?.name ?? user?.email;
+    if (name) names.set(access.uid, name);
+    return c.json(toIssueEvent(event, names), 201);
   });
 
 /** Attach a feature request to one of its project's features, or send it

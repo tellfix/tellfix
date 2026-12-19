@@ -1,7 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { Issue, IssueEvent } from "@tellfix/shared";
 
-import { applyTriage, byPriority, defaultTab, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "./triage";
+import {
+  applyTriage,
+  byPriority,
+  defaultTab,
+  describeEvent,
+  memberInitials,
+  memberLabel,
+  normalizeTag,
+  revertTriage,
+  TRIAGE_TABS,
+  undoPatch,
+  validateTag,
+} from "./triage";
 
 const issue = (over: Partial<Issue> & { id: string }): Issue => ({
   projectId: "p1",
@@ -191,5 +203,68 @@ describe("undoPatch", () => {
   it("puts back a status that had no close reason without inventing one", () => {
     const undo = undoPatch({ status: "new", priority: "none" }, { status: "resolved" });
     expect(JSON.parse(JSON.stringify(undo))).toEqual({ status: "new" });
+  });
+
+  it("undoes assignee and tags changes", () => {
+    expect(
+      undoPatch({ status: "open", priority: "none", assigneeId: "u1", tags: ["checkout"] }, { assigneeId: "u2", tags: ["payments"] }),
+    ).toEqual({ assigneeId: "u1", tags: ["checkout"] });
+    expect(
+      undoPatch({ status: "open", priority: "none" }, { assigneeId: "u2", tags: ["checkout"] }),
+    ).toEqual({ assigneeId: null, tags: [] });
+  });
+});
+
+describe("assignees, tags, and triage notes", () => {
+  it("normalizes and validates tags", () => {
+    expect(normalizeTag("  Checkout-V2  ")).toBe("checkout-v2");
+    expect(validateTag("checkout")).toBeNull();
+    expect(validateTag("v2_billing-fix")).toBeNull();
+    expect(validateTag("")).toBeTruthy();
+    expect(validateTag("bad tag")).toBeTruthy();
+    expect(validateTag("-starts-with-dash")).toBeTruthy();
+    expect(validateTag("a".repeat(33))).toBeTruthy();
+  });
+
+  it("derives member labels and initials", () => {
+    expect(memberLabel({ name: "Ada Lin", email: "ada@acme.dev" })).toBe("Ada Lin");
+    expect(memberLabel({ name: null, email: "ada@acme.dev" })).toBe("ada@acme.dev");
+    expect(memberInitials({ name: "Ada Lin", email: "ada@acme.dev" })).toBe("AL");
+    expect(memberInitials({ name: "Ada", email: "ada@acme.dev" })).toBe("AD");
+    expect(memberInitials({ name: null, email: "ben.park@acme.dev" })).toBe("BP");
+  });
+
+  it("applies and reverts assignee and tags optimistically", () => {
+    const before = issue({ id: "1", assigneeId: "u1", tags: ["checkout"] });
+    const patched = applyTriage(before, { assigneeId: "u2", tags: ["Payments", "checkout", "payments"] });
+    expect(patched.assigneeId).toBe("u2");
+    expect(patched.tags).toEqual(["payments", "checkout"]);
+
+    const cleared = applyTriage(patched, { assigneeId: null, tags: [] });
+    expect(cleared.assigneeId).toBeUndefined();
+    expect(cleared.tags).toBeUndefined();
+
+    const reverted = revertTriage(cleared, before, { assigneeId: null, tags: [] });
+    expect(reverted.assigneeId).toBe("u1");
+    expect(reverted.tags).toEqual(["checkout"]);
+  });
+
+  it("formats assignee, tags, and note activity events", () => {
+    const base = { id: "e", issueId: "1", createdAt: "2026-10-01T10:00:00.000Z", actor: { id: "u1", name: "Ada Lin" } };
+    const names = new Map([["u1", "Ada Lin"], ["u2", "Ben Park"]]);
+
+    expect(describeEvent({ ...base, kind: "assignee", from: null, to: "u1" }, names)).toBe("Ada Lin assigned to Ada Lin");
+    expect(describeEvent({ ...base, kind: "assignee", from: "u1", to: "u2" }, names)).toBe("Ada Lin assigned to Ben Park");
+    expect(describeEvent({ ...base, kind: "assignee", from: "u2", to: null }, names)).toBe("Ada Lin unassigned it");
+    expect(describeEvent({ ...base, kind: "assignee", from: null, to: "u999" }, names)).toBe("Ada Lin assigned to a teammate");
+
+    expect(describeEvent({ ...base, kind: "tags", from: null, to: "checkout,payments" })).toBe(
+      "Ada Lin tagged checkout, payments",
+    );
+    expect(describeEvent({ ...base, kind: "tags", from: "checkout", to: null })).toBe("Ada Lin cleared tags");
+
+    expect(describeEvent({ ...base, kind: "note", from: null, to: "Reproduces on Safari 18." })).toBe(
+      "Ada Lin noted: Reproduces on Safari 18.",
+    );
   });
 });

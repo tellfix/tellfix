@@ -91,6 +91,8 @@ export async function toIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    assigneeId: row.assigneeId ?? undefined,
+    tags: row.tags,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,

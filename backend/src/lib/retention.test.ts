@@ -17,6 +17,8 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     priority: "none",
     closeReason: null,
     duplicateOf: null,
+    assigneeId: null,
+    tags: [],
     statusChangedAt: null,
     kind: "bug",
     importance: null,

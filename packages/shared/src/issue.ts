@@ -35,6 +35,10 @@ export interface IssueTriagePatch {
    *  pointing there. Null removes the pointer and leaves it closed. Leaving
    *  `closed`, or closing for another reason, removes it too. */
   duplicateOf?: string | null;
+  /** Team member responsible for this report; null unassigns it. */
+  assigneeId?: string | null;
+  /** Freeform lowercase slug tags (up to 10 tags, max 32 chars each). */
+  tags?: string[];
 }
 
 /** Why two reports look like the same problem (`SimilarIssue.reasons`). */
@@ -56,8 +60,9 @@ export interface SimilarIssue {
 export interface IssueEvent {
   id: string;
   issueId: string;
-  /** `duplicate_of`'s `from`/`to` are report ids. */
-  kind: "status" | "priority" | "close_reason" | "duplicate_of";
+  /** `duplicate_of`'s `from`/`to` are report ids; `assignee`'s are user ids;
+   *  `tags`'s are comma-separated tag lists; `note`'s `to` is plain text. */
+  kind: "status" | "priority" | "close_reason" | "duplicate_of" | "assignee" | "tags" | "note";
   from: string | null;
   to: string | null;
   actor?: { id: string; name?: string };
@@ -85,6 +90,10 @@ export interface Issue {
   /** The report this one was merged into: only when it is closed as a
    *  `duplicate`, and only if one was named. */
   duplicateOf?: string;
+  /** Team member responsible for this report; absent when unassigned. */
+  assigneeId?: string;
+  /** Normalized lowercase slug tags on this report. */
+  tags?: string[];
   /** How many open reports look like the same problem (`SimilarIssue`), when
    *  any do. On the project's issue list, for its newest 200 open reports. */
   similarCount?: number;

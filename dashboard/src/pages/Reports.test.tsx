@@ -230,4 +230,74 @@ describe("Reports", () => {
     expect(pageLabelSpy).toHaveBeenCalledTimes(0);
     expect(pagePathSpy).toHaveBeenCalledTimes(0);
   }, 30_000);
+
+  it("renders assignee initials and tag chips and filters by assignee and tag", async () => {
+    Element.prototype.scrollIntoView = () => {};
+    const members = [
+      { userId: "u1", email: "ada@acme.dev", name: "Ada Lin", image: null, role: "owner" as const, joinedAt: "2026-07-01T00:00:00.000Z" },
+      { userId: "u2", email: "ben@acme.dev", name: "Ben Park", image: null, role: "member" as const, joinedAt: "2026-07-01T00:00:00.000Z" },
+    ];
+    vi.spyOn(api, "listMembers").mockResolvedValue(members);
+
+    const issues = [
+      makeIssue(0, { status: "new", assigneeId: "u1", tags: ["checkout", "payments"] }),
+      makeIssue(1, { status: "new", assigneeId: "u2", tags: ["billing"] }),
+      makeIssue(2, { status: "new", assigneeId: undefined, tags: ["checkout"] }),
+    ];
+
+    const { host } = await mountReports(issues);
+    // Allow listMembers promise to settle
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(3);
+    // Row 0 displays Ada's initials ("AL") and tag chips ("checkout", "payments")
+    const row0 = host.querySelector('li[data-issue="iss_0"]')!;
+    expect(row0.textContent).toContain("AL");
+    expect(row0.textContent).toContain("checkout");
+    expect(row0.textContent).toContain("payments");
+
+    // Filter by Assignee -> Ada Lin
+    const assigneeSelect = host.querySelector<HTMLButtonElement>('button[aria-label="Filter by assignee"]')!;
+    expect(assigneeSelect).toBeTruthy();
+    act(() => {
+      assigneeSelect.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const adaOption = [...document.querySelectorAll('[role="option"]')].find((el) =>
+      el.textContent?.includes("Ada Lin"),
+    );
+    expect(adaOption).toBeDefined();
+    act(() => {
+      adaOption!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(1);
+    expect(host.querySelector('li[data-issue="iss_0"]')).toBeTruthy();
+
+    // Reset Assignee -> All, then filter by Tag -> checkout (matches iss_0 and iss_2)
+    act(() => {
+      assigneeSelect.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const allAssignee = [...document.querySelectorAll('[role="option"]')].find((el) => el.textContent === "All");
+    act(() => {
+      allAssignee!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(3);
+
+    const tagSelect = host.querySelector<HTMLButtonElement>('button[aria-label="Filter by tag"]')!;
+    expect(tagSelect).toBeTruthy();
+    act(() => {
+      tagSelect.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const checkoutOption = [...document.querySelectorAll('[role="option"]')].find(
+      (el) => el.textContent === "checkout",
+    );
+    expect(checkoutOption).toBeDefined();
+    act(() => {
+      checkoutOption!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(2);
+    expect(host.querySelector('li[data-issue="iss_0"]')).toBeTruthy();
+    expect(host.querySelector('li[data-issue="iss_2"]')).toBeTruthy();
+  });
 });

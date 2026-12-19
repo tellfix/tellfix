@@ -497,6 +497,8 @@ export function createPostgresStore(db: DB): FullStore {
               priority: write.values.priority,
               closeReason: write.values.closeReason,
               duplicateOf: write.values.duplicateOf,
+              assigneeId: write.values.assigneeId,
+              tags: write.values.tags,
               statusChangedAt: write.values.statusChangedAt ?? current.statusChangedAt,
             });
           }
@@ -508,6 +510,8 @@ export function createPostgresStore(db: DB): FullStore {
               priority = v.priority,
               close_reason = v.close_reason,
               duplicate_of = v.duplicate_of,
+              assignee_id = v.assignee_id,
+              tags = v.tags,
               status_changed_at = v.status_changed_at
             from unnest(
               array[${sql.join(writes.map(({ current }) => sql`${current.id}`), sql`, `)}]::text[],
@@ -515,6 +519,8 @@ export function createPostgresStore(db: DB): FullStore {
               array[${sql.join(writes.map(({ write }) => sql`${write.values.priority}`), sql`, `)}]::text[],
               array[${sql.join(writes.map(({ write }) => sql`${write.values.closeReason}`), sql`, `)}]::text[],
               array[${sql.join(writes.map(({ write }) => sql`${write.values.duplicateOf}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.assigneeId}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${JSON.stringify(write.values.tags)}::jsonb`), sql`, `)}]::jsonb[],
               array[${sql.join(
                 writes.map(({ current, write }) => {
                   const at = write.values.statusChangedAt ?? current.statusChangedAt;
@@ -522,7 +528,7 @@ export function createPostgresStore(db: DB): FullStore {
                 }),
                 sql`, `,
               )}]::timestamptz[]
-            ) as v(id, status, priority, close_reason, duplicate_of, status_changed_at)
+            ) as v(id, status, priority, close_reason, duplicate_of, assignee_id, tags, status_changed_at)
             where i.id = v.id
             returning i.id
           `);
@@ -545,6 +551,14 @@ export function createPostgresStore(db: DB): FullStore {
           .from(issueEvents)
           .where(eq(issueEvents.issueId, issueId))
           .orderBy(asc(issueEvents.createdAt));
+      },
+      async addNote(issueId, text, actorId) {
+        const [row] = await db
+          .insert(issueEvents)
+          .values({ issueId, actorId, kind: "note", from: null, to: text })
+          .returning();
+        if (!row) throw new Error(`failed to add note to issue ${issueId}`);
+        return row;
       },
       async setEmbedding(issueId, embedding) {
         await db.update(issues).set({ embedding: [...embedding] }).where(eq(issues.id, issueId));

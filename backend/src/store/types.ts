@@ -126,6 +126,10 @@ export interface IssueRecord {
   /** The issue this one was merged into. Only on an issue closed as a
    *  duplicate (`planTriageWrite` keeps it so). */
   duplicateOf: string | null;
+  /** Team member responsible for this issue; null when unassigned. */
+  assigneeId: string | null;
+  /** Normalized lowercase slug tags on this issue. */
+  tags: string[];
   /** What the report says as a vector, when the project has an AI key
    *  (`triage.setEmbedding`). Compared for duplicate detection only. */
   embedding: number[] | null;
@@ -180,6 +184,8 @@ export type NewIssue = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
+  | "tags"
   | "embedding"
   | "importSource"
   | "importId"
@@ -550,6 +556,8 @@ export interface TriageStore {
   apply(ids: readonly string[], patch: IssueTriagePatch, actorId: string | null): Promise<IssueRecord[]>;
   /** Oldest first. */
   listEvents(issueId: string): Promise<IssueEventRecord[]>;
+  /** Appends a plain-text triage note to the issue's activity log. */
+  addNote(issueId: string, text: string, actorId: string | null): Promise<IssueEventRecord>;
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;

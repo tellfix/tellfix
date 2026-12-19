@@ -145,6 +145,8 @@ const {
   statusChangedAt: _statusChangedAt,
   featureId: _feature,
   duplicateOf: _duplicateOf,
+  assigneeId: _assigneeId,
+  tags: _tags,
   embedding: _embedding,
   importSource: _importSource,
   importId: _importId,
@@ -219,6 +221,8 @@ export const create = serverMutation({
       videoTranscript: null,
       featureId: null,
       duplicateOf: null,
+      assigneeId: null,
+      tags: [],
       embedding: null,
     });
     await ctx.db.patch(project._id, {
@@ -262,6 +266,8 @@ export const triage = serverMutation({
       priority: v.optional(issuePriority),
       closeReason: v.optional(nullable(issueCloseReason)),
       duplicateOf: v.optional(nullable(v.string())),
+      assigneeId: v.optional(nullable(v.string())),
+      tags: v.optional(v.array(v.string())),
     }),
     actorId: nullable(v.string()),
   },
@@ -286,6 +292,8 @@ export const triage = serverMutation({
         priority: row.priority ?? "none",
         closeReason: row.closeReason ?? null,
         duplicateOf: row.duplicateOf ?? null,
+        assigneeId: row.assigneeId ?? null,
+        tags: row.tags ?? [],
       };
       const write = planTriageWrite(current, patch, nowDate);
       if (!write) {
@@ -339,6 +347,24 @@ export const listEvents = serverQuery({
       .withIndex("by_issue", (q) => q.eq("issueId", issueId))
       .collect();
     return rows.map(strip);
+  },
+});
+
+/** Appends a plain-text triage note to the issue's activity log. */
+export const addNote = serverMutation({
+  args: { issueId: v.string(), text: v.string(), actorId: nullable(v.string()) },
+  handler: async (ctx, { issueId, text, actorId }) => {
+    const event = {
+      id: crypto.randomUUID(),
+      issueId,
+      actorId,
+      kind: "note" as const,
+      from: null,
+      to: text,
+      createdAt: Date.now(),
+    };
+    await ctx.db.insert("issueEvents", event);
+    return event;
   },
 });
 

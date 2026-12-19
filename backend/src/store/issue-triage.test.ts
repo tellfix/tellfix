@@ -3,9 +3,33 @@ import { describe, expect, it } from "vitest";
 import { planTriageWrite, triageError } from "./issue-triage.ts";
 
 const now = new Date("2026-10-13T12:00:00Z");
-const fresh = { id: "a", status: "new", priority: "none", closeReason: null, duplicateOf: null } as const;
-const closed = { id: "a", status: "closed", priority: "none", closeReason: "wont_fix", duplicateOf: null } as const;
-const merged = { id: "a", status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "b" } as const;
+const fresh = {
+  id: "a",
+  status: "new",
+  priority: "none",
+  closeReason: null,
+  duplicateOf: null,
+  assigneeId: null,
+  tags: [] as string[],
+} as const;
+const closed = {
+  id: "a",
+  status: "closed",
+  priority: "none",
+  closeReason: "wont_fix",
+  duplicateOf: null,
+  assigneeId: null,
+  tags: [] as string[],
+} as const;
+const merged = {
+  id: "a",
+  status: "closed",
+  priority: "none",
+  closeReason: "duplicate",
+  duplicateOf: "b",
+  assigneeId: null,
+  tags: [] as string[],
+} as const;
 
 describe("triageError", () => {
   it("accepts ordinary status and priority changes", () => {
@@ -45,7 +69,15 @@ describe("triageError", () => {
 describe("planTriageWrite", () => {
   it("writes the new status with an event and stamps when it changed", () => {
     expect(planTriageWrite(fresh, { status: "open" }, now)).toEqual({
-      values: { status: "open", priority: "none", closeReason: null, duplicateOf: null, statusChangedAt: now },
+      values: {
+        status: "open",
+        priority: "none",
+        closeReason: null,
+        duplicateOf: null,
+        assigneeId: null,
+        tags: [],
+        statusChangedAt: now,
+      },
       events: [{ kind: "status", from: "new", to: "open" }],
     });
   });
@@ -80,7 +112,14 @@ describe("planTriageWrite", () => {
 
   it("logs a changed reason on an issue that stays closed", () => {
     expect(planTriageWrite(closed, { closeReason: "spam" }, now)).toEqual({
-      values: { status: "closed", priority: "none", closeReason: "spam", duplicateOf: null },
+      values: {
+        status: "closed",
+        priority: "none",
+        closeReason: "spam",
+        duplicateOf: null,
+        assigneeId: null,
+        tags: [],
+      },
       events: [{ kind: "close_reason", from: "wont_fix", to: "spam" }],
     });
   });
@@ -93,7 +132,15 @@ describe("planTriageWrite", () => {
 
   it("merges: closes as a duplicate pointing at the other report, and logs each change", () => {
     expect(planTriageWrite(fresh, { duplicateOf: "b" }, now)).toEqual({
-      values: { status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "b", statusChangedAt: now },
+      values: {
+        status: "closed",
+        priority: "none",
+        closeReason: "duplicate",
+        duplicateOf: "b",
+        assigneeId: null,
+        tags: [],
+        statusChangedAt: now,
+      },
       events: [
         { kind: "status", from: "new", to: "closed" },
         { kind: "close_reason", from: null, to: "duplicate" },
@@ -127,5 +174,36 @@ describe("planTriageWrite", () => {
 
   it("throws on a patch triageError rejects", () => {
     expect(() => planTriageWrite(fresh, { status: "closed" }, now)).toThrow(/needs a reason/);
+  });
+
+  it("assigns, reassigns, and unassigns an issue with assignee events", () => {
+    const assigned = planTriageWrite(fresh, { assigneeId: "u1" }, now);
+    expect(assigned?.values.assigneeId).toBe("u1");
+    expect(assigned?.events).toEqual([{ kind: "assignee", from: null, to: "u1" }]);
+
+    const current = { ...fresh, assigneeId: "u1" };
+    expect(planTriageWrite(current, { assigneeId: "u1" }, now)).toBeNull();
+    expect(planTriageWrite(current, { assigneeId: "u2" }, now)?.events).toEqual([
+      { kind: "assignee", from: "u1", to: "u2" },
+    ]);
+    expect(planTriageWrite(current, { assigneeId: null }, now)?.events).toEqual([
+      { kind: "assignee", from: "u1", to: null },
+    ]);
+  });
+
+  it("normalizes, deduplicates, and validates tags, emitting tags events", () => {
+    const tagged = planTriageWrite(fresh, { tags: [" Checkout ", "payments", "CHECKOUT"] }, now);
+    expect(tagged?.values.tags).toEqual(["checkout", "payments"]);
+    expect(tagged?.events).toEqual([{ kind: "tags", from: null, to: "checkout,payments" }]);
+
+    const current = { ...fresh, tags: ["checkout", "payments"] };
+    expect(planTriageWrite(current, { tags: ["checkout", "payments"] }, now)).toBeNull();
+    expect(planTriageWrite(current, { tags: [] }, now)?.events).toEqual([
+      { kind: "tags", from: "checkout,payments", to: null },
+    ]);
+
+    expect(triageError(fresh, { tags: ["bad tag!"] })).toMatch(/Invalid tag/);
+    expect(triageError(fresh, { tags: ["a".repeat(33)] })).toMatch(/Invalid tag/);
+    expect(triageError(fresh, { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) })).toMatch(/at most 10/);
   });
 });

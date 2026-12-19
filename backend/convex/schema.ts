@@ -139,7 +139,8 @@ export default defineSchema({
     // an imported issue by where it came from: one per (source, id)
     .index("by_project_import", ["projectId", "importSource", "importId"])
     .index("by_feature", ["featureId"])
-    .index("by_duplicate_of", ["duplicateOf"]),
+    .index("by_duplicate_of", ["duplicateOf"])
+    .index("by_assignee", ["assigneeId"]),
 
   // An upload's Idempotency-Key and the issue it made (src/store/types.ts,
   // IssueStore.create). Removed with the project (projects.remove).

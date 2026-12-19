@@ -197,6 +197,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
+      async addNote(issueId, text, actorId) {
+        return toIssueEvent(await convex.mutation(api.issues.addNote, { issueId, text, actorId }));
+      },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
       },
@@ -583,12 +586,16 @@ type IssueDoc = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
+  | "tags"
   | "embedding"
   | "importSource"
   | "importId"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
+    assigneeId?: string | null;
+    tags?: string[];
     embedding?: number[] | null;
     closeReason?: IssueRecord["closeReason"];
     statusChangedAt?: number | null;
@@ -614,6 +621,8 @@ function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, 
     status: status ?? "open",
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
+    assigneeId: row.assigneeId ?? null,
+    tags: row.tags ?? [],
     statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
   };
 }
