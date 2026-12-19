@@ -1,5 +1,14 @@
-import { Camera, Lightbulb, MessageSquarePlus, Video, X } from "./icons.tsx";
-import { panelClass, type Position } from "../lib/position.ts";
+import { useState } from "react";
+import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
+import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
+
+const CORNER_ORDER: readonly Position[] = [
+  "top-left",
+  "top-right",
+  "bottom-left",
+  "bottom-right",
+];
 
 /** The first panel after opening: what kind of report this is. */
 export interface ChooserProps {
@@ -18,6 +27,8 @@ export interface ChooserProps {
   /** Comment on the live page: pick an element or select text, then write
    *  about it. Unset, the option is not offered. */
   onComment?: () => void;
+  /** Move the floating widget to another viewport corner without dragging. */
+  onMove?: (corner: Position) => void;
   /** Close the widget. */
   onCancel: () => void;
   /** A line under the panel's title, such as which project reports go to.
@@ -32,23 +43,17 @@ export function Chooser({
   onRecord,
   onFeature,
   onComment,
+  onMove,
   onCancel,
   caption,
 }: ChooserProps) {
+  const [announcement, setAnnouncement] = useState("");
+
   return (
     <div
       className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Send feedback</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       <button
@@ -99,6 +104,40 @@ export function Chooser({
             <span className="block text-sm text-default">Tell us what you wish it did</span>
           </span>
         </button>
+      )}
+
+      {onMove && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-xs text-muted">Corner position</p>
+          <div role="group" aria-label="Widget position" className="grid grid-cols-2 gap-1.5">
+            {CORNER_ORDER.map((corner) => {
+              const label = POSITION_LABELS[corner];
+              const active = corner === position;
+              return (
+                <button
+                  key={corner}
+                  type="button"
+                  aria-pressed={active}
+                  aria-label={`Move to ${label}`}
+                  onClick={() => {
+                    onMove(corner);
+                    setAnnouncement(`Widget moved to ${label}`);
+                  }}
+                  className={`rounded-lg border px-2 py-1 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${
+                    active
+                      ? "border-interactive bg-interactive-hover font-bold text-emphasis"
+                      : "border-default text-default hover:text-emphasis"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+          <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {announcement}
+          </span>
+        </div>
       )}
 
       <a

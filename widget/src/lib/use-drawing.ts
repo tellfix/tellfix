@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isDegenerate, normalizeBox, shouldKeepPoint, type Mark, type Point } from "@tellfix/core";
+import {
+  isDegenerate,
+  normalizeBox,
+  shouldKeepPoint,
+  type Mark,
+  type Point,
+  type Tool,
+} from "@tellfix/core";
 
 /** Tools that are drawn by dragging. `select` and `text` are stateful in ways
  *  that belong to the surface using them, so they stay out of here. */
@@ -9,11 +16,55 @@ export function isDragTool(t: string): t is DragTool {
   return t === "box" || t === "arrow" || t === "pen" || t === "blur";
 }
 
+/** Tools that can be placed by keyboard (start/end points via Enter/Space).
+ *  Freehand `pen` stays pointer-only under WCAG 2.2 SC 2.1.1 path-dependent exception. */
+export type KeyboardDrawTool = "box" | "arrow" | "blur";
+
+export function isKeyboardDrawTool(t: string | null): t is KeyboardDrawTool {
+  return t === "box" || t === "arrow" || t === "blur";
+}
+
+export const KEYBOARD_STEP = 16;
+export const KEYBOARD_STEP_LARGE = 64;
+
+const TOOL_LABELS: Record<KeyboardDrawTool, string> = {
+  box: "Box",
+  arrow: "Arrow",
+  blur: "Blur",
+};
+
+function clampPoint(p: Point): Point {
+  const width = typeof window !== "undefined" ? window.innerWidth || 1024 : 1024;
+  const height = typeof window !== "undefined" ? window.innerHeight || 768 : 768;
+  return {
+    x: Math.min(Math.max(Math.round(p.x), 0), width),
+    y: Math.min(Math.max(Math.round(p.y), 0), height),
+  };
+}
+
+function defaultCursor(): Point {
+  const width = typeof window !== "undefined" ? window.innerWidth || 1024 : 1024;
+  const height = typeof window !== "undefined" ? window.innerHeight || 768 : 768;
+  return { x: Math.round(width / 2), y: Math.round(height / 2) };
+}
+
+function makeShape(tool: KeyboardDrawTool, id: string, color: string, from: Point, to: Point): Mark {
+  if (tool === "arrow") {
+    return { kind: "arrow", id, color, x1: from.x, y1: from.y, x2: to.x, y2: to.y };
+  }
+  return { kind: tool, id, color, ...normalizeBox(from, to) };
+}
+
 export interface DrawingOptions {
   /** The colour new marks are drawn in. */
   color: string;
-  /** A finished, non-degenerate mark, on pointer up. */
+  /** A finished, non-degenerate mark, on pointer up or keyboard commit. */
   onCommit: (m: Mark) => void;
+}
+
+export interface KeyboardKeyCallbacks {
+  /** Called when Enter or Space is pressed in `text` mode at the reticle. */
+  onText?: (at: Point) => void;
 }
 
 /** Wire `begin` to the surface's pointerdown (with the armed tool), `extend`
@@ -21,13 +72,35 @@ export interface DrawingOptions {
  *  are the events' `clientX`/`clientY`, so the surface should cover the
  *  viewport, as both of ours do. */
 export interface Drawing {
-  /** The mark being dragged out, re-rendered at most once per frame. */
+  /** The mark being dragged or placed by keyboard, re-rendered at most once per frame for pointer drags. */
   draft: Mark | null;
   begin: (tool: DragTool, e: React.PointerEvent) => void;
   extend: (e: React.PointerEvent) => void;
   /** Ends the stroke. Given the event, only the pointer that began it can
    *  end it; called bare, it ends whatever is in progress. */
   finish: (e?: React.PointerEvent) => void;
+  /** Current keyboard crosshair reticle position in viewport CSS pixels. */
+  cursor: Point;
+  /** Whether the keyboard crosshair reticle should be shown. */
+  cursorVisible: boolean;
+  /** Active keyboard anchor point when placing a two-point shape. */
+  anchor: Point | null;
+  /** Base arrow-key step size in CSS pixels (Shift multiplies to 64px). */
+  step: number;
+  /** Polite live-region status message for keyboard drawing actions. */
+  announcement: string;
+  /** Show the keyboard reticle (e.g. when the surface receives focus). */
+  showCursor: () => void;
+  /** Hide the keyboard reticle (e.g. when pointer drawing starts). */
+  hideCursor: () => void;
+  /** Cancel an in-progress keyboard shape anchor. */
+  cancelKeyboard: () => void;
+  /** Handle keyboard movement and placement on the focused annotation surface. */
+  onKeyDown: (
+    tool: Tool | null,
+    e: React.KeyboardEvent,
+    callbacks?: KeyboardKeyCallbacks,
+  ) => boolean;
 }
 
 let seq = 0;
@@ -35,9 +108,10 @@ let seq = 0;
 export const nextMarkId = () => `m${++seq}`;
 
 /**
- * Drag-to-draw, shared by the two surfaces that need it: the markup step and
- * the annotations drawn during a recording. Keeping it in one place is what
- * stops the two from drifting into subtly different feels.
+ * Drag-to-draw and keyboard annotation placement, shared by the two surfaces
+ * that need it: the markup step and the annotations drawn during a recording.
+ * Keeping it in one place is what stops the two from drifting into subtly
+ * different feels.
  *
  * The stroke in progress is mutated on a ref and flushed to state once per
  * animation frame. A fast drag fires far more pointer events than the display
@@ -51,8 +125,16 @@ export const nextMarkId = () => `m${++seq}`;
  */
 export function useDrawing({ color, onCommit }: DrawingOptions): Drawing {
   const [draft, setDraft] = useState<Mark | null>(null);
+  const [cursor, setCursor] = useState<Point>(defaultCursor);
+  const [cursorVisible, setCursorVisible] = useState(false);
+  const [anchor, setAnchor] = useState<Point | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   const live = useRef<Mark | null>(null);
   const origin = useRef<Point | null>(null);
+  const cursorRef = useRef<Point>(cursor);
+  const anchorRef = useRef<Point | null>(anchor);
+  const keyboardToolRef = useRef<KeyboardDrawTool | null>(null);
+  const keyboardMarkIdRef = useRef<string>("");
   /** The pointer drawing the stroke in progress, and its type. */
   const pointer = useRef<number | null>(null);
   const pointerType = useRef("");
@@ -68,6 +150,24 @@ export function useDrawing({ color, onCommit }: DrawingOptions): Drawing {
 
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
+  const showCursor = useCallback(() => {
+    setCursorVisible(true);
+  }, []);
+
+  const hideCursor = useCallback(() => {
+    setCursorVisible(false);
+  }, []);
+
+  const cancelKeyboard = useCallback(() => {
+    if (!anchorRef.current && !keyboardToolRef.current) return;
+    anchorRef.current = null;
+    keyboardToolRef.current = null;
+    setAnchor(null);
+    live.current = null;
+    setDraft(null);
+    setAnnouncement("Shape cancelled");
+  }, []);
+
   const begin = useCallback(
     (tool: DragTool, e: React.PointerEvent) => {
       // Another pointer while a stroke is under way: a second finger, or a
@@ -82,6 +182,12 @@ export function useDrawing({ color, onCommit }: DrawingOptions): Drawing {
       ) {
         return;
       }
+      if (anchorRef.current) {
+        anchorRef.current = null;
+        keyboardToolRef.current = null;
+        setAnchor(null);
+      }
+      setCursorVisible(false);
       pointer.current = e.pointerId;
       pointerType.current = e.pointerType;
       const p = { x: e.clientX, y: e.clientY };
@@ -130,17 +236,129 @@ export function useDrawing({ color, onCommit }: DrawingOptions): Drawing {
     [schedule],
   );
 
-  const finish = useCallback((e?: React.PointerEvent) => {
-    if (e && live.current && e.pointerId !== pointer.current) return;
-    pointer.current = null;
-    origin.current = null;
-    cancelAnimationFrame(frame.current);
-    frame.current = 0;
-    const d = live.current;
-    live.current = null;
-    setDraft(null);
-    if (d && !isDegenerate(d)) onCommit(d);
-  }, [onCommit]);
+  const finish = useCallback(
+    (e?: React.PointerEvent) => {
+      if (e && live.current && e.pointerId !== pointer.current) return;
+      pointer.current = null;
+      origin.current = null;
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      const d = live.current;
+      live.current = null;
+      setDraft(null);
+      if (d && !isDegenerate(d)) onCommit(d);
+    },
+    [onCommit],
+  );
 
-  return { draft, begin, extend, finish };
+  const onKeyDown = useCallback(
+    (tool: Tool | null, e: React.KeyboardEvent, callbacks?: KeyboardKeyCallbacks): boolean => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return false;
+      const canUseCursor = tool === "text" || isKeyboardDrawTool(tool);
+      if (!canUseCursor) return false;
+
+      if (
+        e.key === "ArrowUp" ||
+        e.key === "ArrowDown" ||
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight"
+      ) {
+        e.preventDefault();
+        const delta = e.shiftKey ? KEYBOARD_STEP_LARGE : KEYBOARD_STEP;
+        const cur = cursorRef.current;
+        const next = clampPoint({
+          x: cur.x + (e.key === "ArrowRight" ? delta : e.key === "ArrowLeft" ? -delta : 0),
+          y: cur.y + (e.key === "ArrowDown" ? delta : e.key === "ArrowUp" ? -delta : 0),
+        });
+        cursorRef.current = next;
+        setCursor(next);
+        setCursorVisible(true);
+        if (anchorRef.current && keyboardToolRef.current) {
+          const shape = makeShape(
+            keyboardToolRef.current,
+            keyboardMarkIdRef.current,
+            color,
+            anchorRef.current,
+            next,
+          );
+          live.current = shape;
+          setDraft(shape);
+        }
+        return true;
+      }
+
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        setCursorVisible(true);
+        if (tool === "text") {
+          callbacks?.onText?.(cursorRef.current);
+          return true;
+        }
+        if (isKeyboardDrawTool(tool)) {
+          if (!anchorRef.current) {
+            const start = cursorRef.current;
+            const id = nextMarkId();
+            anchorRef.current = start;
+            keyboardToolRef.current = tool;
+            keyboardMarkIdRef.current = id;
+            setAnchor(start);
+            const shape = makeShape(tool, id, color, start, start);
+            live.current = shape;
+            setDraft(shape);
+            setAnnouncement(
+              `${TOOL_LABELS[tool]} start set at ${start.x}, ${start.y}. Move with arrow keys and press Enter to finish.`,
+            );
+          } else {
+            const start = anchorRef.current;
+            const activeTool = keyboardToolRef.current ?? tool;
+            const shape = makeShape(
+              activeTool,
+              keyboardMarkIdRef.current || nextMarkId(),
+              color,
+              start,
+              cursorRef.current,
+            );
+            anchorRef.current = null;
+            keyboardToolRef.current = null;
+            setAnchor(null);
+            live.current = null;
+            setDraft(null);
+            if (!isDegenerate(shape)) {
+              onCommit(shape);
+              setAnnouncement(`${TOOL_LABELS[activeTool]} added`);
+            } else {
+              setAnnouncement("Shape too small. Move with arrow keys before finishing.");
+            }
+          }
+          return true;
+        }
+      }
+
+      if (e.key === "Escape" && anchorRef.current) {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelKeyboard();
+        return true;
+      }
+
+      return false;
+    },
+    [cancelKeyboard, color, onCommit],
+  );
+
+  return {
+    draft,
+    begin,
+    extend,
+    finish,
+    cursor,
+    cursorVisible,
+    anchor,
+    step: KEYBOARD_STEP,
+    announcement,
+    showCursor,
+    hideCursor,
+    cancelKeyboard,
+    onKeyDown,
+  };
 }

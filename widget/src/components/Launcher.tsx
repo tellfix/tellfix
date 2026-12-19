@@ -1,9 +1,11 @@
-import { useRef, useState, type PointerEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { MessageSquarePlus } from "./icons.tsx";
 import {
+  adjacentCorner,
   clampOffset,
   nearestCorner,
   posClass,
+  POSITION_LABELS,
   type Insets,
   type Position,
 } from "../lib/position.ts";
@@ -37,6 +39,7 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
   // The click that ends a drag is not a request to open.
   const swallowClick = useRef(false);
   const [offset, setOffset] = useState<{ dx: number; dy: number } | null>(null);
+  const [announcement, setAnnouncement] = useState("");
 
   const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
@@ -94,30 +97,56 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
     setOffset(null);
   };
 
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (!onMove || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (
+      e.key !== "ArrowUp" &&
+      e.key !== "ArrowDown" &&
+      e.key !== "ArrowLeft" &&
+      e.key !== "ArrowRight"
+    ) {
+      return;
+    }
+    e.preventDefault();
+    const next = adjacentCorner(position, e.key);
+    if (next === position) return;
+    setAnnouncement(`Feedback button moved to ${POSITION_LABELS[next]}`);
+    onMove(next);
+  };
+
   return (
-    <button
-      onClick={() => {
-        if (swallowClick.current) {
-          swallowClick.current = false;
-          return;
-        }
-        onClick();
-      }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={endDrag}
-      onLostPointerCapture={(e) => {
-        // after a pointerup, the drag is already over; otherwise drop it
-        if (drag.current?.pointerId === e.pointerId) endDrag();
-      }}
-      aria-label="Send feedback"
-      data-position={position}
-      style={offset ? { transform: `translate(${offset.dx}px, ${offset.dy}px)` } : undefined}
-      className={`fixed ${posClass(position)} z-[2147483647] flex h-12 w-12 items-center justify-center rounded-full bg-brand text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus${onMove ? " touch-none select-none" : ""}${offset ? " cursor-grabbing" : ""}`}
-    >
-      <MessageSquarePlus className="h-5 w-5" />
-    </button>
+    <>
+      <button
+        onClick={() => {
+          if (swallowClick.current) {
+            swallowClick.current = false;
+            return;
+          }
+          onClick();
+        }}
+        onKeyDown={onKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={endDrag}
+        onLostPointerCapture={(e) => {
+          // after a pointerup, the drag is already over; otherwise drop it
+          if (drag.current?.pointerId === e.pointerId) endDrag();
+        }}
+        aria-label="Send feedback"
+        aria-keyshortcuts={onMove ? "ArrowUp ArrowDown ArrowLeft ArrowRight" : undefined}
+        data-position={position}
+        style={offset ? { transform: `translate(${offset.dx}px, ${offset.dy}px)` } : undefined}
+        className={`fixed ${posClass(position)} z-[2147483647] flex h-12 w-12 items-center justify-center rounded-full bg-brand text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus${onMove ? " touch-none select-none" : ""}${offset ? " cursor-grabbing" : ""}`}
+      >
+        <MessageSquarePlus className="h-5 w-5" />
+      </button>
+      {onMove && (
+        <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {announcement}
+        </span>
+      )}
+    </>
   );
 }
 

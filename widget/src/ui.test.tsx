@@ -197,7 +197,7 @@ describe("the exported screens", () => {
     expect(onSubmit).toHaveBeenCalledWith("Dark mode", null, "critical");
   });
 
-  it("Result says thanks and closes itself; an error waits to be dismissed", () => {
+  it("Result says thanks and waits to be dismissed; an error waits to be dismissed", () => {
     vi.useFakeTimers();
     const onClose = vi.fn();
     render(<Result kind="success" id="abcdef123456" thanks="Got it" position="bottom-right" onClose={onClose} />);
@@ -206,7 +206,9 @@ describe("the exported screens", () => {
     // on the panel for a host instead.
     expect(container.textContent).not.toContain("abcdef12");
     expect(container.firstElementChild?.getAttribute("data-report-id")).toBe("abcdef123456");
-    act(() => vi.advanceTimersByTime(3000));
+    act(() => vi.advanceTimersByTime(10000));
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => button("Close")?.click());
     expect(onClose).toHaveBeenCalledTimes(1);
 
     render(<Result kind="error" message="Offline" position="bottom-right" onClose={onClose} />);

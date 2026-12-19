@@ -32,6 +32,15 @@ describe("modal-focus helpers", () => {
 
     expect(getTabbableElements(root).map((el) => el.id)).toEqual(["launcher", "close"]);
     expect(findInitialFocusTarget(root)?.id).toBe("launcher");
+
+    // When the container itself sits inside [data-tellfix-pins] (e.g. PinCard),
+    // its own tabbables are included.
+    const pinCard = document.createElement("div");
+    pinCard.setAttribute("role", "dialog");
+    pinCard.innerHTML = `<button id="pin-close">Close</button><button id="pin-remove">Remove</button>`;
+    root.querySelector("[data-tellfix-pins]")!.appendChild(pinCard);
+    expect(getTabbableElements(pinCard).map((el) => el.id)).toEqual(["pin-close", "pin-remove"]);
+    expect(findInitialFocusTarget(pinCard)?.id).toBe("pin-close");
   });
 
   it("filters disabled, hidden, negative-tabindex, and display:none elements", () => {

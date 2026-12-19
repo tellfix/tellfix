@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
+import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -64,16 +65,7 @@ export function Composer({
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Send feedback</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       {capturePending ? (
@@ -137,6 +129,7 @@ export function Composer({
               maxLength={10000}
               autoFocus
               data-autofocus=""
+              aria-label={voiceDone ? "Additional details" : "Describe what went wrong"}
               onChange={(e) => setText(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"

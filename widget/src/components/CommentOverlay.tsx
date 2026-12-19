@@ -1,8 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { CommentTarget, PageComment } from "@tellfix/core";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
+import { isVisibleTabbable, useFocusTrap } from "../lib/modal-focus.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
@@ -55,6 +57,9 @@ export function CommentOverlay({
   const [hover, setHover] = useState<Element | null>(null);
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
+  const pickBarButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreTargetRef = useRef<HTMLElement | null>(null);
+  const wasPickedRef = useRef(false);
   useViewportTick();
 
   // App passes inline arrows: keep them out of the listeners' deps.
@@ -118,11 +123,29 @@ export function CommentOverlay({
   }, [picked]);
 
   const unpick = () => {
+    const target = picked?.target;
+    restoreTargetRef.current =
+      target instanceof HTMLElement && isVisibleTabbable(target) ? target : null;
     setPicked(null);
     // The voice note was about what was picked; the words can stay.
     setAudio(null);
     onUnpick();
   };
+
+  // Restore focus after Popover unmounts and PickBar mounts: prefer the picked
+  // host element if focusable, otherwise land on PickBar's action button.
+  useLayoutEffect(() => {
+    if (wasPickedRef.current && !picked) {
+      const target = restoreTargetRef.current;
+      restoreTargetRef.current = null;
+      if (target && target.isConnected) {
+        target.focus();
+      } else {
+        pickBarButtonRef.current?.focus();
+      }
+    }
+    wasPickedRef.current = picked !== null;
+  }, [picked]);
 
   const outlined = picked ? boxOf(picked.target) : hover ? boxOf(hover) : null;
 
@@ -143,7 +166,7 @@ export function CommentOverlay({
           }}
         />
       ) : (
-        <PickBar sent={sent} onCancel={onCancel} />
+        <PickBar sent={sent} onCancel={onCancel} buttonRef={pickBarButtonRef} />
       )}
     </>
   );
@@ -162,7 +185,15 @@ function Outline({ rect }: { rect: Rect }) {
 }
 
 /** What to do, while picking. Bottom-centre, where the drawing bars sit. */
-function PickBar({ sent, onCancel }: { sent: number; onCancel: () => void }) {
+function PickBar({
+  sent,
+  onCancel,
+  buttonRef,
+}: {
+  sent: number;
+  onCancel: () => void;
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+}) {
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex justify-center">
       <div
@@ -185,6 +216,7 @@ function PickBar({ sent, onCancel }: { sent: number; onCancel: () => void }) {
         )}
         {sent > 0 ? (
           <button
+            ref={buttonRef}
             type="button"
             onClick={onCancel}
             aria-label="Stop commenting"
@@ -194,6 +226,7 @@ function PickBar({ sent, onCancel }: { sent: number; onCancel: () => void }) {
           </button>
         ) : (
           <button
+            ref={buttonRef}
             type="button"
             onClick={onCancel}
             aria-label="Stop commenting"
@@ -243,10 +276,13 @@ function Popover({
   const voiceBusy = voice === "recording" || voice === "stopping";
   const ready = (!!text.trim() || !!audio) && !voiceBusy;
 
+  useFocusTrap(ref, { restoreFocus: false });
+
   return (
     <div
       ref={ref}
       role="dialog"
+      aria-modal="true"
       aria-labelledby={title}
       className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
       style={{ left, top }}
@@ -261,14 +297,13 @@ function Popover({
         }
       }}
     >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span id={title} className="text-sm font-bold text-emphasis">
-          Comment
-        </span>
-        <button type="button" onClick={onBack} aria-label="Pick something else" className="text-muted hover:text-emphasis">
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader
+        title="Comment"
+        titleId={title}
+        onClose={onBack}
+        closeLabel="Pick something else"
+        className="mb-2"
+      />
 
       {comment.quote ? (
         <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">

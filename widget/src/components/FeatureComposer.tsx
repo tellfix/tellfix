@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Importance } from "@tellfix/core";
-import { Camera, ImageOff, Send, X } from "./icons.tsx";
+import { Camera, ImageOff, Send } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -69,16 +70,7 @@ export function FeatureComposer({
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Suggest a feature" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">

@@ -936,7 +936,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
-  it("restores focus to a manual host trigger (even inside a host shadow root) after Result 3000ms auto-dismiss", async () => {
+  it("keeps Result success open past 3000ms and restores focus to a manual host trigger on Close", async () => {
     const hostShadowEl = document.createElement("div");
     const hostShadow = hostShadowEl.attachShadow({ mode: "open" });
     const nestedTrigger = document.createElement("button");
@@ -979,7 +979,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
 
       const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
       expect(shadow()?.activeElement).toBe(textarea);
-      act(() => typeInto(textarea, "Auto dismiss check"));
+      act(() => typeInto(textarea, "Manual dismiss check"));
 
       await act(async () => {
         findButton("Send idea")?.click();
@@ -989,9 +989,15 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
       expect(shadow()?.activeElement).toBe(findButton("Close"));
 
-      // Advance past SUCCESS_DISMISS_MS (3000ms): focus returns to the host shadow trigger.
+      // Stays open past 3000ms (no auto-dismiss timer).
       act(() => {
-        vi.advanceTimersByTime(3000);
+        vi.advanceTimersByTime(5000);
+      });
+      expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+
+      // Explicit Close dismisses and restores focus to the host shadow trigger.
+      act(() => {
+        findButton("Close")?.click();
       });
       expect(hostShadow.activeElement).toBe(nestedTrigger);
     } finally {

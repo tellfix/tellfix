@@ -327,12 +327,32 @@ export function App({
     step.name === "marking";
   const onModalDismiss = step.name === "marking" && kind === "feature" ? dropScreenshot : reset;
 
+  const dialogLabel =
+    step.name === "choosing" || step.name === "composing"
+      ? "Send feedback"
+      : step.name === "marking"
+        ? "Markup screenshot"
+        : step.name === "requesting"
+          ? "Suggest a feature"
+          : step.name === "stopping"
+            ? "Finishing recording"
+            : step.name === "submitting"
+              ? "Sending feedback"
+              : step.name === "done"
+                ? kind === "feature"
+                  ? "Idea sent"
+                  : "Feedback sent"
+                : step.name === "error"
+                  ? "Feedback error"
+                  : "Tellfix feedback";
+
   return (
     <DismissLayerProvider hostEl={hostEl}>
       {/* First, so it commits before any panel below autofocuses. */}
       <DialogMark
         hostEl={hostEl}
         active={modal}
+        label={dialogLabel}
         onBeforeCommit={onBeforeCommit}
         commitKey={`${open}:${modal}:${step.name}:${formHidden}`}
       />
@@ -354,6 +374,7 @@ export function App({
           onRecord={startRecord}
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
+          onMove={movable ? moveLauncher : undefined}
           onCancel={reset}
           caption={caption}
         />
@@ -468,11 +489,13 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
 function DialogMark({
   hostEl,
   active,
+  label,
   onBeforeCommit,
   commitKey,
 }: {
   hostEl: HTMLElement;
   active: boolean;
+  label: string;
   onBeforeCommit: () => void;
   commitKey: string;
 }) {
@@ -484,12 +507,12 @@ function DialogMark({
     if (!active) return;
     hostEl.setAttribute("role", "dialog");
     hostEl.setAttribute("aria-modal", "true");
-    hostEl.setAttribute("aria-label", "Tellfix feedback");
+    hostEl.setAttribute("aria-label", label);
     return () => {
       hostEl.removeAttribute("role");
       hostEl.removeAttribute("aria-modal");
       hostEl.removeAttribute("aria-label");
     };
-  }, [hostEl, active]);
+  }, [hostEl, active, label]);
   return null;
 }

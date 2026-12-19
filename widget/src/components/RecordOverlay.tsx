@@ -13,15 +13,16 @@ import {
 } from "./icons.tsx";
 import {
   boundsOf,
+  colorName,
   DEFAULT_COLOR,
   nextColor,
   type Annotations,
   type Mark,
   type Tool,
 } from "@tellfix/core";
-import { isDragTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
+import { isDragTool, isKeyboardDrawTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
 import { fmtDuration } from "../lib/time.ts";
-import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
+import { KeyboardReticle, MarkShape, MarkTextInput } from "./MarkShape.tsx";
 
 /** `null` means "hands off - the user is driving their own app". Everything
  *  else arms the drawing surface. */
@@ -143,7 +144,24 @@ export function RecordOverlay({
     };
   }, [sync]);
 
-  const { draft, begin, extend, finish } = useDrawing({ color, onCommit: commit });
+  const {
+    draft,
+    begin,
+    extend,
+    finish,
+    cursor: reticle,
+    cursorVisible,
+    anchor,
+    announcement,
+    showCursor,
+    hideCursor,
+    cancelKeyboard,
+    onKeyDown: onDrawKeyDown,
+  } = useDrawing({ color, onCommit: commit });
+
+  useEffect(() => {
+    cancelKeyboard();
+  }, [tool, cancelKeyboard]);
 
   const commitTyping = useCallback(() => {
     if (!typing) return;
@@ -163,20 +181,37 @@ export function RecordOverlay({
       if (e.key !== "Escape") return;
       e.preventDefault();
       if (typing) setTyping(null);
+      else if (anchor) cancelKeyboard();
       else setTool(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tool, typing]);
+  }, [tool, typing, anchor, cancelKeyboard]);
+
+  const showReticle = cursorVisible && !typing && (tool === "text" || isKeyboardDrawTool(tool));
 
   return (
     <>
       {tool && (
         <div
-          className={`fixed inset-0 z-[2147483646] touch-none select-none ${
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable keyboard annotation canvas
+          tabIndex={0}
+          role="application"
+          aria-label="Recording annotation canvas. Use arrow keys to move cursor, Shift with arrow keys for larger steps, and Enter or Space to place marks."
+          className={`fixed inset-0 z-[2147483646] touch-none select-none outline-none ${
             tool === "text" ? "cursor-text" : "cursor-crosshair"
           }`}
+          onFocus={(e) => {
+            if (e.target === e.currentTarget) showCursor();
+          }}
+          onKeyDown={(e) => {
+            if (typing || e.target !== e.currentTarget) return;
+            onDrawKeyDown(tool, e, {
+              onText: (at) => setTyping({ x: at.x, y: at.y, value: "" }),
+            });
+          }}
           onPointerDown={(e) => {
+            hideCursor();
             if (typing) {
               commitTyping();
               return;
@@ -196,6 +231,7 @@ export function RecordOverlay({
               twice would double it up on screen. */}
           <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
             {draft && <MarkShape mark={draft} />}
+            {showReticle && <KeyboardReticle cursor={reticle} anchor={anchor} color={color} />}
           </svg>
 
           {typing && (
@@ -207,6 +243,10 @@ export function RecordOverlay({
               onCancel={() => setTyping(null)}
             />
           )}
+
+          <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+            {announcement}
+          </span>
         </div>
       )}
 
@@ -317,8 +357,8 @@ export function RecordOverlay({
 
         <button
           type="button"
-          title="Colour"
-          aria-label="Colour"
+          title={`Colour: ${colorName(color)}`}
+          aria-label={`Colour: ${colorName(color)}`}
           onClick={() => setColor(nextColor)}
           className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-interactive-hover"
         >

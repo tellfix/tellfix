@@ -9,6 +9,7 @@ import {
   TEXT_HALO_WIDTH,
   TEXT_SIZE,
   type Mark,
+  type Point,
 } from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
@@ -131,6 +132,7 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
     <input
       ref={ref}
       autoFocus
+      aria-label="Annotation note"
       value={at.value}
       onChange={(e) => onChange(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}
@@ -155,5 +157,68 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
         minWidth: 160,
       }}
     />
+  );
+}
+
+/** High-contrast SVG crosshair reticle for keyboard annotation placement. */
+export function KeyboardReticle({
+  cursor,
+  anchor,
+  color,
+}: {
+  cursor: Point;
+  anchor: Point | null;
+  color: string;
+}) {
+  const arm = 10;
+  return (
+    <g data-keyboard-reticle="">
+      {anchor && (
+        <circle
+          cx={anchor.x}
+          cy={anchor.y}
+          r={4}
+          fill={color}
+          stroke={TEXT_HALO}
+          strokeWidth={1.5}
+        />
+      )}
+      <line
+        x1={cursor.x - arm}
+        y1={cursor.y}
+        x2={cursor.x + arm}
+        y2={cursor.y}
+        stroke={TEXT_HALO}
+        strokeWidth={4}
+        strokeLinecap="round"
+      />
+      <line
+        x1={cursor.x}
+        y1={cursor.y - arm}
+        x2={cursor.x}
+        y2={cursor.y + arm}
+        stroke={TEXT_HALO}
+        strokeWidth={4}
+        strokeLinecap="round"
+      />
+      <line
+        x1={cursor.x - arm}
+        y1={cursor.y}
+        x2={cursor.x + arm}
+        y2={cursor.y}
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+      <line
+        x1={cursor.x}
+        y1={cursor.y - arm}
+        x2={cursor.x}
+        y2={cursor.y + arm}
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+    </g>
   );
 }

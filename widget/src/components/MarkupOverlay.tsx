@@ -13,9 +13,14 @@ import {
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
-import { isDragTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
-import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
+import { isDragTool, isKeyboardDrawTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
+import { KeyboardReticle, MarkShape, MarkTextInput } from "./MarkShape.tsx";
 import { MarkupToolbar } from "./MarkupToolbar.tsx";
+
+function describeMark(m: Mark, index: number, total: number): string {
+  const suffix = m.kind === "text" ? `: ${m.text}` : "";
+  return `Selected ${m.kind} mark ${index + 1} of ${total}${suffix}`;
+}
 
 const KEY_TO_TOOL: Record<string, Tool> = {
   v: "select",
@@ -64,6 +69,7 @@ export function MarkupOverlay({
   const [marks, setMarks] = useState<Mark[]>([]);
   const [past, setPast] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectionStatus, setSelectionStatus] = useState("");
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -92,6 +98,7 @@ export function MarkupOverlay({
     if (!selected) return;
     commit(marks.filter((m) => m.id !== selected));
     setSelected(null);
+    setSelectionStatus("Mark deleted");
   }, [commit, marks, selected]);
 
   /** The note still open in the text box, as a mark - null if there's nothing
@@ -152,9 +159,68 @@ export function MarkupOverlay({
   // fade into the replay), so the hook hands each finished shape to the undo
   // stack rather than straight to the screen.
   const onDrawn = useCallback((m: Mark) => commit([...marks, m]), [commit, marks]);
-  const { draft, begin, extend, finish } = useDrawing({ color, onCommit: onDrawn });
+  const {
+    draft,
+    begin,
+    extend,
+    finish,
+    cursor: reticle,
+    cursorVisible,
+    anchor,
+    announcement,
+    showCursor,
+    hideCursor,
+    cancelKeyboard,
+    onKeyDown: onDrawKeyDown,
+  } = useDrawing({ color, onCommit: onDrawn });
+
+  useEffect(() => {
+    cancelKeyboard();
+  }, [tool, cancelKeyboard]);
+
+  const cycleSelection = useCallback(
+    (direction: 1 | -1) => {
+      if (marks.length === 0) {
+        setSelectionStatus("No marks to select");
+        return;
+      }
+      const currentIdx = selected ? marks.findIndex((m) => m.id === selected) : -1;
+      const nextIdx =
+        currentIdx === -1
+          ? direction === 1
+            ? 0
+            : marks.length - 1
+          : (currentIdx + direction + marks.length) % marks.length;
+      const next = marks[nextIdx];
+      if (!next) return;
+      setSelected(next.id);
+      setSelectionStatus(describeMark(next, nextIdx, marks.length));
+    },
+    [marks, selected],
+  );
+
+  const onSurfaceKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (typing || e.target !== e.currentTarget) return;
+    if (tool === "select") {
+      if (e.key === "]" || e.key === "ArrowRight" || e.key === "ArrowDown") {
+        e.preventDefault();
+        cycleSelection(1);
+        return;
+      }
+      if (e.key === "[" || e.key === "ArrowLeft" || e.key === "ArrowUp") {
+        e.preventDefault();
+        cycleSelection(-1);
+        return;
+      }
+      return;
+    }
+    onDrawKeyDown(tool, e, {
+      onText: (at) => setTyping({ x: at.x, y: at.y, value: "" }),
+    });
+  };
 
   const onPointerDown = (e: React.PointerEvent) => {
+    hideCursor();
     // A click anywhere else closes an open text box rather than losing it.
     if (typing) {
       commitTyping();
@@ -218,16 +284,28 @@ export function MarkupOverlay({
   const cursor =
     tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
 
+  const showReticle = cursorVisible && !typing && (tool === "text" || isKeyboardDrawTool(tool));
+  const liveMessage = tool === "select" ? selectionStatus : announcement;
+
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={onCancel} />
+      <KeyboardAnchorDismissLayer active={Boolean(anchor)} onCancel={cancelKeyboard} />
       <div
-        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden ${cursor}`}
-      onPointerDown={onPointerDown}
-      onPointerMove={extend}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-    >
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable keyboard annotation canvas
+        tabIndex={0}
+        role="application"
+        aria-label="Annotation canvas. Use arrow keys to move cursor, Shift with arrow keys for larger steps, Enter or Space to place marks, or bracket keys in select mode."
+        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden outline-none ${cursor}`}
+        onFocus={(e) => {
+          if (e.target === e.currentTarget) showCursor();
+        }}
+        onKeyDown={onSurfaceKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={extend}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+      >
       {screenshotUrl ? (
         <img
           ref={imgRef}
@@ -272,7 +350,12 @@ export function MarkupOverlay({
             strokeDasharray="4 3"
           />
         )}
+        {showReticle && <KeyboardReticle cursor={reticle} anchor={anchor} color={color} />}
       </svg>
+
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {liveMessage}
+      </span>
 
       {typing && (
         <MarkTextInput
@@ -340,5 +423,16 @@ export function MarkupOverlay({
 
 function MarkupDismissLayer({ onCancel }: { onCancel: () => void }) {
   useDismissLayer(true, onCancel, 10);
+  return null;
+}
+
+function KeyboardAnchorDismissLayer({
+  active,
+  onCancel,
+}: {
+  active: boolean;
+  onCancel: () => void;
+}) {
+  useDismissLayer(active, onCancel, 25);
   return null;
 }

@@ -10,7 +10,7 @@ import {
   Undo2,
   X,
 } from "./icons.tsx";
-import { MARK_COLORS, type Tool } from "@tellfix/core";
+import { colorName, MARK_COLORS, type Tool } from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
 /** Single-key shortcuts, the way every markup tool does it. Shown in the
@@ -102,7 +102,7 @@ export function MarkupToolbar({
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
-        <IconButton label="Cancel (Esc)" onClick={onCancel}>
+        <IconButton label="Cancel (Esc)" onClick={onCancel} autoFocusTarget>
           <X className="h-4 w-4" />
         </IconButton>
 
@@ -134,8 +134,8 @@ export function MarkupToolbar({
           <button
             ref={toggleRef}
             type="button"
-            title="Colour (c)"
-            aria-label="Colour"
+            title={`Colour: ${colorName(color)} (c)`}
+            aria-label={`Colour: ${colorName(color)}`}
             aria-expanded={pickerOpen}
             onClick={() => setPickerOpen((o) => !o)}
             className="flex h-9 w-9 items-center justify-center rounded-xl hover:bg-interactive-hover"
@@ -149,27 +149,30 @@ export function MarkupToolbar({
           {pickerOpen && (
             // Above the swatch that opened it, right-aligned.
             <div className="absolute bottom-11 right-0 flex items-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl">
-              {MARK_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  title={c}
-                  aria-label={`Colour ${c}`}
-                  aria-pressed={c === color}
-                  onClick={() => {
-                    onColor(c);
-                    setPickerOpen(false);
-                  }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg hover:bg-interactive-hover ${
-                    c === color ? "bg-interactive-hover" : ""
-                  }`}
-                >
-                  <span
-                    className="h-5 w-5 rounded-full border border-default"
-                    style={{ background: c }}
-                  />
-                </button>
-              ))}
+              {MARK_COLORS.map((c) => {
+                const name = colorName(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    title={name}
+                    aria-label={name}
+                    aria-pressed={c === color}
+                    onClick={() => {
+                      onColor(c);
+                      setPickerOpen(false);
+                    }}
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg hover:bg-interactive-hover ${
+                      c === color ? "bg-interactive-hover" : ""
+                    }`}
+                  >
+                    <span
+                      className="h-5 w-5 rounded-full border border-default"
+                      style={{ background: c }}
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -209,11 +212,13 @@ const Gap = () => <span aria-hidden="true" className="w-2 shrink-0 max-[32rem]:h
 function IconButton({
   label,
   disabled,
+  autoFocusTarget,
   onClick,
   children,
 }: {
   label: string;
   disabled?: boolean;
+  autoFocusTarget?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -222,6 +227,7 @@ function IconButton({
       type="button"
       title={label}
       aria-label={label}
+      data-autofocus={autoFocusTarget ? "" : undefined}
       disabled={disabled}
       onClick={onClick}
       className="flex h-9 w-9 items-center justify-center rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
