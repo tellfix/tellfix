@@ -49,11 +49,50 @@ export interface IngestRejection {
   body: { error: string; issues?: z.core.$ZodIssue[] };
 }
 
+/** The raster image MIME types accepted for screenshots. SVG is excluded
+ *  because it can carry executable script. */
+export type RasterImageMime = "image/png" | "image/jpeg" | "image/webp";
+
+const ALLOWED_SCREENSHOT_MIMES = new Set<string>(["image/png", "image/jpeg", "image/webp"]);
+
+/** Detect a supported raster image format from its leading magic bytes, or
+ *  return null for anything else (including SVG, HTML, or truncated files). */
+export function detectRasterImageMime(bytes: Uint8Array): RasterImageMime | null {
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
 export type IngestResult =
   | {
       ok: true;
       payload: FeedbackPayload;
       files: IngestFiles;
+      /** The server-verified raster MIME type of `files.screenshot`, when present. */
+      screenshotMime?: RasterImageMime;
       /** The `events` part, read and checked: its envelope, and each
        *  event's `at` and `type`. An `input` event keeps only its `field`
        *  (never what was typed); other fields are as sent. Store this, not
@@ -100,9 +139,19 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
 
   // --- capture: a screenshot, a session recording, or a video ---
   const screenshot = file(form, "screenshot");
+  let screenshotMime: RasterImageMime | undefined;
   if (screenshot) {
-    if (!screenshot.type.startsWith("image/")) return reject(400, "screenshot must be an image");
+    const declaredMime = screenshot.type.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (!ALLOWED_SCREENSHOT_MIMES.has(declaredMime)) {
+      return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
+    }
     if (screenshot.size > limits.screenshotBytes) return reject(413, "screenshot too large");
+    const header = new Uint8Array(await screenshot.slice(0, 12).arrayBuffer());
+    const detectedMime = detectRasterImageMime(header);
+    if (!detectedMime || detectedMime !== declaredMime) {
+      return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
+    }
+    screenshotMime = detectedMime;
   }
 
   const video = file(form, "video");
@@ -158,6 +207,7 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
     ok: true,
     payload: feedback,
     files: { screenshot, video, session, audio, events, crash: crashFile },
+    ...(screenshotMime && { screenshotMime }),
     ...(eventLog && { events: eventLog }),
     ...(crash && { crash }),
     form,

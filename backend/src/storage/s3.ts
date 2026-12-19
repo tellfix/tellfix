@@ -6,6 +6,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
+import { safeStorageContentType } from "./mime.ts";
 import type { Storage } from "./types.ts";
 
 export interface S3Options {
@@ -46,7 +47,7 @@ export class S3Storage implements Storage {
         Bucket: this.bucket,
         Key: key,
         Body: body,
-        ContentType: contentType,
+        ContentType: safeStorageContentType(contentType),
       }),
     );
   }
@@ -54,7 +55,11 @@ export class S3Storage implements Storage {
   async presignGet(key: string): Promise<string> {
     return getSignedUrl(
       this.client,
-      new GetObjectCommand({ Bucket: this.bucket, Key: key }),
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ResponseContentDisposition: "attachment",
+      }),
       { expiresIn: 3600 },
     );
   }

@@ -393,6 +393,22 @@ describe("POST /ingest", () => {
     expect((await post(fd)).status).toBe(400);
   });
 
+  it("rejects SVG and spoofed PNG screenshots (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>svg-upload-test</text></svg>';
+
+    const svgForm = form(payload(project.key), null);
+    svgForm.append("screenshot", new File([svg], "screenshot.svg", { type: "image/svg+xml" }));
+    expect((await post(svgForm)).status).toBe(400);
+
+    const spoofedForm = form(payload(project.key), null);
+    spoofedForm.append("screenshot", new File([svg], "screenshot.png", { type: "image/png" }));
+    expect((await post(spoofedForm)).status).toBe(400);
+
+    expect(await getStore().issues.countForProject(project.id)).toBe(0);
+  });
+
   it("rejects a missing json part (400)", async () => {
     const fd = new FormData();
     fd.append("screenshot", pngFile());
