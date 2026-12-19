@@ -337,9 +337,11 @@ function parseWorkflowJobs(source: string): WorkflowJob[] {
 
     if (jobIndent === undefined) jobIndent = indent;
     if (indent === jobIndent) {
-      const match = /^([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(trimmed);
-      if (!match) continue;
-      current = { id: match[1] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
+      const match = /^(["']?)([A-Za-z0-9_-]+)\1:\s*(?:#.*)?$/.exec(trimmed);
+      // A key this parser can't read must fail loudly: skipping it would
+      // credit that job's runs-on and timeout to the job before it.
+      if (!match) throw new Error(`unrecognised workflow job key: ${trimmed}`);
+      current = { id: match[2] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
       jobs.push(current);
       propIndent = undefined;
       continue;
@@ -398,17 +400,27 @@ describe("GitHub Actions", () => {
       .split("\n")
       .filter((file) => file !== "");
     expect(files.length).toBeGreaterThanOrEqual(3);
-    let runnableJobs = 0;
+    const checked: string[] = [];
     const offences = files.flatMap((file) =>
       parseWorkflowJobs(read(file)).flatMap((job) => {
         if (!job.hasRunsOn) return [];
-        runnableJobs += 1;
+        checked.push(`${file}: jobs.${job.id}`);
         return job.timeoutMinutes !== undefined && /^[1-9]\d*$/.test(job.timeoutMinutes)
           ? []
           : [`${file}: jobs.${job.id} (timeout-minutes: ${job.timeoutMinutes ?? "missing"})`];
       }),
     );
-    expect(runnableJobs).toBeGreaterThanOrEqual(15);
+    // Named jobs, not a count: proves the parser reads each workflow without
+    // breaking whenever a job is added or removed.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.scope",
+        ".github/workflows/ci.yml: jobs.changes",
+        ".github/workflows/ci.yml: jobs.release-cli",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.release",
+      ]),
+    );
     expect(offences).toEqual([]);
   });
 
@@ -436,6 +448,31 @@ jobs:
       { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined },
       { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5" },
     ]);
+  });
+
+  it("reads quoted job keys and refuses job keys it can't read", () => {
+    expect(
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  "b":
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+`),
+    ).toEqual([
+      { id: "a", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "b", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+    expect(() =>
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  ? b
+  : runs-on: ubuntu-latest
+`),
+    ).toThrow("unrecognised workflow job key");
   });
 });
 
