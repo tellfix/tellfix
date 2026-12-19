@@ -11,6 +11,7 @@ import {
   consumeIssues,
   consumeMe,
   defaultIssueKind,
+  forgetIssueLists,
   forgetProjects,
   loadProjects,
   prefetchBootIssue,
@@ -240,6 +241,25 @@ describe("boot-cache", () => {
     forgetIssue("i1");
     await consumeBootIssue("i1", 1);
     expect(getIssue).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgetIssueLists makes the next list read fresh, even while a prefetch is still out", async () => {
+    let answer: (issues: Issue[]) => void = () => undefined;
+    const listIssues = vi
+      .spyOn(api, "listIssues")
+      .mockImplementationOnce(
+        () =>
+          new Promise<Issue[]>((resolve) => {
+            answer = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([sampleIssue("restored")]);
+
+    prefetchIssues("p1", "bug", 0);
+    forgetIssueLists();
+    answer([sampleIssue("merged")]);
+    expect(await consumeIssues("p1", { kind: "bug" }, 1)).toEqual([sampleIssue("restored")]);
+    expect(listIssues).toHaveBeenCalledTimes(2);
   });
 
   it("forgetProjects makes the next reader fetch the list again", async () => {
