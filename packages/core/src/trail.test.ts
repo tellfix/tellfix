@@ -373,3 +373,171 @@ describe("snapshot", () => {
     expect(entry?.text).not.toMatch(/[\uD800-\uDBFF]$/);
   });
 });
+
+describe("capturePayloads", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('records redacted headers and bodies on 400+ and network failures when capturePayloads is "errors", omitting 2xx', async () => {
+    const fake = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname;
+      if (path === "/api/ok") {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          }),
+        );
+      }
+      if (path === "/api/down") {
+        return Promise.reject(new TypeError("Failed to fetch"));
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: "Promo validation failed", code: "PROMO_EXPIRED", token: "secret_tok" }), {
+          status: 500,
+          headers: { "content-type": "application/json", "set-cookie": "sid=abc", "x-request-id": "req_1" },
+        }),
+      );
+    });
+    vi.stubGlobal("fetch", fake);
+
+    const trail = start({ console: false, capturePayloads: "errors", redactHeaders: ["x-custom-secret"] });
+    await fetch("/api/ok", {
+      method: "POST",
+      headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+      body: JSON.stringify({ cartId: "c1" }),
+    });
+    await fetch("/api/checkout", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer secret",
+        Cookie: "sid=123",
+        "X-Custom-Secret": "shh",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ promoCode: "SAVE20", password: "pw" }),
+    });
+    await expect(
+      fetch("/api/down", {
+        method: "POST",
+        headers: { Authorization: "Bearer secret", "Content-Type": "application/json" },
+        body: JSON.stringify({ token: "t1", step: 2 }),
+      }),
+    ).rejects.toThrow("Failed to fetch");
+    await settle();
+
+    const [ok, failed, down] = made(trail);
+    expect(ok?.requestHeaders).toBeUndefined();
+    expect(ok?.responseHeaders).toBeUndefined();
+    expect(ok?.requestBody).toBeUndefined();
+    expect(ok?.responseBody).toBeUndefined();
+
+    expect(failed?.requestHeaders).toEqual({
+      authorization: "redacted",
+      cookie: "redacted",
+      "x-custom-secret": "redacted",
+      "content-type": "application/json",
+    });
+    expect(failed?.responseHeaders).toEqual({
+      "content-type": "application/json",
+      "set-cookie": "redacted",
+      "x-request-id": "req_1",
+    });
+    expect(JSON.parse(failed?.requestBody ?? "{}")).toEqual({ promoCode: "SAVE20", password: "redacted" });
+    expect(JSON.parse(failed?.responseBody ?? "{}")).toEqual({
+      error: "Promo validation failed",
+      code: "PROMO_EXPIRED",
+      token: "redacted",
+    });
+
+    expect(down?.failed).toBe("network");
+    expect(down?.requestHeaders).toEqual({ authorization: "redacted", "content-type": "application/json" });
+    expect(JSON.parse(down?.requestBody ?? "{}")).toEqual({ token: "redacted", step: 2 });
+  });
+
+  it('captures 2xx payloads when capturePayloads is "all", skips binary responses, and truncates to maxBodyBytes', async () => {
+    const fake = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), location.href).pathname;
+      if (path === "/api/img") {
+        return Promise.resolve(new Response("binary-bytes", { status: 500, headers: { "content-type": "image/png" } }));
+      }
+      return Promise.resolve(
+        new Response("a".repeat(200), { status: 200, headers: { "content-type": "text/plain" } }),
+      );
+    });
+    vi.stubGlobal("fetch", fake);
+
+    const trail = start({ console: false, capturePayloads: "all", maxBodyBytes: 50 });
+    await fetch("/api/text");
+    await fetch("/api/img");
+    await settle();
+
+    const [text, img] = made(trail);
+    expect(text?.responseBody).toBe("a".repeat(50));
+    expect(img?.responseBody).toBeUndefined();
+    expect(img?.responseHeaders).toEqual({ "content-type": "image/png" });
+  });
+
+  it("swallows clone/read errors so host fetch requests never fail", async () => {
+    const brokenResponse = {
+      status: 500,
+      headers: new Headers({ "content-type": "application/json" }),
+      clone() {
+        throw new Error("Body already disturbed");
+      },
+    } as unknown as Response;
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(brokenResponse)));
+
+    const trail = start({ console: false, capturePayloads: "errors" });
+    const res = await fetch("/api/broken");
+    expect(res).toBe(brokenResponse);
+    await settle();
+
+    const [entry] = made(trail);
+    expect(entry?.status).toBe(500);
+    expect(entry?.responseBody).toBeUndefined();
+  });
+
+  it("captures redacted XMLHttpRequest payloads when enabled and restores setRequestHeader on stop", () => {
+    const listeners = new Map<string, () => void>();
+    class FakeXhr {
+      status = 0;
+      responseType = "";
+      responseText = "";
+      responseHeaders = "";
+      open() {}
+      setRequestHeader() {}
+      send() {}
+      getAllResponseHeaders() {
+        return this.responseHeaders;
+      }
+      addEventListener(type: string, fn: () => void) {
+        listeners.set(type, fn);
+      }
+    }
+    const origSetHeader = FakeXhr.prototype.setRequestHeader;
+    vi.stubGlobal("XMLHttpRequest", FakeXhr);
+
+    const trail = start({ console: false, capturePayloads: "errors" });
+    const xhr = new FakeXhr();
+    xhr.open();
+    // open with method/url via prototype
+    (xhr.open as unknown as (m: string, u: string) => void)("POST", "/api/xhr");
+    (xhr.setRequestHeader as unknown as (k: string, v: string) => void)("Authorization", "Bearer topsecret");
+    (xhr.setRequestHeader as unknown as (k: string, v: string) => void)("Content-Type", "application/json");
+    (xhr.send as unknown as (b: string) => void)(JSON.stringify({ password: "secret", item: "kbd" }));
+    xhr.status = 500;
+    xhr.responseHeaders = "Content-Type: application/json\r\nSet-Cookie: sid=xyz\r\n";
+    xhr.responseText = JSON.stringify({ error: "fail", token: "abc" });
+    listeners.get("loadend")?.();
+
+    const [entry] = made(trail);
+    expect(entry?.status).toBe(500);
+    expect(entry?.requestHeaders).toEqual({ authorization: "redacted", "content-type": "application/json" });
+    expect(entry?.responseHeaders).toEqual({ "content-type": "application/json", "set-cookie": "redacted" });
+    expect(JSON.parse(entry?.requestBody ?? "{}")).toEqual({ password: "redacted", item: "kbd" });
+    expect(JSON.parse(entry?.responseBody ?? "{}")).toEqual({ error: "fail", token: "redacted" });
+
+    trail.stop();
+    expect(FakeXhr.prototype.setRequestHeader).toBe(origSetHeader);
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSecretParam, redactUrl } from "./redact.ts";
+import { isSecretHeader, isSecretParam, redactBody, redactHeaders, redactUrl } from "./redact.ts";
 
 describe("redactUrl", () => {
   it("takes secret values out of the query string and keeps the rest as written", () => {
@@ -58,5 +58,75 @@ describe("isSecretParam", () => {
   it("ignores case and separators", () => {
     for (const name of ["TOKEN", "id_token", "Api-Key", "x.amz.signature"]) expect(isSecretParam(name)).toBe(true);
     for (const name of ["id", "ref", "lang", "postcode"]) expect(isSecretParam(name)).toBe(false);
+  });
+});
+
+describe("isSecretHeader & redactHeaders", () => {
+  it("redacts standard auth, cookie and API key headers and leaves ordinary headers intact", () => {
+    expect(isSecretHeader("Authorization")).toBe(true);
+    expect(isSecretHeader("Cookie")).toBe(true);
+    expect(isSecretHeader("Set-Cookie")).toBe(true);
+    expect(isSecretHeader("X-Api-Key")).toBe(true);
+    expect(isSecretHeader("Content-Type")).toBe(false);
+    expect(isSecretHeader("X-Request-Id")).toBe(false);
+
+    expect(
+      redactHeaders({
+        Authorization: "Bearer eyJ...",
+        Cookie: "sid=abc",
+        "Set-Cookie": "sid=xyz; HttpOnly",
+        "X-API-Key": "sk_live_123",
+        "Content-Type": "application/json",
+        "X-Request-Id": "req_9f82a1c4",
+      }),
+    ).toEqual({
+      authorization: "redacted",
+      cookie: "redacted",
+      "set-cookie": "redacted",
+      "x-api-key": "redacted",
+      "content-type": "application/json",
+      "x-request-id": "req_9f82a1c4",
+    });
+  });
+
+  it("supports custom header redaction rules (strings and regexes)", () => {
+    const out = redactHeaders(
+      { "X-Tenant-Secret-Id": "1", "X-Internal-User": "maya", "X-Trace": "abc", "Content-Type": "text/plain" },
+      ["x-trace", /^x-internal-/i],
+    );
+    expect(out).toEqual({
+      "x-tenant-secret-id": "redacted",
+      "x-internal-user": "redacted",
+      "x-trace": "redacted",
+      "content-type": "text/plain",
+    });
+  });
+});
+
+describe("redactBody", () => {
+  it("redacts secret JSON keys recursively while keeping non-secret fields like error code", () => {
+    const raw = JSON.stringify({
+      error: "Promo validation failed",
+      code: "PROMO_EXPIRED",
+      token: "tok_123",
+      user: { password: "hunter2", name: "Maya", apiKey: "k_1" },
+      items: [{ id: 1, sessionToken: "s_1" }],
+    });
+    expect(JSON.parse(redactBody(raw))).toEqual({
+      error: "Promo validation failed",
+      code: "PROMO_EXPIRED",
+      token: "redacted",
+      user: { password: "redacted", name: "Maya", apiKey: "redacted" },
+      items: [{ id: 1, sessionToken: "redacted" }],
+    });
+  });
+
+  it("redacts form-urlencoded bodies and review tokens in plain text, and truncates safely", () => {
+    expect(redactBody("user=maya&password=secret&token=abc", undefined, "application/x-www-form-urlencoded")).toBe(
+      "user=maya&password=redacted&token=redacted",
+    );
+    const review = "tfr_3q7XyZaBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789a";
+    expect(redactBody(`hello ${review} world`)).toBe("hello redacted world");
+    expect(redactBody("ab😀cd", 3)).toBe("ab");
   });
 });

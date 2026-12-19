@@ -3,7 +3,13 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";
-import { SessionReplay } from "@tellfix/replay";
+import {
+  SessionReplay,
+  type SessionReplayHandle,
+  type SessionReplayMarker,
+  type SessionReplayMeta,
+} from "@tellfix/replay";
+import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
@@ -206,6 +212,62 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // An app's steps: loaded once per report, not again each time a poll
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
+
+  const replayRef = useRef<SessionReplayHandle>(null);
+  const [replayState, setReplayState] = useState<{
+    issueId: string;
+    meta: SessionReplayMeta | null;
+    time: number;
+  }>({ issueId, meta: null, time: 0 });
+  const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
+  const replayTime = replayState.issueId === issueId ? replayState.time : 0;
+
+  const handleReplayMeta = useCallback(
+    (meta: SessionReplayMeta) => {
+      setReplayState((prev) => ({ issueId, meta, time: prev.issueId === issueId ? prev.time : 0 }));
+    },
+    [issueId],
+  );
+  const handleReplayTime = useCallback(
+    (time: number) => {
+      setReplayState((prev) => ({ issueId, meta: prev.issueId === issueId ? prev.meta : null, time }));
+    },
+    [issueId],
+  );
+
+  const replayMarkers = useMemo<SessionReplayMarker[]>(() => {
+    if (!replayMeta || !issue) return [];
+    const meta = issue.metadata;
+    const markers: SessionReplayMarker[] = [];
+    for (const req of meta.requests ?? []) {
+      if (!requestFailed(req)) continue;
+      const at = Math.max(0, Math.min(req.at - replayMeta.startTime, replayMeta.totalTime));
+      const outcome = req.status !== undefined ? String(req.status) : `failed: ${req.failed}`;
+      markers.push({
+        at,
+        label: `${req.method} ${requestAddress(req.url, meta.url)} (${outcome})`,
+        tone: "error",
+      });
+    }
+    for (const entry of meta.console ?? []) {
+      if (entry.level !== "error") continue;
+      const at = Math.max(0, Math.min(entry.at - replayMeta.startTime, replayMeta.totalTime));
+      markers.push({
+        at,
+        label: entry.text.slice(0, 120),
+        tone: "error",
+      });
+    }
+    return markers;
+  }, [issue, replayMeta]);
+
+  const seekReplayTo = useCallback(
+    (atEpochMs: number) => {
+      if (!replayMeta) return;
+      replayRef.current?.seek(Math.max(0, atEpochMs - replayMeta.startTime));
+    },
+    [replayMeta],
+  );
 
   const navigate = useNavigate();
   const state = useLocation().state;
@@ -563,12 +625,16 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           {issue.session?.url && (
             <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
               <SessionReplay
+                ref={replayRef}
                 url={issue.session.url}
                 audioUrl={issue.audio?.url}
                 vw={m.viewport.width}
                 vh={m.viewport.height}
                 // local storage serves files behind the session cookie
                 credentials="include"
+                onMeta={handleReplayMeta}
+                onTimeChange={handleReplayTime}
+                markers={replayMarkers}
               />
             </Figure>
           )}
@@ -661,7 +727,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Meta key={row.label} label={row.label} value={row.value} />
           ))}
 
-          <IssueTrail metadata={m} />
+          <IssueTrail
+            metadata={m}
+            replayStart={replayMeta?.startTime}
+            replayTime={replayMeta ? replayTime : undefined}
+            onSeek={replayMeta ? seekReplayTo : undefined}
+          />
         </aside>
       </div>
 

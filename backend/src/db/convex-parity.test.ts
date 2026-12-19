@@ -76,6 +76,7 @@ type Shape =
   | { type: "string" | "number" | "boolean" | "null" | "any" }
   | { type: "enum"; values: string[] }
   | { type: "array"; of: Shape }
+  | { type: "record"; key: Shape; value: Shape }
   | { type: "object"; fields: Record<string, { shape: Shape; optional: boolean }> }
   | { type: "union"; of: Shape[] };
 
@@ -84,6 +85,7 @@ function fromConvex(validator: GenericValidator): Shape {
     fields?: Record<string, GenericValidator>;
     members?: GenericValidator[];
     element?: GenericValidator;
+    key?: GenericValidator;
     value?: unknown;
   };
   switch (val.kind) {
@@ -102,6 +104,8 @@ function fromConvex(validator: GenericValidator): Shape {
       return { type: "enum", values: [String(val.value)] };
     case "array":
       return { type: "array", of: fromConvex(val.element!) };
+    case "record":
+      return { type: "record", key: fromConvex(val.key!), value: fromConvex(val.value as GenericValidator) };
     case "object":
       return {
         type: "object",
@@ -130,6 +134,8 @@ interface ZodDef {
   shape?: Record<string, z.ZodType>;
   innerType?: z.ZodType;
   element?: z.ZodType;
+  keyType?: z.ZodType;
+  valueType?: z.ZodType;
   entries?: Record<string, string>;
   options?: z.ZodType[];
 }
@@ -153,6 +159,8 @@ function fromZod(schema: z.ZodType): Shape {
       return { type: "enum", values: Object.values(def.entries!).sort() };
     case "array":
       return { type: "array", of: fromZod(def.element!) };
+    case "record":
+      return { type: "record", key: fromZod(def.keyType!), value: fromZod(def.valueType!) };
     case "object":
       return {
         type: "object",
@@ -179,6 +187,12 @@ function differences(expected: Shape, actual: Shape, path: string): string[] {
     return a === b ? [] : [`${path}: ${a} in the wire schema, ${b} in Convex`];
   }
   if (expected.type === "array" && actual.type === "array") return differences(expected.of, actual.of, `${path}[]`);
+  if (expected.type === "record" && actual.type === "record") {
+    return [
+      ...differences(expected.key, actual.key, `${path}<key>`),
+      ...differences(expected.value, actual.value, `${path}<value>`),
+    ];
+  }
   if (expected.type === "object" && actual.type === "object") {
     const out: string[] = [];
     for (const [name, field] of Object.entries(expected.fields)) {

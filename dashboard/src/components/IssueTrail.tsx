@@ -1,9 +1,37 @@
+import { useMemo, useState } from "react";
 import type { CapturedMetadata } from "@tellfix/shared";
 import { logsLabel } from "@tellfix/cli/src/environment.ts";
+import { hasTrail } from "@tellfix/cli/src/timeline.ts";
 
-import { consoleRows, othersLabel, requestRows, type ConsoleRow } from "../lib/trail";
+import { useFlash } from "../lib/flash";
+import {
+  buildCurl,
+  consoleRows,
+  formatPayload,
+  relativeClock,
+  requestRows,
+  type ConsoleRow,
+  type RequestRow,
+} from "../lib/trail";
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
+
+type FilterTab = "all" | "errors" | "failed";
+type InspectTab = "headers" | "request" | "response";
+
+type TrailItem =
+  | { kind: "console"; key: string; at?: number; row: ConsoleRow }
+  | { kind: "request"; key: string; at: number; row: RequestRow };
+
+export interface IssueTrailProps {
+  metadata: CapturedMetadata;
+  /** Recording start epoch ms from SessionReplay, when a replay is present. */
+  replayStart?: number;
+  /** Current playback offset in ms from recording start. */
+  replayTime?: number;
+  /** Called with the entry's epoch ms when a timestamped row is clicked. */
+  onSeek?: (at: number) => void;
+}
 
 /** `×3` after a line the page logged three times in a row. */
 function Repeats({ row }: { row: ConsoleRow }) {
@@ -11,71 +39,361 @@ function Repeats({ row }: { row: ConsoleRow }) {
   return <span className="text-muted"> ×{row.repeats}</span>;
 }
 
-/** The page's console messages and requests from just before the report:
- *  errors in red as they always were, the rest in a quiet list. */
-export function IssueTrail({ metadata }: { metadata: CapturedMetadata }) {
-  const { errors, others } = consoleRows(metadata);
-  const requests = requestRows(metadata);
-  const failed = requests.filter((row) => row.failed).length;
-  const othersTitle = othersLabel(others);
-  // A list of warnings says so once, in its label; a mixed one names each line's level.
-  const mixed = othersTitle !== "Console warnings";
+function defaultInspectTab(row: RequestRow): InspectTab {
+  if (row.responseBody) return "response";
+  if (row.requestHeaders || row.responseHeaders) return "headers";
+  if (row.requestBody) return "request";
+  return "headers";
+}
+
+function matchesQuery(item: TrailItem, needle: string): boolean {
+  if (!needle) return true;
+  if (item.kind === "console") {
+    return (
+      item.row.text.toLowerCase().includes(needle) ||
+      item.row.level.toLowerCase().includes(needle)
+    );
+  }
+  const { row } = item;
+  if (
+    row.method.toLowerCase().includes(needle) ||
+    row.address.toLowerCase().includes(needle) ||
+    row.url.toLowerCase().includes(needle) ||
+    row.outcome.toLowerCase().includes(needle)
+  ) {
+    return true;
+  }
+  if (row.requestBody?.toLowerCase().includes(needle)) return true;
+  if (row.responseBody?.toLowerCase().includes(needle)) return true;
+  if (
+    row.requestHeaders &&
+    Object.entries(row.requestHeaders).some(
+      ([k, v]) => k.toLowerCase().includes(needle) || v.toLowerCase().includes(needle),
+    )
+  ) {
+    return true;
+  }
+  if (
+    row.responseHeaders &&
+    Object.entries(row.responseHeaders).some(
+      ([k, v]) => k.toLowerCase().includes(needle) || v.toLowerCase().includes(needle),
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function RequestDetails({ row }: { row: RequestRow }) {
+  const [tab, setTab] = useState<InspectTab>(() => defaultInspectTab(row));
+  const [copied, flashCopied] = useFlash(1500);
+  const curl = useMemo(() => buildCurl(row), [row]);
+
+  const copyCurl = () => {
+    const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+    if (!clipboard?.writeText) return;
+    void clipboard.writeText(curl).then(() => flashCopied());
+  };
+
+  const hasHeaders = Boolean(row.requestHeaders || row.responseHeaders);
 
   return (
-    <>
-      {errors.length > 0 && (
-        <div className="mt-6">
-          <Eyebrow className="block px-1 pb-2 text-error">
-            {logsLabel(metadata)} · {errors.length}
-          </Eyebrow>
-          <ul className="space-y-2 rounded-lg bg-error p-3">
-            {errors.map((row, i) => (
-              <li key={i} className="break-words text-xs leading-relaxed text-error">
-                {row.text}
-                <Repeats row={row} />
-              </li>
-            ))}
-          </ul>
+    <div className="mt-1 space-y-3 rounded-lg bg-background p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-4" role="tablist" aria-label="Request details">
+          {(["headers", "request", "response"] as const).map((key) => {
+            const label = key === "headers" ? "Headers" : key === "request" ? "Request" : "Response";
+            const active = tab === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTab(key)}
+                className={cn(
+                  "border-b-2 pb-1 text-xs",
+                  active
+                    ? "border-current font-bold text-emphasis"
+                    : "border-transparent text-muted hover:text-emphasis",
+                )}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={copyCurl}
+          className="shrink-0 rounded-lg bg-elevated px-2.5 py-1 text-xs text-emphasis hover:bg-interactive-hover"
+        >
+          {copied ? "Copied" : "Copy as cURL"}
+        </button>
+      </div>
+
+      {tab === "headers" && (
+        <div className="space-y-2">
+          {hasHeaders ? (
+            <>
+              {row.requestHeaders && (
+                <div>
+                  <span className="mb-1 block text-xs text-muted">Request headers</span>
+                  <pre className="max-h-52 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
+                    <code>{JSON.stringify(row.requestHeaders, null, 2)}</code>
+                  </pre>
+                </div>
+              )}
+              {row.responseHeaders && (
+                <div>
+                  <span className="mb-1 block text-xs text-muted">Response headers</span>
+                  <pre className="max-h-52 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
+                    <code>{JSON.stringify(row.responseHeaders, null, 2)}</code>
+                  </pre>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No headers captured</p>
+          )}
         </div>
       )}
 
-      {others.length > 0 && (
-        <div className="mt-6">
-          <Eyebrow className="block px-1 pb-2">
-            {othersTitle} · {others.length}
-          </Eyebrow>
-          <ul className="max-h-80 space-y-2 overflow-y-auto overscroll-contain rounded-lg bg-elevated p-3">
-            {others.map((row, i) => (
-              <li key={i} className="break-words text-xs leading-relaxed text-default">
-                {mixed && <span className="text-muted">{row.level} </span>}
-                {row.text}
-                <Repeats row={row} />
-              </li>
-            ))}
-          </ul>
-        </div>
+      {tab === "request" && (
+        row.requestBody ? (
+          <pre className="max-h-60 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
+            <code>{formatPayload(row.requestBody)}</code>
+          </pre>
+        ) : (
+          <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No request body</p>
+        )
       )}
 
-      {requests.length > 0 && (
-        <div className="mt-6">
-          <Eyebrow className="block px-1 pb-2">
-            Requests · {requests.length}
-            {failed > 0 && <span className="text-error"> · {failed} failed</span>}
-          </Eyebrow>
-          <ul className="max-h-80 space-y-2 overflow-y-auto overscroll-contain rounded-lg bg-elevated p-3">
-            {requests.map((row, i) => (
-              <li key={i} className="flex items-baseline gap-2 text-xs leading-relaxed" title={row.url}>
-                <span className="min-w-8 shrink-0 text-muted">{row.method}</span>
-                <span className="min-w-0 flex-1 truncate text-default">{row.address}</span>
-                <span className={cn("shrink-0 tabular-nums", row.failed ? "text-error" : "text-muted")}>
-                  {row.outcome}
-                  {row.took && <span className="text-muted"> · {row.took}</span>}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
+      {tab === "response" && (
+        row.responseBody ? (
+          <pre className="max-h-60 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
+            <code>{formatPayload(row.responseBody)}</code>
+          </pre>
+        ) : (
+          <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No response body</p>
+        )
       )}
-    </>
+    </div>
+  );
+}
+
+/** The page's console messages and requests from just before the report:
+ *  searchable, filterable, synced with SessionReplay, and expandable inline
+ *  when opt-in redacted request payloads are present. */
+export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueTrailProps) {
+  const { errors, others } = useMemo(() => consoleRows(metadata), [metadata]);
+  const requests = useMemo(() => requestRows(metadata), [metadata]);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<FilterTab>("all");
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
+
+  const trailPresent = hasTrail(metadata);
+
+  const items = useMemo<TrailItem[]>(() => {
+    const allConsole: TrailItem[] = [...errors, ...others].map((row, i) => ({
+      kind: "console",
+      key: `c-${i}-${row.at ?? "none"}`,
+      at: row.at,
+      row,
+    }));
+    const allRequests: TrailItem[] = requests.map((row, i) => ({
+      kind: "request",
+      key: `r-${i}-${row.at}`,
+      at: row.at,
+      row,
+    }));
+    return [...allConsole, ...allRequests].sort(
+      (a, b) => (a.at ?? Number.NEGATIVE_INFINITY) - (b.at ?? Number.NEGATIVE_INFINITY),
+    );
+  }, [errors, others, requests]);
+
+  // Legacy reports (before trail existed): show console errors as before, or nothing.
+  if (!trailPresent) {
+    if (errors.length === 0) return null;
+    return (
+      <div className="mt-6">
+        <Eyebrow className="block px-1 pb-2 text-error">
+          {logsLabel(metadata)} · {errors.length}
+        </Eyebrow>
+        <ul className="space-y-2 rounded-lg bg-error p-3">
+          {errors.map((row, i) => (
+            <li key={i} className="break-words text-xs leading-relaxed text-error">
+              {row.text}
+              <Repeats row={row} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+
+  if (items.length === 0) return null;
+
+  const failedCount = requests.filter((row) => row.failed).length;
+  const needle = query.trim().toLowerCase();
+
+  const visible = items.filter((item) => {
+    if (filter === "errors" && !(item.kind === "console" && item.row.level === "error")) return false;
+    if (filter === "failed" && !(item.kind === "request" && item.row.failed)) return false;
+    return matchesQuery(item, needle);
+  });
+
+  // Highlight the latest timestamped event at or before the current replay clock.
+  let activeKey: string | null = null;
+  if (replayStart !== undefined && replayTime !== undefined) {
+    const currentEpoch = replayStart + replayTime;
+    for (const item of visible) {
+      if (item.at !== undefined && item.at <= currentEpoch) {
+        activeKey = item.key;
+      }
+    }
+  }
+
+  return (
+    <section className="mt-6 space-y-3 rounded-xl bg-elevated p-4" aria-label="Trail">
+      <h3 className="text-sm font-bold text-emphasis">Trail</h3>
+
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        placeholder="Search logs and requests"
+        aria-label="Search logs and requests"
+        className="w-full rounded-lg bg-background px-3 py-2 text-xs text-emphasis outline-none focus:ring-1 focus:ring-focus"
+      />
+
+      <div className="flex items-center gap-5" role="tablist" aria-label="Trail filters">
+        {(
+          [
+            { key: "all", label: "All" },
+            { key: "errors", label: `Errors · ${errors.length}` },
+            { key: "failed", label: `Failed · ${failedCount}` },
+          ] as const
+        ).map((tab) => {
+          const active = filter === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(tab.key)}
+              className={cn(
+                "border-b-2 pb-1.5 text-xs",
+                active
+                  ? "border-current font-bold text-emphasis"
+                  : "border-transparent text-muted hover:text-emphasis",
+              )}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {visible.length === 0 ? (
+        <p className="px-1 py-2 text-xs text-muted">No matching events</p>
+      ) : (
+        <ul className="max-h-96 space-y-1 overflow-y-auto overscroll-contain">
+          {visible.map((item) => {
+            const clock = relativeClock(item.at, replayStart);
+            const isActive = item.key === activeKey;
+
+            if (item.kind === "console") {
+              const isError = item.row.level === "error";
+              const clickable = onSeek !== undefined && item.at !== undefined;
+              const content = (
+                <>
+                  {clock !== undefined && (
+                    <span className={cn("shrink-0 tabular-nums", isError ? "text-error" : "text-muted")}>
+                      {clock}
+                    </span>
+                  )}
+                  <span className={cn("shrink-0 font-bold", isError ? "text-error" : "text-muted")}>
+                    {item.row.level}
+                  </span>
+                  <span className={cn("min-w-0 flex-1 break-words", isError ? "text-error" : "text-default")}>
+                    {item.row.text}
+                    <Repeats row={item.row} />
+                  </span>
+                </>
+              );
+
+              return (
+                <li key={item.key} data-active={isActive ? "true" : undefined}>
+                  {clickable ? (
+                    <button
+                      type="button"
+                      onClick={() => item.at !== undefined && onSeek(item.at)}
+                      className={cn(
+                        "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
+                        isActive && "bg-interactive-hover",
+                      )}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div
+                      className={cn(
+                        "flex items-baseline gap-2 rounded-lg px-2.5 py-2 text-xs leading-relaxed",
+                        isActive && "bg-interactive-hover",
+                      )}
+                    >
+                      {content}
+                    </div>
+                  )}
+                </li>
+              );
+            }
+
+            const { row } = item;
+            const expanded = expandedKey === item.key;
+
+            return (
+              <li key={item.key} title={row.url} data-active={isActive ? "true" : undefined}>
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  onClick={() => {
+                    setExpandedKey((prev) => (prev === item.key ? null : item.key));
+                    onSeek?.(row.at);
+                  }}
+                  className={cn(
+                    "flex w-full items-baseline justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed hover:bg-interactive-hover",
+                    (isActive || expanded) && "bg-interactive-hover",
+                  )}
+                >
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    {clock !== undefined && (
+                      <span className={cn("shrink-0 tabular-nums", row.failed ? "text-error" : "text-muted")}>
+                        {clock}
+                      </span>
+                    )}
+                    <span className={cn("truncate", row.failed ? "text-error" : "text-default")}>
+                      {row.method} {row.address}
+                    </span>
+                  </span>
+                  <span
+                    className={cn(
+                      "shrink-0 tabular-nums",
+                      row.failed ? "font-bold text-error" : "text-muted",
+                    )}
+                  >
+                    {row.outcome}
+                    {row.took && <span className={row.failed ? "text-error" : "text-muted"}> · {row.took}</span>}
+                  </span>
+                </button>
+                {expanded && <RequestDetails row={row} />}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }

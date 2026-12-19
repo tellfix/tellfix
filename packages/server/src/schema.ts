@@ -39,9 +39,18 @@ export const reportFieldSchema = z.object({
 });
 
 /** Caps on the page's trail. The widget keeps 50 of each and cuts text at
- *  2,000 characters and addresses at 500; these leave room above that, and
- *  stop a report from carrying more. */
-export const TRAIL_LIMITS = { entries: 100, text: 4_000, url: 2_000, method: 20 } as const;
+ *  2,000 characters, addresses at 500, and opt-in bodies at 4,096; these leave
+ *  room above that, and stop a report from carrying more. */
+export const TRAIL_LIMITS = {
+  entries: 100,
+  text: 4_000,
+  url: 2_000,
+  method: 20,
+  body: 8_192,
+  headers: 50,
+  headerName: 100,
+  headerValue: 1_000,
+} as const;
 
 export const consoleEntrySchema = z.object({
   at: z.number(),
@@ -50,6 +59,12 @@ export const consoleEntrySchema = z.object({
   repeats: z.number().int().positive().optional(),
 });
 
+const headersSchema = z
+  .record(z.string().max(TRAIL_LIMITS.headerName), z.string().max(TRAIL_LIMITS.headerValue))
+  .refine((headers) => Object.keys(headers).length <= TRAIL_LIMITS.headers, {
+    message: "Too many headers",
+  });
+
 export const requestEntrySchema = z.object({
   at: z.number(),
   method: z.string().max(TRAIL_LIMITS.method),
@@ -57,6 +72,10 @@ export const requestEntrySchema = z.object({
   status: z.number().int().min(0).max(999).optional(),
   ms: z.number().min(0).optional(),
   failed: z.enum(["network", "aborted", "timeout"]).optional(),
+  requestHeaders: headersSchema.optional(),
+  responseHeaders: headersSchema.optional(),
+  requestBody: z.string().max(TRAIL_LIMITS.body).optional(),
+  responseBody: z.string().max(TRAIL_LIMITS.body).optional(),
 });
 
 /** Caps on what a native SDK says about the app, device and SDK. */

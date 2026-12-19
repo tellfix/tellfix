@@ -1,11 +1,13 @@
 import type { CapturedMetadata, ConsoleLevel } from "@tellfix/shared";
-import { duration, requestAddress, requestFailed, untrailedErrors } from "@tellfix/cli/src/timeline.ts";
+import { duration, requestAddress, requestFailed, signedClock, untrailedErrors } from "@tellfix/cli/src/timeline.ts";
 
 // The page's trail (its console messages and requests) as the report's side
 // panel lists them. The words come from the CLI's timeline, so the dashboard,
 // the CLI and an agent over MCP describe a request the same way.
 
 export interface ConsoleRow {
+  /** Epoch milliseconds when logged; absent for legacy `consoleErrors` without a trail. */
+  at?: number;
   level: ConsoleLevel;
   text: string;
   /** How many times the line came in a row; 1 for once. */
@@ -15,12 +17,17 @@ export interface ConsoleRow {
 /** The console errors (red, as before the trail) and everything else the
  *  trail kept, each oldest first. An older report has only its error list. */
 export function consoleRows(metadata: CapturedMetadata): { errors: ConsoleRow[]; others: ConsoleRow[] } {
-  const rows = (metadata.console ?? []).map((entry) => ({
+  const rows: ConsoleRow[] = (metadata.console ?? []).map((entry) => ({
+    at: entry.at,
     level: entry.level,
     text: entry.text,
     repeats: entry.repeats ?? 1,
   }));
-  const untrailed = untrailedErrors(metadata).map((text) => ({ level: "error" as const, text, repeats: 1 }));
+  const untrailed: ConsoleRow[] = untrailedErrors(metadata).map((text) => ({
+    level: "error" as const,
+    text,
+    repeats: 1,
+  }));
   return {
     errors: [...untrailed, ...rows.filter((row) => row.level === "error")],
     others: rows.filter((row) => row.level !== "error"),
@@ -32,22 +39,29 @@ export function othersLabel(others: readonly ConsoleRow[]): string {
   return others.every((row) => row.level === "warn") ? "Console warnings" : "Console messages";
 }
 
-interface RequestRow {
+export interface RequestRow {
+  /** Epoch milliseconds when the request started. */
+  at: number;
   method: string;
   /** A path on the page's own origin, else the whole address. */
   address: string;
-  /** The full address, for the row's tooltip. */
+  /** The full redacted address, for the row's tooltip and cURL. */
   url: string;
   /** `500`, `Failed: network`, `No response yet`. */
   outcome: string;
   /** `1.2 s`, when the request ended. */
   took?: string;
   failed: boolean;
+  requestHeaders?: Record<string, string>;
+  responseHeaders?: Record<string, string>;
+  requestBody?: string;
+  responseBody?: string;
 }
 
 /** The requests the page made, oldest first. */
 export function requestRows(metadata: CapturedMetadata): RequestRow[] {
   return (metadata.requests ?? []).map((request) => ({
+    at: request.at,
     method: request.method,
     address: requestAddress(request.url, metadata.url),
     url: request.url,
@@ -59,5 +73,53 @@ export function requestRows(metadata: CapturedMetadata): RequestRow[] {
           : "No response yet",
     ...(request.ms !== undefined && { took: duration(request.ms) }),
     failed: requestFailed(request),
+    ...(request.requestHeaders && { requestHeaders: request.requestHeaders }),
+    ...(request.responseHeaders && { responseHeaders: request.responseHeaders }),
+    ...(request.requestBody !== undefined && { requestBody: request.requestBody }),
+    ...(request.responseBody !== undefined && { responseBody: request.responseBody }),
   }));
+}
+
+/** Relative clock label against the recording start (`0:14`, or `-0:03` before Record). */
+export function relativeClock(at: number | undefined, startTime: number | undefined): string | undefined {
+  if (at === undefined || startTime === undefined) return undefined;
+  return signedClock(at - startTime);
+}
+
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+/** A reproducible `curl` command using the already-redacted URL, headers, and body. */
+export function buildCurl(row: Pick<RequestRow, "method" | "url" | "requestHeaders" | "requestBody">): string {
+  const parts = ["curl"];
+  if (row.method !== "GET" || row.requestBody) {
+    parts.push("-X", row.method);
+  }
+  parts.push(shellQuote(row.url));
+  if (row.requestHeaders) {
+    for (const [name, value] of Object.entries(row.requestHeaders)) {
+      parts.push("-H", shellQuote(`${name}: ${value}`));
+    }
+  }
+  if (row.requestBody) {
+    parts.push("--data-raw", shellQuote(row.requestBody));
+  }
+  return parts.join(" ");
+}
+
+/** Pretty-print a JSON body for inline inspection, or return plain text as-is. */
+export function formatPayload(body: string): string {
+  const trimmed = body.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(body);
+      if (parsed && typeof parsed === "object") {
+        return JSON.stringify(parsed, null, 2);
+      }
+    } catch {
+      // fall through to raw text
+    }
+  }
+  return body;
 }

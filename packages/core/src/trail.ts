@@ -1,6 +1,6 @@
 import type { ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
 import { earlyErrors } from "./early.ts";
-import { redactUrl } from "./redact.ts";
+import { redactBody, redactHeaders, redactUrl } from "./redact.ts";
 import { stringify } from "./stringify.ts";
 
 // The page's recent past, for a bug report: console messages and the requests
@@ -10,14 +10,18 @@ import { stringify } from "./stringify.ts";
 // so every wrapper here only watches. It calls the original first, hands back
 // exactly what the original returned, and swallows any error of its own: a
 // bug in here must never change or break a request or a log line. Requests
-// are recorded as method, address, status and time, never their headers or
-// bodies, and the address loses its secrets (`redactUrl`).
+// are recorded as method, address, status and time by default (the address
+// loses its secrets via `redactUrl`); headers and text bodies are only
+// captured, redacted, and truncated when the host explicitly opts in.
 
 /** How many of each the trail keeps. */
 export const TRAIL_MAX = 50;
 /** The longest a console message or an address is kept. */
 const TEXT_MAX = 2_000;
 const URL_MAX = 500;
+/** Default and maximum per-request body character cap for opt-in payload capture. */
+const DEFAULT_MAX_BODY_BYTES = 4_096;
+const MAX_BODY_BYTES_CAP = 8_192;
 /** A line logged again within this long (ms) of its first time counts as a
  *  repeat of it rather than a new line. */
 const REPEAT_WINDOW = 1_000;
@@ -88,9 +92,22 @@ export function onConsole(levels: readonly ConsoleLevel[], listen: ConsoleListen
 
 // --- network -----------------------------------------------------------------
 
+export type PayloadCaptureMode = false | "errors" | "all";
+
+interface RequestPayloadConfig {
+  capturePayloads: PayloadCaptureMode;
+  maxBodyBytes: number;
+  redactHeaders?: readonly (string | RegExp)[];
+}
+
 type RequestListener = (entry: RequestEntry) => void;
 
-const requestListeners = new Set<RequestListener>();
+interface RequestSubscription {
+  listen: RequestListener;
+  payload: RequestPayloadConfig;
+}
+
+const requestSubs = new Set<RequestSubscription>();
 let networkUnpatch: (() => void) | null = null;
 /** Set while Tellfix sends a report itself (`untracked`). */
 let quiet = false;
@@ -106,21 +123,34 @@ export function untracked<T>(send: () => T): T {
   }
 }
 
-/** A new entry for a request starting now, shown to every listener, or null
- *  when nobody listens or it isn't a network request. Listeners keep the same
- *  object, so `end` fills in the status where they all see it. */
-function startRequest(method: string, rawUrl: string): RequestEntry | null {
-  if (quiet || requestListeners.size === 0) return null;
+type RequestOutcome = { status: number } | { failed: NonNullable<RequestEntry["failed"]> };
+
+interface ActiveRequest {
+  items: Array<{ entry: RequestEntry; payload: RequestPayloadConfig }>;
+  anyPayloads: boolean;
+}
+
+/** A new request starting now, handed to every active trail listener, or null
+ *  when nobody listens or it isn't an HTTP(S) request. */
+function startRequest(method: string, rawUrl: string): ActiveRequest | null {
+  if (quiet || requestSubs.size === 0) return null;
   // as fetch and XHR resolve it: against the page's <base href>, if it has one
   const absolute = new URL(rawUrl, document.baseURI);
   if (absolute.protocol !== "http:" && absolute.protocol !== "https:") return null;
-  const entry: RequestEntry = {
+  const base: RequestEntry = {
     at: Date.now(),
     method: method.toUpperCase().slice(0, 20),
     url: redactUrl(absolute.href).slice(0, URL_MAX),
   };
-  for (const listen of requestListeners) listen(entry);
-  return entry;
+  const items: ActiveRequest["items"] = [];
+  let anyPayloads = false;
+  for (const sub of requestSubs) {
+    const entry: RequestEntry = { ...base };
+    sub.listen(entry);
+    items.push({ entry, payload: sub.payload });
+    if (sub.payload.capturePayloads !== false) anyPayloads = true;
+  }
+  return { items, anyPayloads };
 }
 
 /** Whether an `ignore` rule matches the address. A /g or /y pattern keeps
@@ -139,7 +169,7 @@ export function cut(text: string, max: number): string {
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
 }
 
-function end(entry: RequestEntry, outcome: { status: number } | { failed: NonNullable<RequestEntry["failed"]> }): void {
+function end(entry: RequestEntry, outcome: RequestOutcome): void {
   // a clock set back mid-request would give a negative time
   entry.ms = Math.max(0, Date.now() - entry.at);
   Object.assign(entry, outcome);
@@ -148,6 +178,162 @@ function end(entry: RequestEntry, outcome: { status: number } | { failed: NonNul
 function failure(error: unknown): NonNullable<RequestEntry["failed"]> {
   const name = (error as { name?: unknown } | null)?.name;
   return name === "AbortError" ? "aborted" : name === "TimeoutError" ? "timeout" : "network";
+}
+
+function wantsPayload(mode: PayloadCaptureMode, outcome: RequestOutcome): boolean {
+  if (mode === "all") return true;
+  if (mode === "errors") return "failed" in outcome || outcome.status >= 400;
+  return false;
+}
+
+function isTextContentType(contentType: string | null | undefined): boolean {
+  if (!contentType) return true;
+  const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return (
+    mime === "" ||
+    mime.startsWith("text/") ||
+    mime === "application/json" ||
+    mime.endsWith("+json") ||
+    mime === "application/xml" ||
+    mime.endsWith("+xml") ||
+    mime === "application/x-www-form-urlencoded" ||
+    mime === "application/javascript" ||
+    mime === "application/graphql"
+  );
+}
+
+function headersToRecord(input: HeadersInit | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!input) return out;
+  try {
+    if (typeof Headers !== "undefined" && input instanceof Headers) {
+      input.forEach((value, key) => {
+        out[key] = value;
+      });
+    } else if (Array.isArray(input)) {
+      for (const pair of input) {
+        if (Array.isArray(pair) && pair.length >= 2) {
+          out[pair[0]] = pair[1];
+        }
+      }
+    } else if (typeof input === "object") {
+      for (const [key, value] of Object.entries(input)) {
+        if (value !== undefined) out[key] = String(value);
+      }
+    }
+  } catch {
+    // ignore unreadable headers
+  }
+  return out;
+}
+
+function parseXhrHeaders(raw: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const line of raw.split(/\r?\n/)) {
+    const colon = line.indexOf(":");
+    if (colon <= 0) continue;
+    const key = line.slice(0, colon).trim();
+    const value = line.slice(colon + 1).trim();
+    if (key) out[key] = value;
+  }
+  return out;
+}
+
+function extractTextBody(body: unknown): string | undefined {
+  if (typeof body === "string") return body;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return body.toString();
+  return undefined;
+}
+
+function headerValue(headers: Record<string, string> | undefined, target: string): string | undefined {
+  if (!headers) return undefined;
+  const lower = target.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return undefined;
+}
+
+function attachSyncPayloads(
+  entry: RequestEntry,
+  payload: RequestPayloadConfig,
+  rawReqHeaders: Record<string, string> | undefined,
+  rawReqBody: string | undefined,
+  rawResHeaders: Record<string, string> | undefined,
+  rawResBody: string | undefined,
+  reqContentType: string | undefined,
+  resContentType: string | undefined,
+): void {
+  if (rawReqHeaders && Object.keys(rawReqHeaders).length > 0) {
+    const redacted = redactHeaders(rawReqHeaders, payload.redactHeaders);
+    if (Object.keys(redacted).length > 0) entry.requestHeaders = redacted;
+  }
+  if (rawReqBody && isTextContentType(reqContentType)) {
+    const redacted = redactBody(rawReqBody, payload.maxBodyBytes, reqContentType);
+    if (redacted) entry.requestBody = redacted;
+  }
+  if (rawResHeaders && Object.keys(rawResHeaders).length > 0) {
+    const redacted = redactHeaders(rawResHeaders, payload.redactHeaders);
+    if (Object.keys(redacted).length > 0) entry.responseHeaders = redacted;
+  }
+  if (rawResBody && isTextContentType(resContentType)) {
+    const redacted = redactBody(rawResBody, payload.maxBodyBytes, resContentType);
+    if (redacted) entry.responseBody = redacted;
+  }
+}
+
+function applyPayloads(
+  active: ActiveRequest,
+  outcome: RequestOutcome,
+  rawReqHeaders?: Record<string, string>,
+  rawReqBody?: string,
+  rawResHeaders?: Record<string, string>,
+  rawResBody?: string | Promise<string | undefined>,
+): void {
+  const reqContentType = headerValue(rawReqHeaders, "content-type");
+  const resContentType = headerValue(rawResHeaders, "content-type");
+  const syncResBody = typeof rawResBody === "string" ? rawResBody : undefined;
+  const awaitingResBody: Array<{ entry: RequestEntry; payload: RequestPayloadConfig }> = [];
+
+  for (const item of active.items) {
+    const { entry, payload } = item;
+    end(entry, outcome);
+    if (!wantsPayload(payload.capturePayloads, outcome)) continue;
+    try {
+      attachSyncPayloads(
+        entry,
+        payload,
+        rawReqHeaders,
+        rawReqBody,
+        rawResHeaders,
+        syncResBody,
+        reqContentType,
+        resContentType,
+      );
+      if (rawResBody && typeof rawResBody !== "string") awaitingResBody.push(item);
+    } catch {
+      // payload capture errors must never affect the host page
+    }
+  }
+
+  if (rawResBody && typeof rawResBody !== "string" && awaitingResBody.length > 0) {
+    void rawResBody
+      .then((text) => {
+        if (!text) return;
+        for (const { entry, payload } of awaitingResBody) {
+          try {
+            const redacted = redactBody(text, payload.maxBodyBytes, resContentType);
+            if (redacted) entry.responseBody = redacted;
+          } catch {
+            // swallow redaction errors
+          }
+        }
+      })
+      .catch(() => {
+        // swallow clone/read errors
+      });
+  }
 }
 
 function patchNetwork(): () => void {
@@ -160,11 +346,43 @@ function patchNetwork(): () => void {
       try {
         const [input, init] = args;
         const request = typeof Request !== "undefined" && input instanceof Request ? input : null;
-        const entry = startRequest(init?.method ?? request?.method ?? "GET", request ? request.url : String(input));
-        if (entry) {
+        const active = startRequest(init?.method ?? request?.method ?? "GET", request ? request.url : String(input));
+        if (active) {
+          const rawReqHeaders = active.anyPayloads
+            ? headersToRecord(init?.headers ?? request?.headers)
+            : undefined;
+          const rawReqBody = active.anyPayloads ? extractTextBody(init?.body) : undefined;
           result.then(
-            (res) => end(entry, { status: res.status }),
-            (error: unknown) => end(entry, { failed: failure(error) }),
+            (res) => {
+              const outcome: RequestOutcome = { status: res.status };
+              if (!active.anyPayloads || !active.items.some((i) => wantsPayload(i.payload.capturePayloads, outcome))) {
+                for (const { entry } of active.items) end(entry, outcome);
+                return;
+              }
+              let rawResHeaders: Record<string, string> | undefined;
+              let rawResBody: Promise<string | undefined> | undefined;
+              try {
+                rawResHeaders = headersToRecord(res.headers);
+                const contentType = headerValue(rawResHeaders, "content-type");
+                if (isTextContentType(contentType) && typeof res.clone === "function") {
+                  rawResBody = res
+                    .clone()
+                    .text()
+                    .catch(() => undefined);
+                }
+              } catch {
+                // swallow clone or header read errors
+              }
+              applyPayloads(active, outcome, rawReqHeaders, rawReqBody, rawResHeaders, rawResBody);
+            },
+            (error: unknown) => {
+              const outcome: RequestOutcome = { failed: failure(error) };
+              if (!active.anyPayloads) {
+                for (const { entry } of active.items) end(entry, outcome);
+                return;
+              }
+              applyPayloads(active, outcome, rawReqHeaders, rawReqBody);
+            },
           );
         }
       } catch {
@@ -180,25 +398,62 @@ function patchNetwork(): () => void {
 
   if (typeof XMLHttpRequest === "function") {
     const proto = XMLHttpRequest.prototype;
-    const { open, send } = proto;
-    const opened = new WeakMap<XMLHttpRequest, { method: string; url: string }>();
+    const { open, send, setRequestHeader } = proto;
+    const opened = new WeakMap<XMLHttpRequest, { method: string; url: string; headers: Record<string, string> }>();
     const patchedOpen = function (this: XMLHttpRequest, ...args: unknown[]) {
       try {
-        opened.set(this, { method: String(args[0]), url: String(args[1]) });
+        opened.set(this, { method: String(args[0]), url: String(args[1]), headers: {} });
       } catch {
         // unrecorded, not broken
       }
       return (open as (...a: unknown[]) => void).apply(this, args);
     } as typeof proto.open;
+    const patchedSetRequestHeader =
+      typeof setRequestHeader === "function"
+        ? function (this: XMLHttpRequest, name: string, value: string) {
+            try {
+              const info = opened.get(this);
+              if (info) info.headers[name] = value;
+            } catch {
+              // unrecorded, not broken
+            }
+            return Reflect.apply(setRequestHeader, this, [name, value]);
+          }
+        : undefined;
     const patchedSend = function (this: XMLHttpRequest, ...args: Parameters<typeof proto.send>) {
       try {
         const request = opened.get(this);
-        const entry = request ? startRequest(request.method, request.url) : null;
-        if (entry) {
+        const active = request ? startRequest(request.method, request.url) : null;
+        if (active) {
+          const rawReqHeaders = active.anyPayloads && request ? { ...request.headers } : undefined;
+          const rawReqBody = active.anyPayloads ? extractTextBody(args[0]) : undefined;
           let failed: NonNullable<RequestEntry["failed"]> = "network";
           this.addEventListener("abort", () => (failed = "aborted"));
           this.addEventListener("timeout", () => (failed = "timeout"));
-          this.addEventListener("loadend", () => end(entry, this.status ? { status: this.status } : { failed }));
+          this.addEventListener("loadend", () => {
+            const outcome: RequestOutcome = this.status ? { status: this.status } : { failed };
+            if (!active.anyPayloads || !active.items.some((i) => wantsPayload(i.payload.capturePayloads, outcome))) {
+              for (const { entry } of active.items) end(entry, outcome);
+              return;
+            }
+            let rawResHeaders: Record<string, string> | undefined;
+            let rawResBody: string | undefined;
+            try {
+              if (this.status) {
+                if (typeof this.getAllResponseHeaders === "function") {
+                  rawResHeaders = parseXhrHeaders(this.getAllResponseHeaders());
+                }
+                const contentType = headerValue(rawResHeaders, "content-type");
+                const isTextType = !this.responseType || this.responseType === "text";
+                if (isTextType && isTextContentType(contentType) && typeof this.responseText === "string") {
+                  rawResBody = this.responseText;
+                }
+              }
+            } catch {
+              // swallow response reading errors
+            }
+            applyPayloads(active, outcome, rawReqHeaders, rawReqBody, rawResHeaders, rawResBody);
+          });
         }
       } catch {
         // unrecorded, not broken
@@ -207,9 +462,13 @@ function patchNetwork(): () => void {
     };
     proto.open = patchedOpen;
     proto.send = patchedSend;
+    if (patchedSetRequestHeader) proto.setRequestHeader = patchedSetRequestHeader;
     undo.push(() => {
       if (proto.open === patchedOpen) proto.open = open;
       if (proto.send === patchedSend) proto.send = send;
+      if (patchedSetRequestHeader && proto.setRequestHeader === patchedSetRequestHeader) {
+        proto.setRequestHeader = setRequestHeader;
+      }
     });
   }
 
@@ -221,12 +480,13 @@ function patchNetwork(): () => void {
 /** Hear every request the page starts. `fetch` and `XMLHttpRequest` are
  *  wrapped once, however many listen, and restored when the last of them
  *  unsubscribes. */
-function onRequest(listen: RequestListener): () => void {
-  requestListeners.add(listen);
+function onRequest(listen: RequestListener, payload: RequestPayloadConfig): () => void {
+  const sub: RequestSubscription = { listen, payload };
+  requestSubs.add(sub);
   networkUnpatch ??= patchNetwork();
   return () => {
-    requestListeners.delete(listen);
-    if (requestListeners.size > 0) return;
+    requestSubs.delete(sub);
+    if (requestSubs.size > 0) return;
     networkUnpatch?.();
     networkUnpatch = null;
   };
@@ -245,6 +505,17 @@ export interface TrailOptions {
   /** Requests to leave out: an address containing the string, or matching
    *  the pattern. */
   ignore?: readonly (string | RegExp)[];
+  /** Opt-in capture of redacted request/response headers and text bodies.
+   *  Default `false`: sends no headers or bodies until explicitly enabled.
+   *  `"errors"` records payloads only for status 400+ or network failures;
+   *  `"all"` records payloads for every request. */
+  capturePayloads?: PayloadCaptureMode;
+  /** Per-request text body truncation limit (characters). Default 4,096 (4 KB),
+   *  capped at 8,192 (8 KB). */
+  maxBodyBytes?: number;
+  /** Additional header names or patterns whose values should be replaced with
+   *  `"redacted"`. */
+  redactHeaders?: readonly (string | RegExp)[];
 }
 
 /** What a report carries from the trail. */
@@ -270,8 +541,23 @@ export interface Trail {
   stop(): void;
 }
 
+function cloneRequest(r: RequestEntry): RequestEntry {
+  return {
+    ...r,
+    ...(r.requestHeaders && { requestHeaders: { ...r.requestHeaders } }),
+    ...(r.responseHeaders && { responseHeaders: { ...r.responseHeaders } }),
+  };
+}
+
 /** Start keeping the page's console messages and requests. */
-export function captureTrail({ console: levels = "warn", network = true, ignore = [] }: TrailOptions = {}): Trail {
+export function captureTrail({
+  console: levels = "warn",
+  network = true,
+  ignore = [],
+  capturePayloads = false,
+  maxBodyBytes = DEFAULT_MAX_BODY_BYTES,
+  redactHeaders: extraRedactHeaders,
+}: TrailOptions = {}): Trail {
   const messages: ConsoleEntry[] = [];
   const requests: RequestEntry[] = [];
   const stops: (() => void)[] = [];
@@ -307,6 +593,11 @@ export function captureTrail({ console: levels = "warn", network = true, ignore 
   }
 
   if (network) {
+    const payloadConfig: RequestPayloadConfig = {
+      capturePayloads,
+      maxBodyBytes: Math.max(0, Math.min(maxBodyBytes, MAX_BODY_BYTES_CAP)),
+      redactHeaders: extraRedactHeaders,
+    };
     stops.push(
       onRequest((entry) => {
         if (ignore.some((rule) => ignores(rule, entry.url))) return;
@@ -316,7 +607,7 @@ export function captureTrail({ console: levels = "warn", network = true, ignore 
         // is the one most likely to explain the bug.
         const fine = requests.findIndex((r) => r.status !== undefined && r.status < 400);
         requests.splice(fine === -1 ? 0 : fine, 1);
-      }),
+      }, payloadConfig),
     );
   }
 
@@ -328,7 +619,7 @@ export function captureTrail({ console: levels = "warn", network = true, ignore 
     const made = network ? requests.filter((r) => r.at <= until) : undefined;
     return (): TrailSnapshot => ({
       ...(logged && { console: logged.map((m) => ({ ...m })) }),
-      ...(made && { requests: made.map((r) => ({ ...r })) }),
+      ...(made && { requests: made.map(cloneRequest) }),
     });
   };
 
