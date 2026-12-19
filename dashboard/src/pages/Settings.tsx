@@ -12,6 +12,7 @@ import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
+import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { api, isAuthRedirect } from "../lib/api";
@@ -365,9 +366,12 @@ export function Settings() {
         <div>
           <SettingsSection
             label="Install"
-            hint="Paste before </body> on every page you want feedback from."
+            hint="Pick where your app runs, add Tellfix there, then check the connection below."
           >
-            <InstallSnippet projectKey={project.key} />
+            <div className="space-y-4">
+              <InstallSnippet projectKey={project.key} projectId={project.id} />
+              <VerifyInstallPanel project={project} onProjectChange={setProject} />
+            </div>
           </SettingsSection>
 
           {has("features") && (

@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project, ReceivedInvite, Team } from "@tellfix/shared";
 
 const sessionState = vi.hoisted(() => ({
@@ -16,7 +16,7 @@ vi.mock("@hono/auth-js/react", () => ({
   authConfigManager: { setConfig: vi.fn() },
 }));
 
-import { appRoutes } from "./App";
+import { appRoutes, preloadPages } from "./App";
 import { TooltipProvider } from "./components/ui/tooltip";
 import * as bootCache from "./lib/boot-cache";
 import { clearBootCache } from "./lib/boot-cache";
@@ -115,6 +115,10 @@ async function bootAt(initialEntry: string) {
   await flush();
   return { host, router };
 }
+
+// Pages are lazy chunks: have them all in hand, so a test's few ticks go to
+// the requests under test rather than to importing page modules.
+beforeAll(() => preloadPages());
 
 beforeEach(() => {
   clearBootCache();

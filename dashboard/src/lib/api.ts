@@ -3,6 +3,7 @@ import type {
   AzureDevopsProject,
   AzureDevopsTeam,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
   BillingPeriod,
@@ -36,6 +37,7 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectInstallStatus,
   ProjectTag,
   ReviewLink,
   ReviewLinks,
@@ -258,6 +260,8 @@ export const api = {
   createProject: (body: { name: string; allowedOrigins?: string[]; teamId?: string }) =>
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   getProject: (id: string) => req<Project>(`/api/projects/${id}`),
+  getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
+  createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
@@ -371,6 +375,9 @@ export const api = {
     req<AzureDevopsWorkItemTypeInfo>(
       `/api/integrations/connections/${connectionId}/work-item-type?${new URLSearchParams({ project, type })}`,
     ),
+  /** The Service Hook URL and secret for an Azure DevOps destination, for the Team's admins. */
+  adoWebhook: (projectId: string) =>
+    req<AzureDevopsWebhookSetup>(`/api/projects/${projectId}/destinations/azure-devops/webhook`),
   /** Connects (or reconnects) a Shortcut workspace with an API token; says
    *  whether Tellfix could add the webhook that syncs status back. */
   // `replaces`: the connection a new token is for, refused for another workspace.
