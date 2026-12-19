@@ -5,7 +5,8 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { linearAccessToken } from "../src/integrations/linear.ts";
-import { pushStatusToLinear } from "../src/integrations/linear-sync.ts";
+import { linearSync } from "../src/integrations/linear-sync.ts";
+import { pushStatus } from "../src/integrations/status-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -377,18 +378,18 @@ describe("filing reports in Linear", () => {
       const issue = await makeIssue(project.id, { text: "Broken" });
       await deliverIssue(testDeps, issue.id);
       const row = (await getStore().issues.get(issue.id))!;
-      await pushStatusToLinear(testDeps, "new", { ...row, status: "in_progress" });
+      await pushStatus(testDeps, linearSync, "new", { ...row, status: "in_progress" });
       // Done in Linear already (canceled): resolving in Tellfix leaves it there.
       linear.move("issue-1", "st-canceled");
       await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-      await pushStatusToLinear(testDeps, "new", (await getStore().issues.get(issue.id))!);
+      await pushStatus(testDeps, linearSync, "new", (await getStore().issues.get(issue.id))!);
       expect(linear.moves()).toEqual([]);
 
       const off = await connected({ syncStatus: false });
       const other = await makeIssue(off.project.id, { text: "Broken" });
       await deliverIssue(testDeps, other.id);
       await getStore().triage.apply([other.id], { status: "resolved" }, null);
-      await pushStatusToLinear(testDeps, "new", (await getStore().issues.get(other.id))!);
+      await pushStatus(testDeps, linearSync, "new", (await getStore().issues.get(other.id))!);
       expect(linear.moves()).toEqual([]);
     });
   });

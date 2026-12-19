@@ -175,12 +175,6 @@ export function issuesOptions(
   };
 }
 
-/** Whether issues a destination filed follow their report's status, and
- *  the other way round. A destination saved without saying does. */
-export function syncsLinearStatus(config: Pick<LinearDestinationConfig, "syncStatus">): boolean {
-  return config.syncStatus !== false;
-}
-
 export type PreparedLinearDestination =
   | { ok: true; config: LinearDestinationConfig }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
