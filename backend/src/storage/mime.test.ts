@@ -18,6 +18,11 @@ describe("storage mime helpers", () => {
     expect(safeStorageContentType("audio/webm;codecs=opus")).toBe("audio/webm");
     expect(safeStorageContentType("application/json")).toBe("application/json");
     expect(safeStorageContentType("application/gzip")).toBe("application/gzip");
+    // Every audio and video type ingest takes keeps its type, for playback.
+    expect(safeStorageContentType("audio/3gpp")).toBe("audio/3gpp");
+    expect(safeStorageContentType("audio/x-wav")).toBe("audio/x-wav");
+    expect(safeStorageContentType("video/quicktime")).toBe("video/quicktime");
+    expect(safeStorageContentType("video/x-matroska; codecs=avc1")).toBe("video/x-matroska");
 
     expect(safeStorageContentType("image/svg+xml")).toBe("application/octet-stream");
     expect(safeStorageContentType("image/svg+xml; charset=utf-8")).toBe("application/octet-stream");
@@ -25,6 +30,8 @@ describe("storage mime helpers", () => {
     expect(safeStorageContentType("application/javascript")).toBe("application/octet-stream");
     expect(safeStorageContentType("text/xml")).toBe("application/octet-stream");
     expect(safeStorageContentType("")).toBe("application/octet-stream");
+    expect(safeStorageContentType("audio/")).toBe("application/octet-stream");
+    expect(safeStorageContentType("audio/<script>")).toBe("application/octet-stream");
   });
 
   it("never maps svg or html extensions in mimeForKey", () => {

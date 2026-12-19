@@ -16,7 +16,9 @@ describe("S3Storage", () => {
     expect(url.pathname).toBe("/p/i/screenshot.png");
     expect(url.searchParams.get("X-Amz-Expires")).toBe("3600");
     expect(url.searchParams.get("X-Amz-Credential")).toContain("/eu-west-1/s3/");
-    expect(url.searchParams.get("response-content-disposition")).toBe("attachment");
+    // Typed by its key, inline, so a screenshot link opens as an image.
+    expect(url.searchParams.get("response-content-type")).toBe("image/png");
+    expect(url.searchParams.get("response-content-disposition")).toBeNull();
   });
 
   it("puts the bucket in the path on a custom endpoint with forcePathStyle", async () => {

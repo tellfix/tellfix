@@ -393,6 +393,19 @@ describe("POST /ingest", () => {
     expect((await post(fd)).status).toBe(400);
   });
 
+  it("stores a JPEG screenshot as a .jpg, whatever image type it was sent as", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0])], "shot.jpg", { type: "image/jpg" });
+
+    const res = await post(form(payload(project.key), jpeg));
+    expect(res.status).toBe(201);
+    const row = (await stored.issues(((await res.json()) as { id: string }).id))[0]!;
+    expect(row.screenshotKey).toMatch(/\/screenshot\.jpg$/);
+    // The close-up is cut from PNGs only.
+    expect(row.cropKey).toBeNull();
+  });
+
   it("rejects SVG and spoofed PNG screenshots (400)", async () => {
     const user = await makeUser();
     const project = await makeProject(user.id);

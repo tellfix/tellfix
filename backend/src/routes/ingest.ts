@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import {
   crashSummary,
   detectRasterImageMime,
@@ -231,10 +232,11 @@ export async function acceptReport(
   let cropKey: string | null = null;
   if (screenshot) {
     const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
-    const detectedMime = detectRasterImageMime(screenshotBytes);
-    const screenshotMime = parsed.screenshotMime ?? detectedMime;
-    if (!detectedMime || !screenshotMime || detectedMime !== screenshotMime) {
-      throw new Error("Invalid screenshot image format");
+    // parseIngest has read the format from the bytes; a caller that built
+    // `parsed` itself is held to the same rule, as a 400.
+    const screenshotMime = parsed.screenshotMime ?? detectRasterImageMime(screenshotBytes);
+    if (!screenshotMime) {
+      throw new HTTPException(400, { message: "screenshot must be a PNG, JPEG, or WebP image" });
     }
     screenshotKey = `${project.id}/${issueId}/screenshot.${SCREENSHOT_EXT[screenshotMime]}`;
     await storage.put(screenshotKey, screenshotBytes, screenshotMime);

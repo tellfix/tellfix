@@ -53,8 +53,6 @@ export interface IngestRejection {
  *  because it can carry executable script. */
 export type RasterImageMime = "image/png" | "image/jpeg" | "image/webp";
 
-const ALLOWED_SCREENSHOT_MIMES = new Set<string>(["image/png", "image/jpeg", "image/webp"]);
-
 /** Detect a supported raster image format from its leading magic bytes, or
  *  return null for anything else (including SVG, HTML, or truncated files). */
 export function detectRasterImageMime(bytes: Uint8Array): RasterImageMime | null {
@@ -141,16 +139,16 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   const screenshot = file(form, "screenshot");
   let screenshotMime: RasterImageMime | undefined;
   if (screenshot) {
-    const declaredMime = screenshot.type.split(";")[0]?.trim().toLowerCase() ?? "";
-    if (!ALLOWED_SCREENSHOT_MIMES.has(declaredMime)) {
+    // The bytes decide the format, not the declared type: a client that says
+    // image/jpg, or labels a JPEG image/png, still gets its report through,
+    // and an SVG or HTML page calling itself image/png does not.
+    if (!screenshot.type.toLowerCase().startsWith("image/")) {
       return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
     }
     if (screenshot.size > limits.screenshotBytes) return reject(413, "screenshot too large");
     const header = new Uint8Array(await screenshot.slice(0, 12).arrayBuffer());
     const detectedMime = detectRasterImageMime(header);
-    if (!detectedMime || detectedMime !== declaredMime) {
-      return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
-    }
+    if (!detectedMime) return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
     screenshotMime = detectedMime;
   }
 

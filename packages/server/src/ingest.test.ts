@@ -149,15 +149,29 @@ describe("parseIngest", () => {
     }
   });
 
+  it("reads a screenshot's format from its bytes, whatever image type it was sent as", async () => {
+    const jpegBytes = new Uint8Array(JPEG_MAGIC);
+    for (const file of [
+      new File([jpegBytes], "s.jpg", { type: "image/jpg" }),
+      new File([jpegBytes], "s.jpg", { type: "image/pjpeg" }),
+      new File([jpegBytes], "screenshot.png", { type: "image/png" }),
+    ]) {
+      const result = await parse(upload(payload, { screenshot: file }));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.screenshotMime).toBe("image/jpeg");
+    }
+  });
+
   it("rejects SVG screenshots, spoofed MIME types, and unsupported image formats", async () => {
     const svgPayload = '<svg xmlns="http://www.w3.org/2000/svg"><text>svg-upload-test</text></svg>';
     const svg = new File([svgPayload], "screenshot.svg", { type: "image/svg+xml" });
     const spoofedPng = new File([svgPayload], "screenshot.png", { type: "image/png" });
-    const mismatched = new File([new Uint8Array(JPEG_MAGIC)], "screenshot.png", { type: "image/png" });
+    const notAnImage = new File([new Uint8Array(PNG_MAGIC)], "s.png", { type: "application/octet-stream" });
     const gif = new File([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])], "s.gif", { type: "image/gif" });
     const truncatedWebp = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0])], "s.webp", { type: "image/webp" });
 
-    for (const bad of [svg, spoofedPng, mismatched, gif, truncatedWebp]) {
+    for (const bad of [svg, spoofedPng, notAnImage, gif, truncatedWebp]) {
       expect(await parse(upload(payload, { screenshot: bad }))).toMatchObject({
         ok: false,
         status: 400,
