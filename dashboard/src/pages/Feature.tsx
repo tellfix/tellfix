@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ArrowLeft } from "lucide-react";
 import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
 

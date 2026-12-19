@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router";
 import { Camera, Copy, Mic, Play, Search, Video } from "lucide-react";
 import type { Issue, IssueTriagePatch } from "@tellfix/shared";
 
