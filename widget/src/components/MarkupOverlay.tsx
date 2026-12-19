@@ -104,6 +104,7 @@ export function MarkupOverlay({
   const [statusMessage, setStatusMessage] = useStatus();
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const surfaceRef = useRef<HTMLDivElement>(null);
   /** Whether the open text box was placed from the keyboard reticle. */
   const typedByKeyboard = useRef(false);
@@ -336,6 +337,8 @@ export function MarkupOverlay({
 
   const onPointerDown = (e: React.PointerEvent) => {
     reticle.markPointerInteraction();
+    // Back on the canvas: the user chose to keep going.
+    setConfirmDiscard(false);
     // A click anywhere else closes an open text box rather than losing it.
     if (typing) {
       commitTyping();
@@ -445,6 +448,23 @@ export function MarkupOverlay({
     onDone(mark ? [...marks, mark] : marks);
   };
 
+  // Cancel, or Escape on the canvas, with marks drawn asks first: one stray
+  // key shouldn't cost the user everything they drew. With nothing drawn it
+  // closes at once, as before.
+  const dirty = marks.length > 0 || !!typing?.value.trim();
+  const confirming = confirmDiscard && dirty;
+  const requestCancel = useCallback(() => {
+    if (dirty) setConfirmDiscard(true);
+    else onCancel();
+  }, [dirty, onCancel]);
+  // Focus goes back to the canvas, unless a note is still open: the user
+  // goes on typing it from there.
+  const noteOpen = typing !== null;
+  const keepEditing = useCallback(() => {
+    setConfirmDiscard(false);
+    if (!noteOpen) surfaceRef.current?.focus();
+  }, [noteOpen]);
+
   const cursor =
     captureFailed || tool === "select"
       ? "cursor-default"
@@ -454,7 +474,8 @@ export function MarkupOverlay({
 
   return (
     <EnsureDismissLayerProvider>
-      <MarkupDismissLayer onCancel={onCancel} />
+      <MarkupDismissLayer onCancel={requestCancel} />
+      <ConfirmDismissLayer active={confirming} onDismiss={keepEditing} />
       <AnchorDismissLayer active={anchor !== null} onDismiss={cancelAnchor} />
       <div
         ref={surfaceRef}
@@ -626,7 +647,35 @@ export function MarkupOverlay({
           Squared off, not a pill, and at body size: it is the one sentence on
           this screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
-        {capturePending ? (
+        {confirming ? (
+          <div
+            role="alertdialog"
+            aria-label="Discard your marks?"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
+          >
+            <span className="text-sm text-default">Discard your marks?</span>
+            <button
+              type="button"
+              autoFocus
+              onClick={keepEditing}
+              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+            >
+              Keep editing
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmDiscard(false);
+                setTyping(null);
+                onCancel();
+              }}
+              className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+            >
+              Discard
+            </button>
+          </div>
+        ) : capturePending ? (
           // Static words, not a spinner: nothing in the widget moves.
           <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
             Freezing the page…
@@ -684,7 +733,7 @@ export function MarkupOverlay({
         onUndo={undo}
         onRedo={redo}
         onDelete={removeSelected}
-        onCancel={onCancel}
+        onCancel={requestCancel}
         onDone={done}
       />
       </div>
@@ -694,6 +743,13 @@ export function MarkupOverlay({
 
 function MarkupDismissLayer({ onCancel }: { onCancel: () => void }) {
   useDismissLayer(true, onCancel, 10);
+  return null;
+}
+
+/** Above the canvas, the anchor and the text box: Escape at the question
+ *  keeps editing. */
+function ConfirmDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: () => void }) {
+  useDismissLayer(active, onDismiss, 35);
   return null;
 }
 
