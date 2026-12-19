@@ -10,7 +10,7 @@ import type {
   ProjectTagRecord,
   TeamMemberProfile,
 } from "../store/types.ts";
-import { toDuplicateTarget, toIssue } from "./serialize.ts";
+import { toDuplicateTarget, toIssues } from "./serialize.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
 export function slugifyTag(name: string): string {
@@ -194,30 +194,26 @@ export async function enrichIssues(
     }
   }
 
-  return Promise.all(
-    rows.map(async (row) => {
-      const issue = await toIssue(
-        row,
-        storage,
-        opts.deliveriesByIssue?.get(row.id),
-        opts.sentryOrgByIssue?.get(row.id),
-        row.duplicateOf ? targets.get(row.duplicateOf) : undefined,
-      );
-      const similarCount = opts.similarByIssue?.get(row.id);
-      const mergedCount = opts.mergedByIssue?.get(row.id);
-      const tags = store.collaboration ? (tagsMap.get(row.id) ?? []).map(toProjectTag) : undefined;
-      const unresolvedThreadCount = store.collaboration ? (unresolvedMap.get(row.id) ?? 0) : undefined;
-      const assignee = row.assigneeId ? assignees.get(row.assigneeId) : undefined;
-      return {
-        ...issue,
-        ...(similarCount !== undefined && { similarCount }),
-        ...(mergedCount !== undefined && mergedCount > 0 && { mergedCount }),
-        ...(assignee && { assignee }),
-        ...(tags !== undefined && { tags }),
-        ...(unresolvedThreadCount !== undefined && { unresolvedThreadCount }),
-      };
-    }),
-  );
+  const issues = await toIssues(rows, storage, {
+    deliveries: opts.deliveriesByIssue,
+    sentryOrg: (row) => opts.sentryOrgByIssue?.get(row.id),
+    duplicateTarget: (row) => (row.duplicateOf ? targets.get(row.duplicateOf) : undefined),
+  });
+  return issues.map((issue) => {
+    const similarCount = opts.similarByIssue?.get(issue.id);
+    const mergedCount = opts.mergedByIssue?.get(issue.id);
+    const tags = store.collaboration ? (tagsMap.get(issue.id) ?? []).map(toProjectTag) : undefined;
+    const unresolvedThreadCount = store.collaboration ? (unresolvedMap.get(issue.id) ?? 0) : undefined;
+    const assignee = issue.assigneeId ? assignees.get(issue.assigneeId) : undefined;
+    return {
+      ...issue,
+      ...(similarCount !== undefined && { similarCount }),
+      ...(mergedCount !== undefined && mergedCount > 0 && { mergedCount }),
+      ...(assignee && { assignee }),
+      ...(tags !== undefined && { tags }),
+      ...(unresolvedThreadCount !== undefined && { unresolvedThreadCount }),
+    };
+  });
 }
 
 /** Sends email alerts to mentioned teammates (excluding the comment author). */

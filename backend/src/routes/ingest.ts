@@ -10,7 +10,7 @@ import {
   type IngestResult,
   type RasterImageMime,
 } from "@tellfix/server";
-import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
+import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -195,6 +195,64 @@ ingest.post(
   const review = await checkReview(store, project, parsed.data.reviewToken, now);
   if (review.link) await touchLink(store, review.link, now);
   return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
+  },
+);
+
+/** The most report ids one fixed check asks about; the widget keeps no more. */
+export const FIXED_QUERY_MAX = 20;
+
+const fixedSchema = z.object({
+  projectKey: z.string().max(200),
+  ids: z.array(z.string().min(1).max(100)).max(FIXED_QUERY_MAX),
+});
+
+const fixedLimit = createRateLimit(ACCESS_PER_IP_PER_MINUTE, 60_000);
+
+/**
+ * The widget, on load, asking which of the bug reports its browser sent have
+ * been fixed since, for its "Fixed since you reported it" notice. It asks by
+ * the ids `/ingest` answered with, which only that browser has, and hears
+ * nothing but which of them are resolved: never a report's contents, and
+ * nothing at all unless the project shows the notice. JSON sent as
+ * text/plain, as `/access` is, so there is no preflight.
+ */
+ingest.post(
+  "/fixed",
+  // The question is a project key and at most twenty ids.
+  bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+  async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ip = clientIp(c);
+    if (ip !== "unknown" && fixedLimit.limited(ip, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests" }, 429);
+    }
+    const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
+    const parsed = fixedSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    const { store } = c.get("deps");
+    const project = parsed.data.projectKey.startsWith("pk_")
+      ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
+      : null;
+    if (!project) return c.json({ error: "Unknown project key" }, 401);
+    if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+
+    const ids = [...new Set(parsed.data.ids)];
+    // Off: the browser can stop asking about these, rather than ask on
+    // every page view for good. The notice follows reports sent while it is on.
+    if (!project.showFixedNotice) return c.json<FixedReportsAnswer>({ fixed: [], forget: ids, message: null });
+    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: project.resolutionMessage };
+    const found = new Map((await store.issues.getMany(ids)).map((issue) => [issue.id, issue]));
+    for (const id of ids) {
+      const issue = found.get(id);
+      // Feature requests are answered by their Feature, not one by one.
+      if (!issue || issue.projectId !== project.id || issue.kind === "feature" || issue.status === "closed") {
+        answer.forget.push(id);
+      } else if (issue.status === "resolved") {
+        answer.fixed.push(id);
+      }
+    }
+    return c.json(answer);
   },
 );
 

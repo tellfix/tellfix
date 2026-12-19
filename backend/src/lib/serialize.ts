@@ -24,7 +24,7 @@ import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
-import type { Storage } from "../storage/types.ts";
+import { presignGetMany, type Storage } from "../storage/types.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
@@ -45,6 +45,16 @@ import type {
 import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
 
+export interface ToIssuesOptions {
+  /** The project's Sentry organization (or a per-row lookup for cross-project
+   *  batches), for links to each report's Sentry ids. */
+  sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);
+  /** Optional deliveries keyed by issue id. */
+  deliveries?: ReadonlyMap<string, DeliveryRow[]>;
+  /** Optional duplicate target lookup for each row. */
+  duplicateTarget?: (row: IssueRow) => DuplicateTarget | undefined;
+}
+
 /** One-line label for a report, as the dashboard titles it. */
 export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
   return sharedIssueTitle(row);
@@ -56,46 +66,52 @@ export function toDuplicateTarget(
   return { id: row.id, title: issueTitle(row), status: row.status };
 }
 
-/** Map a DB issue row → the shared Issue, minting file URLs via storage.
- *  `sentryOrg` is the project's Sentry organization, for links to the
- *  report's Sentry ids. */
-export async function toIssue(
+/** Collect every storage key that `buildIssue` will turn into a signed URL. */
+function issueAttachmentKeys(row: IssueRow): string[] {
+  const keys: string[] = [];
+  if (row.screenshotKey) keys.push(row.screenshotKey);
+  if (row.cropKey) keys.push(row.cropKey);
+  if (row.videoKey) keys.push(row.videoKey);
+  if (row.sessionKey) keys.push(row.sessionKey);
+  if (row.eventsKey) keys.push(row.eventsKey);
+  if (row.crash && row.crashKey) keys.push(row.crashKey);
+  if (row.audioKey) keys.push(row.audioKey);
+  return keys;
+}
+
+/** Pure mapping from a DB issue row + pre-resolved attachment URLs → Issue.
+ *  A key with no URL (nothing stored under it) leaves that attachment out. */
+function buildIssue(
   row: IssueRow,
-  storage: Storage,
+  urls: ReadonlyMap<string, string>,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
   duplicateTarget?: DuplicateTarget,
-): Promise<Issue> {
+): Issue {
+  const file = (key: string | null) => {
+    const url = key ? urls.get(key) : undefined;
+    return key && url !== undefined ? { key, url } : undefined;
+  };
   const sentry = issueSentry(row.metadata, sentryOrg);
-  const screenshot = row.screenshotKey
-    ? { key: row.screenshotKey, url: await storage.presignGet(row.screenshotKey) }
-    : undefined;
-  const crop = row.cropKey
-    ? { key: row.cropKey, url: await storage.presignGet(row.cropKey) }
-    : undefined;
-  const video = row.videoKey
+  const screenshot = file(row.screenshotKey);
+  const crop = file(row.cropKey);
+  const videoFile = file(row.videoKey);
+  const video = videoFile
     ? {
-        key: row.videoKey,
-        url: await storage.presignGet(row.videoKey),
+        ...videoFile,
         mime: row.videoMime ?? "video/webm",
         transcript: row.videoTranscript ?? undefined,
         transcriptStatus: row.videoTranscriptStatus ?? undefined,
       }
     : undefined;
-  const session = row.sessionKey
-    ? { key: row.sessionKey, url: await storage.presignGet(row.sessionKey) }
-    : undefined;
-  const events = row.eventsKey
-    ? { key: row.eventsKey, url: await storage.presignGet(row.eventsKey) }
-    : undefined;
-  const crash =
-    row.crash && row.crashKey
-      ? { ...row.crash, key: row.crashKey, url: await storage.presignGet(row.crashKey) }
-      : undefined;
-  const audio = row.audioKey
+  const session = file(row.sessionKey);
+  const events = file(row.eventsKey);
+  const crashFile = row.crash ? file(row.crashKey) : undefined;
+  const crash = row.crash && crashFile ? { ...row.crash, ...crashFile } : undefined;
+  const audioFile = file(row.audioKey);
+  const audio = audioFile
     ? {
-        key: row.audioKey,
-        url: await storage.presignGet(row.audioKey),
+        ...audioFile,
         mime: row.audioMime ?? "application/octet-stream",
         transcript: row.audioTranscript ?? undefined,
         transcriptStatus: row.audioTranscriptStatus ?? undefined,
@@ -136,6 +152,43 @@ export async function toIssue(
       },
     }),
   };
+}
+
+/** Map a DB issue row → the shared Issue, minting file URLs in one batch.
+ *  `sentryOrg` is the project's Sentry organization, for links to the
+ *  report's Sentry ids. */
+export async function toIssue(
+  row: IssueRow,
+  storage: Storage,
+  deliveryRows?: DeliveryRow[],
+  sentryOrg?: string | null,
+  duplicateTarget?: DuplicateTarget,
+): Promise<Issue> {
+  const urls = await presignGetMany(storage, issueAttachmentKeys(row));
+  return buildIssue(row, urls, deliveryRows, sentryOrg, duplicateTarget);
+}
+
+/** Map many DB issue rows → shared Issues, resolving all attachment URLs in a
+ *  single batched pass through storage. */
+export async function toIssues(
+  rows: readonly IssueRow[],
+  storage: Storage,
+  options?: ToIssuesOptions,
+): Promise<Issue[]> {
+  if (rows.length === 0) return [];
+  const keys = rows.flatMap(issueAttachmentKeys);
+  const urls = await presignGetMany(storage, keys);
+  const orgOption = options?.sentryOrg;
+  return rows.map((row) => {
+    const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
+    return buildIssue(
+      row,
+      urls,
+      options?.deliveries?.get(row.id),
+      org,
+      options?.duplicateTarget?.(row),
+    );
+  });
 }
 
 /** `names` maps actor ids to display names; an actor missing from it shows
@@ -185,6 +238,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     emailCapture: row.emailCapture,
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
+    showFixedNotice: row.showFixedNotice,
+    resolutionMessage: row.resolutionMessage,
     teamAlertEmails: row.teamAlertEmails,
     aiKey: row.aiKey !== null,
     team,

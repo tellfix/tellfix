@@ -5,6 +5,7 @@ import type { Annotations, Importance, Mark } from "@tellfix/core";
 import {
   TellfixShadow,
   Chooser,
+  clearStoredDraft,
   Composer,
   createShadowHost,
   FeatureComposer,
@@ -166,6 +167,28 @@ describe("the exported screens", () => {
     act(() => typeInto(container.querySelector("textarea")!, "The total is wrong"));
     act(() => button("Send")?.click());
     expect(onSubmit).toHaveBeenCalledWith("The total is wrong", null);
+    // keeps nothing in the host page's storage unless asked
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
+  });
+
+  it("Composer given a draftScope keeps the words for that scope until told to forget them", () => {
+    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} draftScope="pk_a" />);
+    act(() => button("Prefer to type?")?.click());
+    act(() => typeInto(container.querySelector("textarea")!, "The total is wrong"));
+    act(() => button("Send")?.click());
+    expect(JSON.parse(sessionStorage.getItem("tellfix:draft:pk_a") ?? "null")).toMatchObject({
+      kind: "bug",
+      text: "The total is wrong",
+    });
+
+    // another project's screen starts empty; the same project's comes back filled in
+    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} draftScope="pk_b" key="b" />);
+    expect(container.querySelector("textarea")).toBeNull();
+    render(<Composer screenshotUrl="blob:shot" position="bottom-right" onCancel={() => {}} onSubmit={() => {}} draftScope="pk_a" key="a" />);
+    expect(container.querySelector("textarea")?.value).toBe("The total is wrong");
+
+    clearStoredDraft("pk_a");
+    expect(sessionStorage.getItem("tellfix:draft:pk_a")).toBeNull();
   });
 
   it("Composer skips the mic when the recording already caught the user's voice", () => {
@@ -239,6 +262,7 @@ describe("the exported screens", () => {
     act(() => button("Send idea")?.click());
     expect(onScreenshot).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith("Dark mode", null, "critical");
+    expect(Object.keys(sessionStorage).filter((k) => k.startsWith("tellfix:draft"))).toEqual([]);
   });
 
   it("Result says thanks and closes itself; an error waits to be dismissed", () => {

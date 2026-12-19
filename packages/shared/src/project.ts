@@ -36,6 +36,12 @@ export interface Project {
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue is resolved. */
   sendResolutionEmail: boolean;
+  /** Show "Fixed since you reported it" in the widget, the next time the
+   *  browser that sent a bug report loads it after the report is resolved. */
+  showFixedNotice: boolean;
+  /** The project's own words for a resolved report, added to the resolution
+   *  email and shown in the widget's fixed notice. Plain text; null for none. */
+  resolutionMessage: string | null;
   /** Team email addresses that receive an alert when a new report arrives
    *  (capped at 20 addresses per project). */
   teamAlertEmails: string[];
@@ -71,4 +77,26 @@ export interface ProjectInstallStatus {
   allowedOrigins: string[];
   lastOk: InstallSignal | null;
   lastBlocked: InstallSignal | null;
+}
+
+/** The widget asking which of the bug reports its browser sent have been
+ *  fixed: the JSON body of `POST /ingest/fixed`. */
+export interface FixedReportsQuery {
+  projectKey: ProjectKey;
+  /** Ids `/ingest` answered with, most recent last. */
+  ids: string[];
+}
+
+/** The answer to `FixedReportsQuery`. While the project doesn't show the
+ *  fixed notice, nothing is fixed and every asked-about id is to forget. */
+export interface FixedReportsAnswer {
+  /** Asked-about reports that are resolved now. */
+  fixed: string[];
+  /** Asked-about reports no longer worth asking about: closed for another
+   *  reason, a feature request, not this project's, or every one while the
+   *  notice is off. */
+  forget: string[];
+  /** The project's own words (`resolutionMessage`), or null for the
+   *  widget's default. */
+  message: string | null;
 }

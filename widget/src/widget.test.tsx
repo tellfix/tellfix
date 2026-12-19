@@ -1,6 +1,6 @@
 import { StrictMode, act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { optInChoice, tellfixTransport, type Report, type Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
@@ -63,6 +63,35 @@ const hostClick = (label: string) =>
 let container: HTMLDivElement;
 let root: Root;
 
+// The screens are a lazy chunk, and the first time this file's widget opens
+// it suspends for a tick or more however early the chunk was imported. Open
+// one once before the tests, so none depends on running after another that
+// opened it (they run in random order) and each sees a widget whose screens
+// render on the click that opens it.
+beforeAll(async () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const warm = createRoot(host);
+  function OpenOnMount() {
+    const { open } = useTellfixWidget();
+    useEffect(() => open(), [open]);
+    return null;
+  }
+  act(() => {
+    warm.render(
+      <TellfixProvider transport={transport}>
+        <OpenOnMount />
+        <TellfixWidget />
+      </TellfixProvider>,
+    );
+  });
+  for (let i = 0; !shadow()?.querySelector('[role="dialog"], button[aria-label="Close"]') && i < 200; i++) {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5)));
+  }
+  act(() => warm.unmount());
+  host.remove();
+});
+
 beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -72,10 +101,50 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
 });
 
 describe("TellfixWidget", () => {
+  it("says once that a report this browser sent was fixed, even with no launcher of its own", async () => {
+    const dismiss = vi.fn();
+    const fixedTransport: Transport = {
+      send: async () => ({ id: "r1" }),
+      fixedReports: async () => ({ count: 1, message: "Shipped in 2.4.", dismiss }),
+    };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={fixedTransport}>
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await uiReady();
+    const notice = shadow()?.querySelector('[role="status"]');
+    expect(notice?.textContent).toContain("Fixed since you reported it");
+    expect(notice?.textContent).toContain("Shipped in 2.4.");
+    // dismissed as soon as it shows, so the next page doesn't repeat it
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    act(() => findButton("Dismiss")?.click());
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("shows no notice when the transport has nothing fixed to tell", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ send: transport.send, fixedReports: async () => null }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+    expect(buttons()).toEqual(["Send feedback"]);
+  });
+
   it("renders into a shadow host on <body> that recordings skip, and removes it on unmount", async () => {
     act(() => {
       root.render(
@@ -161,6 +230,71 @@ describe("TellfixWidget", () => {
     await act(async () => answer(true));
     await uiReady();
     expect(buttons()).toEqual(["Send feedback"]);
+  });
+
+  it("doesn't tell a user who opted out that a report was fixed", async () => {
+    const fixedReports = vi.fn(async () => ({ count: 1, message: null, dismiss: vi.fn() }));
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ ...transport, fixedReports }}>
+          <TellfixWidget optIn optInScope="pk_widget_fixed_opted_out" />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(fixedReports).not.toHaveBeenCalled();
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("takes the fixed notice down once the widget opens over it, for the rest of the page view", async () => {
+    const dismiss = vi.fn();
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ ...transport, fixedReports: async () => ({ count: 1, message: null, dismiss }) }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await uiReady();
+    expect(shadow()?.querySelector('[role="status"]')?.textContent).toContain("Fixed since you reported it");
+    act(() => findButton("Send feedback")?.click());
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+    act(() => findButton("Close")?.click());
+    expect(buttons()).toContain("Send feedback");
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks after fixed reports only on a page view that gets the widget", async () => {
+    let answer: (show: boolean) => void = () => {};
+    const dismiss = vi.fn();
+    const fixedReports = vi.fn(async () => ({ count: 1, message: null, dismiss }));
+    const holding: Transport = {
+      ...transport,
+      holdForAccess: () => true,
+      access: () =>
+        new Promise((resolve) => {
+          answer = (show) => resolve({ show, review: "none" });
+        }),
+      fixedReports,
+    };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={holding}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    await act(async () => answer(false));
+    await uiReady();
+    // Nothing asked, so nothing dismissed unseen: a later page view still tells.
+    expect(fixedReports).not.toHaveBeenCalled();
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
   });
 
   it("opens from a host button anywhere under the provider, and closes again", async () => {
@@ -587,8 +721,10 @@ describe("TellfixWidget flow", () => {
     expect(visibleTextarea()?.value).toBe("Checkout button stays disabled");
     expect(shadow()?.textContent).toContain("Send feedback");
 
-    // The user's own Close still throws it away.
+    // The user's own Close prompts to confirm discard, and confirming throws it away.
     act(() => findButton("Close")?.click());
+    expect(findButton("Discard")).toBeDefined();
+    act(() => findButton("Discard")?.click());
     expect(hostSees()).toBe("closed");
     act(() => hostClick("Report a problem"));
     expect(findButton("Screenshot")).toBeDefined();
@@ -952,8 +1088,10 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(textarea);
     expect(textarea.value).toBe("Keyboard shortcuts");
 
-    // Escape on FeatureComposer closes the widget.
+    // Escape on dirty FeatureComposer opens discard confirmation; Discard closes the widget.
     pressKey(textarea, "Escape");
+    expect(shadow()?.activeElement).toBe(findButton("Keep editing"));
+    act(() => findButton("Discard")?.click());
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
@@ -995,11 +1133,13 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     act(() => findButton("Try again")?.click());
     expect(shadow()?.activeElement).toBe(textarea);
 
-    // Submit again, fail, and dismiss error with Escape -> restores focus to Launcher.
+    // Submit again, fail, and dismiss error with Escape -> confirms discard, then restores focus to Launcher.
     await act(async () => findButton("Send idea")?.click());
     failSend(new Error("Still down"));
     await settle();
     pressKey(shadow()?.activeElement, "Escape");
+    expect(shadow()?.activeElement).toBe(findButton("Keep editing"));
+    act(() => findButton("Discard")?.click());
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
@@ -1310,5 +1450,269 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     act(() => cancelBtn.click());
     expect(shadow()?.textContent).not.toContain("Finishing the recording");
     expect(findButton("Send feedback")).toBeDefined();
+  });
+});
+
+describe("TellfixWidget discard confirmation and local draft recovery", () => {
+  const pressEscape = (target: EventTarget | null | undefined) => {
+    const ev = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    });
+    act(() => {
+      target?.dispatchEvent(ev);
+    });
+  };
+  // The screens are a lazy chunk the widget asks for when it first opens:
+  // open it, then let that chunk land before looking for a form.
+  const openWidget = async () => {
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+  };
+
+  it("closes clean forms immediately on Close or Escape without prompting", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    // Clean FeatureComposer closes in one action on Close
+    await openWidget();
+    act(() => findButton("Suggest a feature")?.click());
+    expect(shadow()?.querySelector("textarea")).not.toBeNull();
+    act(() => findButton("Close")?.click());
+    expect(buttons()).toEqual(["Send feedback"]);
+
+    // Clean FeatureComposer closes in one action on Escape
+    await openWidget();
+    act(() => findButton("Suggest a feature")?.click());
+    pressEscape(shadow()?.activeElement);
+    expect(buttons()).toEqual(["Send feedback"]);
+  });
+
+  it("closes an untouched bug report at once: the screenshot the flow took isn't the user's work", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    expect(findButton("Close")).toBeDefined();
+    act(() => findButton("Close")?.click());
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(buttons()).toEqual(["Send feedback"]);
+
+    await openWidget();
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    pressEscape(shadow()?.activeElement);
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(buttons()).toEqual(["Send feedback"]);
+  });
+
+  it("names the confirmation and its warning for a screen reader", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Suggest a feature")?.click());
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Offline mode"));
+    act(() => findButton("Close")?.click());
+    const dialog = shadow()?.querySelector('[role="alertdialog"]');
+    expect(dialog?.getAttribute("aria-modal")).toBe("true");
+    const named = (attr: string) => shadow()?.getElementById(dialog?.getAttribute(attr) ?? "")?.textContent;
+    expect(named("aria-labelledby")).toBe("Discard this draft?");
+    expect(named("aria-describedby")).toContain("will be lost");
+  });
+
+  it("prompts before discarding a dirty FeatureComposer and preserves input on Keep editing or Escape", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Suggest a feature")?.click());
+    const textarea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => typeInto(textarea, "Offline mode"));
+    act(() => findButton("Important")?.click());
+
+    // Clicking Close prompts instead of discarding
+    act(() => findButton("Close")?.click());
+    expect(shadow()?.textContent).toContain("Discard this draft?");
+    expect(shadow()?.activeElement).toBe(findButton("Keep editing"));
+
+    // Pressing Escape inside the confirmation prompt keeps editing
+    pressEscape(shadow()?.activeElement);
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(shadow()?.querySelector("textarea")?.value).toBe("Offline mode");
+    expect(findButton("Important")?.getAttribute("aria-pressed")).toBe("true");
+    expect(shadow()?.activeElement).toBe(textarea);
+
+    // Pressing Escape on the dirty form prompts again, and Discard clears storage and closes
+    pressEscape(textarea);
+    expect(shadow()?.textContent).toContain("Discard this draft?");
+    act(() => findButton("Discard")?.click());
+    expect(buttons()).toEqual(["Send feedback"]);
+    expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
+  });
+
+  it("prompts before discarding a dirty bug Composer and restores bug draft across remount", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    act(() => findButton("Prefer to type?")?.click());
+    const textarea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => typeInto(textarea, "Checkout button freezes"));
+
+    // Dirty bug Composer prompts on Close
+    act(() => findButton("Close")?.click());
+    expect(shadow()?.textContent).toContain("Discard this draft?");
+    act(() => findButton("Keep editing")?.click());
+    expect(shadow()?.querySelector("textarea")?.value).toBe("Checkout button freezes");
+
+    // Simulate page reload by unmounting and remounting
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    // Restored text opens textarea automatically
+    expect(shadow()?.querySelector("textarea")?.value).toBe("Checkout button freezes");
+
+    // Sending clears the saved draft
+    await act(async () => {
+      findButton("Send")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(shadow()?.textContent).toContain("Thanks! Feedback sent.");
+    expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
+
+    // Done step closes in one action without prompting
+    act(() => findButton("Close")?.click());
+    expect(buttons()).toEqual(["Send feedback"]);
+  });
+
+  it("restores FeatureComposer text and importance across remount and keeps draft after failed send", async () => {
+    let failNext = true;
+    const flaky: Transport = {
+      send: async () => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("Server unreachable");
+        }
+        return { id: "f-recovered" };
+      },
+    };
+
+    act(() => {
+      root.render(
+        <TellfixProvider transport={flaky}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Suggest a feature")?.click());
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "CSV export"));
+    act(() => findButton("Blocking me")?.click());
+
+    // Submit and fail
+    await act(async () => findButton("Send idea")?.click());
+    expect(shadow()?.textContent).toContain("Server unreachable");
+    expect(sessionStorage.getItem("tellfix:draft:default")).not.toBeNull();
+
+    // Clicking Dismiss on error prompts instead of dropping the report
+    act(() => findButton("Dismiss")?.click());
+    expect(shadow()?.textContent).toContain("Discard this draft?");
+
+    // Keep editing returns to error panel with Try again focused
+    act(() => findButton("Keep editing")?.click());
+    expect(shadow()?.activeElement).toBe(findButton("Try again"));
+
+    // Simulate page reload after failure
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <TellfixProvider transport={flaky}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await openWidget();
+    act(() => findButton("Suggest a feature")?.click());
+    expect(shadow()?.querySelector("textarea")?.value).toBe("CSV export");
+    expect(findButton("Blocking me")?.getAttribute("aria-pressed")).toBe("true");
+
+    // Sending succeeds and clears stored draft
+    await act(async () => findButton("Send idea")?.click());
+    expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
+    expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
+  });
+
+  it("falls back to in-memory state when sessionStorage throws", async () => {
+    const brokenStorage = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+      removeItem: () => {
+        throw new Error("SecurityError");
+      },
+    };
+    const original = Object.getOwnPropertyDescriptor(window, "sessionStorage");
+    Object.defineProperty(window, "sessionStorage", { value: brokenStorage, configurable: true });
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await openWidget();
+      act(() => findButton("Suggest a feature")?.click());
+      act(() => typeInto(shadow()!.querySelector("textarea")!, "In-memory draft"));
+      expect(shadow()?.querySelector("textarea")?.value).toBe("In-memory draft");
+
+      // Dirty guard still works in memory
+      act(() => findButton("Close")?.click());
+      expect(shadow()?.textContent).toContain("Discard this draft?");
+      act(() => findButton("Discard")?.click());
+      expect(buttons()).toEqual(["Send feedback"]);
+    } finally {
+      if (original) Object.defineProperty(window, "sessionStorage", original);
+    }
   });
 });

@@ -10,11 +10,15 @@ export interface ReporterResolvedEmailInput {
   issueId: string;
   kind: IssueKind;
   summary: string | null;
+  /** The project's own words (`resolutionMessage`), shown after the report;
+   *  null for none. Plain text. */
+  message?: string | null;
   unsubscribeUrl: string;
 }
 
 export function reporterResolvedEmail(input: ReporterResolvedEmailInput): RenderedEmail {
   const { projectName, issueId, kind, summary, unsubscribeUrl } = input;
+  const message = input.message?.trim() || null;
   const kindLabel = kind === "feature" ? "feature request" : "report";
   const shortId = issueId.slice(0, 8);
   const subject = `Your ${kindLabel} for ${projectName} has been resolved`;
@@ -23,6 +27,7 @@ export function reporterResolvedEmail(input: ReporterResolvedEmailInput): Render
   const text = [
     `Good news: the ${projectName} team marked your ${kindLabel} (#${shortId}) as resolved.`,
     ...(snippet ? ["", `Original ${kindLabel}: ${snippet}`] : []),
+    ...(message ? ["", message] : []),
     "",
     "Thanks for helping improve the product.",
     "",
@@ -39,6 +44,11 @@ export function reporterResolvedEmail(input: ReporterResolvedEmailInput): Render
                 ${
                   snippet
                     ? `<div style="margin:0 0 16px;padding:14px 16px;background:#0a0a0a;border:1px solid #262626;border-radius:10px;font-size:14px;line-height:1.6;color:#e5e5e5;">${escapeHtml(snippet)}</div>`
+                    : ""
+                }
+                ${
+                  message
+                    ? `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#e5e5e5;white-space:pre-line;">${escapeHtml(message)}</p>`
                     : ""
                 }
                 <p style="margin:24px 0 0;font-size:12px;line-height:1.6;color:#737373;">

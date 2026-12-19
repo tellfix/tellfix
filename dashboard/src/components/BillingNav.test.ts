@@ -52,6 +52,8 @@ beforeEach(() => {
       emailCapture: "off",
       sendReceiptEmail: false,
       sendResolutionEmail: false,
+      showFixedNotice: false,
+      resolutionMessage: null,
       teamAlertEmails: [],
       issueCount: 0,
       featureRequestCount: 0,

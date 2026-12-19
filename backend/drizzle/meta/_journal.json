@@ -253,6 +253,13 @@
       "when": 1797709666126,
       "tag": "0035_issue_shares",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797714049823,
+      "tag": "0036_fixed_notice",
+      "breakpoints": true
     }
   ]
 }

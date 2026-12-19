@@ -177,6 +177,8 @@ function projectsInMemory(): Store["projects"] {
         emailCapture: input.emailCapture ?? "off",
         sendReceiptEmail: input.sendReceiptEmail ?? false,
         sendResolutionEmail: input.sendResolutionEmail ?? false,
+        showFixedNotice: input.showFixedNotice ?? false,
+        resolutionMessage: input.resolutionMessage ?? null,
         teamAlertEmails: input.teamAlertEmails ?? [],
         id: crypto.randomUUID(),
         createdAt: new Date(),

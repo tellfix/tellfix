@@ -193,6 +193,7 @@ export async function sendResolutionEmail(
       issueId: issue.id,
       kind: issue.kind,
       summary: issue.text,
+      message: project.resolutionMessage,
       unsubscribeUrl: unsubscribeUrl(deps.options, project.id, normalized),
     });
     await deps.emailer.send({
