@@ -106,6 +106,24 @@ export async function subscribeUser(
   });
 }
 
+/** Give an Account a trial record with explicit start/end timestamps. */
+export async function seedTrial(
+  userId: string,
+  opts: { startedAt?: Date; endsAt?: Date } = {},
+) {
+  const now = Date.now();
+  const startedAt = opts.startedAt ?? new Date(now);
+  const endsAt = opts.endsAt ?? new Date(startedAt.getTime() + 14 * 24 * 60 * 60 * 1000);
+  return getStore().billing.ensureTrial(userId, startedAt, endsAt);
+}
+
+/** Give an Account an already-expired 14-day trial, so it hits the paywall. */
+export async function expireTrial(userId: string) {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  return seedTrial(userId, { startedAt: new Date(now - 15 * day), endsAt: new Date(now - day) });
+}
+
 /** A Team with `ownerId` as its Owner. */
 export async function makeTeam(ownerId: string, name = "Test Team") {
   return getStore().teams.create({ name, ownerId });

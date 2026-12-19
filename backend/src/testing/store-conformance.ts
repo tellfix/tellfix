@@ -1806,6 +1806,41 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
     });
   });
 
+  it("creates a trial once, never resets it on concurrent or repeated calls, and caps transcriptions", async () => {
+    const store = get();
+    const user = await newUser(store);
+    expect(await store.billing.trialFor(user.id)).toBeNull();
+
+    const start1 = new Date("2026-12-01T00:00:00Z");
+    const end1 = new Date("2026-12-15T00:00:00Z");
+    const start2 = new Date("2026-12-10T00:00:00Z");
+    const end2 = new Date("2026-12-24T00:00:00Z");
+
+    const [a, b] = await Promise.all([
+      store.billing.ensureTrial(user.id, start1, end1),
+      store.billing.ensureTrial(user.id, start1, end1),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect(a.startedAt).toEqual(start1);
+    expect(a.endsAt).toEqual(end1);
+    expect(a.transcriptionsUsed).toBe(0);
+
+    // Calling again with later timestamps must keep the original window.
+    const again = await store.billing.ensureTrial(user.id, start2, end2);
+    expect(again.startedAt).toEqual(start1);
+    expect(again.endsAt).toEqual(end1);
+
+    // Claiming transcription slots enforces the cap atomically.
+    const results = await Promise.all([
+      store.billing.claimTrialTranscription(user.id, 2),
+      store.billing.claimTrialTranscription(user.id, 2),
+      store.billing.claimTrialTranscription(user.id, 2),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(2);
+    expect(results.filter((ok) => !ok)).toHaveLength(1);
+    expect((await store.billing.trialFor(user.id))?.transcriptionsUsed).toBe(2);
+  });
+
   it("counts tickets in the active period across owned team projects only", async () => {
     const store = get();
     if (!store.teams) return;

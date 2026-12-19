@@ -22,6 +22,7 @@ import type {
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
+  TrialRecord,
   WaitlistSignupRecord,
 } from "./types.ts";
 
@@ -346,6 +347,21 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             sentAt: change.sentAt.getTime(),
           },
         });
+      },
+      async trialFor(userId) {
+        return maybe(await convex.query(api.billing.trialFor, { userId }), toTrial);
+      },
+      async ensureTrial(userId, startedAt, endsAt) {
+        return toTrial(
+          await convex.mutation(api.billing.ensureTrial, {
+            userId,
+            startedAt: startedAt.getTime(),
+            endsAt: endsAt.getTime(),
+          }),
+        );
+      },
+      async claimTrialTranscription(userId, cap) {
+        return convex.mutation(api.billing.claimTrialTranscription, { userId, cap });
       },
     },
 
@@ -700,6 +716,14 @@ function toSubscription(
     lastEventAt: row.lastEventAt === null ? null : new Date(row.lastEventAt),
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function toTrial(row: Stamped<TrialRecord, "startedAt" | "endsAt">): TrialRecord {
+  return {
+    ...row,
+    startedAt: new Date(row.startedAt),
+    endsAt: new Date(row.endsAt),
   };
 }
 

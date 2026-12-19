@@ -33,6 +33,9 @@ function makeBilling(store: Partial<BillingStore>, over: Partial<ResolvedBilling
       subscriptionFor: vi.fn().mockResolvedValue(null),
       countUsageForUser: vi.fn().mockResolvedValue(0),
       applySubscriptionEvent: vi.fn().mockResolvedValue("applied"),
+      trialFor: vi.fn().mockResolvedValue(null),
+      ensureTrial: vi.fn(),
+      claimTrialTranscription: vi.fn().mockResolvedValue(false),
       ...store,
     },
     dodo: {
@@ -49,6 +52,7 @@ function makeBilling(store: Partial<BillingStore>, over: Partial<ResolvedBilling
     exemptEmails: [],
     reviewerEmail: null,
     disabled: false,
+    trialTranscriptionCap: 100,
     ...over,
   };
 }
@@ -115,6 +119,7 @@ describe("billingStateFor", () => {
       new Date("2027-01-15T00:00:00.000Z"),
     );
     expect(state).toEqual({
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: true,
@@ -178,6 +183,7 @@ describe("billingStateFor", () => {
     const state = await billingStateFor(billing, "member_1", "member@acme.test", deps);
     expect(state).toEqual({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: true,
       hasAccess: true,
@@ -202,6 +208,7 @@ describe("billingStateFor", () => {
     const state = await billingStateFor(billing, "member_1", "member@acme.test", deps);
     expect(state).toEqual({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,

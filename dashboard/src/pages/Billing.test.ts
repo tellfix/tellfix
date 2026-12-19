@@ -71,6 +71,7 @@ describe("Billing page", () => {
   it("shows single-plan pitch copy for new subscribers without unbilled overage pricing", async () => {
     getBillingStateMock.mockResolvedValue({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,
@@ -98,6 +99,7 @@ describe("Billing page", () => {
         currentPeriodEnd: null,
         hasAccess: false,
       },
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,
@@ -126,7 +128,7 @@ describe("Billing page", () => {
   });
 
   it("shows Complimentary access without comped jargon for exempt accounts", async () => {
-    getBillingStateMock.mockResolvedValue({ subscription: null, exempt: true, coveredByTeam: false, hasAccess: true });
+    getBillingStateMock.mockResolvedValue({ subscription: null, trial: null, exempt: true, coveredByTeam: false, hasAccess: true });
     const host = await renderBilling();
 
     expect(host.textContent).toContain("Complimentary access");
@@ -135,6 +137,7 @@ describe("Billing page", () => {
 
   it("renders active monthly plan, usage count over allowance without unbilled dollar amount, and portal button", async () => {
     getBillingStateMock.mockResolvedValue({
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: true,
@@ -194,6 +197,7 @@ describe("Billing page", () => {
         currentPeriodEnd: "2027-12-15T00:00:00.000Z",
         hasAccess: true,
       },
+      trial: null,
     });
 
     const host = await renderBilling();
@@ -207,6 +211,7 @@ describe("Billing page", () => {
   it("shows covered-by-team status instead of plan picker for team members", async () => {
     getBillingStateMock.mockResolvedValue({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: true,
       hasAccess: true,
@@ -221,6 +226,7 @@ describe("Billing page", () => {
 
   it("shows an error alert when opening the portal fails", async () => {
     getBillingStateMock.mockResolvedValue({
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: true,

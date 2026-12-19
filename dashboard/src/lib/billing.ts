@@ -74,11 +74,17 @@ export function billingReducer(page: BillingPage, action: BillingAction): Billin
   }
 }
 
+/** Whether the Account already has paid or comped access (excluding active trials). */
+export function hasPaidAccess(state: BillingState): boolean {
+  return state.exempt || Boolean(state.subscription?.hasAccess);
+}
+
 /** The deep link's checkout, when it should start now: the lookup said they
- *  have no access, and nothing has happened since that rules it out. */
+ *  are not already paying, and nothing has happened since that rules it out. */
 export function autoStartDue(page: BillingPage): { plan: PlanId; period: BillingPeriod } | null {
   if (!page.pendingAuto || page.checkout.kind !== "idle") return null;
-  if (page.load.kind !== "ready" || page.load.state.hasAccess) return null;
+  if (page.load.kind !== "ready") return null;
+  if (hasPaidAccess(page.load.state) || page.load.state.coveredByTeam) return null;
   if (page.load.state.subscription?.status === "on_hold") return null;
   return { plan: page.pendingAuto, period: page.period };
 }

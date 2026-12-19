@@ -246,6 +246,14 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_dodo_id", ["dodoSubscriptionId"]),
 
+  trials: defineTable({
+    id: v.string(),
+    userId: v.string(),
+    startedAt: v.number(),
+    endsAt: v.number(),
+    transcriptionsUsed: v.number(),
+  }).index("by_user", ["userId"]),
+
   webhookEvents: defineTable({
     id: v.string(),
     type: v.string(),

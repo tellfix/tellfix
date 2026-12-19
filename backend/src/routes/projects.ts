@@ -147,8 +147,8 @@ export async function createProject(
     if (access instanceof Response) return access;
     team = { id: access.team.id, name: access.team.name, role: access.role };
   } else {
-    // Paid for by the caller's own plan, not by a Team they are only in.
-    if (!(await userHasAccess(deps, uid, token?.email))) {
+    // Paid for by the caller's own plan or trial, not by a Team they are only in.
+    if (!(await userHasAccess(deps, uid, token?.email, { ensureTrial: true }))) {
       return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
     }
     const created = await store.teams.create({

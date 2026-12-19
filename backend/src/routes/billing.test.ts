@@ -38,6 +38,9 @@ function makeApp(opts: {
       subscriptionFor: vi.fn().mockResolvedValue(null),
       countUsageForUser: vi.fn().mockResolvedValue(0),
       applySubscriptionEvent: vi.fn().mockResolvedValue("applied"),
+      trialFor: vi.fn().mockResolvedValue(null),
+      ensureTrial: vi.fn(),
+      claimTrialTranscription: vi.fn().mockResolvedValue(false),
       ...opts.store,
     },
     dodo: {
@@ -54,6 +57,7 @@ function makeApp(opts: {
     exemptEmails: [],
     reviewerEmail: null,
     disabled: false,
+    trialTranscriptionCap: 100,
     ...opts.billing,
   };
 
@@ -92,6 +96,7 @@ describe("GET /api/billing/subscription", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: true,
       hasAccess: true,

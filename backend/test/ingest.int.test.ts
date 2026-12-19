@@ -7,7 +7,7 @@ import { stored } from "./harness.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { LocalStorage } from "../src/storage/local.ts";
 import { getStore } from "../src/store/index.ts";
-import { authCookie, makeProject, makeUser } from "./helpers.ts";
+import { authCookie, makeProject, makeUser, seedTrial, subscribeUser } from "./helpers.ts";
 
 const transcribeMock = vi.fn<(media: Uint8Array) => Promise<string>>();
 // The env-built app has no transcriber in tests; this one has a fake.
@@ -533,5 +533,49 @@ describe("POST /ingest — voice note transcription", () => {
     const row = await issueRow(id);
     expect(row.audioTranscriptStatus).toBeNull();
     expect(transcribeMock).not.toHaveBeenCalled();
+  });
+
+  it("applies the per-trial transcription soft cap while still storing reports", async () => {
+    transcribeMock.mockResolvedValue("trial voice note");
+    const deps = fromEnv();
+    const capped = createApp({
+      ...deps,
+      billing: { ...deps.billing!, trialTranscriptionCap: 2 },
+      transcriber: { transcribe: (media) => transcribeMock(media) },
+    });
+
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user.id);
+    const project = await makeProject(user.id);
+
+    // First two recordings are within the soft cap and get transcribed.
+    for (let i = 0; i < 2; i++) {
+      const res = await post(audioForm(project.key), {}, capped);
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      await vi.waitFor(async () => {
+        expect((await issueRow(id)).audioTranscriptStatus).toBe("done");
+      });
+    }
+    expect(transcribeMock).toHaveBeenCalledTimes(2);
+
+    // Third recording exceeds the trial cap: report is still saved (201), but Whisper is skipped.
+    const thirdRes = await post(audioForm(project.key), {}, capped);
+    expect(thirdRes.status).toBe(201);
+    const { id: thirdId } = (await thirdRes.json()) as { id: string };
+    const thirdRow = await issueRow(thirdId);
+    expect(thirdRow.audioKey).toContain("audio.webm");
+    expect(thirdRow.audioTranscriptStatus).toBeNull();
+    expect(transcribeMock).toHaveBeenCalledTimes(2);
+
+    // Upgrading to a paid subscription lifts the trial transcription cap immediately.
+    await subscribeUser(user.id, "active");
+    const fourthRes = await post(audioForm(project.key), {}, capped);
+    expect(fourthRes.status).toBe(201);
+    const { id: fourthId } = (await fourthRes.json()) as { id: string };
+    await vi.waitFor(async () => {
+      expect((await issueRow(fourthId)).audioTranscriptStatus).toBe("done");
+    });
+    expect(transcribeMock).toHaveBeenCalledTimes(3);
   });
 });

@@ -16,6 +16,7 @@ import {
   billingReducer,
   formatBillingDate,
   formatPeriodRange,
+  hasPaidAccess,
   initialBilling,
   planPriceLabel,
   usageBarSegments,
@@ -385,9 +386,11 @@ export function Billing() {
 
   const state = page.load.state;
 
+  const paid = hasPaidAccess(state);
+
   // Checkout is on its way; showing the plan grid underneath would invite a
   // second click on a plan they already chose.
-  if (autoPlan && !state.hasAccess) {
+  if (autoPlan && !paid && !state.coveredByTeam) {
     return (
       <div className="grid min-h-dvh place-items-center bg-background px-6">
         <p role="status" className="text-center text-sm text-muted">
@@ -397,8 +400,6 @@ export function Billing() {
     );
   }
 
-  // Already paying (or exempt) and they navigated here anyway - offer the way
-  // back rather than inviting a second subscription.
   // Paying subscriber: their plan, the billing portal and this period's usage.
   if (state.subscription?.hasAccess) {
     return (
@@ -425,7 +426,8 @@ export function Billing() {
     );
   }
 
-  if (state.hasAccess) {
+  // Exempt account: offer the way back rather than inviting a subscription.
+  if (paid) {
     const summary = accessSummary(state);
     return (
       <div className="grid min-h-dvh place-items-center bg-background px-6">
@@ -441,21 +443,44 @@ export function Billing() {
   }
 
   const lapsedSub = state.subscription && !state.subscription.hasAccess ? state.subscription : null;
+  const activeTrial = state.trial?.status === "active" ? state.trial : null;
+  const expiredTrial = state.trial?.status === "expired" ? state.trial : null;
+
+  const headline = activeTrial
+    ? "Upgrade to Pro"
+    : expiredTrial
+      ? "Your 14-day free trial has ended"
+      : lapsedSub
+        ? lapsedHeading(lapsedSub.status)
+        : "Choose a plan";
+
+  const subtitle = activeTrial
+    ? `You have ${activeTrial.daysRemaining} ${activeTrial.daysRemaining === 1 ? "day" : "days"} left in your free trial. Upgrade anytime to keep your dashboard running without interruption.`
+    : expiredTrial
+      ? "Choose a plan to pick up where you left off - your projects and feedback reports are untouched, and incoming widget reports are still being saved."
+      : lapsedSub
+        ? subscriptionStatusMessage(lapsedSub.status)
+        : planPitchCopy(PLAN_OPTIONS.length);
 
   return (
     <div className="min-h-dvh bg-background px-6 py-16">
       <div className="mx-auto max-w-3xl">
         <div className="text-center">
           <h1 className="text-2xl font-bold tracking-tight text-emphasis">
-            {lapsedSub ? lapsedHeading(lapsedSub.status) : "Choose a plan"}
+            {headline}
           </h1>
           <p className="mx-auto mt-3 max-w-lg text-sm text-muted">
-            {lapsedSub
-              ? subscriptionStatusMessage(lapsedSub.status)
-              : planPitchCopy(PLAN_OPTIONS.length)}{" "}
+            {subtitle}{" "}
             60-day money-back guarantee. We never drop your users&rsquo; feedback to enforce a
             limit.
           </p>
+          {activeTrial && (
+            <div className="mt-4">
+              <Button variant="link" size="sm" onClick={() => navigate("/")}>
+                Back to your projects
+              </Button>
+            </div>
+          )}
           {lapsedSub?.status === "on_hold" && (
             <div className="mt-6 flex flex-col items-center gap-2">
               <Button disabled={portal.busy} onClick={() => void portal.open()}>

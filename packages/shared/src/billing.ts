@@ -40,17 +40,34 @@ export interface Subscription {
   hasAccess: boolean;
 }
 
+export type TrialStatus = "active" | "expired";
+
+/** An Account's one-time 14-day cardless free trial, as the dashboard sees it. */
+export interface Trial {
+  status: TrialStatus;
+  /** When the trial started, ISO 8601. */
+  startedAt: string;
+  /** When the trial ends (or ended), ISO 8601. */
+  endsAt: string;
+  /** Total trial length in days (14), so the dashboard can render progress. */
+  totalDays: number;
+  /** Whole days remaining (0 when expired, 1..14 while active). */
+  daysRemaining: number;
+}
+
 /**
  * What `GET /api/billing/subscription` returns.
  *
- * `subscription` is null for an Account that has never paid. `exempt` marks an
- * Account allowed through without one (our own accounts, via
- * BILLING_EXEMPT_EMAILS) - the dashboard shows no upgrade nag for those.
- * `coveredByTeam` marks a member without an active personal plan who has access
- * through a Team whose Owner pays.
+ * `subscription` is null for an Account that has never paid. `trial` is present
+ * for non-exempt accounts that have started a cardless trial and do not hold a
+ * paid subscription. `exempt` marks an Account allowed through without one (our
+ * own accounts, via BILLING_EXEMPT_EMAILS) - the dashboard shows no upgrade nag
+ * for those. `coveredByTeam` marks a member without an active personal plan who
+ * has access through a Team whose Owner pays or holds an active trial.
  */
 export interface BillingState {
   subscription: Subscription | null;
+  trial: Trial | null;
   exempt: boolean;
   coveredByTeam: boolean;
   hasAccess: boolean;

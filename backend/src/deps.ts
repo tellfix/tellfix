@@ -86,6 +86,8 @@ export interface BillingOptions {
    *  whatever this says, while `dodo` has no API key or lacks a product id:
    *  nobody could pay, so nobody is asked to. */
   disabled?: boolean;
+  /** Per-trial transcription soft cap (default 100 recordings). */
+  trialTranscriptionCap?: number;
 }
 
 /** Duplicate detection by what reports mean, each project with its own
@@ -164,6 +166,8 @@ export interface ResolvedBilling {
   reviewerEmail: string | null;
   /** Nobody is asked to pay: switched off, or Dodo isn't configured. */
   disabled: boolean;
+  /** Maximum Whisper transcriptions allowed per cardless free trial. */
+  trialTranscriptionCap: number;
 }
 
 export interface ResolvedOptions extends AppOptions {
@@ -234,6 +238,7 @@ export function resolveDeps(deps: AppDeps): Deps {
       exemptEmails: deps.billing.exemptEmails ?? [],
       reviewerEmail: auth?.reviewer?.email ?? null,
       disabled: disabled || !sellable,
+      trialTranscriptionCap: deps.billing.trialTranscriptionCap ?? 100,
     };
   }
 

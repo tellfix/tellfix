@@ -22,6 +22,7 @@ import {
   teamInvites,
   teamMembers,
   teams,
+  trials,
   users,
   verificationTokens,
   waitlistSignups,
@@ -1063,6 +1064,29 @@ export function createPostgresStore(db: DB): FullStore {
           return true;
         });
         return applied ? "applied" : "duplicate";
+      },
+      async trialFor(userId) {
+        const [row] = await db.select().from(trials).where(eq(trials.userId, userId)).limit(1);
+        return row ?? null;
+      },
+      async ensureTrial(userId, startedAt, endsAt) {
+        const [inserted] = await db
+          .insert(trials)
+          .values({ userId, startedAt, endsAt })
+          .onConflictDoNothing({ target: trials.userId })
+          .returning();
+        if (inserted) return inserted;
+        const [existing] = await db.select().from(trials).where(eq(trials.userId, userId)).limit(1);
+        if (!existing) throw new Error(`Trial record missing for user ${userId}`);
+        return existing;
+      },
+      async claimTrialTranscription(userId, cap) {
+        const claimed = await db
+          .update(trials)
+          .set({ transcriptionsUsed: sql`${trials.transcriptionsUsed} + 1` })
+          .where(and(eq(trials.userId, userId), lt(trials.transcriptionsUsed, cap)))
+          .returning({ id: trials.id });
+        return claimed.length > 0;
       },
     },
 

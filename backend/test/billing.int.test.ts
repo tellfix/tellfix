@@ -6,7 +6,8 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { env } from "../src/env.ts";
 import type { DodoSettings } from "../src/lib/dodo.ts";
-import { authCookie, makeProject, makeUser, subscribeUser } from "./helpers.ts";
+import { authCookie, expireTrial, makeProject, makeUser, seedTrial, subscribeUser } from "./helpers.ts";
+import { stored } from "./harness.ts";
 
 /** An Account that has never paid - the state this whole file is about. */
 function unpaidUser(email?: string) {
@@ -18,17 +19,70 @@ describe("GET /api/billing/subscription", () => {
     expect((await app.request("/api/billing/subscription")).status).toBe(401);
   });
 
-  it("reports no subscription and no access for a fresh account", async () => {
+  it("starts a 14-day cardless free trial for a fresh account", async () => {
     const me = await unpaidUser();
     const res = await app.request("/api/billing/subscription", {
       headers: { cookie: await authCookie(me.id) },
     });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({
+    const body = (await res.json()) as {
+      subscription: null;
+      exempt: boolean;
+      hasAccess: boolean;
+      trial: { status: string; totalDays: number; daysRemaining: number; startedAt: string; endsAt: string };
+    };
+    expect(body).toMatchObject({
+      subscription: null,
+      exempt: false,
+      hasAccess: true,
+      trial: {
+        status: "active",
+        totalDays: 14,
+        daysRemaining: 14,
+      },
+    });
+    // Subsequent calls never reset the trial clock.
+    const second = await app.request("/api/billing/subscription", {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    const secondBody = (await second.json()) as typeof body;
+    expect(secondBody.trial.startedAt).toBe(body.trial.startedAt);
+    expect(secondBody.trial.endsAt).toBe(body.trial.endsAt);
+  });
+
+  it("reports expired trial and no access once trialEndsAt has passed", async () => {
+    const me = await unpaidUser();
+    await expireTrial(me.id);
+    const res = await app.request("/api/billing/subscription", {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
       subscription: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,
+      trial: {
+        status: "expired",
+        totalDays: 14,
+        daysRemaining: 0,
+      },
+    });
+  });
+
+  it("ends trial state immediately when a paid subscription activates", async () => {
+    const me = await unpaidUser();
+    await seedTrial(me.id);
+    await subscribeUser(me.id, "active");
+    const res = await app.request("/api/billing/subscription", {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      exempt: false,
+      hasAccess: true,
+      trial: null,
+      subscription: { status: "active", hasAccess: true },
     });
   });
 
@@ -80,23 +134,43 @@ describe("GET /api/billing/subscription", () => {
     expect(body.subscription.ticketsPerPeriod).toBe(5_000);
   });
 
-  it.each(["cancelled", "on_hold", "pending"] as const)(
-    "does not grant access while %s",
+  it.each(["cancelled", "expired", "on_hold", "pending"] as const)(
+    "does not grant access or a new free trial while %s",
     async (status) => {
       const me = await unpaidUser();
       await subscribeUser(me.id, status);
       const res = await app.request("/api/billing/subscription", {
         headers: { cookie: await authCookie(me.id) },
       });
-      const body = (await res.json()) as { hasAccess: boolean };
+      const body = (await res.json()) as { hasAccess: boolean; trial: unknown };
       expect(body.hasAccess).toBe(false);
+      expect(body.trial).toBeNull();
+      expect(await stored.trial(me.id)).toBeNull();
     },
   );
 });
 
 describe("the paywall", () => {
-  it("blocks /api/projects with 402 when unsubscribed", async () => {
+  it("grants a fresh account immediate trial access to list and create projects", async () => {
     const me = await unpaidUser();
+    const cookie = await authCookie(me.id);
+
+    const listRes = await app.request("/api/projects", { headers: { cookie } });
+    expect(listRes.status).toBe(200);
+    expect(await listRes.json()).toEqual([]);
+
+    const createRes = await app.request("/api/projects", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ name: "Acme Store" }),
+    });
+    expect(createRes.status).toBe(201);
+    expect(await stored.trial(me.id)).not.toBeNull();
+  });
+
+  it("blocks /api/projects with 402 when the trial has expired", async () => {
+    const me = await unpaidUser();
+    await expireTrial(me.id);
     const res = await app.request("/api/projects", {
       headers: { cookie: await authCookie(me.id) },
     });
@@ -104,8 +178,9 @@ describe("the paywall", () => {
     expect(await res.json()).toMatchObject({ code: "subscription_required" });
   });
 
-  it("blocks the nested project route too", async () => {
+  it("blocks the nested project route too when the trial has expired", async () => {
     const me = await unpaidUser();
+    await expireTrial(me.id);
     const project = await makeProject(me.id);
     const res = await app.request(`/api/projects/${project.id}`, {
       headers: { cookie: await authCookie(me.id) },
@@ -113,12 +188,41 @@ describe("the paywall", () => {
     expect(res.status).toBe(402);
   });
 
-  it("blocks /api/issues when unsubscribed", async () => {
+  it("blocks /api/issues when the trial has expired", async () => {
     const me = await unpaidUser();
+    await expireTrial(me.id);
     const res = await app.request("/api/issues", {
       headers: { cookie: await authCookie(me.id) },
     });
     expect(res.status).toBe(402);
+  });
+
+  it("keeps /ingest accepting widget reports even after the trial expires", async () => {
+    const me = await unpaidUser();
+    await expireTrial(me.id);
+    const project = await makeProject(me.id);
+    const fd = new FormData();
+    fd.append(
+      "json",
+      JSON.stringify({
+        projectKey: project.key,
+        region: { x: 1, y: 2, width: 3, height: 4 },
+        text: "still captured after trial expiry",
+        metadata: {
+          url: "http://host/app",
+          title: "App",
+          viewport: { width: 800, height: 600 },
+          devicePixelRatio: 1,
+          userAgent: "UA",
+          language: "en",
+          timezone: "UTC",
+          consoleErrors: [],
+        },
+      }),
+    );
+    fd.append("screenshot", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], "s.png", { type: "image/png" }));
+    const res = await app.request("/ingest", { method: "POST", body: fd });
+    expect(res.status).toBe(201);
   });
 
   it("lets a subscriber through", async () => {
@@ -160,6 +264,17 @@ describe("exempt accounts", () => {
         headers: { cookie: await authCookie(me.id, "founder@tellfix.test") },
       });
       expect(res.status).toBe(200);
+      const state = await app.request("/api/billing/subscription", {
+        headers: { cookie: await authCookie(me.id, "founder@tellfix.test") },
+      });
+      expect(await state.json()).toEqual({
+        subscription: null,
+        trial: null,
+        exempt: true,
+        coveredByTeam: false,
+        hasAccess: true,
+      });
+      expect(await stored.trial(me.id)).toBeNull();
     } finally {
       env.BILLING_EXEMPT_EMAILS.pop();
     }

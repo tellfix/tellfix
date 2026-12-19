@@ -6,6 +6,7 @@ import {
   billingReducer,
   formatBillingDate,
   formatPeriodRange,
+  hasPaidAccess,
   initialBilling,
   planPriceLabel,
   usageBarSegments,
@@ -13,9 +14,35 @@ import {
   type BillingPage,
 } from "./billing";
 
-const unpaid: BillingState = { subscription: null, exempt: false, coveredByTeam: false, hasAccess: false };
-const paying: BillingState = { subscription: null, exempt: true, coveredByTeam: false, hasAccess: true };
-const teamCovered: BillingState = { subscription: null, exempt: false, coveredByTeam: true, hasAccess: true };
+const unpaid: BillingState = { subscription: null, trial: null, exempt: false, coveredByTeam: false, hasAccess: false };
+const activeTrial: BillingState = {
+  subscription: null,
+  trial: {
+    status: "active",
+    startedAt: "2026-12-01T00:00:00.000Z",
+    endsAt: "2026-12-15T00:00:00.000Z",
+    totalDays: 14,
+    daysRemaining: 11,
+  },
+  exempt: false,
+  coveredByTeam: false,
+  hasAccess: true,
+};
+const expiredTrial: BillingState = {
+  subscription: null,
+  trial: {
+    status: "expired",
+    startedAt: "2026-11-01T00:00:00.000Z",
+    endsAt: "2026-11-15T00:00:00.000Z",
+    totalDays: 14,
+    daysRemaining: 0,
+  },
+  exempt: false,
+  coveredByTeam: false,
+  hasAccess: false,
+};
+const paying: BillingState = { subscription: null, trial: null, exempt: true, coveredByTeam: false, hasAccess: true };
+const teamCovered: BillingState = { subscription: null, trial: null, exempt: false, coveredByTeam: true, hasAccess: true };
 
 const run = (page: BillingPage, ...actions: BillingAction[]) => actions.reduce(billingReducer, page);
 
@@ -25,7 +52,17 @@ describe("billing page", () => {
     expect(autoStartDue(page)).toEqual({ plan: "pro", period: "annual" });
   });
 
+  it("allows an active or expired trial user to start checkout from a deep link", () => {
+    expect(hasPaidAccess(activeTrial)).toBe(false);
+    expect(hasPaidAccess(expiredTrial)).toBe(false);
+    const activePage = run(initialBilling("annual", "pro"), { type: "loaded", state: activeTrial });
+    expect(autoStartDue(activePage)).toEqual({ plan: "pro", period: "annual" });
+    const expiredPage = run(initialBilling("annual", "pro"), { type: "loaded", state: expiredTrial });
+    expect(autoStartDue(expiredPage)).toEqual({ plan: "pro", period: "annual" });
+  });
+
   it("never auto-starts for someone already paying", () => {
+    expect(hasPaidAccess(paying)).toBe(true);
     const page = run(initialBilling("annual", "pro"), { type: "loaded", state: paying });
     expect(autoStartDue(page)).toBeNull();
   });
@@ -47,6 +84,7 @@ describe("billing page", () => {
         currentPeriodEnd: "2027-01-01T00:00:00.000Z",
         hasAccess: false,
       },
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,
