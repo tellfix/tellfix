@@ -1147,6 +1147,12 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       target?.dispatchEvent(ev);
     });
   };
+  // The screens are a lazy chunk the widget asks for when it first opens:
+  // open it, then let that chunk land before looking for a form.
+  const openWidget = async () => {
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+  };
 
   it("closes clean forms immediately on Close or Escape without prompting", async () => {
     act(() => {
@@ -1156,17 +1162,15 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
     // Clean FeatureComposer closes in one action on Close
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Suggest a feature")?.click());
     expect(shadow()?.querySelector("textarea")).not.toBeNull();
     act(() => findButton("Close")?.click());
     expect(buttons()).toEqual(["Send feedback"]);
 
     // Clean FeatureComposer closes in one action on Escape
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Suggest a feature")?.click());
     pressEscape(shadow()?.activeElement);
     expect(buttons()).toEqual(["Send feedback"]);
@@ -1180,9 +1184,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     expect(findButton("Close")).toBeDefined();
@@ -1190,7 +1192,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     expect(shadow()?.textContent).not.toContain("Discard this draft?");
     expect(buttons()).toEqual(["Send feedback"]);
 
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     pressEscape(shadow()?.activeElement);
@@ -1206,9 +1208,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Suggest a feature")?.click());
     act(() => typeInto(shadow()!.querySelector("textarea")!, "Offline mode"));
     act(() => findButton("Close")?.click());
@@ -1227,9 +1227,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Suggest a feature")?.click());
     const textarea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
     act(() => typeInto(textarea, "Offline mode"));
@@ -1263,9 +1261,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     act(() => findButton("Prefer to type?")?.click());
@@ -1288,9 +1284,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     // Restored text opens textarea automatically
@@ -1328,9 +1322,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Suggest a feature")?.click());
     act(() => typeInto(shadow()!.querySelector("textarea")!, "CSV export"));
     act(() => findButton("Blocking me")?.click());
@@ -1358,9 +1350,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
         </TellfixProvider>,
       );
     });
-    await uiReady();
-
-    act(() => findButton("Send feedback")?.click());
+    await openWidget();
     act(() => findButton("Suggest a feature")?.click());
     expect(shadow()?.querySelector("textarea")?.value).toBe("CSV export");
     expect(findButton("Blocking me")?.getAttribute("aria-pressed")).toBe("true");
@@ -1393,9 +1383,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
           </TellfixProvider>,
         );
       });
-      await uiReady();
-
-      act(() => findButton("Send feedback")?.click());
+      await openWidget();
       act(() => findButton("Suggest a feature")?.click());
       act(() => typeInto(shadow()!.querySelector("textarea")!, "In-memory draft"));
       expect(shadow()?.querySelector("textarea")?.value).toBe("In-memory draft");
