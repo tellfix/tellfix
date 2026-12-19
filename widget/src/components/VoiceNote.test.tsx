@@ -92,6 +92,33 @@ describe("VoiceNote", () => {
     expect(mic.stop).toHaveBeenCalledOnce();
   });
 
+  it("stops recording and keeps the clip when the form is put away", async () => {
+    const onChange = vi.fn();
+    act(() => root.render(<VoiceNote onChange={onChange} />));
+    act(() => button("Record a voice note")?.click());
+    mic.grant();
+    await settle();
+    expect(button("Stop recording")).toBeDefined();
+
+    act(() => root.render(<VoiceNote onChange={onChange} active={false} />));
+    await settle();
+    expect(mic.stop).toHaveBeenCalledOnce();
+    expect(onChange).toHaveBeenLastCalledWith(expect.any(Blob));
+    expect(button("Play voice note")).toBeDefined();
+  });
+
+  it("gives up on an unanswered mic prompt when the form is put away", async () => {
+    act(() => root.render(<VoiceNote onChange={() => {}} />));
+    act(() => button("Record a voice note")?.click());
+    act(() => root.render(<VoiceNote onChange={() => {}} active={false} />));
+    expect(button("Record a voice note")).toBeDefined();
+
+    mic.grant();
+    await settle();
+    expect(mic.stop).toHaveBeenCalledOnce();
+    expect(button("Stop recording")).toBeUndefined();
+  });
+
   it("tells the form each phase it goes through", async () => {
     const phases: string[] = [];
     act(() => root.render(<VoiceNote onChange={() => {}} onPhaseChange={(p) => phases.push(p)} />));
@@ -135,6 +162,25 @@ describe("VoiceNote", () => {
     await settle();
     expect(container.textContent).toContain("Mic blocked");
     expect(button("Record a voice note")?.disabled).toBe(false);
+  });
+
+  it("resets to idle with a retry error when recording yields a 0-byte clip", async () => {
+    const onChange = vi.fn();
+    const phases: string[] = [];
+    mic.stop.mockResolvedValueOnce(new Blob([], { type: "audio/mp4" }));
+
+    act(() => root.render(<VoiceNote onChange={onChange} onPhaseChange={(p) => phases.push(p)} />));
+    act(() => button("Record a voice note")?.click());
+    mic.grant();
+    await settle();
+    await act(async () => button("Stop recording")?.click());
+    await settle();
+
+    expect(phases).toEqual(["idle", "requesting", "recording", "stopping", "idle"]);
+    expect(onChange).toHaveBeenCalledWith(null);
+    expect(container.textContent).toContain("No audio recorded - try again");
+    expect(button("Record a voice note")?.disabled).toBe(false);
+    expect(container.querySelector("audio")).toBeNull();
   });
 });
 

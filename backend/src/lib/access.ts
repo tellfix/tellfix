@@ -2,8 +2,8 @@ import type { TeamRole } from "@tellfix/shared";
 import type { Context } from "hono";
 
 import type { IssueRecord, ProjectRecord, TeamRecord } from "../store/types.ts";
-import type { AppEnv } from "../types.ts";
-import { teamHasAccess } from "./billing.ts";
+import type { AppEnv, RequestAccessCache } from "../types.ts";
+import { teamHasAccess, teamsWithAccess } from "./billing.ts";
 import { atLeast } from "./teams.ts";
 
 // Who may reach a Team's things. Every route that reads or changes a Team, or
@@ -30,6 +30,42 @@ const FORBIDDEN: Record<TeamRole, string> = {
   owner: "Only the team's owners can do that",
 };
 
+/** Returns the request-scoped access cache on `c`, creating it on first use. */
+export function getAccessCache(c: Context<AppEnv>): RequestAccessCache {
+  let cache = c.get("accessCache");
+  if (!cache) {
+    cache = { teamsByUser: new Map(), teamAccess: new Map() };
+    c.set("accessCache", cache);
+  }
+  return cache;
+}
+
+/** Request-memoized `teamsWithAccess`: resolves only team ids not yet checked
+ *  on this request, and stores every decision for downstream handlers. */
+export async function cachedTeamsWithAccess(c: Context<AppEnv>, teamIds: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(teamIds)];
+  if (unique.length === 0) return new Set();
+  const cache = getAccessCache(c);
+  const missing = unique.filter((id) => !cache.teamAccess.has(id));
+  if (missing.length > 0) {
+    const granted = await teamsWithAccess(c.get("deps"), missing);
+    for (const id of missing) {
+      cache.teamAccess.set(id, granted.has(id));
+    }
+  }
+  return new Set(unique.filter((id) => cache.teamAccess.get(id) === true));
+}
+
+/** Request-memoized `teamHasAccess` for a single team. */
+export async function cachedTeamHasAccess(c: Context<AppEnv>, teamId: string): Promise<boolean> {
+  const cache = getAccessCache(c);
+  const cached = cache.teamAccess.get(teamId);
+  if (cached !== undefined) return cached;
+  const granted = await teamHasAccess(c.get("deps"), teamId);
+  cache.teamAccess.set(teamId, granted);
+  return granted;
+}
+
 /**
  * The caller's access to a Team, needing at least `min`. Otherwise the
  * response to send: 404 to someone outside the Team (nothing is revealed),
@@ -50,17 +86,24 @@ export async function teamAccess(
   const [membership, team] = await Promise.all([teams.membership(teamId, uid), teams.get(teamId)]);
   if (!membership || !team) return c.json({ error: "Not found" }, 404);
   if (!atLeast(membership.role, min)) return c.json({ error: FORBIDDEN[min] }, 403);
-  if (!(await teamHasAccess(c.get("deps"), team.id))) {
+  if (!(await cachedTeamHasAccess(c, team.id))) {
     return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
   }
   return { uid, team, role: membership.role };
 }
 
 /** The Teams the user is in, with their role: just the implicit one when the
- *  store has no teams module. */
+ *  store has no teams module. Memoized per request. */
 export async function teamsOf(c: Context<AppEnv>, uid: string): Promise<Array<TeamRecord & { role: TeamRole }>> {
   const { teams } = c.get("store");
-  return teams ? teams.listForUser(uid) : [{ ...EVERYONE_TEAM, role: "owner" }];
+  if (!teams) return [{ ...EVERYONE_TEAM, role: "owner" }];
+  const cache = getAccessCache(c);
+  let pending = cache.teamsByUser.get(uid);
+  if (!pending) {
+    pending = teams.listForUser(uid);
+    cache.teamsByUser.set(uid, pending);
+  }
+  return pending;
 }
 
 /** The caller's access to a project, through its Team. */

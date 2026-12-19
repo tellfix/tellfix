@@ -147,6 +147,67 @@ describe("POST /api/extension/reports", () => {
     const theirs = await makeToken(other.id);
     expect((await send(new FormData(), theirs.headers, own)).status).toBe(400);
   });
+
+  it("rejects oversized multipart bodies (Content-Length and chunked) with 413", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { headers } = await makeToken(user.id);
+    const base = fromEnv();
+    const small = createApp({ ...base, options: { ...base.options, limits: { totalBytes: 2048 } } });
+
+    const fd = report(project.key);
+    fd.append("extra", new Blob([new Uint8Array(4096)]), "extra.bin");
+
+    // With explicit Content-Length
+    const raw = new Request("http://localhost/api/extension/reports", { method: "POST", body: fd });
+    const contentType = raw.headers.get("content-type")!;
+    const bytes = new Uint8Array(await raw.arrayBuffer());
+    const withLength = await small.request("/api/extension/reports", {
+      method: "POST",
+      headers: { ...headers, "content-type": contentType, "content-length": String(bytes.byteLength) },
+      body: bytes,
+    });
+    expect(withLength.status).toBe(413);
+    expect(await withLength.json()).toEqual({ error: "Body too large" });
+
+    // Chunked stream without Content-Length
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let offset = 0; offset < bytes.length; offset += 1024) {
+          controller.enqueue(bytes.subarray(offset, offset + 1024));
+        }
+        controller.close();
+      },
+    });
+    const chunkedReq = new Request("http://localhost/api/extension/reports", {
+      method: "POST",
+      headers: { ...headers, "content-type": contentType, "transfer-encoding": "chunked" },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    const chunkedRes = await small.request(chunkedReq);
+    expect(chunkedRes.status).toBe(413);
+    expect(await chunkedRes.json()).toEqual({ error: "Body too large" });
+  });
+
+  it("rejects oversized json parts (413) and cuts oversized metadata fields", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { headers } = await makeToken(user.id);
+    const base = fromEnv();
+    const smallJson = createApp({ ...base, options: { ...base.options, limits: { jsonBytes: 128 } } });
+
+    const overJson = await send(report(project.key), headers, smallJson);
+    expect(overJson.status).toBe(413);
+    expect(await overJson.json()).toEqual({ error: "json too large" });
+
+    // Long page metadata is cut, not a reason to lose the report.
+    const longMeta = await send(
+      report(project.key, { consoleErrors: Array.from({ length: 101 }, () => "err"), title: "T".repeat(1_001) }),
+      headers,
+    );
+    expect(longMeta.status).toBe(201);
+  });
 });
 
 describe("POST /ingest and the source field", () => {
