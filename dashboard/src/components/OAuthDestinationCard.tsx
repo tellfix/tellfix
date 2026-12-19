@@ -7,6 +7,7 @@ import { useDestinationAction, type DestinationAction } from "../lib/use-destina
 import { useInstallCard, type InstallProvider } from "../lib/use-install-card";
 import { DestinationStatusBadge, InlineConfirm, OAuthConnectionHeader } from "./DestinationControls";
 import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
 export interface OAuthNotice {
@@ -79,7 +80,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
   renderReauth,
   renderSettings,
 }: OAuthDestinationCardProps<P, N>) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
+  const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider,
     projectId,
     teamId,
@@ -93,7 +94,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !isAvailable(loaded.state) ? (

@@ -22,6 +22,7 @@ import type {
   IntegrationsState,
   InviteRole,
   Issue,
+  IssueComment,
   IssueEvent,
   IssueStatus,
   IssueTriagePatch,
@@ -36,6 +37,7 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectTag,
   ReviewLink,
   ReviewLinks,
   ProjectDestination,
@@ -173,6 +175,9 @@ export interface ListIssuesPageOptions {
   q?: string;
   cursor?: string;
   limit?: number;
+  assigneeId?: string;
+  tagId?: string;
+  unresolved?: boolean;
   signal?: AbortSignal;
 }
 
@@ -180,7 +185,7 @@ export interface ListIssuesPageOptions {
  *  page when there is one. */
 async function listIssuesPage(
   id: string,
-  { kind, status, q, cursor, limit, signal }: ListIssuesPageOptions = {},
+  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal }: ListIssuesPageOptions = {},
 ): Promise<IssuePage> {
   const query = new URLSearchParams({ limit: String(limit ?? ISSUE_PAGE_SIZE) });
   if (kind) query.set("kind", kind);
@@ -188,6 +193,9 @@ async function listIssuesPage(
   const trimmed = q?.trim();
   if (trimmed) query.set("q", trimmed);
   if (cursor) query.set("cursor", cursor);
+  if (assigneeId) query.set("assigneeId", assigneeId);
+  if (tagId) query.set("tagId", tagId);
+  if (unresolved !== undefined) query.set("unresolved", String(unresolved));
   const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined);
   const rawTotal = res.headers.get("X-Total-Count");
   const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
@@ -207,14 +215,24 @@ async function listIssues(
   id: string,
   {
     kind,
+    assigneeId,
+    tagId,
+    unresolved,
     onPage,
     stopped,
-  }: { kind?: Issue["kind"]; onPage?: (sofar: Issue[]) => void; stopped?: () => boolean } = {},
+  }: {
+    kind?: Issue["kind"];
+    assigneeId?: string;
+    tagId?: string;
+    unresolved?: boolean;
+    onPage?: (sofar: Issue[]) => void;
+    stopped?: () => boolean;
+  } = {},
 ): Promise<Issue[]> {
   const issues: Issue[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const page = await listIssuesPage(id, { kind, cursor });
+    const page = await listIssuesPage(id, { kind, cursor, assigneeId, tagId, unresolved });
     issues.push(...page.issues);
     if (!page.next || stopped?.()) return issues;
     onPage?.([...issues]);
@@ -277,6 +295,30 @@ export const api = {
   triageIssues: (ids: string[], patch: IssueTriagePatch) =>
     req<Issue[]>("/api/issues", { method: "PATCH", body: JSON.stringify({ ids, patch }) }),
   getIssueActivity: (id: string) => req<IssueEvent[]>(`/api/issues/${id}/activity`),
+  listProjectTags: (projectId: string) => req<ProjectTag[]>(`/api/projects/${projectId}/tags`),
+  createProjectTag: (projectId: string, body: { name: string; description?: string | null }) =>
+    req<ProjectTag>(`/api/projects/${projectId}/tags`, { method: "POST", body: JSON.stringify(body) }),
+  updateProjectTag: (projectId: string, tagId: string, body: { name?: string; description?: string | null }) =>
+    req<ProjectTag>(`/api/projects/${projectId}/tags/${tagId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteProjectTag: (projectId: string, tagId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
+  listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
+  createIssueComment: (
+    issueId: string,
+    body: { body: string; parentCommentId?: string | null; mentionedUserIds?: string[] },
+  ) => req<IssueComment>(`/api/issues/${issueId}/comments`, { method: "POST", body: JSON.stringify(body) }),
+  updateIssueComment: (issueId: string, commentId: string, body: { body: string; mentionedUserIds?: string[] }) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteIssueComment: (issueId: string, commentId: string) =>
+    req<{ ok: boolean }>(`/api/issues/${issueId}/comments/${commentId}`, { method: "DELETE" }),
+  resolveIssueComment: (issueId: string, commentId: string, resolved: boolean) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ resolved }),
+    }),
   /** Attach a feature request to a feature, or send it back to waiting with null. */
   setIssueFeature: (id: string, featureId: string | null) =>
     req<Issue>(`/api/issues/${id}/feature`, { method: "PUT", body: JSON.stringify({ featureId }) }),

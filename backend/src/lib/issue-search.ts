@@ -50,8 +50,8 @@ export function issueMatches(row: Searchable, words: readonly string[]): boolean
  *  store that filters rows in code. */
 export function issueFilter(
   filter: IssueFilter = {},
-): (row: Searchable & Pick<IssueRecord, "status" | "kind" | "duplicateOf" | "featureId">) => boolean {
-  const { status, kind, forAgent, q, duplicateOf, featureId } = filter;
+): (row: Searchable & Pick<IssueRecord, "status" | "kind" | "duplicateOf" | "featureId" | "assigneeId">) => boolean {
+  const { status, kind, forAgent, q, duplicateOf, featureId, assigneeId } = filter;
   const words = q === undefined ? [] : searchWords(q);
   return (row) =>
     (!status?.length || status.includes(row.status)) &&
@@ -59,5 +59,6 @@ export function issueFilter(
     (!forAgent || row.metadata.forAgent === true) &&
     (duplicateOf === undefined || row.duplicateOf === duplicateOf) &&
     (featureId === undefined || row.featureId === featureId) &&
+    (assigneeId === undefined || row.assigneeId === assigneeId) &&
     issueMatches(row, words);
 }
