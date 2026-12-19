@@ -1,15 +1,24 @@
-import type { ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import { projectWebhookRemover } from "../integrations/clickup.ts";
-import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
-import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
+import {
+  cachedTeamsWithAccess,
+  EVERYONE_TEAM,
+  projectAccess,
+  teamAccess,
+  teamsOf,
+  type TeamAccess,
+} from "../lib/access.ts";
+import { userHasAccess } from "../lib/billing.ts";
+import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
+import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
+import { toInstallStatus } from "../lib/install-status.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
-import { REPORTER_MESSAGE_MAX } from "../notify/settings.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
@@ -32,23 +41,21 @@ const appId = z
   .max(255)
   .regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/i, "must be a bundle ID or package name like com.acme.app");
 
-export const createSchema = z.object({
+const createSchema = z.object({
   name: z.string().min(1).max(100),
   teamId: z.string().min(1).optional(),
   allowedOrigins: z.array(origin).max(20).optional(),
   allowedApps: z.array(appId).max(20).optional(),
 });
 
-/** Telling reporters their bug was fixed. A blank message means the default. */
-const reporterNotify = z.object({
-  email: z.boolean(),
-  widget: z.boolean(),
-  message: z
-    .string()
-    .max(REPORTER_MESSAGE_MAX)
-    .nullable()
-    .transform((m) => (m?.trim() ? m.trim() : null)),
-});
+const alertEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine(isValidEmail, "must be a valid email address");
+
+/** The longest `resolutionMessage` a project may set, in characters. */
+export const RESOLUTION_MESSAGE_MAX = 1000;
 
 const updateSchema = z
   .object({
@@ -69,7 +76,22 @@ const updateSchema = z
       .optional(),
     /** The project's own OpenAI key, for duplicate detection; null removes it. */
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
-    reporterNotify: reporterNotify.optional(),
+    emailCapture: z.enum(["off", "optional", "required"]).optional(),
+    sendReceiptEmail: z.boolean().optional(),
+    sendResolutionEmail: z.boolean().optional(),
+    showFixedNotice: z.boolean().optional(),
+    /** The project's own words for a resolved report; blank or null clears it. */
+    resolutionMessage: z
+      .string()
+      .max(RESOLUTION_MESSAGE_MAX)
+      .nullable()
+      .transform((m) => m?.trim() || null)
+      .optional(),
+    teamAlertEmails: z
+      .array(alertEmail)
+      .max(MAX_TEAM_ALERT_EMAILS)
+      .transform((list) => [...new Set(list)])
+      .optional(),
   })
   .refine(
     (b) =>
@@ -78,7 +100,12 @@ const updateSchema = z
       b.allowedApps !== undefined ||
       b.sentryOrg !== undefined ||
       b.aiKey !== undefined ||
-      b.reporterNotify !== undefined,
+      b.emailCapture !== undefined ||
+      b.sendReceiptEmail !== undefined ||
+      b.sendResolutionEmail !== undefined ||
+      b.showFixedNotice !== undefined ||
+      b.resolutionMessage !== undefined ||
+      b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );
 
@@ -88,6 +115,10 @@ const updateSchema = z
  *  X-Next-Cursor, when more follow, is the `cursor` that reads the next page.
  *  A page read with a cursor leaves out X-Total-Count: the first page said it,
  *  and counting again on every page would read the whole history after all. */
+/** Ids per `mergedCounts` read: well under Convex's array-argument and
+ *  Postgres's bind-parameter caps. */
+const MERGED_COUNT_CHUNK = 200;
+
 const issueQuerySchema = z.object({
   status: z
     .string()
@@ -105,6 +136,19 @@ const issueQuerySchema = z.object({
   q: z.string().max(500).optional(),
   /** Only the reports merged into this one. */
   duplicateOf: z.string().min(1).optional(),
+  /** Assigned team member's user ID, or "unassigned" for unassigned reports. */
+  assigneeId: z
+    .string()
+    .min(1)
+    .transform((v) => (v === "unassigned" ? null : v))
+    .optional(),
+  /** Filter by a governed project tag ID. */
+  tagId: z.string().min(1).optional(),
+  /** `unresolved=true`: only reports with at least one unresolved discussion thread. */
+  unresolved: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   /** Opaque: a page's X-Next-Cursor, given back as it came. */
   cursor: z
     .string()
@@ -122,10 +166,12 @@ const issueQuerySchema = z.object({
  *  what the Shopify app lists (routes/shopify.ts). */
 export async function listProjects(c: Context<AppEnv>, uid: string) {
   const deps = c.get("deps");
-  const teams = [];
-  for (const team of await teamsOf(c, uid)) {
-    if (await teamHasAccess(deps, team.id)) teams.push(team);
-  }
+  const userTeams = await teamsOf(c, uid);
+  const accessible = await cachedTeamsWithAccess(
+    c,
+    userTeams.map((t) => t.id),
+  );
+  const teams = userTeams.filter((team) => accessible.has(team.id));
   const byId = new Map(teams.map((t) => [t.id, t]));
   const rows = await deps.store.projects.listForTeams(teams.map((t) => t.id));
   return rows.flatMap((r) => {
@@ -154,7 +200,7 @@ export async function createProject(
   const { store } = deps;
   const teamId =
     input.teamId ??
-    (store.teams ? (await store.teams.listForUser(uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
+    (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
   let team: ProjectTeam;
   if (teamId || !store.teams) {
     const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");
@@ -236,6 +282,60 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     return c.json(toProject(access.project, teamOf(access)));
   })
+  .get("/:id/install-status", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    return c.json(toInstallStatus(access.project));
+  })
+  .post("/:id/sample-report", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const { store, storage } = c.get("deps");
+    const token = c.get("authUser").token;
+    const sampleOrigin = access.project.allowedOrigins.find((o) => !o.includes("*"));
+    const sampleUrl = `${sampleOrigin ?? "https://app.example.com"}/checkout`;
+    const metadata: CapturedMetadata = {
+      url: sampleUrl,
+      title: `Checkout - ${access.project.name}`,
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [
+        "TypeError: Cannot read properties of undefined (reading 'discountTotal') at applyPromoCode (checkout.js:142)",
+      ],
+      identity: {
+        name: token?.name ?? "Sample reporter",
+        ...(token?.email && { email: token.email }),
+      },
+      fields: [{ label: "Source", value: "Sample report" }],
+    };
+    const issueId = crypto.randomUUID();
+    // Created directly in the store without deliverIssue() so sample reports
+    // never auto-dispatch to GitHub, Slack, Azure DevOps, or other integrations.
+    await store.issues.create({
+      id: issueId,
+      projectId: access.project.id,
+      kind: "bug",
+      importance: null,
+      text: "Sample report: Apply promo code button throws a console error on the checkout page.",
+      screenshotKey: null,
+      cropKey: null,
+      videoKey: null,
+      videoMime: null,
+      videoTranscriptStatus: null,
+      sessionKey: null,
+      audioKey: null,
+      audioMime: null,
+      audioTranscriptStatus: null,
+      region: null,
+      metadata,
+    });
+    const created = await store.issues.get(issueId);
+    if (!created) return c.json({ error: "Sample report could not be created" }, 500);
+    return c.json(await toIssue(created, storage, undefined, access.project.sentryOrg), 201);
+  })
   .delete("/:id", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "admin");
     if (access instanceof Response) return access;
@@ -254,7 +354,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
     const { limit, cursor, ...filter } = query.data;
-    const { store, storage } = c.get("deps");
+    const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
     // more than the page says whether another follows.
@@ -277,24 +377,36 @@ export const projectsRoute = new Hono<AppEnv>()
     // How many open reports look like each open one listed, among the
     // project's newest open reports, and only for those: one bounded read,
     // compared in memory, however long the list.
+    // Each report's deliveries (the Failed delivery filter and badge) are read
+    // alongside the candidates, not after them.
     const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
-    const candidates = listsOpen
-      ? await store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
-      : [];
+    const [candidates, deliveriesByIssue] = await Promise.all([
+      listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
+      deliveriesForIssues(store, rows.map((r) => r.id)),
+    ]);
     const pool = new Set(candidates.map((r) => r.id));
     const similar = similarCounts(
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
+    // How many reports are merged into each one listed. A list without a
+    // limit can hold every report in the project, so ask in bounded chunks.
+    const merged = new Map<string, number>();
+    if (!filter.duplicateOf) {
+      for (let i = 0; i < rows.length; i += MERGED_COUNT_CHUNK) {
+        const ids = rows.slice(i, i + MERGED_COUNT_CHUNK).map((r) => r.id);
+        for (const [id, n] of await store.issues.mergedCounts(projectId, ids)) merged.set(id, n);
+      }
+    }
     const org = access.project.sentryOrg;
     return c.json(
-      await Promise.all(
-        rows.map(async (r) => {
-          const issue = await toIssue(r, storage, undefined, org);
-          const n = similar.get(r.id);
-          return n === undefined ? issue : { ...issue, similarCount: n };
-        }),
-      ),
+      await enrichIssues(c.get("deps"), rows, {
+        deliveriesByIssue,
+        sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
+        similarByIssue: similar,
+        mergedByIssue: merged,
+        teamIds: [access.project.teamId],
+      }),
     );
   });
 

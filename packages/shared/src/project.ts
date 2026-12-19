@@ -11,6 +11,9 @@ export type TriggerMode = "floating" | "manual";
 /** The widget's colours: `system` follows the visitor's OS setting. */
 export type WidgetTheme = "dark" | "light" | "system";
 
+/** Whether the widget asks unauthenticated visitors for an email address. */
+export type EmailCaptureMode = "off" | "optional" | "required";
+
 /** A customer's project as rendered in the dashboard. */
 export interface Project {
   id: string;
@@ -26,8 +29,22 @@ export interface Project {
    *  from a report to its Sentry event, replay and trace. Set in Settings, or
    *  by connecting Sentry. */
   sentryOrg?: string;
-  /** Whether and how the people who report bugs hear that they were fixed. */
-  reporterNotify: ReporterNotify;
+  /** Whether the widget asks unauthenticated visitors for their email before
+   *  sending. Default `"off"`. */
+  emailCapture: EmailCaptureMode;
+  /** Send an automated confirmation email to reporters who supply an email. */
+  sendReceiptEmail: boolean;
+  /** Send an automated update email to reporters when their issue is resolved. */
+  sendResolutionEmail: boolean;
+  /** Show "Fixed since you reported it" in the widget, the next time the
+   *  browser that sent a bug report loads it after the report is resolved. */
+  showFixedNotice: boolean;
+  /** The project's own words for a resolved report, added to the resolution
+   *  email and shown in the widget's fixed notice. Plain text; null for none. */
+  resolutionMessage: string | null;
+  /** Team email addresses that receive an alert when a new report arrives
+   *  (capped at 20 addresses per project). */
+  teamAlertEmails: string[];
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601
@@ -40,25 +57,30 @@ export interface Project {
   featureRequestCount?: number;
 }
 
-/**
- * Telling the person who sent a bug report that it was fixed, once the report
- * moves to `resolved` (from the dashboard, the CLI, an agent over MCP, or a
- * tracker's status sync). Off until a project turns it on.
- */
-export interface ReporterNotify {
-  /** Email the reporter, when the report carries their address (from
-   *  `identify()`, or a field of type `email`). Every email has an
-   *  unsubscribe link. */
-  email: boolean;
-  /** Show "Fixed since you reported it" in the widget, the next time the
-   *  reporter's browser loads it. */
-  widget: boolean;
-  /** The project's own words for both, in place of the default. Plain text. */
-  message: string | null;
+/** Whether a widget's POST /ingest/access ping was allowed or rejected by allowedOrigins. */
+export type InstallSignalOutcome = "ok" | "origin_blocked";
+
+/** A widget access ping recorded for a project as widget.js loaded on a page. */
+export interface InstallSignal {
+  /** The page's origin, as the browser sent it; null when it isn't an
+   *  http(s) origin (a sandboxed frame or a file sends "null"). */
+  origin: string | null;
+  /** When it was recorded (ISO 8601). Pings are recorded at most once a
+   *  minute per project and outcome. */
+  seenAt: string;
 }
 
-/** The widget asking which of the reports its browser sent have been fixed:
- *  the JSON body of `POST /ingest/fixed`. */
+/** Live install verification status returned by GET /api/projects/:id/install-status:
+ *  the latest ping that was let in and the latest one turned away, each kept
+ *  apart so one stray page can't hide the other. */
+export interface ProjectInstallStatus {
+  allowedOrigins: string[];
+  lastOk: InstallSignal | null;
+  lastBlocked: InstallSignal | null;
+}
+
+/** The widget asking which of the bug reports its browser sent have been
+ *  fixed: the JSON body of `POST /ingest/fixed`. */
 export interface FixedReportsQuery {
   projectKey: ProjectKey;
   /** Ids `/ingest` answered with, most recent last. */
@@ -66,13 +88,14 @@ export interface FixedReportsQuery {
 }
 
 /** The answer to `FixedReportsQuery`. Empty unless the project shows the
- *  notice in the widget. */
+ *  fixed notice in the widget. */
 export interface FixedReportsAnswer {
   /** Asked-about reports that are resolved now. */
   fixed: string[];
   /** Asked-about reports no longer worth asking about: closed for another
    *  reason, or not this project's. */
   forget: string[];
-  /** The project's own words, or null for the widget's default. */
+  /** The project's own words (`resolutionMessage`), or null for the
+   *  widget's default. */
   message: string | null;
 }

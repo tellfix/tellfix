@@ -27,7 +27,6 @@
       "/waitlist/*",
       "/webhooks/*",
       "/f/*",
-      "/unsubscribe/*",
       "/auth-error",
       // The MCP server and the OAuth metadata MCP clients discover it by.
       "/mcp",
@@ -37,6 +36,8 @@
       "/.well-known/oauth-authorization-server",
       // The Shopify app: its app URL and OAuth pages, webhooks and admin API.
       "/shopify/*",
+      // Signed unsubscribe links in reporter emails: open without signing in.
+      "/unsubscribe/*",
     ],
   },
 

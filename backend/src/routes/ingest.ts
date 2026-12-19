@@ -1,28 +1,85 @@
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
+import { HTTPException } from "hono/http-exception";
+import {
+  crashSummary,
+  detectRasterImageMime,
+  maxIngestBodyBytes,
+  parseIngest,
+  type IngestResult,
+  type RasterImageMime,
+} from "@tellfix/server";
 import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
 import { embedIssue } from "../lib/embeddings.ts";
 import { cropRegion } from "../lib/crop.ts";
+import { recordProjectInstallSignal } from "../lib/install-status.ts";
+import { sendIngestEmails } from "../lib/lifecycle-emails.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
-import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
+import { checkRateLimit, clientIp, createRateLimit, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
+import type { Storage } from "../storage/types.ts";
 import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type ProjectRecord, type Store } from "../store/types.ts";
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
 
+const SCREENSHOT_EXT: Record<RasterImageMime, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
 const AUDIO_EXT: Record<string, string> = {
   "audio/webm": "webm",
   "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
   "audio/mpeg": "mp3",
   "audio/ogg": "ogg",
   "audio/wav": "wav",
+  "audio/wave": "wav",
+  "audio/x-wav": "wav",
 };
+
+function normalizeMime(mime: string): string {
+  return mime.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+/** Detect common audio container formats from their leading magic bytes so
+ *  mislabeled uploads (e.g. Safari MP4 bytes sent as audio/webm) still store
+ *  with the right extension and Content-Type. */
+function sniffAudioMime(bytes: Uint8Array): string | null {
+  // ISO BMFF (MP4 / M4A): "ftyp" at bytes 4..7
+  if (bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    return "audio/mp4";
+  }
+  // EBML (WebM / Matroska): 1A 45 DF A3
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return "audio/webm";
+  }
+  // Ogg: "OggS"
+  if (bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) {
+    return "audio/ogg";
+  }
+  // WAV: "RIFF" at 0..3 and "WAVE" at 8..11
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x41 &&
+    bytes[10] === 0x56 &&
+    bytes[11] === 0x45
+  ) {
+    return "audio/wav";
+  }
+  return null;
+}
 
 const VIDEO_EXT: Record<string, string> = {
   "video/webm": "webm",
@@ -67,10 +124,40 @@ function originAllowed(project: ProjectRecord, origin: string | undefined): bool
   return !origin || project.allowedOrigins.length === 0 || isOriginAllowed(origin, project.allowedOrigins);
 }
 
-/** Whether the host app said who is reporting. */
-function hasIdentity(identity: CapturedMetadata["identity"]): boolean {
-  return !!identity && Object.values(identity).some((value) => typeof value === "string" && value.trim() !== "");
+/** Who a report through a review link is from. A reporter the host app
+ *  identified (by id or name) stays as it said, with the link's email only
+ *  filling a gap. Otherwise the link names them, and its email (the one the
+ *  team made the link for) wins over one typed into the widget. Every other
+ *  field the host sent, such as a phone, is kept. */
+function reviewIdentity(
+  identity: CapturedMetadata["identity"],
+  link: { name: string; email: string | null },
+): NonNullable<CapturedMetadata["identity"]> {
+  const own = identity ?? {};
+  const ownEmail = own.email?.trim();
+  if (hasHostIdentity(own)) {
+    return { ...own, ...(!ownEmail && link.email && { email: link.email }) };
+  }
+  const email = link.email ?? ownEmail;
+  return { ...own, name: link.name, ...(email && { email }) };
 }
+
+/** Whether the host app identified the reporter (id or name, not just a
+ *  widget-captured email). */
+function hasHostIdentity(identity: CapturedMetadata["identity"]): boolean {
+  if (!identity) return false;
+  return (
+    (typeof identity.id === "string" && identity.id.trim() !== "") ||
+    (typeof identity.name === "string" && identity.name.trim() !== "")
+  );
+}
+
+/** Access checks one address may make a minute, per instance: a speed bump
+ *  in memory, since every page view asks once and counting each in the
+ *  database would cost a write per page view. Well above what one office
+ *  behind one address loads; a widget that is turned away shows anyway. */
+export const ACCESS_PER_IP_PER_MINUTE = 300;
+const accessLimit = createRateLimit(ACCESS_PER_IP_PER_MINUTE, 60_000);
 
 // Asked by the widget as it loads: should it show on this page view, and does
 // the review link it came with still work. The body is JSON sent as
@@ -82,6 +169,12 @@ ingest.post(
   bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "Body too large" }, 413) }),
   async (c) => {
   c.header("Cache-Control", "no-store");
+  // No known IP (no proxy header) is everyone at once: it skips the limit.
+  const ip = clientIp(c);
+  if (ip !== "unknown" && accessLimit.limited(ip, Date.now())) {
+    c.header("Retry-After", "60");
+    return c.json({ error: "Too many requests" }, 429);
+  }
   const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
   const parsed = accessSchema.safeParse(raw);
   if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
@@ -90,16 +183,119 @@ ingest.post(
     ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
     : null;
   if (!project) return c.json({ error: "Unknown project key" }, 401);
-  if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
-
   const now = new Date();
+  const originHeader = c.req.header("origin");
+  // Kept for the dashboard's "Verify install" panel, at most once a minute
+  // per project and outcome, and after the response: never on the page's
+  // load path.
+  const allowed = originAllowed(project, originHeader);
+  runInBackground(c, recordProjectInstallSignal(store, project, originHeader, allowed ? "ok" : "origin_blocked", now));
+  if (!allowed) return c.json({ error: "Origin not allowed" }, 403);
+
   const review = await checkReview(store, project, parsed.data.reviewToken, now);
   if (review.link) await touchLink(store, review.link, now);
-  return c.json<WidgetAccess>(widgetAccess(review));
+  return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
   },
 );
 
-ingest.post("/", async (c) => {
+/** The most report ids one fixed check asks about; the widget keeps no more. */
+export const FIXED_QUERY_MAX = 20;
+
+const fixedSchema = z.object({
+  projectKey: z.string().max(200),
+  ids: z.array(z.string().min(1).max(100)).max(FIXED_QUERY_MAX),
+});
+
+const fixedLimit = createRateLimit(ACCESS_PER_IP_PER_MINUTE, 60_000);
+
+/**
+ * The widget, on load, asking which of the bug reports its browser sent have
+ * been fixed since, for its "Fixed since you reported it" notice. It asks by
+ * the ids `/ingest` answered with, which only that browser has, and hears
+ * nothing but which of them are resolved: never a report's contents, and
+ * nothing at all unless the project shows the notice. JSON sent as
+ * text/plain, as `/access` is, so there is no preflight.
+ */
+ingest.post(
+  "/fixed",
+  // The question is a project key and at most twenty ids.
+  bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+  async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ip = clientIp(c);
+    if (ip !== "unknown" && fixedLimit.limited(ip, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests" }, 429);
+    }
+    const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
+    const parsed = fixedSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    const { store } = c.get("deps");
+    const project = parsed.data.projectKey.startsWith("pk_")
+      ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
+      : null;
+    if (!project) return c.json({ error: "Unknown project key" }, 401);
+    if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+
+    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: null };
+    if (!project.showFixedNotice) return c.json(answer);
+    answer.message = project.resolutionMessage;
+    const ids = [...new Set(parsed.data.ids)];
+    const found = new Map((await store.issues.getMany(ids)).map((issue) => [issue.id, issue]));
+    for (const id of ids) {
+      const issue = found.get(id);
+      // Feature requests are answered by their Feature, not one by one.
+      if (!issue || issue.projectId !== project.id || issue.kind === "feature" || issue.status === "closed") {
+        answer.forget.push(id);
+      } else if (issue.status === "resolved") {
+        answer.fixed.push(id);
+      }
+    }
+    return c.json(answer);
+  },
+);
+
+/**
+ * Caps the whole multipart upload to the deployment's configured limits
+ * (`maxIngestBodyBytes`) with a 413. A declared Content-Length over the cap
+ * is refused before anything is read or the store is asked. A body without
+ * one (chunked) is counted as `request.formData()` reads it and cut off at
+ * the cap: never copied into memory first, which on a Worker (128 MB) would
+ * hold the body twice.
+ */
+export const ingestBodyLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const max = maxIngestBodyBytes(c.get("deps").options.limits);
+  const tooLarge = () => c.json({ error: "Body too large" }, 413);
+  const body = c.req.raw.body;
+  if (!body) return next();
+
+  const declared = c.req.header("content-length");
+  if (declared !== undefined && !c.req.raw.headers.has("transfer-encoding")) {
+    return Number(declared) > max ? tooLarge() : next();
+  }
+
+  let seen = 0;
+  let over = false;
+  const counted = body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        seen += chunk.byteLength;
+        if (seen > max) {
+          over = true;
+          controller.error(new Error("Body too large"));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  c.req.raw = new Request(c.req.raw, { body: counted, duplex: "half" } as RequestInit);
+  await next();
+  // The handler saw a body it couldn't read (parseIngest's 400): say why.
+  if (over) c.res = tooLarge();
+};
+
+ingest.post("/", ingestBodyLimit, async (c) => {
   // The wire format itself (parts, schema, types, sizes) is @tellfix/server's
   // job; from here on it is ours: which project, where files go, what we store.
   const deps = c.get("deps");
@@ -134,20 +330,21 @@ ingest.post("/", async (c) => {
       403,
     );
   }
+  // A reporter email that isn't an address (a host app's "N/A", say) is kept
+  // as sent, never a reason to refuse the report: emails just skip it.
   // A review link's token left in the page address (a widget that didn't
   // take it off) would hand a working link to everyone who reads the report
   // or its tickets: it never gets stored.
   const page: CapturedMetadata = { ...feedback.metadata, url: stripReviewToken(feedback.metadata.url) };
   // The schema already drops a `reviewLink` the widget sent; only a link that
   // works here puts one on the report. A reviewer the host app hasn't
-  // identified is named by their link.
+  // identified is named by their link, and a verified link's email is never
+  // overwritten by an unverified widget-captured email.
   const metadata = review.link
     ? {
         ...page,
         reviewLink: reportReviewLink(review.link),
-        identity: hasIdentity(page.identity)
-          ? page.identity
-          : { name: review.link.name, ...(review.link.email && { email: review.link.email }) },
+        identity: reviewIdentity(page.identity, review.link),
       }
     : page;
 
@@ -196,7 +393,7 @@ type Accepted = Extract<IngestResult, { ok: true }>;
  * routes/extension.ts), so they are stored, counted and delivered alike.
  * `metadata` is what to store (default: the report's own); with `once`, an
  * upload with the same Idempotency-Key that got there first wins, and this
- * one's files stay orphaned. Returns the issue's id, and whether this call
+ * one's files are removed. Returns the issue's id, and whether this call
  * stored it.
  */
 export async function acceptReport(
@@ -215,74 +412,102 @@ export async function acceptReport(
   // --- store + persist ---
   const issueId = crypto.randomUUID();
 
+  // Each file goes to storage as soon as it is read, side by side with the
+  // rest. A report that isn't kept (a put failed, or an upload with the same
+  // Idempotency-Key got there first) takes its files back out.
+  const files = uploadSet(storage);
+  const base = `${project.id}/${issueId}`;
+
   let screenshotKey: string | null = null;
-  let cropKey: string | null = null;
-  if (screenshot) {
-    const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
-    screenshotKey = `${project.id}/${issueId}/screenshot.png`;
-    await storage.put(screenshotKey, screenshotBytes, screenshot.type);
-
-    // Auto-crop the highlighted region into a second image (best-effort).
-    if (feedback.region) {
-      try {
-        const cropBytes = await cropRegion(
-          screenshotBytes,
-          feedback.region,
-          feedback.metadata.viewport.width,
-        );
-        if (cropBytes) {
-          cropKey = `${project.id}/${issueId}/crop.png`;
-          await storage.put(cropKey, cropBytes, "image/png");
-        }
-      } catch (err) {
-        console.error("[ingest] region crop failed:", err);
-      }
-    }
-  }
-
+  let cropKey: string | null;
   let videoKey: string | null = null;
   let videoMime: string | null = null;
   let videoBytes: Uint8Array | null = null;
-  if (video) {
-    const ext = VIDEO_EXT[video.type] ?? "webm";
-    videoKey = `${project.id}/${issueId}/recording.${ext}`;
-    videoMime = video.type;
-    videoBytes = new Uint8Array(await video.arrayBuffer());
-    await storage.put(videoKey, videoBytes, video.type);
-  }
-
   let sessionKey: string | null = null;
-  if (session) {
-    const gz = session.type.includes("gzip");
-    sessionKey = `${project.id}/${issueId}/session.json${gz ? ".gz" : ""}`;
-    await storage.put(sessionKey, new Uint8Array(await session.arrayBuffer()), session.type);
-  }
-
-  // A native app's steps, as sent; and its crash, whole, with a short copy
-  // on the issue for the readers that show it without the file.
   let eventsKey: string | null = null;
-  if (parsed.events) {
-    // The checked log, not the raw part: an input event's typed text, if an
-    // SDK sent one, is gone from it.
-    eventsKey = `${project.id}/${issueId}/events.json`;
-    await storage.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json");
-  }
-
   let crashKey: string | null = null;
-  if (crash) {
-    crashKey = `${project.id}/${issueId}/crash.json`;
-    await storage.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json");
-  }
-
   let audioKey: string | null = null;
   let audioMime: string | null = null;
   let audioBytes: Uint8Array | null = null;
-  if (audio) {
-    const ext = AUDIO_EXT[audio.type] ?? "bin";
-    audioKey = `${project.id}/${issueId}/audio.${ext}`;
-    audioMime = audio.type;
-    audioBytes = new Uint8Array(await audio.arrayBuffer());
-    await storage.put(audioKey, audioBytes, audio.type);
+  try {
+    let cropUpload: Promise<string | null> | null = null;
+    if (screenshot) {
+      const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
+      // parseIngest has read the format from the bytes; a caller that built
+      // `parsed` itself is held to the same rule, as a 400. The screenshot is
+      // read first, so nothing has been uploaded yet.
+      const screenshotMime = parsed.screenshotMime ?? detectRasterImageMime(screenshotBytes);
+      if (!screenshotMime) {
+        throw new HTTPException(400, { message: "screenshot must be a PNG, JPEG, or WebP image" });
+      }
+      screenshotKey = `${base}/screenshot.${SCREENSHOT_EXT[screenshotMime]}`;
+      files.put(screenshotKey, screenshotBytes, screenshotMime);
+
+      // Auto-crop the highlighted region into a second image (best-effort,
+      // PNG only). Decoded before the larger parts are read, so the decoded
+      // image and their copies are never in memory at once.
+      if (feedback.region && screenshotMime === "image/png") {
+        const cropBytes = await cropRegion(screenshotBytes, feedback.region, feedback.metadata.viewport.width).catch(
+          (err: unknown) => {
+            console.error("[ingest] region crop failed:", err);
+            return null;
+          },
+        );
+        if (cropBytes) {
+          const key = `${base}/crop.png`;
+          cropUpload = files.put(key, cropBytes, "image/png", { optional: true }).then(
+            () => key,
+            (err: unknown) => {
+              console.error("[ingest] region crop failed:", err);
+              return null;
+            },
+          );
+        }
+      }
+    }
+
+    if (video) {
+      const ext = VIDEO_EXT[normalizeMime(video.type)] ?? "webm";
+      videoKey = `${base}/recording.${ext}`;
+      videoMime = video.type;
+      videoBytes = new Uint8Array(await video.arrayBuffer());
+      files.put(videoKey, videoBytes, video.type);
+    }
+
+    if (session) {
+      const gz = session.type.includes("gzip");
+      sessionKey = `${base}/session.json${gz ? ".gz" : ""}`;
+      files.put(sessionKey, new Uint8Array(await session.arrayBuffer()), session.type);
+    }
+
+    // A native app's steps, as sent; and its crash, whole, with a short copy
+    // on the issue for the readers that show it without the file.
+    if (parsed.events) {
+      // The checked log, not the raw part: an input event's typed text, if an
+      // SDK sent one, is gone from it.
+      eventsKey = `${base}/events.json`;
+      files.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json");
+    }
+
+    if (crash) {
+      crashKey = `${base}/crash.json`;
+      files.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json");
+    }
+
+    if (audio) {
+      audioBytes = new Uint8Array(await audio.arrayBuffer());
+      const resolvedMime = sniffAudioMime(audioBytes) ?? normalizeMime(audio.type);
+      const ext = AUDIO_EXT[resolvedMime] ?? "bin";
+      audioKey = `${base}/audio.${ext}`;
+      audioMime = resolvedMime;
+      files.put(audioKey, audioBytes, resolvedMime);
+    }
+
+    await files.settled();
+    cropKey = cropUpload ? await cropUpload : null;
+  } catch (err) {
+    await files.discard();
+    throw err;
   }
 
   const willTranscribeAudio = audioBytes !== null && transcriber !== null;
@@ -310,10 +535,14 @@ export async function acceptReport(
     region: feedback.region ?? null,
     metadata,
   };
+  // A write that fails here may still have landed, so its files stay.
   const storedId = await store.issues.create(record, once);
   // Another upload with the same key got there first, between the check
-  // in /ingest and now: its report stands.
-  if (storedId !== issueId) return { id: storedId, created: false };
+  // in /ingest and now: its report stands, and this one's files go.
+  if (storedId !== issueId) {
+    await files.discard();
+    return { id: storedId, created: false };
+  }
 
   // In the background: transcription must never delay or fail the submission.
   // Delivery waits for it so the ticket carries the transcript.
@@ -344,7 +573,46 @@ export async function acceptReport(
     );
   }
 
+  if (project.sendReceiptEmail || project.teamAlertEmails.length > 0) {
+    runInBackground(c, sendIngestEmails(deps, project, record));
+  }
+
   return { id: issueId, created: true };
+}
+
+/**
+ * One report's files on their way to storage, all at once. `settled` waits
+ * for every put and throws the first required one's error; `discard` waits
+ * for them too, then removes every key this set wrote, so a report that isn't
+ * kept leaves no files that the retention purge, which goes by the issue's
+ * keys, could never find. An optional put's failure is its caller's to handle.
+ */
+function uploadSet(storage: Storage) {
+  const keys: string[] = [];
+  const all: Promise<void>[] = [];
+  const required: Promise<void>[] = [];
+  return {
+    put(key: string, body: Uint8Array, contentType: string, opts: { optional?: boolean } = {}): Promise<void> {
+      keys.push(key);
+      const put = storage.put(key, body, contentType);
+      all.push(put);
+      if (!opts.optional) required.push(put);
+      // Handled in settled/discard; never an unhandled rejection meanwhile.
+      put.catch(() => {});
+      return put;
+    },
+    async settled(): Promise<void> {
+      await Promise.allSettled(all);
+      for (const result of await Promise.allSettled(required)) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    },
+    async discard(): Promise<void> {
+      await Promise.allSettled(all);
+      if (keys.length === 0 || !storage.delete) return;
+      await storage.delete(keys).catch((err: unknown) => console.error("[ingest] removing unkept files failed:", err));
+    },
+  };
 }
 
 /** 429, with when to try again in `Retry-After` and in the body. */
@@ -355,45 +623,6 @@ function tooMany(c: Context<AppEnv>, check: RateCheck & { limited: true }): Resp
     429,
   );
 }
-
-/** The most report ids one check asks about; the widget keeps no more. */
-export const FIXED_QUERY_MAX = 20;
-
-const fixedQuery = z.object({
-  projectKey: z.string().startsWith("pk_").max(100),
-  ids: z.array(z.string().min(1).max(100)).max(FIXED_QUERY_MAX),
-});
-
-/**
- * The widget, on load, asking which of the reports its browser sent have
- * been fixed since, for its "Fixed since you reported it" notice. It asks by
- * the ids `/ingest` answered with, which only that browser has, and hears
- * nothing but which of them are resolved: never a report's contents, and
- * nothing at all unless the project shows the notice.
- */
-ingest.post(
-  "/fixed",
-  // The question is a project key and at most twenty ids.
-  bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: "Body too large" }, 413) }),
-  async (c) => {
-    const parsed = fixedQuery.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
-    const { store } = c.get("deps");
-    const project = await store.projects.getByKey(parsed.data.projectKey as ProjectKey);
-    if (!project) return c.json({ error: "Unknown project key" }, 401);
-    if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
-
-    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: null };
-    if (!project.reporterNotify.widget) return c.json(answer);
-    answer.message = project.reporterNotify.message;
-    for (const id of new Set(parsed.data.ids)) {
-      const issue = await store.issues.get(id);
-      if (!issue || issue.projectId !== project.id || issue.status === "closed") answer.forget.push(id);
-      else if (issue.status === "resolved") answer.fixed.push(id);
-    }
-    return c.json(answer);
-  },
-);
 
 /** Transcribes one recording and records the outcome. Never throws, and gives
  *  up after `timeoutMs` (the transcript is then marked failed), so a provider

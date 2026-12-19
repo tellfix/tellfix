@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { createApp, type AppDeps } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { publicFileUrl } from "../src/lib/public-files.ts";
-import { REPORTER_NOTIFY_OFF } from "../src/notify/settings.ts";
 import type { Storage } from "../src/storage/types.ts";
 import { getStore } from "../src/store/index.ts";
 import type { ProjectRecord, Store, StoreModule } from "../src/store/types.ts";
@@ -94,7 +93,17 @@ describe("optional modules", () => {
     const me = await makeUser();
     const res = await build({}).request("/api/me", { headers: { cookie: await authCookie(me.id) } });
     const body = (await res.json()) as Me;
-    expect(body.modules).toEqual(["teams", "triage", "features", "integrations", "billing", "tokens", "reviewLinks"]);
+    expect(body.modules).toEqual([
+      "teams",
+      "triage",
+      "collaboration",
+      "features",
+      "integrations",
+      "billing",
+      "tokens",
+      "reviewLinks",
+      "shares",
+    ]);
     expect(body.via).toBe("session");
   });
 
@@ -124,6 +133,7 @@ describe("optional modules", () => {
       ["GET", `/api/projects/${project.id}/destinations`],
       ["GET", `/api/integrations?teamId=${project.teamId}`],
       ["GET", `/api/projects/${project.id}/review-links`],
+      ["GET", `/api/issues/${issue.id}/share`],
     ];
     for (const [method, path] of gone) {
       const res = await app.request(path, { method, headers: json, body: method === "GET" ? undefined : "{}" });
@@ -159,12 +169,17 @@ function projectsInMemory(): Store["projects"] {
     listForTeams: async (teamIds) =>
       rows.filter((p) => teamIds.includes(p.teamId)).map((p) => ({ ...p, issueCount: 0, featureRequestCount: 0 })),
     create: async (input) => {
-      const row = {
+      const row: ProjectRecord = {
         ...input,
         allowedApps: input.allowedApps ?? [],
         sentryOrg: null,
         aiKey: null,
-        reporterNotify: REPORTER_NOTIFY_OFF,
+        emailCapture: input.emailCapture ?? "off",
+        sendReceiptEmail: input.sendReceiptEmail ?? false,
+        sendResolutionEmail: input.sendResolutionEmail ?? false,
+        showFixedNotice: input.showFixedNotice ?? false,
+        resolutionMessage: input.resolutionMessage ?? null,
+        teamAlertEmails: input.teamAlertEmails ?? [],
         id: crypto.randomUUID(),
         createdAt: new Date(),
       };
@@ -174,9 +189,10 @@ function projectsInMemory(): Store["projects"] {
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
     update: async () => null,
+    recordInstallSignal: async () => {},
     delete: async () => {},
-    optOut: async () => {},
-    hasOptedOut: async () => false,
+    isEmailUnsubscribed: async () => false,
+    unsubscribeEmail: async () => {},
   };
 }
 

@@ -122,7 +122,9 @@ export function tellfixTransport({
         const name = report.session.type.includes("gzip") ? "session.json.gz" : "session.json";
         fd.append("session", report.session, name);
       }
-      if (report.audio) fd.append("audio", report.audio, "voice.webm");
+      if (report.audio && report.audio.size > 0) {
+        fd.append("audio", report.audio, audioFilename(report.audio.type));
+      }
 
       const init: RequestInit = {
         method: "POST",
@@ -211,10 +213,15 @@ async function askAccess(
     if (!res.ok) return null;
     const answer: Partial<WidgetAccess> = await res.json();
     if (typeof answer.show !== "boolean") return null;
+    const emailCapture =
+      answer.emailCapture === "off" || answer.emailCapture === "optional" || answer.emailCapture === "required"
+        ? answer.emailCapture
+        : undefined;
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
       ...(answer.reviewer && { reviewer: answer.reviewer }),
+      ...(emailCapture && { emailCapture }),
     };
   } catch {
     return null;
@@ -256,6 +263,22 @@ async function retryAfterSeconds(res: Response): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+const AUDIO_EXT: Record<string, string> = {
+  "audio/webm": "webm",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+  "audio/wave": "wav",
+  "audio/x-wav": "wav",
+};
+
+function audioFilename(mime: string): string {
+  const base = mime.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return `voice.${AUDIO_EXT[base] ?? "webm"}`;
 }
 
 async function errorMessage(res: Response): Promise<string> {

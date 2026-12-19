@@ -5,10 +5,14 @@ fits your app; every entry is the same version of the same code.
 
 | Import | For | What it gives |
 |---|---|---|
-| `@tellfix/web` | any app with a bundler (Vue, Svelte, Angular, plain TypeScript) | `init()`, which puts the widget on the page and returns a handle |
+| `@tellfix/web` | any app with a bundler (plain TypeScript, Astro, anything else) | `init()`, which puts the widget on the page and returns a handle |
 | `@tellfix/web/react` | React, Next.js (App and Pages Router), React Router | `<Tellfix />` and `useTellfix()` |
+| `@tellfix/web/vue` | Vue 3, Nuxt | `<Tellfix />` and `useTellfix()` |
+| `@tellfix/web/svelte` | Svelte 5, SvelteKit | `initTellfix()` and `useTellfix()` |
+| `@tellfix/web/angular` | Angular 19+ | `provideTellfix()`, `injectTellfix()` and `TELLFIX` |
 | `@tellfix/web/core` | a feedback UI of your own | the capture engine: screenshots, marks, recording, the `Transport` |
 | `@tellfix/web/ui`, `/markup` | your own flow from our screens | every screen, and the markup step on its own |
+| `@tellfix/web/build`, `/names-loader` | your build config (Vite, Next.js, webpack) | keeps React component names in a production build: see [Component names in production builds](#component-names-in-production-builds) |
 
 A page with no build step uses the script tag instead, which needs no
 install: see the [install guides](https://tellfix.app/install). All of them open the same widget
@@ -24,7 +28,9 @@ npm install @tellfix/web
 `react` and `react-dom` (19+) are peer dependencies: the widget's own UI is
 React, rendered in a shadow root. A React app's copy is used. In an app with
 none, npm and pnpm install them alongside, and `init()` fetches them with the
-widget, outside your app's first load.
+widget, outside your app's first load. `vue`, `svelte`, `@angular/core` and
+`@angular/common` are optional peers: an app has the one its entry needs, and
+npm installs none of the others.
 
 Inside this monorepo the package is consumed from source:
 
@@ -51,7 +57,7 @@ const tellfix = init({
 
 tellfix.open();                                // the chooser
 tellfix.start("feature");                      // or "screenshot", "record", "comment": skips the chooser
-tellfix.close();
+tellfix.close();                               // a report the user has written in waits for the next open()
 tellfix.identify({ id, email, name, phone });  // after sign-in
 tellfix.identify(null);                        // after sign-out
 tellfix.setFields([{ label: "Plan", value: "Team" }]);
@@ -89,7 +95,7 @@ Call it once, when your app starts. The handle works at once: `init()`
 fetches the widget's code as a chunk of its own, and calls made before it has
 arrived are kept and run in order. Reports go to Tellfix Cloud; `endpoint` sends them to another address. The rest of
 what the engine takes (`privacy`, `beforeSend`, `onSubmitted`, `consoleErrors`,
-`trail`, `sentry`, `sentryFeedback`, `recording`, `screenshot`, `loader`) goes in the same object: see the
+`trail`, `slowInteractions`, `sentry`, `sentryFeedback`, `recording`, `screenshot`, `loader`) goes in the same object: see the
 [install guides](https://tellfix.app/install).
 
 Bug reports carry the page's console errors and warnings, uncaught errors and
@@ -98,11 +104,17 @@ paste the one-line snippet from
 [Errors from before the widget loads](https://tellfix.app/install/html) as the
 first thing in your HTML's `<head>`: `init()` reads what it kept.
 
-When the project turns on **Tell reporters when it's fixed**, a bug report
+Bug reports also carry the page's last 10 slow interactions: each click or key
+press it took 200 ms or more to answer, with the element's CSS path, how long
+it took and when, so "it froze when I clicked Save" comes with evidence. They
+come from the browser's Event Timing API, which also keeps the ones from
+before `init()` ran; Safari has none, and sends none. `slowInteractions: false`
+turns it off.
+
+When the project turns on **Show fixed notice in the widget**, a bug report
 sent from this browser that is later resolved shows "Fixed since you reported
-it" in the widget on the next visit, and a reporter `identify()` gave an email
-to is emailed too. The widget keeps the ids of the last 20 bug reports it sent
-in `localStorage` to ask about them.
+it" in the widget on the next visit. The widget keeps the ids of the last 20
+bug reports it sent in `localStorage` to ask about them.
 
 On a server there is no page, so `init()` returns a handle that does nothing.
 Code that runs in both places (a Nuxt plugin, a SvelteKit layout) can call it
@@ -120,6 +132,9 @@ widget from your own handlers with `tellfix.open()` and `tellfix.start()`. A
 focus trap of yours can tell the widget's events by its host element, which
 carries `data-tellfix-host` (and the id `tellfix-widget`).
 
+Vue, Svelte and Angular have entries of their own (below), which start the
+widget with your app's lifecycle and take it off with it.
+
 ### Only for users who opt in
 
 With `optIn: true` our button stays hidden until the user opts in, for an app
@@ -136,18 +151,6 @@ choice is remembered on this site, per project key (`localStorage`, key
 - `open()` and `start()` still work for a user who hasn't opted in.
 - Until the user opts in, the widget's screens are not downloaded. Console
   errors and requests are still kept in memory for the first report.
-
-In Vue:
-
-```ts
-// main.ts
-import { createApp } from "vue";
-import { init } from "@tellfix/web";
-import App from "./App.vue";
-
-export const tellfix = init({ projectKey: "pk_..." });
-createApp(App).mount("#app");
-```
 
 ## React and Next.js
 
@@ -234,6 +237,120 @@ components too.
 On the Pages Router, `<Tellfix />` goes in `pages/_app.tsx` beside
 `<Component />`.
 
+### Component names in production builds
+
+A report names the React components under what the user marked, such as
+`SettingsPage › BillingCard › SaveButton`. React knows a component only by
+its function's name, and a production build's minifier renames functions, so
+without help a production report says `a › b`. `@tellfix/web/build` keeps
+the names. It runs in your build, never in the page. It adds
+`Component.displayName = "Component"` after each component that one of your
+`.jsx` or `.tsx` files declares at its top level. A minifier leaves strings
+alone, so the names survive. Files in `node_modules` and `"use server"`
+files are left out, and a `displayName` you set yourself is kept.
+
+Vite (`vite build` only; `vite dev` keeps names anyway):
+
+```ts
+// vite.config.ts
+import react from "@vitejs/plugin-react";
+import { tellfixNames } from "@tellfix/web/build";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react(), tellfixNames()] });
+```
+
+Next.js 16 or later, with Turbopack (the default) or `next build --webpack`.
+It wraps your config, an object or a function of the phase, and adds a
+loader for your own files in the browser bundle of a production build. On a
+Pages Router page with `getServerSideProps`, `getStaticProps` or
+`getStaticPaths`, only the components the page exports are named, so nothing
+those functions use alone is pulled into the browser bundle:
+
+```ts
+// next.config.ts
+import type { NextConfig } from "next";
+import { withTellfixNames } from "@tellfix/web/build";
+
+const nextConfig: NextConfig = {
+  // your config
+};
+
+export default withTellfixNames(nextConfig);
+```
+
+webpack, or anything else that runs webpack loaders:
+
+```js
+// webpack.config.js, in module.rules
+{ test: /\.[jt]sx$/, exclude: /node_modules/, enforce: "pre", use: ["@tellfix/web/names-loader"] }
+```
+
+`tellfixNames({ include: /\.(jsx|tsx|js)$/ })` also names components in other
+files, such as `.js` files that contain JSX. Only components declared at the
+top level of a module are named: one made inside a function, or written by a
+factory such as `styled.div`, keeps whatever name the minifier gives it.
+Name those by hand: `Card.displayName = "Card"`.
+
+You can also keep names with your bundler's own settings and no plugin. This
+keeps every function's name, your dependencies' too, so the bundle grows more:
+in Vite 8, `build.rolldownOptions.output.keepNames: true`; in Vite 7 or
+earlier and esbuild, `keepNames: true`; with Terser, `keep_fnames: true` and
+`keep_classnames: true`.
+
+## Vue and Nuxt
+
+```vue
+<script setup lang="ts">
+import { Tellfix, useTellfix } from "@tellfix/web/vue";
+
+const tellfix = useTellfix();
+</script>
+
+<template>
+  <button @click="tellfix.open()">Report a problem</button>
+  <Tellfix project-key="pk_..." :identity="user" />
+</template>
+```
+
+`<Tellfix>`'s props are `init()`'s options. It starts the widget once
+mounted, so a Nuxt server render does nothing and needs no plugin. See
+[packages/vue](../vue/README.md).
+
+## Svelte and SvelteKit
+
+```svelte
+<!-- src/routes/+layout.svelte -->
+<script lang="ts">
+  import { initTellfix } from "@tellfix/web/svelte";
+
+  let { data, children } = $props();
+  initTellfix({ projectKey: "pk_...", identity: () => data.user });
+</script>
+
+{@render children()}
+```
+
+`useTellfix()` opens it from any component. `identity` and `fields` may be
+functions that read runes, and the widget follows them. It starts on mount, so
+the server render does nothing. See [packages/svelte](../svelte/README.md).
+
+## Angular
+
+```ts
+bootstrapApplication(App, {
+  providers: [provideTellfix(() => ({ projectKey: "pk_...", identity: inject(AuthService).user }))],
+});
+
+export class ReportButton {
+  protected readonly tellfix = injectTellfix(); // tellfix.start("screenshot")
+}
+```
+
+`identity` and `fields` may be signals, and the widget follows them. Under
+server rendering it does nothing. No decorators, so it needs no Angular
+compiler of its own. See [packages/angular](../angular/README.md).
+
 ## A UI of your own
 
 Everything the engine, the React bindings and the widget export is here:
@@ -277,13 +394,15 @@ neither. Only `/ui` and `/markup` bring the screens into your bundle up front.
 | What a host installs and imports | this package, the only one for npm |
 | What gets captured and sent | `packages/core` |
 | Holding an instance in React | `packages/react` |
+| The Vue, Svelte and Angular entries | `packages/vue`, `packages/svelte`, `packages/angular`, each given `init()` by `src/<framework>.ts` here |
 | What the user sees, and the script tag | `widget` |
 
 ## Build
 
-`pnpm build` bundles core, react, shared and the widget's ES build into
-`dist/` with Vite, one file per entry plus shared chunks, leaving out only what
-a host installs: `react`, `react-dom`, `rrweb` and `modern-screenshot`. Their
+`pnpm build` bundles core, react, vue, svelte, angular, shared and the
+widget's ES build into `dist/` with Vite, one file per entry plus shared
+chunks, leaving out only what a host installs: `react`, `react-dom`, `rrweb`,
+`modern-screenshot` and the optional framework peers. Their
 `.d.ts` files are copied to `dist/types/`, and `scripts/bundle-types.mjs` fails
 the build if anything in `dist/` still imports `@tellfix/*`. The published
 package's `exports` point at `dist/` (`publishConfig`). `dist/react.js` keeps

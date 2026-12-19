@@ -10,6 +10,7 @@ export function applyTheme(container: HTMLElement, theme: WidgetTheme): () => vo
     container.classList.toggle("dark", theme === "dark");
     return () => {};
   }
+  if (typeof window.matchMedia !== "function") return () => {};
   const prefersDark = window.matchMedia("(prefers-color-scheme: dark)");
   const sync = () => container.classList.toggle("dark", prefersDark.matches);
   sync();

@@ -1,12 +1,12 @@
 import { errorMessage, type FetchLike } from "../destination.ts";
 import { base64url, fromBase64url, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { DEFAULT_TIMEOUT_MS } from "../http.ts";
+import { isRecord } from "../json.ts";
 import { str } from "./client.ts";
 
 /** Azure DevOps as an Entra resource: every permission the app registration grants. */
 export const AZURE_DEVOPS_SCOPE = "499b84ac-1321-427f-aa17-267ca6975798/.default";
 const ENTRA_AUTHORITY = "https://login.microsoftonline.com";
-const TIMEOUT_MS = 15_000;
 
 export interface EntraAppOptions {
   clientId: string;
@@ -76,7 +76,7 @@ export function entraApp(options: EntraAppOptions): EntraApp {
           client_secret: options.clientSecret,
           ...params,
         }).toString(),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
     } catch (err) {
       throw new EntraError(0, "network", errorMessage(err));

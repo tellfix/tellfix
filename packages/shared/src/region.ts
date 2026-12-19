@@ -11,8 +11,9 @@ export interface ComponentInfo {
 }
 
 /** The area the end-user highlighted, in CSS pixels relative to the viewport.
- *  `selector` is a best-effort CSS path to the DOM element under the region
- *  center (silently captured for later AI ticket-writing). */
+ *  `selector` is a best-effort CSS path to the DOM element the region was
+ *  drawn around: the deepest common ancestor of what it encloses, else the
+ *  smallest element covering it (silently captured for later AI ticket-writing). */
 export interface Region {
   x: number;
   y: number;

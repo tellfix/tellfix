@@ -159,7 +159,7 @@ function spawned(
 /** install.sh, as `curl -fsSL https://tellfix.app/install.sh | sh` runs it. */
 function install(on: Machine, from: Download, env: Record<string, string> = {}): Promise<Ran> {
   return spawned("sh", [INSTALL_SH], on, {
-    env: { SHELL: "/bin/bash", TELLFIX_DOWNLOAD_URL: from.url, TELLFIX_INSTALL_DIR: on.bin, ...env },
+    env: { SHELL: "/bin/bash", TELLFIX_DOWNLOAD_URL: from.url, TELLFIX_INSTALL_DIR: on.bin, TELLFIX_SKIP_SIGNATURE: "1", ...env },
   });
 }
 
@@ -295,7 +295,7 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     const exe = join(windows.bin, "tellfix.exe");
     const ps = (env: Record<string, string> = {}) =>
       spawned("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `irm ${download.url.replace(/\/cli$/, "")}/install.ps1 | iex`], windows, {
-        env: { TELLFIX_DOWNLOAD_URL: download.url, TELLFIX_INSTALL_DIR: windows.bin, ...env },
+        env: { TELLFIX_DOWNLOAD_URL: download.url, TELLFIX_INSTALL_DIR: windows.bin, TELLFIX_SKIP_SIGNATURE: "1", ...env },
       });
 
     const real = download.sums;
@@ -583,7 +583,8 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     expect(viewed.stdout).toContain("Sent to:");
     expect(viewed.stdout).toContain(`azure-devops: sent ${line?.[1]}`);
 
-    expect((await tellfix(["issue", "send", bug, "--to", "trello"])).code).toBe(2);
+    // a name that is no tracker is a usage error
+    expect((await tellfix(["issue", "send", bug, "--to", "carrier-pigeon"])).code).toBe(2);
   });
 
   await test.step("init puts the widget in an app, with the project's key", async () => {

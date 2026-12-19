@@ -31,7 +31,7 @@ describe("dashboard served by the API", () => {
   });
 
   it("never answers a path the API owns, even an unknown one", async () => {
-    for (const path of ["/api/nope", "/api", "/ingest", "/f/token", "/unsubscribe/token", "/auth-error", "/health", "/shopify/nope"]) {
+    for (const path of ["/api/nope", "/api", "/ingest", "/f/token", "/auth-error", "/health", "/shopify/nope"]) {
       expect((await get(path)).status).toBe(404);
     }
   });

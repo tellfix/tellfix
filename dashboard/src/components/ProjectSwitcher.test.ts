@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
 
@@ -22,7 +22,12 @@ const PROJECTS: Project[] = [
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
-    reporterNotify: { email: false, widget: false, message: null },
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Core", role: "owner" },
     createdAt: "2026-01-01T00:00:00Z",
   },
@@ -33,7 +38,12 @@ const PROJECTS: Project[] = [
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
-    reporterNotify: { email: false, widget: false, message: null },
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Core", role: "owner" },
     createdAt: "2026-01-02T00:00:00Z",
   },
@@ -44,7 +54,12 @@ const PROJECTS: Project[] = [
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
-    reporterNotify: { email: false, widget: false, message: null },
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: "t2", name: "Labs", role: "owner" },
     createdAt: "2026-01-03T00:00:00Z",
   },

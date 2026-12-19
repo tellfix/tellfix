@@ -1,78 +1,65 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 
-import type { Deps } from "../deps.ts";
-import { readUnsubscribeToken } from "../notify/reporter.ts";
+import { escapeHtml } from "../email/templates/layout.ts";
+import { verifyUnsubscribeToken } from "../lib/lifecycle-emails.ts";
 import type { AppEnv } from "../types.ts";
 
-// The link at the foot of a "your bug was fixed" email (notify/reporter.ts).
-// Public: the signed token is the whole of the permission. Opening the link
-// only asks; the button posts, so a mail scanner that follows every link
-// unsubscribes nobody. A POST straight to the link (RFC 8058's one-click)
-// works too.
+// Public unsubscribe links for automated reporter emails: no sign-in, the
+// signed token says who and for which project. GET only asks: mail scanners
+// (Outlook Safe Links, corporate gateways) open every link in a message, and
+// must not unsubscribe anyone by doing so. The page's button POSTs, as does a
+// mail client's RFC 8058 one-click unsubscribe.
 export const unsubscribeRoute = new Hono<AppEnv>()
-  .get("/:token", async (c) => {
-    const target = await targetOf(c.get("deps"), c.req.param("token"));
-    if (!target) return c.html(page("This link doesn't work", "It may have been copied incompletely."), 404);
+  .get("/:token", (c) => {
+    const verified = verifiedToken(c);
+    if (!verified) return invalid(c);
     return c.html(
       page(
-        `Stop emails from ${target.projectName}?`,
-        `${target.email} will no longer hear from ${target.projectName} when a bug it reported is fixed.`,
-        true,
+        "Unsubscribe?",
+        `Stop automated report updates to ${escapeHtml(verified.email)} for this project.`,
+        `<form method="post" style="margin:20px 0 0;">
+        <button type="submit" style="padding:10px 20px;font-size:14px;font-weight:600;color:#0a0a0a;background:#fafafa;border:0;border-radius:10px;cursor:pointer;">Unsubscribe</button>
+      </form>`,
       ),
     );
   })
   .post("/:token", async (c) => {
-    const deps = c.get("deps");
-    const target = await targetOf(deps, c.req.param("token"));
-    if (!target) return c.html(page("This link doesn't work", "It may have been copied incompletely."), 404);
-    await deps.store.projects.optOut(target.projectId, target.email);
+    const verified = verifiedToken(c);
+    if (!verified) return invalid(c);
+    await c.get("deps").store.projects.unsubscribeEmail(verified.projectId, verified.email);
     return c.html(
-      page("You're unsubscribed", `${target.projectName} won't email ${target.email} about fixed bugs again.`),
+      page(
+        "Unsubscribed",
+        `You will no longer receive automated report updates at ${escapeHtml(verified.email)} for this project.`,
+      ),
     );
   });
 
-async function targetOf(
-  deps: Deps,
-  token: string,
-): Promise<{ projectId: string; projectName: string; email: string } | null> {
-  const read = readUnsubscribeToken(deps.options.secret, token);
-  if (!read) return null;
-  const project = await deps.store.projects.get(read.projectId);
-  if (!project) return null;
-  return { projectId: project.id, projectName: project.name, email: read.email };
+function verifiedToken(c: Context<AppEnv>) {
+  const token = c.req.param("token");
+  return token ? verifyUnsubscribeToken(token, c.get("deps").options.secret) : null;
 }
 
-/** A small page of its own: the dashboard may not be on this origin. */
-function page(title: string, body: string, confirm = false): string {
+function invalid(c: Context<AppEnv>) {
+  return c.html(page("Invalid link", "This unsubscribe link is invalid or malformed."), 400);
+}
+
+/** `message` and `extra` are trusted HTML: escape any user value first. */
+function page(title: string, message: string, extra = ""): string {
   return `<!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex">
-    <title>${escapeHtml(title)}</title>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>${escapeHtml(title)} - Tellfix</title>
   </head>
-  <body style="margin:0;padding:48px 16px;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0a0a0a;">
-    <main style="max-width:420px;margin:0 auto;background:#fff;border:1px solid #e5e5e5;border-radius:16px;padding:32px;">
-      <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:600;overflow-wrap:anywhere;">${escapeHtml(title)}</h1>
-      <p style="margin:0;font-size:15px;line-height:1.6;color:#525252;overflow-wrap:anywhere;">${escapeHtml(body)}</p>${
-        confirm
-          ? `
-      <form method="post" style="margin:24px 0 0;">
-        <button type="submit" style="font:inherit;font-size:15px;font-weight:600;padding:10px 20px;border:0;border-radius:10px;background:#0a0a0a;color:#fff;cursor:pointer;">Unsubscribe</button>
-      </form>`
-          : ""
-      }
+  <body style="margin:0;padding:40px 16px;background:#0a0a0a;color:#fafafa;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+    <main style="max-width:440px;margin:0 auto;background:#111111;border:1px solid #262626;border-radius:16px;padding:32px;">
+      <h1 style="margin:0 0 12px;font-size:20px;font-weight:600;color:#fafafa;">${escapeHtml(title)}</h1>
+      <p style="margin:0;font-size:15px;line-height:1.6;color:#a3a3a3;">${message}</p>
+      ${extra}
     </main>
   </body>
 </html>`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

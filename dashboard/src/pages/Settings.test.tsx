@@ -1,0 +1,534 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BackendModule, IntegrationConnection, IntegrationsState, Project, ProjectDestination } from "@tellfix/shared";
+
+import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { api } from "../lib/api";
+import { EVERY_MODULE, ModulesContext } from "../lib/modules";
+import type { ProjectOutletContext } from "../lib/useProject";
+import { Settings } from "./Settings";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+const FULL_MODULES: ReadonlySet<BackendModule> = new Set(EVERY_MODULE);
+const TRIAGE_ONLY_MODULES: ReadonlySet<BackendModule> = new Set(["triage"]);
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function makeProject(overrides: Partial<Project> = {}): Project {
+  return {
+    id: "p1",
+    name: "Acme Web",
+    key: "pk_acme_123",
+    allowedOrigins: ["https://acme.example"],
+    allowedApps: [],
+    sentryOrg: "acme-sentry",
+    aiKey: true,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
+    team: { id: "t1", name: "Acme Team", role: "owner" },
+    createdAt: "2026-07-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeIntegrationsState(connections: IntegrationConnection[] = []): IntegrationsState {
+  return {
+    github: { available: true },
+    azureDevops: { available: true },
+    gitlab: { available: true, oauth: true, url: "https://gitlab.com" },
+    jira: { available: true },
+    linear: { available: true },
+    shortcut: { available: true },
+    clickup: { available: true },
+    trello: { available: true },
+    slack: { available: true },
+    teams: { available: true },
+    discord: { available: true },
+    webhook: { available: true },
+    connections,
+  };
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function LocationProbe({
+  onLocation,
+  onNavigate,
+}: {
+  onLocation: (search: string) => void;
+  onNavigate: (navigate: NavigateFunction) => void;
+}) {
+  const { search } = useLocation();
+  onLocation(search);
+  onNavigate(useNavigate());
+  return null;
+}
+
+function mountSettings({
+  project = makeProject(),
+  initialEntry = "/projects/p1/settings",
+  modules = FULL_MODULES,
+  setProject = vi.fn(),
+}: {
+  project?: Project;
+  initialEntry?: string;
+  modules?: ReadonlySet<BackendModule>;
+  setProject?: (next: Project) => void;
+} = {}) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  let latestSearch = "";
+  let navigate: NavigateFunction | null = null;
+  if (!vi.isMockFunction(api.listProjectTags)) vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+  if (!vi.isMockFunction(api.getInstallStatus)) {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+  }
+
+  const context: ProjectOutletContext = {
+    project,
+    projects: [project],
+    setProject,
+    removeProject: vi.fn(),
+    setTeamName: vi.fn(),
+  };
+
+  act(() => {
+    root.render(
+      <ModulesContext.Provider value={modules}>
+        <MemoryRouter initialEntries={[initialEntry]}>
+          <LocationProbe onLocation={(s) => (latestSearch = s)} onNavigate={(n) => (navigate = n)} />
+          <Routes>
+            <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+              <Route path="settings" element={<Settings />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </ModulesContext.Provider>,
+    );
+  });
+
+  const button = (label: string) => {
+    const found = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    if (!found) {
+      throw new Error(
+        `Button "${label}" not found. Available: ${[...host.querySelectorAll("button")].map((b) => b.textContent?.trim()).join(", ")}`,
+      );
+    }
+    return found;
+  };
+
+  const click = async (label: string) => {
+    await act(async () => {
+      button(label).click();
+    });
+  };
+
+  const headings = () => [...host.querySelectorAll("h2")].map((h) => h.textContent?.trim());
+
+  const go = async (delta: number) => {
+    await act(async () => {
+      await navigate?.(delta);
+    });
+  };
+
+  return { host, button, click, headings, go, search: () => latestSearch };
+}
+
+describe("destinationSummary and oauthCallbackProvider", () => {
+  it("formats summaries for configured, paused, multi-webhook, and unconfigured providers without secrets", () => {
+    const connections: IntegrationConnection[] = [
+      { id: "c-gh", provider: "github", externalId: "1", label: "acme", auth: "app", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-lin", provider: "linear", externalId: "2", label: "Acme Workspace", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-wh1", provider: "webhook", externalId: "3", label: "hooks.zapier.com", auth: "secret", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-wh2", provider: "webhook", externalId: "4", label: "api.acme.dev", auth: "secret", status: "active", createdAt: "2026-01-02T00:00:00.000Z" },
+      { id: "c-disc", provider: "discord", externalId: "5", label: "#triage-alerts", auth: "secret", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-jira", provider: "jira", externalId: "6", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-cu", provider: "clickup", externalId: "7", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-tr", provider: "trello", externalId: "8", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "d1",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        config: { owner: "acme", repo: "web-app", labels: ["bug"] },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d2",
+        projectId: "p1",
+        connectionId: "c-lin",
+        provider: "linear",
+        config: { team: { id: "lt1", name: "Engineering", key: "ENG" }, bug: { labels: [] }, feature: { labels: [] } },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d3",
+        projectId: "p1",
+        connectionId: "c-disc",
+        provider: "discord",
+        config: {},
+        enabled: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d4",
+        projectId: "p1",
+        connectionId: "c-wh1",
+        provider: "webhook",
+        config: {},
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d5",
+        projectId: "p1",
+        connectionId: "c-wh2",
+        provider: "webhook",
+        config: {},
+        enabled: false,
+        createdAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        id: "d6",
+        projectId: "p1",
+        connectionId: "c-jira",
+        provider: "jira",
+        config: {
+          siteUrl: "https://acme.atlassian.net",
+          project: { id: "10000", key: "WEB", name: "Web" },
+          bug: { issueType: { id: "1", name: "Bug" }, labels: [], fields: [], environment: false },
+          feature: { issueType: { id: "2", name: "Story" }, labels: [], fields: [], environment: false },
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d7",
+        projectId: "p1",
+        connectionId: "c-cu",
+        provider: "clickup",
+        config: {
+          workspace: { id: "w1", name: "Acme" },
+          space: { id: "s1", name: "Product" },
+          folder: { id: "f1", name: "Engineering" },
+          list: { id: "l1", name: "Bugs" },
+          doneStatus: "complete",
+          tags: [],
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d8",
+        projectId: "p1",
+        connectionId: "c-tr",
+        provider: "trello",
+        config: {
+          board: { id: "b1", name: "Product" },
+          list: { id: "tl1", name: "Inbox" },
+          labels: [],
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+
+    expect(destinationSummary("github", destinations, connections)).toEqual({ target: "acme/web-app", status: "Sending" });
+    expect(destinationSummary("jira", destinations, connections)).toEqual({ target: "Acme / WEB", status: "Sending" });
+    expect(destinationSummary("linear", destinations, connections)).toEqual({ target: "Acme Workspace / ENG", status: "Sending" });
+    expect(destinationSummary("clickup", destinations, connections)).toEqual({ target: "Product / Engineering / Bugs", status: "Sending" });
+    expect(destinationSummary("trello", destinations, connections)).toEqual({ target: "Product / Inbox", status: "Sending" });
+    expect(destinationSummary("discord", destinations, connections)).toEqual({ target: "#triage-alerts", status: "Paused" });
+    expect(destinationSummary("webhook", destinations, connections)).toEqual({ target: "2 endpoints", status: "Sending" });
+    expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
+  });
+
+  it("detects OAuth callback providers from URL search params", () => {
+    expect(oauthCallbackProvider(new URLSearchParams("github=connected"))).toBe("github");
+    expect(oauthCallbackProvider(new URLSearchParams("slack=denied"))).toBe("slack");
+    expect(oauthCallbackProvider(new URLSearchParams("linear=connected"))).toBe("linear");
+    expect(oauthCallbackProvider(new URLSearchParams("gitlab=connected"))).toBe("gitlab");
+    expect(oauthCallbackProvider(new URLSearchParams("jira=connected"))).toBe("jira");
+    expect(oauthCallbackProvider(new URLSearchParams("clickup=connected"))).toBe("clickup");
+    expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
+    expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
+      "tab=destinations",
+    );
+  });
+});
+
+describe("Settings page", () => {
+  it("renders four tabs with General active by default and syncs tab clicks to ?tab=", async () => {
+    vi.spyOn(api, "listReviewLinks").mockResolvedValue({ links: [], required: false });
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, button, click, go, headings, search } = mountSettings();
+
+    const nav = host.querySelector('nav[aria-label="Settings sections"]');
+    expect([...(nav?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim())).toEqual([
+      "General",
+      "Install",
+      "Destinations",
+      "Tools",
+    ]);
+    expect(button("General").getAttribute("aria-current")).toBe("page");
+    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Notifications", "Danger zone"]);
+
+    await click("Install");
+    await flush();
+    expect(search()).toBe("?tab=install");
+    expect(button("Install").getAttribute("aria-current")).toBe("page");
+    expect(headings()).toEqual(["Install", "Verify install", "Feature requests", "Review links"]);
+
+    await click("Tools");
+    expect(search()).toBe("?tab=tools");
+    expect(headings()).toEqual(["Sentry", "Duplicate detection"]);
+
+    await click("General");
+    expect(search()).toBe("");
+    expect(button("General").getAttribute("aria-current")).toBe("page");
+
+    // Each tab is a history entry: back and forward walk them.
+    await go(-1);
+    expect(search()).toBe("?tab=tools");
+    expect(button("Tools").getAttribute("aria-current")).toBe("page");
+    await go(-1);
+    expect(search()).toBe("?tab=install");
+    expect(headings()).toEqual(["Install", "Verify install", "Feature requests", "Review links"]);
+    await go(1);
+    expect(button("Tools").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens the tab a deep link names", async () => {
+    const { button, headings } = mountSettings({ initialEntry: "/projects/p1/settings?tab=tools" });
+    await flush();
+    expect(button("Tools").getAttribute("aria-current")).toBe("page");
+    expect(headings()).toEqual(["Sentry", "Duplicate detection"]);
+  });
+
+  it("hides Destinations tab when integrations module is disabled and hides Feature requests when features module is disabled", async () => {
+    const { host, click, headings } = mountSettings({
+      modules: TRIAGE_ONLY_MODULES,
+    });
+
+    const nav = host.querySelector('nav[aria-label="Settings sections"]');
+    expect([...(nav?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim())).toEqual([
+      "General",
+      "Install",
+      "Tools",
+    ]);
+
+    await click("Install");
+    expect(headings()).toEqual(["Install", "Verify install"]);
+  });
+
+  it("lets admins rename a project and updates sidebar state via setProject", async () => {
+    const setProject = vi.fn();
+    const renamed = makeProject({ name: "Acme Marketing" });
+    const updateSpy = vi.spyOn(api, "updateProject").mockResolvedValue(renamed);
+
+    const { host, click } = mountSettings({ setProject });
+
+    const input = host.querySelector('input[aria-label="Project name"]') as HTMLInputElement;
+    expect(input.value).toBe("Acme Web");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(input, "Acme Marketing");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await click("Save");
+    await flush();
+
+    expect(updateSpy).toHaveBeenCalledWith("p1", { name: "Acme Marketing" });
+    expect(setProject).toHaveBeenCalledWith(renamed);
+  });
+
+  it("fetches destinations once and lets admins expand one provider at a time", async () => {
+    const connections: IntegrationConnection[] = [
+      { id: "c-gh", provider: "github", externalId: "1", label: "acme", auth: "app", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "d-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        config: { owner: "acme", repo: "web-app", labels: ["bug"] },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    vi.spyOn(api, "listRepos").mockResolvedValue([{ owner: "acme", name: "web-app", fullName: "acme/web-app", private: false }]);
+
+    const { host } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("acme/web-app · Sending");
+    expect(host.textContent).toContain("Not configured");
+
+    // Expand GitHub
+    const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
+    expect(configureButtons.length).toBe(12);
+    await act(async () => {
+      configureButtons[0]?.click();
+    });
+    await flush();
+
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+    expect(host.textContent).toContain("Repository");
+
+    // Expand Slack collapses GitHub so only one is expanded at a time
+    const slackRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.includes("Slack"));
+    const slackConfigure = [...(slackRow?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === "Configure");
+    await act(async () => {
+      slackConfigure?.click();
+    });
+    await flush();
+
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+    expect(host.textContent).toContain("Connect Slack");
+  });
+
+  it("auto-selects Destinations and expands the matching provider on OAuth callback and keeps it open after URL cleanup", async () => {
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, button, click, search } = mountSettings({
+      initialEntry: "/projects/p1/settings?github=connected",
+    });
+    await flush();
+
+    expect(button("Destinations").getAttribute("aria-current")).toBe("page");
+    expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
+    expect(search()).toBe("?tab=destinations");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+
+    // Clicking the tab already open keeps the form and its notice.
+    await click("Destinations");
+    expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+  });
+
+  it("leaves Destinations for another tab even when no card cleared the OAuth param", async () => {
+    vi.spyOn(api, "getIntegrations").mockRejectedValue(new Error("Network down"));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { button, click, headings, search } = mountSettings({
+      initialEntry: "/projects/p1/settings?slack=denied",
+    });
+    await flush();
+    expect(button("Destinations").getAttribute("aria-current")).toBe("page");
+    expect(search()).toBe("?slack=denied&tab=destinations");
+
+    await click("General");
+    expect(search()).toBe("");
+    expect(button("General").getAttribute("aria-current")).toBe("page");
+    expect(headings()).toContain("Project key");
+  });
+
+  it("offers Try again when destinations fail to load, and keeps the rows when a later reload fails", async () => {
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockRejectedValueOnce(new Error("Network down"))
+      .mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+    expect(host.textContent).toContain("Network down");
+    expect(host.textContent).not.toContain("Configure");
+
+    await click("Try again");
+    await flush();
+    expect(host.textContent).not.toContain("Network down");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+
+    // Open Webhook, then Hide: the reload after it fails.
+    const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
+    const webhookConfigure = [...(webhookRow?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Configure",
+    );
+    await act(async () => {
+      webhookConfigure?.click();
+    });
+    await flush();
+    getIntegrations.mockRejectedValueOnce(new Error("Reload failed"));
+    await click("Hide");
+    await flush();
+
+    expect(host.textContent).toContain("Reload failed");
+    expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+  });
+
+  it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {
+    const connections: IntegrationConnection[] = [
+      { id: "c-wh", provider: "webhook", externalId: "1", label: "hooks.zapier.com", auth: "secret", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    const destinations: ProjectDestination[] = [
+      { id: "d-wh", projectId: "p1", connectionId: "c-wh", provider: "webhook", config: {}, enabled: true, createdAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+
+    const memberProject = makeProject({
+      team: { id: "t1", name: "Acme Team", role: "member" },
+      sentryOrg: "acme-org",
+      aiKey: true,
+    });
+
+    const { host, click } = mountSettings({ project: memberProject });
+
+    // General: read-only project name, no Danger zone
+    expect(host.querySelector('input[aria-label="Project name"]')).toBeNull();
+    expect(host.textContent).toContain("Acme Web");
+    expect(host.textContent).not.toContain("Danger zone");
+
+    // Destinations: summary rows visible, no Configure buttons, no secrets
+    await click("Destinations");
+    await flush();
+    expect(host.textContent).toContain("hooks.zapier.com · Sending");
+    expect(host.textContent).toContain("Team admins change settings.");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(0);
+    expect(host.textContent).not.toContain("whsec_");
+
+    // Tools: read-only Sentry and Duplicate detection status without exposing AI keys
+    await click("Tools");
+    expect(host.textContent).toContain("acme-org.sentry.io");
+    expect(host.textContent).toContain("Using an OpenAI key along with heuristics.");
+    expect(host.querySelector('input[aria-label="OpenAI API key"]')).toBeNull();
+    expect(host.querySelector('input[aria-label="Sentry organization"]')).toBeNull();
+  });
+});

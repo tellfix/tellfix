@@ -84,7 +84,8 @@ export async function fetchFixedReports(
         method: "POST",
         mode: "cors",
         credentials,
-        headers: { "content-type": "application/json" },
+        // text/plain, as for the access check: a simple request, no preflight
+        headers: { "content-type": "text/plain;charset=UTF-8" },
         body: JSON.stringify(query),
       }),
     );
