@@ -9,6 +9,7 @@
 #
 #   TELLFIX_VERSION=0.3.0       install that version instead of the newest
 #   TELLFIX_INSTALL_DIR=<dir>   install there instead of ~/.tellfix/bin
+#   TELLFIX_REQUIRE_SIGNATURE=1 fail if cosign is not installed
 #
 # On Windows, in PowerShell: irm https://tellfix.app/install.ps1 | iex
 
@@ -57,6 +58,28 @@ main() {
   say "Downloading tellfix $version for $os-$arch$libc..."
   download "$base/v$version/$file" "$tmp/$file"
   download "$base/v$version/SHA256SUMS" "$tmp/SHA256SUMS"
+
+  require_sig="${TELLFIX_REQUIRE_SIGNATURE:-0}"
+  skip_sig="${TELLFIX_SKIP_SIGNATURE:-0}"
+  oidc_issuer="https://token.actions.githubusercontent.com"
+  cert_identity="https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main"
+
+  if [ "$require_sig" != "1" ] && [ "$skip_sig" = "1" ]; then
+    say "Note: skipping cryptographic signature verification (TELLFIX_SKIP_SIGNATURE=1)."
+  elif command -v cosign > /dev/null 2>&1; then
+    download "$base/v$version/SHA256SUMS.sigstore.json" "$tmp/SHA256SUMS.sigstore.json"
+    if ! cosign verify-blob \
+      --bundle "$tmp/SHA256SUMS.sigstore.json" \
+      --certificate-oidc-issuer "$oidc_issuer" \
+      --certificate-identity "$cert_identity" \
+      "$tmp/SHA256SUMS" > /dev/null 2>&1; then
+      fail "signature verification failed for SHA256SUMS, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app"
+    fi
+  elif [ "$require_sig" = "1" ]; then
+    fail "TELLFIX_REQUIRE_SIGNATURE=1 is set, but cosign is not installed"
+  else
+    say "Note: skipping cryptographic signature verification because cosign is not installed. Install cosign and set TELLFIX_REQUIRE_SIGNATURE=1 to enforce signature verification."
+  fi
 
   expected="$(awk -v name="$file" '$2 == name { print $1 }' "$tmp/SHA256SUMS")"
   [ -n "$expected" ] || fail "tellfix $version has no checksum for $file"

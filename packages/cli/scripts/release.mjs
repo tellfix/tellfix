@@ -8,7 +8,7 @@
 // hand, logged in with `wrangler login`: pnpm -F @tellfix/cli release:binaries
 // --force re-uploads a version that is already there.
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -16,6 +16,14 @@ const BUCKET = "tellfix-cli"
 const cli = join(import.meta.dirname, "..")
 const { version } = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"))
 const force = process.argv.includes("--force")
+const buildOnly = process.argv.includes("--build")
+const uploadOnly = process.argv.includes("--upload")
+
+function setOutput(name, value) {
+  if (process.env.GITHUB_OUTPUT) {
+    appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`)
+  }
+}
 
 function wrangler(args, options = {}) {
   return spawnSync("pnpm", ["exec", "wrangler", ...args], { cwd: cli, encoding: "utf8", ...options })
@@ -66,26 +74,39 @@ function moveLatest() {
 
 // Released, or not yet; anything else (a network error, a refused token)
 // stops here rather than rebuilding a version that may be out already.
-const released = wrangler(["r2", "object", "get", `${BUCKET}/v${version}/SHA256SUMS`, "--remote", "--pipe"], {
-  stdio: ["ignore", "ignore", "pipe"],
-})
-if (released.status !== 0 && !/specified key does not exist/i.test(released.stderr)) {
-  process.stderr.write(released.stderr)
-  throw new Error(`Could not tell whether tellfix ${version} is released`)
-}
-if (released.status === 0 && !force) {
-  // A release that failed after its files but before `latest` finishes here.
-  const latest = moveLatest()
-  console.log(`tellfix ${version} is already released, and /cli/latest is ${latest}. Bump packages/cli's version to release a new one.`)
-  process.exit(0)
+if (!uploadOnly) {
+  const released = wrangler(["r2", "object", "get", `${BUCKET}/v${version}/SHA256SUMS`, "--remote", "--pipe"], {
+    stdio: ["ignore", "ignore", "pipe"],
+  })
+  if (released.status !== 0 && !/specified key does not exist/i.test(released.stderr)) {
+    process.stderr.write(released.stderr)
+    throw new Error(`Could not tell whether tellfix ${version} is released`)
+  }
+  if (released.status === 0 && !force) {
+    // A release that failed after its files but before `latest` finishes here.
+    const latest = moveLatest()
+    setOutput("released", "false")
+    console.log(`tellfix ${version} is already released, and /cli/latest is ${latest}. Bump packages/cli's version to release a new one.`)
+    process.exit(0)
+  }
+
+  execFileSync("pnpm", ["run", "build:binaries"], { cwd: cli, stdio: "inherit" })
+  setOutput("released", "true")
+  if (buildOnly) process.exit(0)
 }
 
-execFileSync("pnpm", ["run", "build:binaries"], { cwd: cli, stdio: "inherit" })
 const built = join(cli, "dist-bin")
 for (const name of readdirSync(built).filter((file) => file.endsWith(".gz"))) {
   put(`v${version}/${name}`, join(built, name), "application/gzip")
 }
 put(`v${version}/SHA256SUMS`, join(built, "SHA256SUMS"), "text/plain; charset=utf-8")
+
+const bundle = join(built, "SHA256SUMS.sigstore.json")
+if (existsSync(bundle)) {
+  put(`v${version}/SHA256SUMS.sigstore.json`, bundle, "application/json; charset=utf-8")
+} else if (uploadOnly) {
+  throw new Error("Missing SHA256SUMS.sigstore.json; sign SHA256SUMS before uploading")
+}
 
 const latest = moveLatest()
 console.log(`Released tellfix ${version}: https://tellfix.app/cli/v${version}/ (/cli/latest is ${latest})`)

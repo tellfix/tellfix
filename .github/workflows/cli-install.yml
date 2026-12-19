@@ -88,10 +88,14 @@ jobs:
     env:
       SITE: ${{ inputs.site || 'http://127.0.0.1:8000' }}
       TELLFIX_SMOKE_ARCH: ${{ matrix.arch }}
+      TELLFIX_REQUIRE_SIGNATURE: ${{ inputs.site != '' && !matrix.alpine && '1' || '' }}
+      TELLFIX_SKIP_SIGNATURE: ${{ inputs.site == '' && '1' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: packages/cli/scripts
+      - if: inputs.site != '' && !matrix.alpine
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - if: inputs.site == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -105,7 +109,7 @@ jobs:
           cat > "$RUNNER_TEMP/serve.py" <<'EOF'
           import functools, http.server, sys
           handler = http.server.SimpleHTTPRequestHandler
-          handler.extensions_map.update({"": "text/plain", ".sh": "text/plain", ".ps1": "text/plain", ".gz": "application/gzip"})
+          handler.extensions_map.update({"": "text/plain", ".sh": "text/plain", ".ps1": "text/plain", ".gz": "application/gzip", ".json": "application/json"})
           http.server.test(functools.partial(handler, directory=sys.argv[1]), port=8000, bind="127.0.0.1")
           EOF
           py="$(command -v python3 || command -v python)"
@@ -116,7 +120,7 @@ jobs:
         run: sh packages/cli/scripts/smoke.sh "$SITE"
       - if: matrix.alpine
         run: |
-          docker run --rm --network host -e TELLFIX_SMOKE_ARCH -v "$PWD/packages/cli/scripts:/scripts:ro" alpine:3 \
+          docker run --rm --network host -e TELLFIX_SMOKE_ARCH -e TELLFIX_SKIP_SIGNATURE -v "$PWD/packages/cli/scripts:/scripts:ro" alpine:3 \
             sh -c 'apk add --quiet curl libstdc++ && sh /scripts/smoke.sh "$0"' "$SITE"
       - if: runner.os == 'Windows'
         shell: pwsh

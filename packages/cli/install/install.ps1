@@ -9,6 +9,7 @@
 #
 #   $env:TELLFIX_VERSION = "0.3.0"      install that version instead of the newest
 #   $env:TELLFIX_INSTALL_DIR = "<dir>"  install there instead
+#   $env:TELLFIX_REQUIRE_SIGNATURE = "1" fail if cosign is not installed
 #
 # On macOS or Linux: curl -fsSL https://tellfix.app/install.sh | sh
 
@@ -35,10 +36,42 @@
 
     Write-Host "Downloading tellfix $version for windows-x64..."
     $download = Join-Path $tmp $file
+    $sumsPath = Join-Path $tmp 'SHA256SUMS'
+    $bundlePath = Join-Path $tmp 'SHA256SUMS.sigstore.json'
     Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/$file" -OutFile $download
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/SHA256SUMS" -OutFile (Join-Path $tmp 'SHA256SUMS')
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/SHA256SUMS" -OutFile $sumsPath
 
-    $expected = Get-Content (Join-Path $tmp 'SHA256SUMS') |
+    $requireSig = $env:TELLFIX_REQUIRE_SIGNATURE -eq '1'
+    $skipSig = (-not $requireSig) -and ($env:TELLFIX_SKIP_SIGNATURE -eq '1')
+    $oidcIssuer = 'https://token.actions.githubusercontent.com'
+    $certIdentity = 'https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main'
+
+    if ($skipSig) {
+      Write-Host 'Note: skipping cryptographic signature verification (TELLFIX_SKIP_SIGNATURE=1).'
+    } else {
+      $cosign = Get-Command cosign -ErrorAction SilentlyContinue
+
+      if ($cosign) {
+        Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/SHA256SUMS.sigstore.json" -OutFile $bundlePath
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+          & $cosign.Source verify-blob --bundle $bundlePath --certificate-oidc-issuer $oidcIssuer --certificate-identity $certIdentity $sumsPath 2>$null | Out-Null
+          $sigExit = $LASTEXITCODE
+        } finally {
+          $ErrorActionPreference = $prevEap
+        }
+        if ($sigExit -ne 0) {
+          throw 'tellfix install: signature verification failed for SHA256SUMS, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app'
+        }
+      } elseif ($requireSig) {
+        throw 'tellfix install: TELLFIX_REQUIRE_SIGNATURE=1 is set, but cosign is not installed'
+      } else {
+        Write-Host 'Note: skipping cryptographic signature verification because cosign is not installed. Install cosign and set $env:TELLFIX_REQUIRE_SIGNATURE = "1" to enforce signature verification.'
+      }
+    }
+
+    $expected = Get-Content $sumsPath |
       ForEach-Object { $parts = $_.Trim() -split '\s+'; if ($parts.Count -eq 2 -and $parts[1] -eq $file) { $parts[0] } } |
       Select-Object -First 1
     if (-not $expected) { throw "tellfix install: tellfix $version has no checksum for $file" }
