@@ -55,11 +55,16 @@ function withEmailer(emailer: Emailer | undefined): { emailer?: Emailer } {
 }
 
 function depsFor(bindings: Bindings) {
+  const base = fromEnv();
   return {
-    ...fromEnv(),
+    ...base,
     ...withEmailer(workersEmailer(env.EMAIL_DRIVER, bindings.EMAIL, env.EMAIL_FROM)),
     store: lazyStore(currentStore),
     storage: new R2BucketStorage(bindings.FILES, { publicUrl: env.PUBLIC_API_URL }),
+    options: {
+      ...base.options,
+      proxyTrust: { mode: "cloudflare" as const },
+    },
   };
 }
 
