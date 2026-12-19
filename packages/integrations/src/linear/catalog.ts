@@ -8,7 +8,7 @@ import type {
 } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { LinearApiError, linearGraphql, nodes, str } from "./client.ts";
 
 export interface LinearCatalogOptions {

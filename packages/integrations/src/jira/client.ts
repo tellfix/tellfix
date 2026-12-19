@@ -1,14 +1,12 @@
 import { resolveToken, type FetchLike, type TokenSource } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, readJson as bodyOf, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records, str } from "../json.ts";
 
 /** Where Jira Cloud's REST API is reached with an OAuth 2.0 (3LO) token:
  *  `{api}/ex/jira/{cloudId}/rest/api/3/...`. */
 export const JIRA_API_URL = "https://api.atlassian.com";
 /** Atlassian's sign-in and token endpoints. */
 export const JIRA_AUTH_URL = "https://auth.atlassian.com";
-const TIMEOUT_MS = 15_000;
-/** A screenshot on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 /** A Jira or Atlassian answer other than the one asked for. `status` 401 is a
  *  token Atlassian no longer takes, including a refresh token it won't
@@ -44,20 +42,18 @@ export interface JiraResponse {
  *  itself fails. */
 export async function jiraRequest(req: JiraRequest): Promise<JiraResponse> {
   const token = await resolveToken(req.token);
-  const doFetch = req.fetch ?? fetch;
-  const form = req.body instanceof FormData;
-  const res = await doFetch(req.url, {
+  return jsonRequest({
     method: req.method,
+    url: req.url,
     headers: {
       accept: "application/json",
       authorization: `Bearer ${token}`,
-      ...(req.body !== undefined && !form ? { "content-type": "application/json" } : {}),
       ...req.headers,
     },
-    body: req.body === undefined ? undefined : form ? (req.body as FormData) : JSON.stringify(req.body),
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    body: req.body,
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  return { status: res.status, body: await bodyOf(res) };
 }
 
 /** A call that must answer `ok` (200 by default), else `JiraApiError`. */
@@ -65,16 +61,6 @@ export async function jiraCall(req: JiraRequest, ok: number[] = [200]): Promise<
   const res = await jiraRequest(req);
   if (!ok.includes(res.status)) throw new JiraApiError(res.status, res.body);
   return res.body;
-}
-
-export async function bodyOf(res: Response): Promise<unknown> {
-  const text = await res.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return text;
-  }
 }
 
 /** Jira's own words when it has any: `errorMessages`, then the per-field
@@ -111,10 +97,6 @@ export function jiraUrl(
   return `${apiUrl ?? JIRA_API_URL}/ex/jira/${encodeURIComponent(cloudId)}/rest/api/3/${path}${qs ? `?${qs}` : ""}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
 /** An id Jira gives as a string or a number, as a string. */
 export function idOf(v: unknown): string | undefined {
   if (typeof v === "string" && v) return v;
@@ -122,8 +104,4 @@ export function idOf(v: unknown): string | undefined {
   return undefined;
 }
 
-export function records(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
-export { isRecord };
+export { UPLOAD_TIMEOUT_MS, bodyOf, isRecord, records, str };

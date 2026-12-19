@@ -8,7 +8,7 @@ import {
   type FetchLike,
   type TokenSource,
 } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket } from "../ticket.ts";
 import { workflowStates } from "./catalog.ts";
 import { LinearApiError, linearGraphql, str } from "./client.ts";
