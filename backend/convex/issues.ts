@@ -363,6 +363,35 @@ export const setFeature = serverMutation({
   },
 });
 
+/** Attach many feature requests to a Feature, or with null send them back to
+ *  waiting. A Feature that is gone (deleted since the caller checked) is
+ *  refused, as `setFeature` and Postgres' foreign key refuse it. */
+export const setFeatureMany = serverMutation({
+  args: { ids: v.array(v.string()), featureId: v.union(v.string(), v.null()) },
+  handler: async (ctx, { ids, featureId }) => {
+    const uniqueIds = [...new Set(ids)];
+    if (uniqueIds.length === 0) return;
+    if (featureId !== null) {
+      const feature = await ctx.db
+        .query("features")
+        .withIndex("with_id", (q) => q.eq("id", featureId))
+        .unique();
+      if (!feature) throw new Error(`feature ${featureId} does not exist`);
+    }
+    const rows = await Promise.all(
+      uniqueIds.map((id) =>
+        ctx.db
+          .query("issues")
+          .withIndex("with_id", (q) => q.eq("id", id))
+          .unique(),
+      ),
+    );
+    await Promise.all(
+      rows.filter((row) => row !== null).map((row) => ctx.db.patch(row._id, { featureId })),
+    );
+  },
+});
+
 // Store.retention: deleting reports past the deployment's retention period.
 // Each read goes project by project through by_project_created, so it touches
 // only old issues, and in pages, so no call reads more than Convex allows.

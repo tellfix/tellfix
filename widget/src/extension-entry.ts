@@ -62,7 +62,7 @@ export function ask<T extends BridgeRequest["type"]>(
 }
 
 /** The libraries are in this file already. */
-export const bundledLoader: CaptureLoader = {
+const bundledLoader: CaptureLoader = {
   recorder: async () => ({ record }),
   rasteriser: async () => ({ domToCanvas }),
 };

@@ -3,7 +3,7 @@ import type { IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "./api";
 
-export interface DestinationData {
+interface DestinationData {
   state: IntegrationsState;
   destinations: ProjectDestination[];
 }

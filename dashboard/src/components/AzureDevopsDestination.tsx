@@ -17,23 +17,18 @@ import {
   bugVisibilityWarning,
   defaultBugType,
   defaultFeatureType,
-  disconnectConfirmationText,
   iterationInput,
   parseLabels,
   stopSendingConfirmationText,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useDestinationData } from "../lib/use-destination-data";
 import {
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
-  DisconnectButton,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
+  DestinationHeading,
+  DestinationSettingsFooter,
 } from "./DestinationControls";
 import { AzureDevopsMark } from "./ProviderMark";
+import { TokenDestinationCard } from "./TokenDestinationCard";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
@@ -54,123 +49,26 @@ export function AzureDevopsDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
-  const [changingToken, setChangingToken] = useState(false);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error: disconnectError, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const destination =
-    data?.destinations.find((d): d is AzureDevopsDestinationRecord => d.provider === "azure-devops") ?? null;
-  const connections = data?.state.connections.filter((c) => c.provider === "azure-devops") ?? [];
-  const connection = connections.find((c) => c.id === destination?.connectionId) ?? connections[0];
-
-  const onConnected = () => {
-    setChangingToken(false);
-    reload();
-  };
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <AzureDevopsMark className="size-4 shrink-0" />
-          <span className="text-sm text-emphasis">Azure DevOps</span>
-          <DestinationStatusBadge errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null} active={Boolean(destination)} />
-        </div>
-        {connection && (
-          <div className="flex items-center gap-1">
-            <span className="mr-1 text-xs text-muted">{connection.label} · token</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setConfirmAction(null);
-                setChangingToken((v) => !v);
-              }}
-            >
-              {changingToken ? "Cancel" : "Change token"}
-            </Button>
-            <DisconnectButton
-              disabled={busy}
-              armed={confirmAction === "disconnect"}
-              onDisconnect={() => {
-                setChangingToken(false);
-                setConfirmAction("disconnect");
-              }}
-            />
-          </div>
-        )}
-      </div>
-
-      {confirmAction === "disconnect" && connection && (
-        <div className="mt-3">
-          <InlineConfirm
-            message={disconnectConfirmationText({
-              label: connection.label,
-              teamName,
-              provider: "azure-devops",
-              usedByProjects: connection.usedByProjects,
-            })}
-            confirmLabel="Disconnect from team"
-            busyLabel="Disconnecting…"
-            busy={pending === "disconnect"}
-            onConfirm={() =>
-              void run("disconnect", async () => {
-                await api.deleteConnection(connection.id);
-                setConfirmAction(null);
-                setChangingToken(false);
-                reload();
-              })
-            }
-            onCancel={() => setConfirmAction(null)}
-          />
-        </div>
+    <TokenDestinationCard
+      provider="azure-devops"
+      icon={<AzureDevopsMark className="size-4 shrink-0" />}
+      name="Azure DevOps"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      isAvailable={(state) => state.azureDevops.available}
+      unavailableMessage="Azure DevOps isn't set up on this deployment."
+      reauthMessage={(label) =>
+        `Azure DevOps rejected the token for ${label}: it expired or was revoked. Reports aren't being sent. Paste a new one; the settings below stay as they are.`
+      }
+      renderTokenForm={({ connection, onConnected }) => (
+        <TokenForm teamId={teamId} organization={connection?.label} onConnected={onConnected} />
       )}
-
-      {disconnectError && <p className="mt-2 text-xs text-error">{disconnectError}</p>}
-
-      <div
-        className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : ""}`}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {error ? (
-          <p className="text-xs text-error">{error}</p>
-        ) : !data ? (
-          <Loading />
-        ) : !data.state.azureDevops.available ? (
-          <p className="text-sm text-muted">Azure DevOps isn't set up on this deployment.</p>
-        ) : !connection || changingToken ? (
-          <TokenForm teamId={teamId} organization={connection?.label} onConnected={onConnected} />
-        ) : connection.status === "needs_reauth" ? (
-          <>
-            <p className="text-sm text-error">
-              Azure DevOps rejected the token for {connection.label}: it expired or was revoked. Reports aren't being
-              sent. Paste a new one; the settings below stay as they are.
-            </p>
-            <TokenForm teamId={teamId} organization={connection.label} onConnected={onConnected} />
-          </>
-        ) : (
-          <WorkItemSettings
-            key={`${connection.id}:${destination?.id ?? "new"}`}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connection={connection}
-            destination={destination}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={reload}
-          />
-        )}
-      </div>
-    </div>
+      renderSettings={(props) => (
+        <WorkItemSettings projectId={projectId} projectName={projectName} teamName={teamName} {...props} />
+      )}
+    />
   );
 }
 
@@ -378,7 +276,7 @@ function WorkItemSettings({
       }}
       className="space-y-1"
     >
-      <Heading>Where items go</Heading>
+      <DestinationHeading>Where items go</DestinationHeading>
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="block text-xs text-muted">
           Project
@@ -470,52 +368,40 @@ function WorkItemSettings({
         <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const item = await api.testDestination(projectId, "azure-devops");
-                  setSent({ ...item, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Azure DevOps"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({
-              projectName: tellfixProjectName,
-              teamName,
-              provider: "azure-devops",
-            })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "azure-devops");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText={sent ? `work item ${sent.externalId}` : ""} suffix=". It's safe to close." />
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Azure DevOps"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const item = await api.testDestination(projectId, "azure-devops");
+            setSent({ ...item, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({
+          projectName: tellfixProjectName,
+          teamName,
+          provider: "azure-devops",
+        })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "azure-devops");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
+        sent={sent}
+        draftKey={draftKey}
+        testLinkText={sent ? `work item ${sent.externalId}` : ""}
+      />
     </form>
   );
 }
@@ -572,7 +458,7 @@ function KindFields({
   const current = board?.iterations.find((i) => i.timeFrame === "current");
   return (
     <div className="space-y-2">
-      <Heading>{heading}</Heading>
+      <DestinationHeading>{heading}</DestinationHeading>
       <label className="block text-xs text-muted">
         Work item type
         <Select
@@ -657,14 +543,6 @@ function KindFields({
           )}
         </label>
       ))}
-    </div>
-  );
-}
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="pt-3 pb-1 text-xs font-bold text-default">
-      {children}
     </div>
   );
 }
