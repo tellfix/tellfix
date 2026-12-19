@@ -1172,6 +1172,53 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     expect(buttons()).toEqual(["Send feedback"]);
   });
 
+  it("closes an untouched bug report at once: the screenshot the flow took isn't the user's work", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    expect(findButton("Close")).toBeDefined();
+    act(() => findButton("Close")?.click());
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(buttons()).toEqual(["Send feedback"]);
+
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    pressEscape(shadow()?.activeElement);
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(buttons()).toEqual(["Send feedback"]);
+  });
+
+  it("names the confirmation and its warning for a screen reader", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Suggest a feature")?.click());
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Offline mode"));
+    act(() => findButton("Close")?.click());
+    const dialog = shadow()?.querySelector('[role="alertdialog"]');
+    expect(dialog?.getAttribute("aria-modal")).toBe("true");
+    const named = (attr: string) => shadow()?.getElementById(dialog?.getAttribute(attr) ?? "")?.textContent;
+    expect(named("aria-labelledby")).toBe("Discard this draft?");
+    expect(named("aria-describedby")).toContain("will be lost");
+  });
+
   it("prompts before discarding a dirty FeatureComposer and preserves input on Keep editing or Escape", async () => {
     act(() => {
       root.render(
@@ -1205,7 +1252,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     expect(shadow()?.textContent).toContain("Discard this draft?");
     act(() => findButton("Discard")?.click());
     expect(buttons()).toEqual(["Send feedback"]);
-    expect(sessionStorage.getItem("tellfix:draft")).toBeNull();
+    expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
   });
 
   it("prompts before discarding a dirty bug Composer and restores bug draft across remount", async () => {
@@ -1255,7 +1302,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
     expect(shadow()?.textContent).toContain("Thanks! Feedback sent.");
-    expect(sessionStorage.getItem("tellfix:draft")).toBeNull();
+    expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
 
     // Done step closes in one action without prompting
     act(() => findButton("Close")?.click());
@@ -1291,7 +1338,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     // Submit and fail
     await act(async () => findButton("Send idea")?.click());
     expect(shadow()?.textContent).toContain("Server unreachable");
-    expect(sessionStorage.getItem("tellfix:draft")).not.toBeNull();
+    expect(sessionStorage.getItem("tellfix:draft:default")).not.toBeNull();
 
     // Clicking Dismiss on error prompts instead of dropping the report
     act(() => findButton("Dismiss")?.click());
@@ -1321,7 +1368,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     // Sending succeeds and clears stored draft
     await act(async () => findButton("Send idea")?.click());
     expect(shadow()?.textContent).toContain("Thanks! Your idea was sent.");
-    expect(sessionStorage.getItem("tellfix:draft")).toBeNull();
+    expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
   });
 
   it("falls back to in-memory state when sessionStorage throws", async () => {

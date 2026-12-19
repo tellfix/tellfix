@@ -37,10 +37,11 @@ export interface ComposerProps {
   /** Whether the form holds something the user typed or said, each time
    *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
-  /** Persist typed text in `sessionStorage` across reloads. Off for standalone
-   *  screens; the built-in widget flow enables it and clears storage on submit
-   *  or confirmed discard. */
-  persistDraft?: boolean;
+  /** Keep what the user types in this tab's `sessionStorage` under this name
+   *  (the widget passes the project key), so a reload on the same page brings
+   *  it back. Unset, the default, keeps it in memory only. Only the words are
+   *  kept; whoever sends the report calls `clearStoredDraft(draftScope)`. */
+  draftScope?: string;
   /** False while the form is put away with its draft: a voice note being
    *  recorded stops and keeps its clip. */
   active?: boolean;
@@ -59,10 +60,12 @@ export function Composer({
   emailMode = "off",
   defaultEmail = "",
   onDirtyChange,
-  persistDraft = false,
+  draftScope,
   active = true,
 }: ComposerProps) {
-  const [initialText] = useState(() => (persistDraft ? (loadStoredDraft("bug")?.text ?? "") : ""));
+  const [initialText] = useState(() =>
+    draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
+  );
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
@@ -89,7 +92,7 @@ export function Composer({
 
   const handleTextChange = (next: string) => {
     setText(next);
-    if (persistDraft) saveStoredDraft({ kind: "bug", text: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
   };
   const canSend =
     !voiceBusy &&

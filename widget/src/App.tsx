@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -57,6 +58,7 @@ export function App({
   caption,
   emailCapture = "off",
   reviewerEmail,
+  draftScope,
 }: {
   tellfix: Tellfix;
   /** The shadow host: left out of screenshots. */
@@ -79,6 +81,10 @@ export function App({
   emailCapture?: EmailCaptureMode;
   /** Verified email from a review link, when present (suppresses prompt). */
   reviewerEmail?: string;
+  /** Names the bug or feature draft kept in this tab's `sessionStorage`, so
+   *  a reload doesn't lose what the user typed: the project key, so two
+   *  projects on one site keep their own. Unset keeps drafts in memory only. */
+  draftScope?: string;
 }) {
   const Launcher = components.Launcher ?? builtIn.Launcher;
   const Chooser = components.Chooser ?? builtIn.Chooser;
@@ -137,11 +143,9 @@ export function App({
   // instead of throwing the report out, and its next `open()` brings it back
   // as it was. The form says whether it holds words or a voice note; marks
   // are known here, once drawn.
-  const formDirtyRef = useRef(false);
-  const [formDirty, setFormDirtyState] = useState(false);
+  const formDirty = useRef(false);
   const setFormDirty = useCallback((dirty: boolean) => {
-    formDirtyRef.current = dirty;
-    setFormDirtyState(dirty);
+    formDirty.current = dirty;
   }, []);
   const marked = useRef(false);
   const [parked, setParked] = useState(false);
@@ -168,10 +172,10 @@ export function App({
     resetting.current = true;
     try {
       setConfirmingDiscard(false);
-      setFormDirty(false);
       draft.cancel();
       pointed.current = null;
       setCommentPicked(false);
+      formDirty.current = false;
       marked.current = false;
       park(false);
       dispatch({ type: "reset" });
@@ -179,7 +183,7 @@ export function App({
     } finally {
       resetting.current = false;
     }
-  }, [draft, dispatch, park, setFormDirty, ui]);
+  }, [draft, dispatch, park, ui]);
 
   /** Whether the report holds work of the user's that a close would lose:
    *  words or a voice note in the form, marks, a recording, a screenshot
@@ -191,7 +195,7 @@ export function App({
     if (f.comment || f.step.name === "submitting" || !formMounted(f)) return false;
     const s = draft.getState();
     return (
-      formDirtyRef.current ||
+      formDirty.current ||
       marked.current ||
       s.hasSession ||
       s.hasVoice ||
@@ -356,7 +360,7 @@ export function App({
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
-      const { run } = flowRef.current;
+      const { run, comment } = flowRef.current;
       if (!dispatch({ type: "submit" })) return;
       const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
       try {
@@ -364,8 +368,10 @@ export function App({
           ...input,
           ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
         });
-        clearStoredDraft();
-        setFormDirty(false);
+        // A comment's words were never kept: a bug or feature draft saved
+        // for later stays.
+        if (!comment) clearStoredDraft(draftScope);
+        formDirty.current = false;
         if (trimmedEmail) {
           saveReporterEmail(trimmedEmail);
           setSavedEmail(trimmedEmail);
@@ -377,7 +383,7 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch, effectiveEmailMode, setFormDirty],
+    [draft, dispatch, effectiveEmailMode, draftScope],
   );
 
   const sendComment = useCallback(
@@ -408,26 +414,21 @@ export function App({
     dispatch({ type: "retry" });
   }, [dispatch]);
 
-  const dirtyStep =
-    step.name === "composing" ||
-    step.name === "requesting" ||
-    (step.name === "error" && step.retry);
-  const hasUnsavedDraft =
-    dirtyStep && (formDirty || Boolean(report.screenshotUrl || report.hasSession || report.hasVoice));
-
+  // Close or Escape on a form, or dismissing a failed send: the same work a
+  // host's `close()` would put away is asked about before it is thrown out.
   const requestDismiss = useCallback(() => {
-    if (hasUnsavedDraft) setConfirmingDiscard(true);
+    if (holdsWork()) setConfirmingDiscard(true);
     else reset();
-  }, [hasUnsavedDraft, reset]);
+  }, [holdsWork, reset]);
 
   const cancelDiscard = useCallback(() => {
     setConfirmingDiscard(false);
   }, []);
 
   const confirmDiscard = useCallback(() => {
-    clearStoredDraft();
+    clearStoredDraft(draftScope);
     reset();
-  }, [reset]);
+  }, [draftScope, reset]);
 
   // The form stays mounted, hidden, through the steps that come back to it
   // (the feature request's markup, sending, a failed send, discard confirm)
@@ -540,7 +541,7 @@ export function App({
             onCancel={requestDismiss}
             onSubmit={(text, audio, email) => void send({ text, audio, email })}
             onDirtyChange={setFormDirty}
-            persistDraft
+            draftScope={draftScope}
             active={!parked}
             caption={caption}
             emailMode={effectiveEmailMode}
@@ -562,7 +563,7 @@ export function App({
               void send({ text, audio, kind: "feature", importance, email })
             }
             onDirtyChange={setFormDirty}
-            persistDraft
+            draftScope={draftScope}
             active={!parked}
             caption={caption}
             emailMode={effectiveEmailMode}
@@ -615,14 +616,19 @@ function DiscardConfirmPanel({
   onDiscard: () => void;
 }) {
   useDismissLayer(true, onKeep, 10);
+  const id = useId();
   return (
     <div
       role="alertdialog"
-      aria-label="Discard draft?"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-body`}
       className={`${panelClass(position)} w-80 rounded-2xl bg-elevated p-4 shadow-3xl`}
     >
-      <p className="text-sm font-bold text-emphasis">Discard this draft?</p>
-      <p className="mt-1 text-xs text-default">
+      <p id={`${id}-title`} className="text-sm font-bold text-emphasis">
+        Discard this draft?
+      </p>
+      <p id={`${id}-body`} className="mt-1 text-xs text-default">
         Your unsaved report will be lost if you close now.
       </p>
       <div className="mt-4 flex justify-end gap-2">

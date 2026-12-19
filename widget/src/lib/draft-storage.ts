@@ -1,9 +1,14 @@
 import type { Importance, IssueKind } from "@tellfix/shared";
 
-/** In-progress form text and feature metadata, kept for this tab session so a
- *  reload or transient error doesn't drop what the user typed. Binary captures
- *  (screenshots, recordings, voice notes) stay in memory only. */
-export const DRAFT_STORAGE_KEY = "tellfix:draft";
+/** What the user typed into a bug or feature form, and a feature's
+ *  importance, kept for this tab so a reload doesn't drop it. Only the words:
+ *  screenshots, recordings, voice notes and the email address stay in
+ *  memory. `sessionStorage` is the host page's, so each draft is named by a
+ *  scope (the project key) and the page it was typed on, and comes back only
+ *  there. */
+export const DRAFT_STORAGE_PREFIX = "tellfix:draft:";
+
+export const draftStorageKey = (scope: string) => `${DRAFT_STORAGE_PREFIX}${scope}`;
 
 export interface StoredDraft {
   kind: IssueKind;
@@ -16,19 +21,21 @@ const isIssueKind = (value: unknown): value is IssueKind => value === "bug" || v
 const isImportance = (value: unknown): value is Importance =>
   value === "nice" || value === "important" || value === "critical";
 
-/** Load a saved draft from `sessionStorage`, optionally filtered by `kind`.
- *  Returns null if nothing is saved, data is malformed, or storage cannot be
- *  reached (e.g. sandboxed frames or private mode). */
-export function loadStoredDraft(kind?: IssueKind): StoredDraft | null {
+const currentPage = () => window.location.pathname;
+
+/** The draft saved for `scope` on this page, if it is a `kind` one. Null if
+ *  nothing is saved, it was typed on another page, it is malformed, or
+ *  storage can't be reached (a sandboxed frame, some private modes). */
+export function loadStoredDraft(scope: string, kind: IssueKind): StoredDraft | null {
   try {
-    const raw = window.sessionStorage.getItem(DRAFT_STORAGE_KEY);
+    const raw = window.sessionStorage.getItem(draftStorageKey(scope));
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
     const candidate = parsed as Record<string, unknown>;
     if (!isIssueKind(candidate.kind) || typeof candidate.text !== "string") return null;
     if (candidate.importance !== undefined && !isImportance(candidate.importance)) return null;
-    if (kind && candidate.kind !== kind) return null;
+    if (candidate.kind !== kind || candidate.page !== currentPage()) return null;
     return {
       kind: candidate.kind,
       text: candidate.text,
@@ -39,24 +46,26 @@ export function loadStoredDraft(kind?: IssueKind): StoredDraft | null {
   }
 }
 
-/** Save the current draft to `sessionStorage`, or clear it when empty. A
+/** Save the draft for `scope` on this page, or forget it once empty. A
  *  storage that refuses only means the draft stays in memory. */
-export function saveStoredDraft(draft: StoredDraft): void {
+export function saveStoredDraft(scope: string, draft: StoredDraft): void {
   try {
     if (draft.text.trim() === "" && draft.importance === undefined) {
-      window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+      window.sessionStorage.removeItem(draftStorageKey(scope));
       return;
     }
-    window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+    window.sessionStorage.setItem(draftStorageKey(scope), JSON.stringify({ ...draft, page: currentPage() }));
   } catch {
-    // private mode, full quota or a sandboxed frame: keep it in memory only
+    // private mode, full quota or a sandboxed frame: kept in memory only
   }
 }
 
-/** Remove any saved draft from `sessionStorage`. */
-export function clearStoredDraft(): void {
+/** Forget the draft saved for `scope`: once it is sent, or thrown out. A
+ *  screen of your own given `draftScope` calls this when its report is sent. */
+export function clearStoredDraft(scope: string | undefined): void {
+  if (scope === undefined) return;
   try {
-    window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+    window.sessionStorage.removeItem(draftStorageKey(scope));
   } catch {
     // private mode or a sandboxed frame
   }

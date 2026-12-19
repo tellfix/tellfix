@@ -43,10 +43,11 @@ export interface FeatureComposerProps {
   /** Whether the form holds something the user typed, said or picked, each
    *  time that changes. */
   onDirtyChange?: (dirty: boolean) => void;
-  /** Persist typed text and importance in `sessionStorage` across reloads. Off
-   *  for standalone screens; the built-in widget flow enables it and clears
-   *  storage on submit or confirmed discard. */
-  persistDraft?: boolean;
+  /** Keep what the user types in this tab's `sessionStorage` under this name
+   *  (the widget passes the project key), so a reload on the same page brings
+   *  it back. Unset, the default, keeps it in memory only. Only the words are
+   *  kept; whoever sends the report calls `clearStoredDraft(draftScope)`. */
+  draftScope?: string;
   /** False while the form is put away with its draft: a voice note being
    *  recorded stops and keeps its clip. */
   active?: boolean;
@@ -67,10 +68,12 @@ export function FeatureComposer({
   emailMode = "off",
   defaultEmail = "",
   onDirtyChange,
-  persistDraft = false,
+  draftScope,
   active = true,
 }: FeatureComposerProps) {
-  const [restored] = useState(() => (persistDraft ? loadStoredDraft("feature") : null));
+  const [restored] = useState(() =>
+    draftScope === undefined ? null : loadStoredDraft(draftScope, "feature"),
+  );
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
@@ -94,13 +97,13 @@ export function FeatureComposer({
 
   const handleTextChange = (next: string) => {
     setText(next);
-    if (persistDraft) saveStoredDraft({ kind: "feature", text: next, importance });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance });
   };
 
   const toggleImportance = (value: Importance) => {
     const next = importance === value ? undefined : value;
     setImportance(next);
-    if (persistDraft) saveStoredDraft({ kind: "feature", text, importance: next });
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next });
   };
   const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
   const hasShot = !!screenshotUrl || !!capturePending;
