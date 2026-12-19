@@ -31,7 +31,7 @@ test("a report from the app is posted in the Slack channel the Customer picked",
       await expect(page.getByText(scope, { exact: true })).toBeVisible();
     }
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Slack wasn't connected")).toBeVisible();
   });
 

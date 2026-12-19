@@ -31,7 +31,7 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
     await card.getByRole("button", { name: "Connect ClickUp" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix wants to access your ClickUp account" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("ClickUp wasn't connected")).toBeVisible();
   });
 

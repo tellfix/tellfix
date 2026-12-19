@@ -33,7 +33,7 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
     await card.getByRole("button", { name: "Connect Trello" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix is requesting access to your Atlassian account" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Trello wasn't connected")).toBeVisible();
   });
 
