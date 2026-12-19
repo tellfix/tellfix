@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { componentPath, cssPath, elementAt } from "./selector.ts";
+import { componentPath, cssPath, elementAt, elementIn } from "./selector.ts";
 
 describe("cssPath", () => {
   it("returns undefined for null", () => {
@@ -23,6 +23,73 @@ describe("cssPath", () => {
     const el = document.querySelector("span");
     const parts = cssPath(el)!.split(" > ");
     expect(parts.length).toBeLessThanOrEqual(5);
+  });
+});
+
+/** jsdom does no layout: give elements the client rects a browser would. */
+function layout(rects: Record<string, [x: number, y: number, w: number, h: number]>) {
+  const zero = { x: 0, y: 0, width: 0, height: 0 };
+  for (const el of document.querySelectorAll("*")) {
+    const r = el.id && rects[el.id];
+    const [x, y, width, height] = r || [zero.x, zero.y, zero.width, zero.height];
+    el.getBoundingClientRect = () =>
+      ({ x, y, left: x, top: y, width, height, right: x + width, bottom: y + height }) as DOMRect;
+  }
+}
+
+describe("elementIn", () => {
+  afterEach(() => {
+    document.elementFromPoint = () => null;
+  });
+
+  // #312: example.com's "Learn more" is an inline link straight in <body>. A
+  // box drawn around it has its middle just off the glyphs, on <body>.
+  it("names the link a box is drawn around, though its middle misses it", () => {
+    document.body.innerHTML = `<p id="p">Text</p><a id="link" href="#">Learn more</a>`;
+    layout({ p: [400, 300, 400, 80], link: [556, 429, 87, 22] });
+    document.elementFromPoint = () => document.body;
+
+    const el = elementIn({ x: 532, y: 417, width: 135, height: 82 });
+    expect(el?.id).toBe("link");
+    expect(cssPath(el)).toBe("a#link");
+  });
+
+  it("takes the common ancestor of everything inside the box", () => {
+    document.body.innerHTML = `<div id="card"><h2 id="title">T</h2><button id="buy">Buy</button></div><p id="other">x</p>`;
+    layout({
+      card: [100, 100, 300, 200],
+      title: [120, 120, 200, 30],
+      buy: [120, 240, 80, 30],
+      other: [100, 400, 300, 40],
+    });
+
+    expect(elementIn({ x: 110, y: 110, width: 220, height: 170 })?.id).toBe("card");
+  });
+
+  it("ignores a neighbour the box only grazes", () => {
+    document.body.innerHTML = `<nav id="nav"><a id="a" href="#">A</a><a id="b" href="#">B</a></nav>`;
+    layout({ nav: [0, 0, 400, 40], a: [10, 10, 60, 20], b: [80, 10, 60, 20] });
+
+    // all of a, a quarter of b
+    expect(elementIn({ x: 5, y: 5, width: 90, height: 30 })?.id).toBe("a");
+  });
+
+  it("climbs from the middle to the smallest element covering a box that encloses nothing", () => {
+    document.body.innerHTML = `<section id="s"><p id="p">Some <em id="em">long</em> paragraph</p></section>`;
+    layout({ s: [0, 0, 1000, 500], p: [100, 100, 600, 60], em: [300, 100, 40, 20] });
+    document.elementFromPoint = () => document.getElementById("em");
+
+    // a third of the <em> is inside: not enclosed
+    expect(elementIn({ x: 320, y: 105, width: 140, height: 40 })?.id).toBe("p");
+  });
+
+  it("never answers with the widget, and stops at <body> on a blank page", () => {
+    document.body.innerHTML = `<div id="host"><div id="inner">ui</div></div>`;
+    layout({ host: [0, 0, 300, 300], inner: [10, 10, 50, 50] });
+    const host = document.getElementById("host")!;
+    document.elementFromPoint = () => (host.style.visibility === "hidden" ? document.body : host);
+
+    expect(elementIn({ x: 0, y: 0, width: 100, height: 100 }, host)).toBe(document.body);
   });
 });
 
