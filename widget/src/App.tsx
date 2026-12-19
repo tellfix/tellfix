@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -28,7 +29,8 @@ import {
   type FlowAction,
 } from "./lib/flow.ts";
 import { pageOf, pinStore } from "./lib/comment-pins.ts";
-import type { Position } from "./lib/position.ts";
+import { clearStoredDraft } from "./lib/draft-storage.ts";
+import { panelClass, type Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
@@ -56,6 +58,7 @@ export function App({
   caption,
   emailCapture = "off",
   reviewerEmail,
+  draftScope,
 }: {
   tellfix: Tellfix;
   /** The shadow host: left out of screenshots. */
@@ -78,6 +81,10 @@ export function App({
   emailCapture?: EmailCaptureMode;
   /** Verified email from a review link, when present (suppresses prompt). */
   reviewerEmail?: string;
+  /** Names the bug or feature draft kept in this tab's `sessionStorage`, so
+   *  a reload doesn't lose what the user typed: the project key, so two
+   *  projects on one site keep their own. Unset keeps drafts in memory only. */
+  draftScope?: string;
 }) {
   const Launcher = components.Launcher ?? builtIn.Launcher;
   const Chooser = components.Chooser ?? builtIn.Chooser;
@@ -130,6 +137,7 @@ export function App({
   // One draft for the lifetime of the widget; `cancel()` resets it between runs.
   const draft = useMemo(() => tellfix.draft({ exclude: hostEl }), [tellfix, hostEl]);
   const report = useDraft(draft);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
 
   // A host's `close()` with the user's work in the form puts the panel away
   // instead of throwing the report out, and its next `open()` brings it back
@@ -145,6 +153,7 @@ export function App({
   const park = useCallback((next: boolean) => {
     parkedRef.current = next;
     setParked(next);
+    if (next) setConfirmingDiscard(false);
   }, []);
 
   // Comments sent this session, pinned to the page. Per instance, like the
@@ -162,6 +171,7 @@ export function App({
     if (resetting.current) return;
     resetting.current = true;
     try {
+      setConfirmingDiscard(false);
       draft.cancel();
       pointed.current = null;
       setCommentPicked(false);
@@ -350,7 +360,7 @@ export function App({
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
-      const { run } = flowRef.current;
+      const { run, comment } = flowRef.current;
       if (!dispatch({ type: "submit" })) return;
       const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
       try {
@@ -358,6 +368,10 @@ export function App({
           ...input,
           ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
         });
+        // A comment's words were never kept: a bug or feature draft saved
+        // for later stays.
+        if (!comment) clearStoredDraft(draftScope);
+        formDirty.current = false;
         if (trimmedEmail) {
           saveReporterEmail(trimmedEmail);
           setSavedEmail(trimmedEmail);
@@ -369,7 +383,7 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch, effectiveEmailMode],
+    [draft, dispatch, effectiveEmailMode, draftScope],
   );
 
   const sendComment = useCallback(
@@ -400,12 +414,28 @@ export function App({
     dispatch({ type: "retry" });
   }, [dispatch]);
 
+  // Close or Escape on a form, or dismissing a failed send: the same work a
+  // host's `close()` would put away is asked about before it is thrown out.
+  const requestDismiss = useCallback(() => {
+    if (holdsWork()) setConfirmingDiscard(true);
+    else reset();
+  }, [holdsWork, reset]);
+
+  const cancelDiscard = useCallback(() => {
+    setConfirmingDiscard(false);
+  }, []);
+
+  const confirmDiscard = useCallback(() => {
+    clearStoredDraft(draftScope);
+    reset();
+  }, [draftScope, reset]);
+
   // The form stays mounted, hidden, through the steps that come back to it
-  // (the feature request's markup, sending, a failed send) and while it is
-  // put away, so what the user typed or said is still there.
+  // (the feature request's markup, sending, a failed send, discard confirm)
+  // and while it is put away, so what the user typed or said is still there.
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
-  const formHidden = step.name !== formStep || parked;
+  const formHidden = step.name !== formStep || parked || confirmingDiscard;
 
   const { onBeforeCommit } = useModalDialog({
     hostEl,
@@ -414,6 +444,7 @@ export function App({
     // Put away reads as closed: focus goes back where it came from.
     stepName: parked ? "idle" : step.name,
     formHidden,
+    confirming: confirmingDiscard,
     trigger,
   });
 
@@ -425,7 +456,8 @@ export function App({
       step.name === "done" ||
       step.name === "error" ||
       step.name === "marking");
-  const onModalDismiss = step.name === "marking" && kind === "feature" ? dropScreenshot : reset;
+  const onModalDismiss =
+    step.name === "marking" && kind === "feature" ? dropScreenshot : requestDismiss;
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -434,7 +466,7 @@ export function App({
         hostEl={hostEl}
         active={modal}
         onBeforeCommit={onBeforeCommit}
-        commitKey={`${open}:${modal}:${step.name}:${formHidden}`}
+        commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
       {/* Under every panel, and gone while the page is a frozen screenshot.
@@ -506,9 +538,10 @@ export function App({
             capturePending={report.screenshotPending}
             captureFailed={report.screenshotFailed}
             position={corner}
-            onCancel={reset}
+            onCancel={requestDismiss}
             onSubmit={(text, audio, email) => void send({ text, audio, email })}
             onDirtyChange={setFormDirty}
+            draftScope={draftScope}
             active={!parked}
             caption={caption}
             emailMode={effectiveEmailMode}
@@ -525,17 +558,25 @@ export function App({
             position={corner}
             onScreenshot={startMarkup}
             onRemoveScreenshot={dropScreenshot}
-            onCancel={reset}
+            onCancel={requestDismiss}
             onSubmit={(text, audio, importance, email) =>
               void send({ text, audio, kind: "feature", importance, email })
             }
             onDirtyChange={setFormDirty}
+            draftScope={draftScope}
             active={!parked}
             caption={caption}
             emailMode={effectiveEmailMode}
             defaultEmail={savedEmail}
           />
         </div>
+      )}
+      {confirmingDiscard && !parked && (
+        <DiscardConfirmPanel
+          position={corner}
+          onKeep={cancelDiscard}
+          onDiscard={confirmDiscard}
+        />
       )}
       {/* One slot for every result, so "Sending…" turning into "Thanks" is
           the same panel changing its words, not a second one popping in over
@@ -552,16 +593,63 @@ export function App({
           position={corner}
           onClose={reset}
         />
-      ) : step.name === "error" ? (
+      ) : step.name === "error" && !confirmingDiscard ? (
         <Result
           kind="error"
           message={step.message}
           position={corner}
-          onClose={reset}
+          onClose={requestDismiss}
           onRetry={step.retry ? retry : undefined}
         />
       ) : null}
     </DismissLayerProvider>
+  );
+}
+
+function DiscardConfirmPanel({
+  position,
+  onKeep,
+  onDiscard,
+}: {
+  position: Position;
+  onKeep: () => void;
+  onDiscard: () => void;
+}) {
+  useDismissLayer(true, onKeep, 10);
+  const id = useId();
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-body`}
+      className={`${panelClass(position)} w-80 rounded-2xl bg-elevated p-4 shadow-3xl`}
+    >
+      <p id={`${id}-title`} className="text-sm font-bold text-emphasis">
+        Discard this draft?
+      </p>
+      <p id={`${id}-body`} className="mt-1 text-xs text-default">
+        Your unsaved report will be lost if you close now.
+      </p>
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          type="button"
+          autoFocus
+          data-autofocus=""
+          onClick={onKeep}
+          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          Keep editing
+        </button>
+        <button
+          type="button"
+          onClick={onDiscard}
+          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          Discard
+        </button>
+      </div>
+    </div>
   );
 }
 

@@ -55,7 +55,8 @@ export interface TellfixWidgetProps {
   optInLink?: boolean;
   /** Names the remembered choices (opt-in and keyboard shortcut mode), so two
    *  projects on one site keep their own. `mount()`, the script tag and
-   *  `@tellfix/web` pass the project key. */
+   *  `@tellfix/web` pass the project key. It also names the draft kept for
+   *  this tab, so a reload doesn't lose what the user was typing. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`).
    *  Where they drop it is remembered on this site, over `position`; `false`
@@ -177,6 +178,7 @@ export function TellfixWidget({
         caption={caption}
         emailCapture={emailCapture ?? access.emailCapture ?? "off"}
         reviewerEmail={access.reviewerEmail}
+        draftScope={optInScope ?? "default"}
       />
       </ShortcutModeContext.Provider>
     </Suspense>,
