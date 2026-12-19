@@ -110,14 +110,33 @@ export function newestFirst<T extends Pick<Issue, "createdAt">>(issues: T[]): T[
   return [...issues].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** The words of a search, lowercased: as the API splits `q`. */
+export function searchWords(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** Whether every word of the query is in a lowercased haystack, in any
+ *  order, as the API matches `q` (backend lib/issue-search.ts). */
+export function matchesSearch(haystack: string, query: string): boolean {
+  return searchWords(query).every((word) => haystack.includes(word));
+}
+
+/** Whether a search for `next` can only find fewer reports than one for
+ *  `prev`: each word of `prev` is inside a word of `next`. Then the reports
+ *  `prev` found, searched again, are what `next` finds among them. */
+export function narrowsSearch(prev: string, next: string): boolean {
+  const words = searchWords(next);
+  return searchWords(prev).every((word) => words.some((w) => w.includes(word)));
+}
+
 /** Case-insensitive search across the title/note, the page, the reporter
  *  (name, email, phone), the app's own field values, so a clinic name finds
- *  its reports, and a mobile report's app version, build and device. An empty
- *  query matches everything. */
+ *  its reports, and a mobile report's app version, build and device. Every
+ *  word must be there, in any order, as the API searches. An empty query
+ *  matches everything. */
 export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return searchHaystack(issue).includes(q);
+  if (searchWords(query).length === 0) return true;
+  return matchesSearch(searchHaystack(issue), query);
 }
 
 /** "app.example.com/settings" from a full URL; returns the input if unparseable. */

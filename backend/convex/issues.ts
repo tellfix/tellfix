@@ -1,6 +1,6 @@
 import { v, type ObjectType } from "convex/values";
 
-import { issueFilter } from "../src/lib/issue-search.ts";
+import { issueFilter, noStatusCounts } from "../src/lib/issue-search.ts";
 import { planTriageWrite } from "../src/store/issue-triage.ts";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -131,6 +131,17 @@ export const countForProject = serverQuery({
     let n = 0;
     for await (const _ of matching(ctx, filter)) n++;
     return n;
+  },
+});
+
+/** One read of the matching issues, counted by status (a missing one is
+ *  "open"): a scan, as `countForProject` is. */
+export const countByStatus = serverQuery({
+  args: issueFilterArgs,
+  handler: async (ctx, filter) => {
+    const counts = noStatusCounts();
+    for await (const row of matching(ctx, filter)) counts[row.status ?? "open"] += 1;
+    return counts;
   },
 });
 

@@ -515,6 +515,65 @@ function issueTests(get: () => Store) {
     expect(await count({ q: "checkout", kind: "bug" })).toBe(3);
   });
 
+  it("counts the project's issues in each status, with the list's filters, in one read", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    await newIssue(store, project.id, { text: "checkout broken" });
+    await newIssue(store, project.id, { text: "checkout slow" });
+    await newIssue(store, project.id, { text: "idea", kind: "feature", importance: "nice" });
+    await newIssue(store, other.id, { text: "checkout elsewhere" });
+    const none = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+
+    // every status listed, those with none at 0
+    expect(await store.issues.countByStatus(project.id)).toEqual({ ...none, new: 3 });
+    expect(await store.issues.countByStatus(project.id, { kind: "bug" })).toEqual({ ...none, new: 2 });
+    expect(await store.issues.countByStatus(project.id, { q: "CHECKOUT slow" })).toEqual({ ...none, new: 1 });
+    expect(await store.issues.countByStatus(project.id, { status: ["resolved"] })).toEqual(none);
+    expect(await store.issues.countByStatus(crypto.randomUUID())).toEqual(none);
+  });
+
+  it("searches the reporter's phone, the host's fields, a crash and the app's name", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const base = issueInput(project.id).metadata;
+    const at = (day: number) => new Date(`2026-05-0${day}T00:00:00Z`);
+    const withFields = await newIssue(store, project.id, {
+      createdAt: at(1),
+      metadata: {
+        ...base,
+        identity: { ...base.identity, phone: "+1 555 201 8842" },
+        fields: [{ label: "Clinic", value: "Acme Vet" }],
+      },
+    });
+    const crashed = await newIssue(store, project.id, {
+      createdAt: at(2),
+      text: null,
+      crash: {
+        kind: "crash",
+        at: 1000,
+        reason: "REASON_CRASH",
+        exception: "java.lang.IllegalStateException",
+        signal: "SIGABRT",
+        appVersion: "2.3.0",
+        build: "45",
+        stackHead: "at Main",
+        stackLines: 1,
+      },
+      metadata: { ...base, app: { id: "com.acme.shop", name: "Acme Shop", version: "2.3.0", build: "45" } },
+    });
+    const ids = async (q: string) => (await store.issues.listForProject(project.id, { q })).map((r) => r.id);
+
+    expect(await ids("201 8842")).toEqual([withFields.id]);
+    expect(await ids("ACME VET")).toEqual([withFields.id]);
+    // a field's label is not what was entered
+    expect(await ids("clinic")).toEqual([]);
+    expect(await ids("IllegalStateException sigabrt")).toEqual([crashed.id]);
+    expect(await ids("reason_crash")).toEqual([crashed.id]);
+    expect(await ids("acme shop")).toEqual([crashed.id]);
+    expect(await store.issues.countForProject(project.id, { q: "acme" })).toBe(2);
+  });
+
   it("lists only the issues sent to an agent, with forAgent", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1025,6 +1084,38 @@ function triageTests(get: () => StoreWith<"triage">) {
       ["priority", "none", "high"],
     ]);
     expect(events[0]).toMatchObject({ issueId: issue.id, actorId: null });
+  });
+
+  it("counts a project's triaged issues in each status in one read", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const a = await newIssue(store, project.id, { text: "checkout broken" });
+    const b = await newIssue(store, project.id, { text: "checkout slow" });
+    const c = await newIssue(store, project.id, { text: "idea", kind: "feature", importance: "nice" });
+    await newIssue(store, project.id, { text: "checkout gone" });
+    await store.triage.apply([a.id], { status: "resolved" }, null);
+    await store.triage.apply([b.id], { status: "in_progress" }, null);
+    await store.triage.apply([c.id], { status: "closed", closeReason: "wont_fix" }, null);
+    const none = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+
+    expect(await store.issues.countByStatus(project.id)).toEqual({
+      ...none,
+      new: 1,
+      in_progress: 1,
+      resolved: 1,
+      closed: 1,
+    });
+    expect(await store.issues.countByStatus(project.id, { kind: "bug", q: "checkout" })).toEqual({
+      ...none,
+      new: 1,
+      in_progress: 1,
+      resolved: 1,
+    });
+    // what each status counts is what the list holds in it
+    for (const status of ["new", "in_progress", "resolved", "closed"] as const) {
+      const counted = (await store.issues.countByStatus(project.id))[status];
+      expect(counted).toBe(await store.issues.countForProject(project.id, { status: [status] }));
+    }
   });
 
   it("lists and counts a project's issues by status", async () => {

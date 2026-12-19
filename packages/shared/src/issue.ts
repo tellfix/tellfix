@@ -21,6 +21,13 @@ export type TranscriptStatus = "pending" | "done" | "failed";
  *  it won't be acted on, with a `closeReason` saying why. */
 export type IssueStatus = "new" | "open" | "in_progress" | "resolved" | "closed";
 
+/** GET /api/projects/:id/issues/counts: how many of a project's reports match
+ *  the list's filters, in each status and in all. */
+export interface IssueCounts {
+  byStatus: Record<IssueStatus, number>;
+  total: number;
+}
+
 /** Linear's and GitHub Projects' scale, so it maps across without translation. */
 export type IssuePriority = "none" | "low" | "medium" | "high" | "urgent";
 
