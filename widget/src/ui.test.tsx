@@ -293,6 +293,103 @@ describe("the exported screens", () => {
     pointer("pointerup", surface, 150, 150);
     expect(container.querySelectorAll('button[aria-label="Remove mark"]')).toHaveLength(0);
   });
+
+  it("RecordOverlay supports two-point click placement, keyboard reticle, Escape anchor cancel, and sr-only status", () => {
+    const shown: Mark[] = [];
+    const annotations: Annotations = {
+      show: (m) => void shown.push(m),
+      undo: () => shown.pop() !== undefined,
+      count: () => shown.length,
+      inView: () => [...shown],
+      clear: () => void shown.splice(0),
+    };
+    render(
+      <RecordOverlay
+        annotations={annotations}
+        onStop={() => {}}
+        micActive={() => false}
+        onMuteChange={() => {}}
+      />,
+    );
+
+    const status = container.querySelector('[role="status"]');
+    expect(status?.getAttribute("aria-live")).toBe("polite");
+
+    // Arm Box tool
+    act(() => button("Box")?.click());
+    const surface = container.querySelector('[role="application"]') as HTMLElement;
+    expect(surface).not.toBeNull();
+    expect(surface.tabIndex).toBe(0);
+
+    // Two-point click placement (no dragging)
+    pointer("pointerdown", surface, 30, 40);
+    pointer("pointerup", surface, 30, 40);
+    expect(shown).toHaveLength(0);
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    expect(status?.textContent).toContain("Box start point set");
+
+    pointer("pointermove", surface, 130, 100);
+    pointer("pointerdown", surface, 130, 100);
+    pointer("pointerup", surface, 130, 100);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({ kind: "box", x: 30, y: 40, width: 100, height: 60 });
+    expect(status?.textContent).toContain("Box 1 created");
+
+    // Escape cancels only pending anchor and keeps Box tool armed
+    pointer("pointerdown", surface, 50, 50);
+    pointer("pointerup", surface, 50, 50);
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    expect(container.querySelector('[role="application"]')).not.toBeNull();
+    expect(status?.textContent).toContain("Placement cancelled");
+
+    // Keyboard reticle creates an Arrow mark
+    act(() => button("Arrow")?.click());
+    const arrowSurface = container.querySelector('[role="application"]') as HTMLElement;
+    act(() => arrowSurface.focus());
+    const reticle = container.querySelector('[data-tellfix-reticle="true"]');
+    expect(reticle).not.toBeNull();
+    const startX = Number(reticle?.getAttribute("data-x"));
+    const startY = Number(reticle?.getAttribute("data-y"));
+
+    act(() => {
+      arrowSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      arrowSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
+      arrowSurface.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    });
+    expect(shown).toHaveLength(2);
+    expect(shown[1]).toMatchObject({
+      kind: "arrow",
+      x1: startX,
+      y1: startY,
+      x2: startX + 64,
+      y2: startY,
+    });
+
+    // Keyboard reticle places a Text mark
+    act(() => button("Text")?.click());
+    const textSurface = container.querySelector('[role="application"]') as HTMLElement;
+    act(() => textSurface.focus());
+    act(() => {
+      textSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    const input = container.querySelector("input")!;
+    expect(input).not.toBeNull();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setValue?.call(input, "Check API");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(shown).toHaveLength(3);
+    expect(shown[2]).toMatchObject({ kind: "text", text: "Check API" });
+    expect(status?.textContent).toContain("Text note: Check API added");
+  });
 });
 
 describe("useMultibandVolume", () => {

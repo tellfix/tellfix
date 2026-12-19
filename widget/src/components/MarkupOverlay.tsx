@@ -13,7 +13,10 @@ import {
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
-import { isDragTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
+import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
+import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
+import { describeMark } from "../lib/mark-label.ts";
+import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 import { MarkupToolbar } from "./MarkupToolbar.tsx";
 
@@ -25,6 +28,31 @@ const KEY_TO_TOOL: Record<string, Tool> = {
   t: "text",
   b: "blur",
 };
+
+function canvasAriaLabel(tool: Tool): string {
+  switch (tool) {
+    case "box":
+      return "Markup canvas, Box tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
+    case "arrow":
+      return "Markup canvas, Arrow tool. Use arrow keys to move reticle, Enter or Space to place endpoints, Escape to cancel.";
+    case "text":
+      return "Markup canvas, Text tool. Use arrow keys to move reticle, Enter or Space to place text note.";
+    case "blur":
+      return "Markup canvas, Blur tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
+    case "pen":
+      return "Markup canvas, Draw tool.";
+    case "select":
+      return "Markup canvas, Select tool. Tab to focus marks, Enter or Space to select, Delete to remove.";
+  }
+}
+
+function anchorStatusMessage(tool: TwoPointTool): string {
+  if (tool === "arrow") {
+    return "Arrow start point set. Move to endpoint and click or press Enter to finish, or Escape to cancel.";
+  }
+  const name = tool === "blur" ? "Blur" : "Box";
+  return `${name} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.`;
+}
 
 export interface MarkupOverlayProps {
   /** The frozen page, once rasterised, shown full-viewport. Until then the
@@ -64,10 +92,27 @@ export function MarkupOverlay({
   const [marks, setMarks] = useState<Mark[]>([]);
   const [past, setPast] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const blurCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const labeledMarks = useMemo(() => {
+    const counts: Record<Mark["kind"], number> = {
+      box: 0,
+      arrow: 0,
+      pen: 0,
+      text: 0,
+      blur: 0,
+    };
+    return marks.map((mark) => {
+      counts[mark.kind] += 1;
+      return { mark, label: describeMark(mark, counts[mark.kind]) };
+    });
+  }, [marks]);
 
   // Both updaters stay pure - React may call one more than once, and pushing
   // history from inside `setMarks` would then record the same step twice and
@@ -86,13 +131,20 @@ export function MarkupOverlay({
     setPast(past.slice(0, -1));
     setMarks(prev);
     setSelected(null);
+    setFocusedMarkId(null);
+    setStatusMessage("Last mark undone.");
   }, [past]);
 
   const removeSelected = useCallback(() => {
     if (!selected) return;
+    const removed = labeledMarks.find((entry) => entry.mark.id === selected);
+    const wasFocused = focusedMarkId === selected;
     commit(marks.filter((m) => m.id !== selected));
     setSelected(null);
-  }, [commit, marks, selected]);
+    setFocusedMarkId(null);
+    setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
+    if (wasFocused) surfaceRef.current?.focus();
+  }, [commit, focusedMarkId, labeledMarks, marks, selected]);
 
   /** The note still open in the text box, as a mark - null if there's nothing
    *  in it worth keeping. */
@@ -112,8 +164,77 @@ export function MarkupOverlay({
   const commitTyping = useCallback(() => {
     const mark = typedMark();
     setTyping(null);
-    if (mark) commit([...marks, mark]);
+    if (mark) {
+      commit([...marks, mark]);
+      setStatusMessage(`${describeMark(mark, 1)} added.`);
+    }
   }, [commit, marks, typedMark]);
+
+  // Committed marks accumulate here (unlike the recording overlay, where they
+  // fade into the replay), so the hook hands each finished shape to the undo
+  // stack rather than straight to the screen.
+  const onDrawn = useCallback(
+    (m: Mark) => {
+      const sameKindCount = marks.filter((existing) => existing.kind === m.kind).length + 1;
+      commit([...marks, m]);
+      setStatusMessage(`${describeMark(m, sameKindCount)} created.`);
+    },
+    [commit, marks],
+  );
+
+  const onAnchor = useCallback((_point: { x: number; y: number }, t: TwoPointTool) => {
+    setStatusMessage(anchorStatusMessage(t));
+  }, []);
+
+  const {
+    draft,
+    anchor,
+    begin,
+    extend,
+    finish,
+    placePoint,
+    previewTo,
+    cancel: cancelDrawing,
+  } = useDrawing({ color, onCommit: onDrawn, onAnchor });
+
+  const cancelAnchor = useCallback(() => {
+    cancelDrawing();
+    setStatusMessage("Placement cancelled.");
+  }, [cancelDrawing]);
+
+  const selectTool = useCallback(
+    (next: Tool) => {
+      cancelDrawing();
+      setTool(next);
+      setSelected(null);
+    },
+    [cancelDrawing],
+  );
+
+  const reticleActive =
+    !typing && (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur");
+
+  const handleReticleActivate = useCallback(
+    (point: { x: number; y: number }) => {
+      if (typing) return;
+      if (tool === "text") {
+        setTyping({ x: point.x, y: point.y, value: "" });
+        setStatusMessage("Text input opened.");
+        return;
+      }
+      if (isTwoPointTool(tool)) {
+        setSelected(null);
+        placePoint(tool, point);
+      }
+    },
+    [placePoint, tool, typing],
+  );
+
+  const reticle = useKeyboardReticle({
+    active: reticleActive,
+    onMove: previewTo,
+    onActivate: handleReticleActivate,
+  });
 
   // The page under the frozen shot must not move while the user draws on it.
   useEffect(() => lockScroll(), []);
@@ -141,31 +262,34 @@ export function MarkupOverlay({
       const next = KEY_TO_TOOL[e.key.toLowerCase()];
       if (next) {
         e.preventDefault();
-        setTool(next);
+        selectTool(next);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [removeSelected, typing, undo]);
-
-  // Committed marks accumulate here (unlike the recording overlay, where they
-  // fade into the replay), so the hook hands each finished shape to the undo
-  // stack rather than straight to the screen.
-  const onDrawn = useCallback((m: Mark) => commit([...marks, m]), [commit, marks]);
-  const { draft, begin, extend, finish } = useDrawing({ color, onCommit: onDrawn });
+  }, [removeSelected, selectTool, typing, undo]);
 
   const onPointerDown = (e: React.PointerEvent) => {
+    reticle.markPointerInteraction();
     // A click anywhere else closes an open text box rather than losing it.
     if (typing) {
       commitTyping();
       return;
     }
     if (tool === "select") {
-      setSelected(hitTest(marks, { x: e.clientX, y: e.clientY }));
+      const hit = hitTest(marks, { x: e.clientX, y: e.clientY });
+      setSelected(hit);
+      if (hit) {
+        const hitLabel = labeledMarks.find((entry) => entry.mark.id === hit)?.label;
+        if (hitLabel) {
+          setStatusMessage(`${hitLabel} selected. Press Delete or Backspace to remove.`);
+        }
+      }
       return;
     }
     if (tool === "text") {
       setTyping({ x: e.clientX, y: e.clientY, value: "" });
+      setStatusMessage("Text input opened.");
       return;
     }
     if (isDragTool(tool)) {
@@ -215,19 +339,39 @@ export function MarkupOverlay({
     return m ? boundsOf(m) : null;
   }, [marks, selected]);
 
+  const focusedBounds = useMemo(() => {
+    const m = marks.find((x) => x.id === focusedMarkId);
+    return m ? boundsOf(m) : null;
+  }, [marks, focusedMarkId]);
+
   const cursor =
     tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
 
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={onCancel} />
+      <AnchorDismissLayer active={anchor !== null} onDismiss={cancelAnchor} />
       <div
-        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden ${cursor}`}
-      onPointerDown={onPointerDown}
-      onPointerMove={extend}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-    >
+        ref={surfaceRef}
+        role="application"
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
+        tabIndex={0}
+        aria-label={canvasAriaLabel(tool)}
+        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus:outline-none ${cursor}`}
+        onFocus={reticle.onFocus}
+        onBlur={reticle.onBlur}
+        onKeyDown={reticle.onKeyDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={extend}
+        onPointerUp={(e) => {
+          reticle.clearPointerInteraction();
+          finish(e);
+        }}
+        onPointerCancel={(e) => {
+          reticle.clearPointerInteraction();
+          finish(e);
+        }}
+      >
       {screenshotUrl ? (
         <img
           ref={imgRef}
@@ -254,12 +398,40 @@ export function MarkupOverlay({
         />
       )}
 
-      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+      <svg className="pointer-events-none absolute inset-0 h-full w-full">
         {/* Held apart from the draft on purpose: the committed layer keeps the
             same element identities across a stroke, so React skips it entirely
             and only the one shape being drawn re-renders per frame. */}
         {committed}
         {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
+        <KeyboardReticle
+          position={reticle.position}
+          visible={reticle.visible}
+          anchor={anchor}
+          color={color}
+        />
+        {focusedBounds && (
+          <g data-tellfix-focus-ring="true" aria-hidden="true">
+            <rect
+              x={focusedBounds.x - 6}
+              y={focusedBounds.y - 6}
+              width={focusedBounds.width + 12}
+              height={focusedBounds.height + 12}
+              fill="none"
+              stroke="#000000"
+              strokeWidth={4}
+            />
+            <rect
+              x={focusedBounds.x - 6}
+              y={focusedBounds.y - 6}
+              width={focusedBounds.width + 12}
+              height={focusedBounds.height + 12}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={2}
+            />
+          </g>
+        )}
         {selectedBounds && (
           <rect
             x={selectedBounds.x - 4}
@@ -273,6 +445,42 @@ export function MarkupOverlay({
           />
         )}
       </svg>
+
+      {labeledMarks.length > 0 && (
+        <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
+          {labeledMarks.map(({ mark, label }) => {
+            const b = boundsOf(mark);
+            const isSelected = selected === mark.id;
+            return (
+              <button
+                key={mark.id}
+                type="button"
+                aria-label={label}
+                aria-pressed={isSelected}
+                onFocus={() => setFocusedMarkId(mark.id)}
+                onBlur={() => setFocusedMarkId((curr) => (curr === mark.id ? null : curr))}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (isSelected) {
+                    setSelected(null);
+                    setStatusMessage(`${label} deselected.`);
+                  } else {
+                    setSelected(mark.id);
+                    setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
+                  }
+                }}
+                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus:outline-none focus:ring-2 focus:ring-focus"
+                style={{
+                  left: Math.max(0, b.x - 4),
+                  top: Math.max(0, b.y - 4),
+                  width: Math.max(16, b.width + 8),
+                  height: Math.max(16, b.height + 8),
+                }}
+              />
+            );
+          })}
+        </div>
+      )}
 
       {typing && (
         <MarkTextInput
@@ -292,21 +500,34 @@ export function MarkupOverlay({
           into two rows (see MarkupToolbar), so the label climbs by one row and its gap: 8.875rem.
           Squared off, not a pill, and at body size: it is the one sentence on
           this screen. */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]"
+      >
         {capturePending ? (
           // Static words, not a spinner: nothing in the widget moves.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            Freezing the page…
-          </span>
+          <>
+            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
+              Freezing the page…
+            </span>
+            {statusMessage && <span className="sr-only">{statusMessage}</span>}
+          </>
         ) : captureFailed ? (
-          <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note
-            still sends
-          </span>
+          <>
+            <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
+              <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note
+              still sends
+            </span>
+            {statusMessage && <span className="sr-only">{statusMessage}</span>}
+          </>
         ) : (
           // Say plainly that this is a picture: people otherwise try to click
           // the page, which Record is for.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
+          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
+            {statusMessage ?? hint}
+          </span>
         )}
       </div>
 
@@ -317,8 +538,7 @@ export function MarkupOverlay({
         canDelete={!!selected}
         onTool={(t) => {
           commitTyping();
-          setTool(t);
-          setSelected(null);
+          selectTool(t);
         }}
         onColor={setColor}
         onUndo={undo}
@@ -340,5 +560,10 @@ export function MarkupOverlay({
 
 function MarkupDismissLayer({ onCancel }: { onCancel: () => void }) {
   useDismissLayer(true, onCancel, 10);
+  return null;
+}
+
+function AnchorDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: () => void }) {
+  useDismissLayer(active, onDismiss, 25);
   return null;
 }
