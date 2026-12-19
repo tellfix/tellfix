@@ -108,7 +108,7 @@ export function ProjectSwitcher({
     };
   }, [open, busy]);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
     const origin = domain.trim() ? normalizeOrigin(domain) : null;

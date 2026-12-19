@@ -28,7 +28,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
     const origin = domain.trim() ? normalizeOrigin(domain) : null;

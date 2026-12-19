@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useState, type FormEvent } from "react";
+import { useEffect, useReducer, useState, type SubmitEvent } from "react";
 import { signIn } from "@hono/auth-js/react";
 import { useLocation, useSearchParams } from "react-router";
 
@@ -164,7 +164,7 @@ export function Login() {
     }
   }
 
-  function onSubmit(e: FormEvent) {
+  function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     void sendEmail();
   }
@@ -327,7 +327,7 @@ function CodeForm({ email, alsoLink, callbackUrl, onResend, onChangeEmail }: Cod
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  function onSubmit(e: FormEvent) {
+  function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     if (!isSignInCode(code) || submitting) return;
     setSubmitting(true);
