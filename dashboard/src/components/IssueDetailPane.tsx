@@ -569,9 +569,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     : issue.video?.transcriptStatus
       ? { label: "Recording transcript", text: issue.video.transcript, status: issue.video.transcriptStatus }
       : null;
-  // A web report links its page. One from an app names its screen, and links
-  // it only when the app gave a web address: a deep link opens nothing here.
-  const pageHref = isAppReport(m) ? openableUrl(m) : m.url;
+  // Link the page or screen only when its URL is a valid http(s) address:
+  // deep links, custom schemes, relative paths, and unparseable values stay plain text.
+  const pageHref = openableUrl(m);
   const pageText = isAppReport(m) ? m.title.trim() || m.url : pageLabel(m.url);
   const pageLink = pageHref ? (
     <a
