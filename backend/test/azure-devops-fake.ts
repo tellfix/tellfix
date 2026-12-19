@@ -52,11 +52,13 @@ export function fakeAzureDevops(
     rejectAll?: boolean;
     rejectHooks?: number;
     states?: Record<string, Array<{ name: string; category: string }>>;
+    /** What the work item type states endpoint answers instead, like a server without it. */
+    failStates?: number;
   } = {},
 ) {
   const calls: AzureDevopsCall[] = [];
   const items = new Map<number, { type: string; state: string }>();
-  const hooks = new Map<string, FakeAdoHook>();
+  const hooks = new Map<string, FakeAdoHook & { status: string }>();
   const deletedHooks: string[] = [];
   let nextId = 100;
   let nextHookId = 1;
@@ -102,6 +104,7 @@ export function fakeAzureDevops(
     if (p === "p-1/_apis/wit/workitemtypecategories") return list([]);
     const statesMatch = /^p-1\/_apis\/wit\/workitemtypes\/([^/]+)\/states$/.exec(p);
     if (statesMatch) {
+      if (opts.failStates) return { status: opts.failStates, body: { message: "The states API isn't available." } };
       const type = statesMatch[1] ?? "";
       const states = opts.states?.[type] ?? DEFAULT_STATES[type];
       if (!states) return { status: 404, body: { message: `TF201036: Work item type ${type} does not exist` } };
@@ -174,10 +177,15 @@ export function fakeAzureDevops(
         return { status: opts.rejectHooks, body: { message: "VS402390: Service Hooks permission denied." } };
       }
       const id = `hook-${nextHookId++}`;
-      hooks.set(id, { id, body: body as Record<string, unknown> });
+      hooks.set(id, { id, body: body as Record<string, unknown>, status: "enabled" });
       return { status: 200, body: { id } };
     }
     const hookDel = /^_apis\/hooks\/subscriptions\/([^/]+)$/.exec(p);
+    if (method === "GET" && hookDel) {
+      const hook = hooks.get(hookDel[1] ?? "");
+      if (!hook) return { status: 404, body: { message: "VS402356: The subscription does not exist." } };
+      return { status: 200, body: { id: hook.id, status: hook.status } };
+    }
     if (method === "DELETE" && hookDel) {
       const id = hookDel[1] ?? "";
       if (opts.rejectHooks) {
@@ -203,7 +211,19 @@ export function fakeAzureDevops(
       const item = items.get(id);
       if (item) item.state = state;
     },
+    setType: (id: number, type: string) => {
+      const item = items.get(id);
+      if (item) item.type = type;
+    },
     hooks: () => [...hooks.values()],
+    /** A Service Hook going away in Azure DevOps (`gone`), or being disabled there, without Tellfix. */
+    breakHook: (id: string, how: "gone" | "disabledBySystem") => {
+      if (how === "gone") hooks.delete(id);
+      else {
+        const hook = hooks.get(id);
+        if (hook) hook.status = how;
+      }
+    },
     deletedHooks: () => [...deletedHooks],
   };
 }

@@ -19,15 +19,40 @@ import "@tellfix/replay/styles.css";
 />
 ```
 
-The frame scales the recorded viewport (`vw` by `vh`) to fit its container.
-Play, pause, seek and mute are built in.
+The player takes its container's width; the frame keeps the recorded
+viewport's (`vw` by `vh`) aspect ratio between 240 and 560 px high and scales
+the recording to fit. On a narrow container (440 px or less) the timeline gets
+a row of its own above the buttons.
+
+Built in: play and pause, a timeline to seek, playback speed (1x, 1.5x, 2x),
+Skip idle (on by default, off for a recording with a voice note) and mute. Pass
+`defaultSpeed={1.5}` (a `ReplaySpeed`) to start faster; it is read once, on
+mount.
+
+### Keyboard
+
+With focus on the player (it is a tab stop) or one of its controls:
+
+| Key | Does |
+| --- | --- |
+| Space | play or pause |
+| Left / Right | back or forward 5 s (1 s on the focused timeline) |
+| `[` / `]` | slower or faster |
+| M | mute the voice note |
+
+The keys only act while the player has focus, never while typing in a field
+elsewhere on the page, and only these keys are taken: the page's own
+single-key shortcuts still reach it.
 
 ## Theming
 
-Everything visual is a custom property on `.bb-replay`, with dark defaults:
+Everything visual is a custom property, with dark defaults. Set them on both
+`.bb-replay` and `.bb-replay__error`: the error box sits beside the player, not
+inside it.
 
 ```css
-.bb-replay {
+.bb-replay,
+.bb-replay__error {
   --bb-replay-bg: #0a0a0a;
   --bb-replay-frame-bg: #000;
   --bb-replay-fg: #e5e5e5;

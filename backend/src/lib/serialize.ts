@@ -3,6 +3,7 @@ import type {
   ApiToken,
   Delivery,
   DeviceGrant,
+  DuplicateTarget,
   Feature,
   IntegrationConnection,
   Issue,
@@ -17,6 +18,7 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
+import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
@@ -39,6 +41,17 @@ import type {
 } from "../store/types.ts";
 import { inviteUrl } from "./teams.ts";
 
+/** One-line label for a report, as the dashboard titles it. */
+export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+  return sharedIssueTitle(row);
+}
+
+export function toDuplicateTarget(
+  row: Pick<IssueRow, "id" | "text" | "metadata" | "crash" | "status">,
+): DuplicateTarget {
+  return { id: row.id, title: issueTitle(row), status: row.status };
+}
+
 /** Map a DB issue row → the shared Issue, minting file URLs via storage.
  *  `sentryOrg` is the project's Sentry organization, for links to the
  *  report's Sentry ids. */
@@ -47,6 +60,7 @@ export async function toIssue(
   storage: Storage,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
+  duplicateTarget?: DuplicateTarget,
 ): Promise<Issue> {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const screenshot = row.screenshotKey
@@ -91,6 +105,8 @@ export async function toIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    ...(duplicateTarget && { duplicateTarget }),
+    assigneeId: row.assigneeId ?? undefined,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
@@ -113,15 +129,21 @@ export async function toIssue(
 }
 
 /** `names` maps actor ids to display names; an actor missing from it shows
- *  by id alone. */
-export function toIssueEvent(row: IssueEventRow, names: ReadonlyMap<string, string>): IssueEvent {
+ *  by id alone. `targetTitles` maps merged-target report ids to their titles. */
+export function toIssueEvent(
+  row: IssueEventRow,
+  names: ReadonlyMap<string, string>,
+  targetTitles?: ReadonlyMap<string, string>,
+): IssueEvent {
   const name = row.actorId ? names.get(row.actorId) : undefined;
+  const targetTitle = row.kind === "duplicate_of" && row.to ? targetTitles?.get(row.to) : undefined;
   return {
     id: row.id,
     issueId: row.issueId,
     kind: row.kind,
     from: row.from,
     to: row.to,
+    ...(targetTitle && { targetTitle }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
   };
@@ -252,7 +274,7 @@ interface TicketLinkOptions {
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const { loadFile } = links;
-  // Named as stored: screenshot.png, crop.png, recording.webm, audio.webm.
+  // Named as stored: screenshot.png (or .jpg, .webp), crop.png, recording.webm, audio.webm.
   const file = (key: string | null, contentType: string | null): TicketFile | undefined =>
     key && loadFile
       ? { name: key.split("/").pop() ?? key, contentType: contentType ?? mimeForKey(key), load: () => loadFile(key) }
@@ -277,7 +299,8 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
       video: row.videoKey ? links.fileUrl(row.videoKey) : undefined,
     },
     files: {
-      screenshot: file(row.screenshotKey, "image/png"),
+      // png, jpg or webp, as ingest read it from the bytes: the key says which.
+      screenshot: file(row.screenshotKey, null),
       crop: file(row.cropKey, "image/png"),
       audio: file(row.audioKey, row.audioMime),
       video: file(row.videoKey, row.videoMime),

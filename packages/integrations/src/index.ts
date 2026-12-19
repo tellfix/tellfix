@@ -71,6 +71,7 @@ export {
 } from "./azure-devops/workitems.ts";
 export {
   AZURE_DEVOPS_SECRET_HEADER,
+  azureDevopsHookLive,
   createAzureDevopsHook,
   deleteAzureDevopsHook,
   verifyAzureDevopsSecret,

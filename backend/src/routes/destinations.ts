@@ -1,5 +1,6 @@
 import { WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@tellfix/integrations";
-import { Hono } from "hono";
+import type { IntegrationProvider } from "@tellfix/shared";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import {
@@ -18,18 +19,18 @@ import { prepareSlackDestination } from "../integrations/slack.ts";
 import { sendTicket, sendWebhookMessage, testTicket } from "../integrations/dispatch.ts";
 import { testWebhookMessage } from "../integrations/webhook-events.ts";
 import { PROVIDER_NAME } from "../integrations/registry.ts";
+import { reportUnreadableToken, unreadableToken, type PreparedDestination } from "../integrations/tokens.ts";
 import { projectAccess } from "../lib/access.ts";
 import { toDestination } from "../lib/serialize.ts";
-import { reportUnreadableToken, unreadableToken } from "../integrations/tokens.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { requireModule } from "../store/modules.ts";
-import type { DestinationRecord } from "../store/types.ts";
+import type { ConnectionRecord, DestinationRecord, IntegrationStore, NewDestination } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 /** How many webhooks one project can send to. Each new report is sent to
  *  every one of them in the little time a host such as Workers allows after
  *  the response, so the number is bounded. */
-export const MAX_WEBHOOKS_PER_PROJECT = 5;
+const MAX_WEBHOOKS_PER_PROJECT = 5;
 
 const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello"]);
 
@@ -269,14 +270,60 @@ const destinationSchema = z.discriminatedUnion("provider", [
  *  which a project can have several. No body is fine. */
 const pickSchema = z.object({ connectionId: z.string().min(1).optional() }).nullable();
 
-const REJECTED = { error: "Azure DevOps rejected the token. Connect Azure DevOps again.", code: "needs_reauth" };
-const SLACK_REJECTED = { error: "Slack rejected the token. Connect Slack again.", code: "needs_reauth" };
-const LINEAR_REJECTED = { error: "Linear rejected the token. Connect Linear again.", code: "needs_reauth" };
-const SHORTCUT_REJECTED = { error: "Shortcut rejected the token. Connect Shortcut again.", code: "needs_reauth" };
-const GITLAB_REJECTED = { error: "GitLab rejected the token. Connect GitLab again.", code: "needs_reauth" };
+type ValidatedProvider = "shortcut" | "slack" | "linear" | "azure-devops";
+
 const JIRA_REJECTED = { error: "Jira no longer accepts Tellfix's access. Connect Jira again.", code: "needs_reauth" };
 const TRELLO_REJECTED = { error: "Trello rejected the connection. Connect Trello again.", code: "needs_reauth" };
 const CLICKUP_REJECTED = { error: "ClickUp rejected the token. Connect ClickUp again.", code: "needs_reauth" };
+
+function rejectedBody(prov: IntegrationProvider) {
+  const name = PROVIDER_NAME[prov];
+  return { error: `${name} rejected the token. Connect ${name} again.`, code: "needs_reauth" } as const;
+}
+
+async function saveValidatedDestination<
+  P extends ValidatedProvider,
+  TSettings,
+  TConfig extends Extract<NewDestination, { provider: P }>["config"],
+>(
+  c: Context<AppEnv>,
+  integrations: IntegrationStore,
+  conn: ConnectionRecord,
+  common: { projectId: string; connectionId: string; enabled: boolean },
+  prov: P,
+  settings: TSettings | null,
+  prepare: (settings: TSettings) => Promise<PreparedDestination<TConfig>>,
+  /** What to do with what `prepare` made outside Tellfix (a hook) once the
+   *  destination is saved, or when saving it failed. */
+  after?: { saved(config: TConfig): Promise<void>; unsaved(config: TConfig): Promise<void> },
+): Promise<Response> {
+  if (!settings) return c.json({ error: `${PROVIDER_NAME[prov]} is not configured on this deployment` }, 503);
+  if (conn.status === "needs_reauth") return c.json(rejectedBody(prov), 409);
+  const prepared = await prepare(settings);
+  if (!prepared.ok) {
+    if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+    if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
+    await integrations.setConnectionStatus(conn.id, "needs_reauth", {
+      credentials: prepared.credentials ?? conn.credentials,
+    });
+    return c.json(rejectedBody(prov), 409);
+  }
+  // The cast only bridges TypeScript not narrowing `NewDestination` by a
+  // generic `P`: `prepare`'s type already ties the config to `prov`.
+  let row;
+  try {
+    row = await integrations.saveDestination({
+      ...common,
+      provider: prov,
+      config: prepared.config,
+    } as NewDestination);
+  } catch (err) {
+    await after?.unsaved(prepared.config);
+    throw err;
+  }
+  await after?.saved(prepared.config);
+  return c.json(toDestination(row));
+}
 
 /** A project's destinations: /api/projects/:id/destinations. Mounted with the
  *  integrations module. */
@@ -352,18 +399,9 @@ export const destinationsRoute = new Hono<AppEnv>()
       return c.json(toDestination(row));
     }
     if (input.provider === "shortcut") {
-      const settings = deps.integrations.shortcut;
-      if (!settings) return c.json({ error: "Shortcut is not configured on this deployment" }, 503);
-      if (conn.status === "needs_reauth") return c.json(SHORTCUT_REJECTED, 409);
-      const prepared = await prepareShortcutDestination(settings, conn, input.config);
-      if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
-        if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
-        await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-        return c.json(SHORTCUT_REJECTED, 409);
-      }
-      const row = await integrations.saveDestination({ ...common, provider: "shortcut", config: prepared.config });
-      return c.json(toDestination(row));
+      return saveValidatedDestination(c, integrations, conn, common, "shortcut", deps.integrations.shortcut, (s) =>
+        prepareShortcutDestination(s, conn, input.config),
+      );
     }
     if (input.provider === "trello") {
       const settings = deps.integrations.trello;
@@ -412,18 +450,9 @@ export const destinationsRoute = new Hono<AppEnv>()
       return c.json(toDestination(row));
     }
     if (input.provider === "slack") {
-      const slack = deps.integrations.slack;
-      if (!slack) return c.json({ error: "Slack is not configured on this deployment" }, 503);
-      if (conn.status === "needs_reauth") return c.json(SLACK_REJECTED, 409);
-      const prepared = await prepareSlackDestination(slack, conn, input.config);
-      if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
-        if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
-        await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-        return c.json(SLACK_REJECTED, 409);
-      }
-      const row = await integrations.saveDestination({ ...common, provider: "slack", config: prepared.config });
-      return c.json(toDestination(row));
+      return saveValidatedDestination(c, integrations, conn, common, "slack", deps.integrations.slack, (s) =>
+        prepareSlackDestination(s, conn, input.config),
+      );
     }
     if (input.provider === "jira") {
       const jira = deps.integrations.jira;
@@ -447,25 +476,14 @@ export const destinationsRoute = new Hono<AppEnv>()
       return c.json(toDestination(row));
     }
     if (input.provider === "linear") {
-      const linear = deps.integrations.linear;
-      if (!linear) return c.json({ error: "Linear is not configured on this deployment" }, 503);
-      if (conn.status === "needs_reauth") return c.json(LINEAR_REJECTED, 409);
-      const prepared = await prepareLinearDestination(linear, integrations, conn, input.config);
-      if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
-        if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
-        await integrations.setConnectionStatus(conn.id, "needs_reauth", {
-          credentials: prepared.credentials ?? conn.credentials,
-        });
-        return c.json(LINEAR_REJECTED, 409);
-      }
-      const row = await integrations.saveDestination({ ...common, provider: "linear", config: prepared.config });
-      return c.json(toDestination(row));
+      return saveValidatedDestination(c, integrations, conn, common, "linear", deps.integrations.linear, (s) =>
+        prepareLinearDestination(s, integrations, conn, input.config),
+      );
     }
     if (input.provider === "gitlab") {
       const gitlab = deps.integrations.gitlab;
       if (!gitlab) return c.json({ error: "GitLab is not configured on this deployment" }, 503);
-      if (conn.status === "needs_reauth") return c.json(GITLAB_REJECTED, 409);
+      if (conn.status === "needs_reauth") return c.json(rejectedBody("gitlab"), 409);
       const previous = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === "gitlab");
       const prepared = await prepareGitlabDestination(gitlab, integrations, conn, input.config, {
         publicUrl: deps.options.publicUrl,
@@ -477,7 +495,7 @@ export const destinationsRoute = new Hono<AppEnv>()
         await integrations.setConnectionStatus(conn.id, "needs_reauth", {
           credentials: prepared.credentials ?? conn.credentials,
         });
-        return c.json(GITLAB_REJECTED, 409);
+        return c.json(rejectedBody("gitlab"), 409);
       }
       const row = await integrations.saveDestination({ ...common, provider: "gitlab", config: prepared.config });
       // The hook it had, unless it is the one this destination keeps.
@@ -488,34 +506,35 @@ export const destinationsRoute = new Hono<AppEnv>()
       await removeGitlabHook(gitlab, integrations, previous, sameHook ? prepared.config.hook?.id : undefined);
       return c.json({ ...toDestination(row), ...(prepared.notice && { notice: prepared.notice }) });
     }
-    const ado = deps.integrations.azureDevops;
-    if (!ado) {
-      return c.json({ error: "Azure DevOps is not configured on this deployment" }, 503);
-    }
-    if (conn.status === "needs_reauth") return c.json(REJECTED, 409);
+    // With sync on, a Service Hook is made (or kept, when the project stays
+    // the same): the one it replaces goes once the destination is saved, and
+    // a new one goes again when the save fails, so none is left posting
+    // with a secret nothing stores.
     const previous = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === "azure-devops");
-    const prepared = await prepareDestination(ado, conn, input.config, {
-      projectId: access.project.id,
-      publicUrl: deps.options.publicUrl,
-      previous,
-    });
-    if (!prepared.ok) {
-      if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
-      if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
-      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-      return c.json(REJECTED, 409);
-    }
-    const row = await integrations.saveDestination({
-      ...common,
-      provider: "azure-devops",
-      config: prepared.config,
-    });
-    const sameHook =
-      previous?.provider === "azure-devops" &&
-      previous.connectionId === conn.id &&
-      previous.config.project.id === prepared.config.project.id;
-    await removeAzureDevopsHook(ado, integrations, previous, sameHook ? prepared.config.hook?.id : undefined);
-    return c.json(toDestination(row));
+    const ado = deps.integrations.azureDevops;
+    return saveValidatedDestination(
+      c,
+      integrations,
+      conn,
+      common,
+      "azure-devops",
+      ado,
+      (s) => prepareDestination(s, conn, input.config, { projectId: access.project.id, publicUrl: deps.options.publicUrl, previous }),
+      {
+        saved: (config) => {
+          const sameHook =
+            previous?.provider === "azure-devops" &&
+            previous.connectionId === conn.id &&
+            previous.config.project.id === config.project.id;
+          return removeAzureDevopsHook(ado, integrations, previous, sameHook ? config.hook?.id : undefined);
+        },
+        unsaved: async (config) => {
+          const made = config.hook?.id;
+          if (!made || (previous?.provider === "azure-devops" && previous.config.hook?.id === made)) return;
+          await removeAzureDevopsHook(ado, integrations, { provider: "azure-devops", connectionId: conn.id, config });
+        },
+      },
+    );
   })
   // Admin-only: the Service Hook URL, per-destination secret, and whether
   // Tellfix registered it automatically in Azure DevOps.

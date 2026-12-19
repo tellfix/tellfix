@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { azureDevops } from "./catalog.ts";
 import {
   AZURE_DEVOPS_SECRET_HEADER,
+  azureDevopsHookLive,
   createAzureDevopsHook,
   deleteAzureDevopsHook,
   verifyAzureDevopsSecret,
@@ -196,6 +197,18 @@ describe("Azure DevOps Service Hooks", () => {
     });
     expect(fetch.calls[0]?.method).toBe("DELETE");
     expect(fetch.calls[0]?.url).toBe("https://dev.azure.com/acme/_apis/hooks/subscriptions/sub-123?api-version=7.1");
+  });
+
+  it("tells a live Service Hook from one deleted or disabled", async () => {
+    const call = (fetch: ReturnType<typeof fakeFetch>) =>
+      azureDevopsHookLive({ organization: "acme", subscriptionId: "sub-123", auth: { pat: "tok" }, fetch });
+    const live = fakeFetch({ status: 200, body: { id: "sub-123", status: "enabled" } });
+    expect(await call(live)).toBe(true);
+    expect(live.calls[0]?.method).toBe("GET");
+    expect(live.calls[0]?.url).toBe("https://dev.azure.com/acme/_apis/hooks/subscriptions/sub-123?api-version=7.1");
+    expect(await call(fakeFetch({ status: 200, body: { id: "sub-123", status: "disabledBySystem" } }))).toBe(false);
+    expect(await call(fakeFetch({ status: 404, body: { message: "gone" } }))).toBe(false);
+    await expect(call(fakeFetch({ status: 403, body: { message: "no" } }))).rejects.toThrow("no");
   });
 
   it("verifies secrets in constant time", async () => {

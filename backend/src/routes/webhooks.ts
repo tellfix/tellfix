@@ -393,16 +393,11 @@ const azureDevopsEvent = z.object({
   eventType: z.string().optional(),
   resource: z
     .object({
+      // In a workitem.updated event, `resource.id` is the update's number:
+      // the work item's is `workItemId`, or the revision's `id`.
       workItemId: z.number().int().positive().optional(),
-      id: z.number().int().positive().optional(),
       fields: z.record(z.string(), z.unknown()).optional(),
       revision: z.object({ id: z.number().int().positive().optional() }).loose().optional(),
-      _links: z
-        .object({
-          html: z.object({ href: z.string().optional() }).optional(),
-        })
-        .loose()
-        .optional(),
     })
     .loose()
     .optional(),
@@ -472,14 +467,10 @@ export const azureDevopsWebhook = new Hono<AppEnv>().post("/azure-devops/:projec
   if (payload.eventType !== "workitem.updated") return c.json({ received: true });
   const resource = payload.resource;
   const stateChanged = resource?.fields !== undefined && "System.State" in resource.fields;
-  const workItemId = resource?.workItemId ?? resource?.revision?.id ?? resource?.id;
+  const workItemId = resource?.workItemId ?? resource?.revision?.id;
   if (!stateChanged || workItemId === undefined) return c.json({ received: true });
   try {
-    const moved = await pullStatusFromAzureDevops(deps, {
-      destination: dest,
-      workItemId,
-      htmlUrl: resource?._links?.html?.href,
-    });
+    const moved = await pullStatusFromAzureDevops(deps, { destination: dest, workItemId });
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "azure-devops"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "azure-devops" }));

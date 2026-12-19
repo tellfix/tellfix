@@ -83,6 +83,29 @@ export async function deleteAzureDevopsHook(options: {
 }
 
 /**
+ * Whether a Service Hook subscription is still there and switched on: false
+ * when it was deleted (404) or Azure DevOps or an admin disabled it, so a
+ * re-save makes a new one instead of keeping a dead id. Throws
+ * `AzureDevopsApiError` on other errors (a PAT that can't read hooks).
+ */
+export async function azureDevopsHookLive(options: {
+  organization: string;
+  subscriptionId: string;
+  auth: AzureDevopsAuth;
+  baseUrl?: string;
+  fetch?: FetchLike;
+}): Promise<boolean> {
+  const base = options.baseUrl ?? AZURE_DEVOPS_URL;
+  const authorization = await authorizationHeader(options.auth);
+  const url = adoUrl(base, [options.organization, { raw: "_apis/hooks/subscriptions" }, options.subscriptionId]);
+  const res = await adoRequest({ method: "GET", url, authorization, fetch: options.fetch });
+  if (res.status === 404) return false;
+  if (res.status !== 200) throw new AzureDevopsApiError(res.status, res.body);
+  const status = isRecord(res.body) ? str(res.body.status) : undefined;
+  return !status?.startsWith("disabled");
+}
+
+/**
  * Constant-time comparison of the incoming webhook secret against the
  * expected per-destination secret.
  */

@@ -1,6 +1,7 @@
 import {
   AzureDevopsApiError,
   azureDevops,
+  azureDevopsHookLive,
   createAzureDevopsHook,
   deleteAzureDevopsHook,
   pickAzureDevopsSyncStates,
@@ -27,7 +28,7 @@ import {
   UnreadableCredentialsError,
 } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
-import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Azure DevOps: a connection's token, sealed at rest,
 // and a stored destination turned into what @tellfix/integrations
@@ -192,11 +193,6 @@ function shapeOf(item: AzureDevopsWorkItemConfig, team: string): AzureDevopsWork
   };
 }
 
-type PreparedDestination =
-  | { ok: true; config: AzureDevopsDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };
-
 /**
  * What the dashboard picked, completed with what only Azure DevOps knows
  * (where each type's report goes, whether it has a Priority, its workflow
@@ -212,35 +208,40 @@ export async function prepareDestination(
   conn: ConnectionRecord,
   input: DestinationInputs["azure-devops"],
   context?: { projectId: string; publicUrl: string; previous?: DestinationRecord },
-): Promise<PreparedDestination> {
+): Promise<PreparedDestination<AzureDevopsDestinationConfig>> {
   let auth: AzureDevopsAuth;
   try {
     auth = await authFor(settings, conn);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
+    return unreadableDestination(conn, err);
   }
   const organization = organizationOf(conn);
-  let types: [
-    AzureDevopsWorkItemTypeInfo,
-    AzureDevopsWorkItemTypeInfo,
-    AzureDevopsWorkItemState[],
-    AzureDevopsWorkItemState[],
-  ];
+  const catalog = catalogFor(settings, auth);
+  let types: [AzureDevopsWorkItemTypeInfo, AzureDevopsWorkItemTypeInfo];
   try {
-    const catalog = catalogFor(settings, auth);
     types = await Promise.all([
       catalog.workItemType(organization, input.project.id, input.bug.type),
       catalog.workItemType(organization, input.project.id, input.feature.type),
-      catalog.workItemTypeStates(organization, input.project.id, input.bug.type),
-      catalog.workItemTypeStates(organization, input.project.id, input.feature.type),
     ]);
   } catch (err) {
     if (!(err instanceof AzureDevopsApiError)) throw err;
     return { ok: false, rejected: err.status === 401, status: err.status === 404 ? 422 : 502, error: err.message };
   }
-  const [bug, feature, bugStates, featureStates] = types;
+  const [bug, feature] = types;
+  // Each type's states, for status sync only: a server without that API, or
+  // one that fails now, saves without them, and sync looks them up when it
+  // moves an item (azure-devops-sync.ts).
+  const syncing = input.syncStatus !== false;
+  const statesOf = (type: string) =>
+    syncing
+      ? catalog.workItemTypeStates(organization, input.project.id, type).catch((err: unknown) => {
+          if (!(err instanceof AzureDevopsApiError)) throw err;
+          console.warn(`[azure-devops] could not read the states of ${type} in ${organization}: ${err.message}`);
+          return [];
+        })
+      : Promise.resolve([]);
+  const [bugStates, featureStates] = await Promise.all([statesOf(input.bug.type), statesOf(input.feature.type)]);
   const config: AzureDevopsDestinationConfig = {
     ...input,
     organization,
@@ -256,7 +257,7 @@ export async function prepareDestination(
       error: check.error,
     };
   }
-  if (context && input.syncStatus !== false) {
+  if (context && syncing) {
     const hook = await provisionHook(settings, conn, organization, input.project.id, auth, context);
     return { ok: true, config: { ...config, hook } };
   }
@@ -289,8 +290,20 @@ async function provisionHook(
     secret = newAdoWebhookSecret();
     sealed = await sealAdoWebhookSecret(settings, context.projectId, conn.id, secret);
   }
-  if (prev?.config.hook?.id && prev.config.project.id === adoProjectId && sealed === prev.config.hook.secret) {
-    return { id: prev.config.hook.id, secret: sealed };
+  const kept = prev?.config.hook?.id;
+  if (prev && kept && prev.config.project.id === adoProjectId && sealed === prev.config.hook?.secret) {
+    // Kept only while Azure DevOps still has it switched on: one deleted
+    // there, or disabled after failing, is made again.
+    const live = await azureDevopsHookLive({
+      organization,
+      subscriptionId: kept,
+      auth,
+      baseUrl: baseUrlOf(settings),
+    }).catch((err: unknown) => {
+      if (!(err instanceof AzureDevopsApiError)) throw err;
+      return true;
+    });
+    if (live) return { id: kept, secret: sealed };
   }
   try {
     const id = await createAzureDevopsHook({
@@ -311,11 +324,16 @@ async function provisionHook(
   }
 }
 
+/** What a Service Hook is removed through: a destination, or a config made for one. */
+type HookOwner =
+  | DestinationRecord
+  | { provider: "azure-devops"; connectionId: string; config: AzureDevopsDestinationConfig };
+
 /** Removes an Azure DevOps Service Hook if the destination registered one. Best-effort: never throws. */
 export async function removeAzureDevopsHook(
   settings: AzureDevopsSettings | null,
   store: IntegrationStore,
-  dest: DestinationRecord | undefined,
+  dest: HookOwner | undefined,
   keepHookId?: string,
 ): Promise<void> {
   if (!settings || !dest || dest.provider !== "azure-devops") return;

@@ -10,9 +10,9 @@ import type { AzureDevopsDestinationConfig, AzureDevopsStateCategory, IssueStatu
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord, DestinationRecord, IssueRecord } from "../store/types.ts";
+import type { ConnectionRecord, DestinationRecord } from "../store/types.ts";
 import { authFor, baseUrlOf, catalogFor, type AzureDevopsSettings } from "./azure-devops.ts";
-import { isDone, pullStatus, pushStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -74,33 +74,28 @@ async function contextFor(deps: Deps, target: SyncTarget, item: SentItem): Promi
 
 /** Looks up the state category and target done/reopen states for a work item type,
  *  using the saved config first and falling back to Azure DevOps if needed (e.g.
- *  destinations saved before two-way sync or newly added custom states). */
+ *  destinations saved before two-way sync, newly added custom states, or an
+ *  item someone changed to a type the destination doesn't file, whose states
+ *  are its own: a Bug's are never used for a Task). */
 async function resolveTypeStates(
   ctx: AdoSyncContext,
   workItemType: string | undefined,
   currentState: string,
 ): Promise<{ category?: AzureDevopsStateCategory; doneState?: string; reopenState?: string }> {
+  const type = workItemType ?? ctx.config.bug.type;
   const match =
-    workItemType === ctx.config.bug.type
-      ? ctx.config.bug
-      : workItemType === ctx.config.feature.type
-        ? ctx.config.feature
-        : undefined;
-  const findCategory = (list: { name: string; category: AzureDevopsStateCategory }[] | undefined) =>
-    list?.find((s) => s.name === currentState)?.category;
-  const savedCategory =
-    findCategory(match?.states) ?? findCategory(ctx.config.bug.states) ?? findCategory(ctx.config.feature.states);
-  const savedDone = match?.doneState ?? ctx.config.bug.doneState;
-  const savedReopen = match?.reopenState ?? ctx.config.bug.reopenState;
+    type === ctx.config.bug.type ? ctx.config.bug : type === ctx.config.feature.type ? ctx.config.feature : undefined;
+  const savedCategory = match?.states?.find((s) => s.name === currentState)?.category;
+  const savedDone = match?.doneState;
+  const savedReopen = match?.reopenState;
   if (savedCategory && savedDone && savedReopen) {
     return { category: savedCategory, doneState: savedDone, reopenState: savedReopen };
   }
-  const typeToQuery = workItemType ?? ctx.config.bug.type;
   try {
     const states = await catalogFor(ctx.settings, ctx.auth).workItemTypeStates(
       ctx.config.organization,
       ctx.config.project.id,
-      typeToQuery,
+      type,
     );
     const picked = pickAzureDevopsSyncStates(states);
     return {
@@ -180,11 +175,6 @@ export const azureDevopsSync: StatusSync = {
   },
 };
 
-/** After a triage change: move each Azure DevOps work item `issue` was filed as (`pushStatus`). Never throws. */
-export function pushStatusToAzureDevops(deps: Deps, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  return pushStatus(deps, azureDevopsSync, before, issue);
-}
-
 /**
  * An Azure DevOps work item Tellfix filed changed `System.State`: fetch the
  * live state and move the Tellfix report across open and done when needed
@@ -193,32 +183,15 @@ export function pushStatusToAzureDevops(deps: Deps, before: IssueStatus, issue: 
  */
 export async function pullStatusFromAzureDevops(
   deps: Deps,
-  event: { destination: DestinationRecord & { provider: "azure-devops" }; workItemId: number; htmlUrl?: string },
+  event: { destination: DestinationRecord & { provider: "azure-devops" }; workItemId: number },
 ): Promise<IssueStatusMove | null> {
-  const settings = deps.integrations.azureDevops;
-  const integrations = deps.store.integrations;
-  if (!settings || !integrations) return null;
   const { destination, workItemId } = event;
-  const base = baseUrlOf(settings);
-  const org = encodeURIComponent(destination.config.organization);
-  const urls = [
-    ...(event.htmlUrl ? [event.htmlUrl] : []),
-    `${base}/${org}/${encodeURIComponent(destination.config.project.name)}/_workitems/edit/${workItemId}`,
-    `${base}/${org}/${encodeURIComponent(destination.config.project.id)}/_workitems/edit/${workItemId}`,
-  ];
-  const from = (_conn: ConnectionRecord, dest: DestinationRecord) => dest.id === destination.id;
-  // Prefer matching by URL (scoped to org + project); fall back to externalId for deliveries without a matching URL.
-  let matchedByUrl = false;
-  for (const url of new Set(urls)) {
-    const delivery = await integrations.findSentDelivery("azure-devops", url);
-    if (delivery?.destinationId === destination.id) {
-      matchedByUrl = true;
-      break;
-    }
-  }
-  return pullStatus(
-    deps,
-    azureDevopsSync,
-    matchedByUrl ? { externalUrls: urls, from } : { externalId: String(workItemId), from },
-  );
+  // A work item's number is only unique within its organization, so the
+  // delivery is looked for among this destination's alone: the same number
+  // filed through another organization's destination is never it.
+  return pullStatus(deps, azureDevopsSync, {
+    externalId: String(workItemId),
+    destinationId: destination.id,
+    from: (_conn, dest) => dest.id === destination.id,
+  });
 }
