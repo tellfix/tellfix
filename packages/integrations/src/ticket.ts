@@ -817,6 +817,72 @@ function adfLink(href: string, text: string): AdfText {
   return isWebUrl(href) ? adfText(label, [{ type: "link", attrs: { href } }]) : adfText(label);
 }
 
+// Asana rich text
+
+/**
+ * The same ticket as Asana rich text, for a task's `html_notes`: Asana takes
+ * a small set of tags (https://developers.asana.com/docs/rich-text) in one
+ * `<body>`, as well-formed XML, and turns literal line breaks into lines;
+ * there is no `<p>`, `<br>` or `<img src>`. So the details are a list, not a
+ * table, and the screenshot is shown only once it is one of the task's own
+ * attachments (`imageGid`, its gid), else linked. Every value from the
+ * report is escaped, and characters XML can't hold are dropped.
+ */
+export function renderTicketAsana(
+  ticket: Ticket,
+  options: { uploaded?: UploadedFiles; imageGid?: string } = {},
+): RenderedTicket {
+  const c = contentOf(withUploaded(ticket, options.uploaded ?? {}));
+  const parts: string[] = [];
+  if (options.imageGid) parts.push(`<img data-asana-gid="${xml(options.imageGid)}"/>`);
+  else if (c.image) parts.push(asanaLink(c.image.url, c.image.alt));
+  if (c.text) parts.push(xml(truncate(c.text, ASANA_TEXT_MAX)));
+  if (c.transcript) parts.push(`<strong>Voice note</strong>\n<blockquote>${xml(truncate(c.transcript, ASANA_TEXT_MAX))}</blockquote>`);
+  else if (c.audio) parts.push(`<strong>Voice note</strong>\n${asanaLink(c.audio, "Listen to the voice note")}`);
+  if (c.video) parts.push(`<strong>Screen recording</strong>\n${asanaLink(c.video, "Watch the recording")}`);
+  parts.push(`<ul>${c.details.map(([k, v]) => `<li><strong>${xml(k)}:</strong> ${asanaCell(v)}</li>`).join("")}</ul>`);
+  if (c.stack) parts.push(`<strong>${xml(c.stack.label)}</strong>\n<pre>${xml(c.stack.lines.join("\n"))}</pre>`);
+  if (c.sentryEvent) parts.push(`<strong>Sentry event</strong>\n<pre>${xml(sentryEventLines(c.sentryEvent).join("\n"))}</pre>`);
+  if (c.failedRequests.total > 0) {
+    const more = c.failedRequests.total - c.failedRequests.shown.length;
+    const text = [...c.failedRequests.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+    parts.push(`<strong>${failedRequestsLabel(c.failedRequests)}</strong>\n<pre>${xml(text)}</pre>`);
+  }
+  if (c.consoleErrors.total > 0) {
+    const more = c.consoleErrors.total - c.consoleErrors.shown.length;
+    const text = [...c.consoleErrors.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+    parts.push(`<strong>${consoleErrorsLabel(c.consoleErrors)}</strong>\n<pre>${xml(text)}</pre>`);
+  }
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total ? `\n${asanaLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}` : "";
+    parts.push(`<strong>${xml(stepsLabel(c.steps))}</strong>\n<pre>${xml(c.steps.shown.join("\n"))}</pre>${rest}`);
+  }
+  parts.push(c.links.map((l) => asanaLink(l.url, l.label)).join(" · "));
+  return { title: titleFor(ticket), body: `<body>${parts.join("\n\n")}</body>` };
+}
+
+/** What a report's own words may take of a task's description. */
+const ASANA_TEXT_MAX = 20_000;
+
+function asanaCell(v: Cell): string {
+  if (v.href) return asanaLink(v.href, v.text);
+  if (v.code) return `<code>${xml(v.text)}</code>`;
+  return xml(v.text);
+}
+
+/** A link, or its text alone for anything but a web link. */
+function asanaLink(href: string, text: string): string {
+  if (!/^https?:\/\//i.test(href)) return xml(text);
+  return `<a href="${xml(href)}">${xml(text)}</a>`;
+}
+
+/** Escaped for XML, without the characters XML 1.0 can't hold. */
+function xml(s: string): string {
+  // eslint-disable-next-line no-control-regex -- these are exactly the control characters XML 1.0 forbids
+  return escapeHtml(s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ""));
+}
+
 // Slack blocks
 
 /** Block Kit's limits: characters in a header, in a section's text and in

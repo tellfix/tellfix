@@ -2,6 +2,7 @@ import type { ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
+import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
 import { projectWebhookRemover } from "../integrations/clickup.ts";
 import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
 import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
@@ -227,11 +228,14 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp webhook is removed in ClickUp.
+    // interface has no delete yet). Its ClickUp and Asana webhooks are removed
+    // in those tools.
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
+    const removeAsanaWebhook = await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id);
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
+    await removeAsanaWebhook();
     return c.json({ ok: true });
   })
   .get("/:id/issues", async (c) => {

@@ -10,12 +10,13 @@ export type IntegrationProvider =
   | "gitlab"
   | "jira"
   | "clickup"
-  | "trello";
+  | "trello"
+  | "asana";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello), or, for a webhook,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -306,6 +307,37 @@ export interface TrelloDestinationConfig {
   syncStatus?: boolean;
 }
 
+/** Something in Asana a destination names: Asana is called with the id (its
+ *  gid); the name is what it was called when picked, for showing. */
+export interface AsanaRef {
+  id: string;
+  name: string;
+}
+
+/** The webhook Asana tells Tellfix about the project's tasks through. The
+ *  backend keeps its signing secret, sealed, beside the id, and the key in
+ *  its address; the dashboard is only ever sent the id. */
+export interface AsanaWebhookRef {
+  id: string;
+  secret?: string;
+  key?: string;
+}
+
+export interface AsanaDestinationConfig {
+  workspace: AsanaRef;
+  project: AsanaRef;
+  /** The section new tasks go in. Absent: the project's first. */
+  section?: AsanaRef;
+  /** The section feature requests go in instead. Absent: `section`. */
+  featureSection?: AsanaRef;
+  /** Whether a task being marked complete or incomplete does the same to
+   *  the report (resolved, or open again), and the other way round. Absent
+   *  means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Asana wouldn't add it. */
+  webhook?: AsanaWebhookRef;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -320,6 +352,7 @@ export interface DestinationConfigs {
   jira: JiraDestinationConfig;
   clickup: ClickupDestinationConfig;
   trello: TrelloDestinationConfig;
+  asana: AsanaDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -384,6 +417,15 @@ export interface DestinationInputs {
     listId: string;
     doneListId?: string;
     labelIds: string[];
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Asana, and checks the
+   *  project is the workspace's and the sections the project's. */
+  asana: {
+    workspaceId: string;
+    projectId: string;
+    sectionId?: string;
+    featureSectionId?: string;
     syncStatus?: boolean;
   };
 }
@@ -451,6 +493,9 @@ export interface IntegrationsState {
   /** False without our Trello OAuth 2.0 client (TRELLO_CLIENT_ID and
    *  TRELLO_CLIENT_SECRET). Absent from a backend older than Trello. */
   trello?: { available: boolean };
+  /** False without our Asana OAuth app (ASANA_CLIENT_ID and
+   *  ASANA_CLIENT_SECRET). Absent from a backend older than Asana. */
+  asana?: { available: boolean };
   connections: IntegrationConnection[];
 }
 
@@ -696,6 +741,9 @@ export interface ClickupTag {
 
 // What a Trello connection offers the destination pickers: its boards,
 // a board's lists (each a `TrelloRef`) and labels (`TrelloLabel`).
+
+// What an Asana connection offers the destination pickers: its workspaces,
+// a workspace's projects and a project's sections, each an `AsanaRef`.
 
 export type DeliveryStatus = "pending" | "sent" | "failed";
 

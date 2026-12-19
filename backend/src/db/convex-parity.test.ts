@@ -1,4 +1,5 @@
 import type {
+  AsanaDestinationConfig,
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
@@ -33,6 +34,7 @@ import type { z } from "zod";
 
 import schema from "../../convex/schema.ts";
 import {
+  asanaConfig,
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
@@ -335,6 +337,7 @@ const sameTypes: Array<true> = [
   true satisfies Same<Plain<Infer<typeof jiraConfig>>, Plain<JiraDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof clickupConfig>>, Plain<ClickupDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof trelloConfig>>, Plain<TrelloDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof asanaConfig>>, Plain<AsanaDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof webhookConfig>>, Plain<WebhookDestinationConfig>>,
   true satisfies Same<Infer<typeof webhookEventType>, WebhookEventType>,
   true satisfies Same<Infer<typeof issueStatus>, IssueStatus>,

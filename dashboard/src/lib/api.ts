@@ -43,6 +43,7 @@ import type {
   ClickupRef,
   ClickupTag,
   TrelloLabel,
+  AsanaRef,
   TrelloRef,
   ReceivedInvite,
   SignInOptions,
@@ -355,6 +356,18 @@ export const api = {
     req<TrelloRef[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/lists`),
   trelloLabels: (connectionId: string, boardId: string) =>
     req<TrelloLabel[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/labels`),
+  /** Returns Asana's authorize url to send the browser to. */
+  startAsanaInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/asana/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What an Asana connection offers the destination pickers.
+  asanaWorkspaces: (connectionId: string) => req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces`),
+  asanaProjects: (connectionId: string, workspaceId: string) =>
+    req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces/${encodeURIComponent(workspaceId)}/projects`),
+  asanaSections: (connectionId: string, projectId: string) =>
+    req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-projects/${encodeURIComponent(projectId)}/sections`),
   /** Returns Slack's authorize url to send the browser to. */
   startSlackInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/slack/install", {

@@ -419,7 +419,7 @@ describe("retrying a delivery", () => {
     const bad = await app.request(`/api/issues/${issue.id}/deliveries`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ provider: "asana" }),
+      body: JSON.stringify({ provider: "carrier-pigeon" }),
     });
     expect(bad.status).toBe(400);
   });

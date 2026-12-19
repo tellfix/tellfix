@@ -336,6 +336,20 @@ export const env = {
   // page, the token endpoint, the API and the card pages from one address.
   TRELLO_URL: process.env.TRELLO_URL ? trimTrailingSlashes(process.env.TRELLO_URL) : "",
 
+  // Asana OAuth app, made at https://app.asana.com/0/my-apps with granular
+  // scopes (see ASANA_SCOPES in @tellfix/integrations). Optional: without the
+  // client id and secret (and INTEGRATIONS_ENCRYPTION_KEY, which seals each
+  // connection's tokens and each webhook's secret) the Asana section answers
+  // 503 and the dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/asana/callback. Status sync needs
+  // Asana to reach <PUBLIC_API_URL>/webhooks/asana/... over HTTPS.
+  ASANA_CLIENT_ID: process.env.ASANA_CLIENT_ID ?? "",
+  ASANA_CLIENT_SECRET: process.env.ASANA_CLIENT_SECRET ?? "",
+  // Asana itself unless set, e.g. to the local fake (`pnpm fake:asana`,
+  // http://localhost:8802), which serves the sign-in page, the token
+  // endpoint, the API and the task pages from one address.
+  ASANA_URL: process.env.ASANA_URL ? trimTrailingSlashes(process.env.ASANA_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

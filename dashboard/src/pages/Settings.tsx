@@ -10,6 +10,7 @@ import { SentryOrgEditor } from "../components/SentryOrgEditor";
 import { AzureDevopsDestination } from "../components/AzureDevopsDestination";
 import { ClickupDestination } from "../components/ClickupDestination";
 import { TrelloDestination } from "../components/TrelloDestination";
+import { AsanaDestination } from "../components/AsanaDestination";
 import { GithubDestination } from "../components/GithubDestination";
 import { GitlabDestination } from "../components/GitlabDestination";
 import { JiraDestination } from "../components/JiraDestination";
@@ -316,6 +317,13 @@ export function Settings() {
                 />
                 <TrelloDestination
                   key={`trello:${project.id}`}
+                  projectId={project.id}
+                  projectName={project.name}
+                  teamId={project.team.id}
+                  teamName={project.team.name}
+                />
+                <AsanaDestination
+                  key={`asana:${project.id}`}
                   projectId={project.id}
                   projectName={project.name}
                   teamId={project.team.id}

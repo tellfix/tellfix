@@ -147,4 +147,8 @@ export const testEnv: Record<string, string> = {
   // A Trello OAuth 2.0 client, against a stubbed fetch (test/trello-fake.ts).
   TRELLO_CLIENT_ID: "trello-test-client",
   TRELLO_CLIENT_SECRET: "trello-client-secret-test",
+
+  // An Asana OAuth app, against a stubbed fetch (test/asana-fake.ts).
+  ASANA_CLIENT_ID: "asana-test-client",
+  ASANA_CLIENT_SECRET: "asana-client-secret-test",
 };

@@ -209,8 +209,12 @@ export function toDestination(row: DestinationRow): ProjectDestination {
     ...(autoPaused && { autoPaused: { ...autoPaused, at: autoPaused.at.toISOString() } }),
     createdAt: row.createdAt.toISOString(),
   } as ProjectDestination;
-  // A ClickUp webhook's secret, sealed or not, stays in the backend.
+  // A ClickUp or Asana webhook's secret, sealed or not, stays in the backend
+  // (and the key in an Asana webhook's address with it).
   if (out.provider === "clickup" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  if (out.provider === "asana" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
   }
   return out;

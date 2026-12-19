@@ -22,6 +22,8 @@ export interface OAuth2ClientOptions {
   authorizeParams?: Record<string, string>;
   /** How the token endpoint takes its parameters. A form unless set. */
   tokenBody?: "json" | "form";
+  /** Send `redirect_uri` with a refresh too, for a tool that asks for it there. */
+  refreshRedirectUri?: boolean;
   /** The tool's name, for messages. */
   name: string;
   fetch?: FetchLike;
@@ -134,7 +136,14 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
       });
     },
     refresh(refreshToken) {
-      return token({ grant_type: "refresh_token", refresh_token: refreshToken }, refreshToken);
+      return token(
+        {
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          ...(options.refreshRedirectUri && { redirect_uri: options.redirectUri }),
+        },
+        refreshToken,
+      );
     },
   };
 }
