@@ -78,6 +78,8 @@ describe("Billing navigation links", () => {
     enabledModules = new Set(["billing", "tokens"]);
     await openMenu();
     expect(document.body.querySelector('a[href="/billing"]')?.textContent).toContain("Billing");
+    expect(document.body.textContent).toContain("Sign out");
+    expect(document.body.textContent).not.toContain("Log out");
 
     act(() => roots.splice(0).forEach((r) => r.unmount()));
     document.body.innerHTML = "";

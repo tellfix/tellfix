@@ -1,11 +1,11 @@
 import { useSession } from "@hono/auth-js/react";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import type { BillingPeriod, PlanId, Subscription } from "@tellfix/shared";
 
+import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
-import { Wordmark } from "../components/Wordmark";
 
 import { Button } from "../components/ui/button";
 import { Loading } from "../components/ui/loading";
@@ -28,7 +28,6 @@ import {
   planPitchCopy,
   subscriptionStatusMessage,
 } from "../lib/billing-copy";
-import { logout } from "../lib/logout";
 import { usePageRestore } from "../lib/use-page-restore";
 import {
   PLAN_OPTIONS,
@@ -85,45 +84,6 @@ async function runCheckout(
     // stranding them on a spinner.
     dispatch({ type: "startFailed", error: e instanceof Error ? e.message : "Could not start checkout" });
   }
-}
-
-function BillingShell({
-  email,
-  showProjects,
-  children,
-}: {
-  email: string | null;
-  showProjects: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex min-h-dvh flex-col bg-background">
-      <header>
-        <nav
-          aria-label="Account"
-          className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-4 px-4 sm:px-6"
-        >
-          <Wordmark />
-          <div className="flex min-w-0 items-center gap-4 sm:gap-6">
-            {email && <span className="truncate text-xs text-muted sm:text-sm">{email}</span>}
-            {showProjects && (
-              <Link to="/" className="shrink-0 text-sm text-muted hover:text-emphasis">
-                Projects
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="shrink-0 text-sm text-muted hover:text-emphasis"
-            >
-              Log out
-            </button>
-          </div>
-        </nav>
-      </header>
-      {children}
-    </div>
-  );
 }
 
 function useBillingPortal() {
@@ -362,24 +322,28 @@ export function Billing() {
 
   if (page.load.kind === "failed") {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="w-full max-w-md text-center">
-          <p role="alert" className="text-sm text-error">
-            Couldn&rsquo;t check your subscription: {page.load.error}
-          </p>
-          <Button className="mt-6" variant="secondary" onClick={() => dispatch({ type: "retry" })}>
-            Try again
-          </Button>
-        </div>
-      </div>
+      <BillingShell email={email} showProjects={false}>
+        <main className="grid flex-1 place-items-center px-6">
+          <div className="w-full max-w-md text-center">
+            <p role="alert" className="text-sm text-error">
+              Couldn&rsquo;t check your subscription: {page.load.error}
+            </p>
+            <Button className="mt-6" variant="secondary" onClick={() => dispatch({ type: "retry" })}>
+              Try again
+            </Button>
+          </div>
+        </main>
+      </BillingShell>
     );
   }
 
   if (page.load.kind === "loading") {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background">
-        <Loading />
-      </div>
+      <BillingShell email={email} showProjects={false}>
+        <main className="grid flex-1 place-items-center px-6">
+          <Loading />
+        </main>
+      </BillingShell>
     );
   }
 
@@ -389,11 +353,13 @@ export function Billing() {
   // second click on a plan they already chose.
   if (autoPlan && !state.hasAccess) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <p role="status" className="text-center text-sm text-muted">
-          Taking you to checkout for {autoPlan.name}&hellip;
-        </p>
-      </div>
+      <BillingShell email={email} showProjects={false}>
+        <main className="grid flex-1 place-items-center px-6">
+          <p role="status" className="text-center text-sm text-muted">
+            Taking you to checkout for {autoPlan.name}&hellip;
+          </p>
+        </main>
+      </BillingShell>
     );
   }
 
@@ -402,7 +368,7 @@ export function Billing() {
   // Paying subscriber: their plan, the billing portal and this period's usage.
   if (state.subscription?.hasAccess) {
     return (
-      <BillingShell email={email} showProjects>
+      <BillingShell email={email} showProjects={state.hasAccess}>
         <ActiveBilling subscription={state.subscription} />
       </BillingShell>
     );
@@ -411,40 +377,45 @@ export function Billing() {
   // Covered by a team owner's plan: nothing for them to buy here.
   if (state.coveredByTeam) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="w-full max-w-md text-center">
-          <h1 className="text-lg font-bold tracking-tight text-emphasis">Covered by your team</h1>
-          <p className="mt-2 text-sm text-muted">
-            Your access comes with your team&rsquo;s subscription. Only team owners manage billing.
-          </p>
-          <Button className="mt-6" onClick={() => navigate("/")}>
-            Back to your projects
-          </Button>
-        </div>
-      </div>
+      <BillingShell email={email} showProjects={state.hasAccess}>
+        <main className="grid flex-1 place-items-center px-6">
+          <div className="w-full max-w-md text-center">
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">Covered by your team</h1>
+            <p className="mt-2 text-sm text-muted">
+              Your access comes with your team&rsquo;s subscription. Only team owners manage billing.
+            </p>
+            <Button className="mt-6" onClick={() => navigate("/")}>
+              Back to your projects
+            </Button>
+          </div>
+        </main>
+      </BillingShell>
     );
   }
 
   if (state.hasAccess) {
     const summary = accessSummary(state);
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="w-full max-w-md text-center">
-          <h1 className="text-lg font-bold tracking-tight text-emphasis">{summary.heading}</h1>
-          <p className="mt-2 text-sm text-muted">{summary.description}</p>
-          <Button className="mt-6" onClick={() => navigate("/")}>
-            Back to your projects
-          </Button>
-        </div>
-      </div>
+      <BillingShell email={email} showProjects={state.hasAccess}>
+        <main className="grid flex-1 place-items-center px-6">
+          <div className="w-full max-w-md text-center">
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">{summary.heading}</h1>
+            <p className="mt-2 text-sm text-muted">{summary.description}</p>
+            <Button className="mt-6" onClick={() => navigate("/")}>
+              Back to your projects
+            </Button>
+          </div>
+        </main>
+      </BillingShell>
     );
   }
 
   const lapsedSub = state.subscription && !state.subscription.hasAccess ? state.subscription : null;
 
   return (
-    <div className="min-h-dvh bg-background px-6 py-16">
-      <div className="mx-auto max-w-3xl">
+    <BillingShell email={email} showProjects={false}>
+      <main className="flex-1 px-6 py-12 sm:py-16">
+        <div className="mx-auto max-w-3xl">
         <div className="text-center">
           <h1 className="text-2xl font-bold tracking-tight text-emphasis">
             {lapsedSub ? lapsedHeading(lapsedSub.status) : "Choose a plan"}
@@ -584,7 +555,8 @@ export function Billing() {
             {error}
           </p>
         )}
-      </div>
-    </div>
+        </div>
+      </main>
+    </BillingShell>
   );
 }
