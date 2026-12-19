@@ -165,6 +165,7 @@ function projectsInMemory(): Store["projects"] {
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
     update: async () => null,
+    recordInstallSignal: async () => {},
     delete: async () => {},
   };
 }

@@ -19,6 +19,7 @@ import { SlackDestination } from "../components/SlackDestination";
 import { WebhookDestination } from "../components/WebhookDestination";
 import { DiscordDestination, TeamsDestination } from "../components/ChatDestination";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
@@ -160,9 +161,12 @@ export function Settings() {
       <SettingsSection
         variant="heading"
         label="Install"
-        hint="Paste before </body> on every page you want feedback from."
+        hint="Choose your channel to install Tellfix, then verify the live connection below."
       >
-        <InstallSnippet projectKey={project.key} />
+        <div className="space-y-4">
+          <InstallSnippet projectKey={project.key} projectName={project.name} />
+          <VerifyInstallPanel project={project} onProjectChange={setProject} />
+        </div>
       </SettingsSection>
 
       <SettingsSection
@@ -171,8 +175,7 @@ export function Settings() {
         hint={
           <>
             Put a button anywhere in your app. A click opens the widget's feature-request form. From
-            script: <code>window.Tellfix.start("feature")</code>. In React:{" "}
-            <code>useTellfix().start("feature")</code>. The widget's own chooser offers it too.
+            JavaScript or React: <code>window.Tellfix?.start("feature")</code>. The widget's own chooser offers it too.
           </>
         }
       >

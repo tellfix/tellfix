@@ -37,3 +37,21 @@ export interface Project {
   /** How many of `issueCount` are feature requests; on the list endpoint. */
   featureRequestCount?: number;
 }
+
+/** Whether a widget's POST /ingest/access ping was allowed or rejected by allowedOrigins. */
+export type InstallSignalOutcome = "ok" | "origin_blocked";
+
+/** The latest access ping recorded for a project when widget.js loaded on a page. */
+export interface InstallSignal {
+  /** The Origin header sent by the browser, or null when no Origin header was present. */
+  origin: string | null;
+  /** When the ping was recorded (ISO 8601). */
+  seenAt: string;
+  outcome: InstallSignalOutcome;
+}
+
+/** Live install verification status returned by GET /api/projects/:id/install-status. */
+export interface ProjectInstallStatus {
+  allowedOrigins: string[];
+  lastSignal: InstallSignal | null;
+}

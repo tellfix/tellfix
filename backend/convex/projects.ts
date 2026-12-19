@@ -96,6 +96,27 @@ export const update = serverMutation({
   },
 });
 
+export const recordInstallSignal = serverMutation({
+  args: {
+    id: v.string(),
+    origin: nullable(v.string()),
+    outcome: v.union(v.literal("ok"), v.literal("origin_blocked")),
+    seenAt: v.number(),
+  },
+  handler: async (ctx, { id, origin, outcome, seenAt }) => {
+    const row = await ctx.db
+      .query("projects")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(row._id, {
+      lastInstallOrigin: origin,
+      lastInstallOutcome: outcome,
+      lastInstallSeenAt: seenAt,
+    });
+  },
+});
+
 /** Removes the project with its issues, their deliveries and events, and its
  *  destinations, and unsets it on any Shopify store that reported to it. */
 export const remove = serverMutation({

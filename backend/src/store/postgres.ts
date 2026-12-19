@@ -358,6 +358,16 @@ export function createPostgresStore(db: DB): FullStore {
           .returning();
         return row ?? null;
       },
+      async recordInstallSignal(id, signal) {
+        await db
+          .update(projects)
+          .set({
+            lastInstallOrigin: signal.origin,
+            lastInstallOutcome: signal.outcome,
+            lastInstallSeenAt: signal.seenAt,
+          })
+          .where(eq(projects.id, id));
+      },
       async delete(id) {
         await db.delete(projects).where(eq(projects.id, id));
       },

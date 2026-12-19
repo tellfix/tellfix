@@ -12,16 +12,16 @@ import { CopyButton } from "./CopyButton";
  *  first: one tab per platform whose SDK has shipped. On the web, under it,
  *  folded away, is the optional <head> snippet that keeps errors from before
  *  the widget loads. */
-export function InstallSnippet({ projectKey }: { projectKey: string }) {
+export function InstallSnippet({ projectKey, projectName }: { projectKey: string; projectName?: string }) {
   const tabs = installTabs();
   const [picked, setPicked] = useState<InstallPlatform>("web");
   const tab = tabs.find((t) => t.platform === picked) ?? tabs[0];
   if (!tab) return null;
-  const code = tab.code(projectKey, `${API_URL}/ingest`);
+  const code = tab.code(projectKey, `${API_URL}/ingest`, projectName);
   return (
     <div>
       {tabs.length > 1 && (
-        <div role="tablist" aria-label="Where will you add Tellfix?" className="mb-2 flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="Choose an install channel" className="mb-2 flex flex-wrap gap-1.5">
           {tabs.map((t) => (
             <button
               key={t.platform}
@@ -32,7 +32,7 @@ export function InstallSnippet({ projectKey }: { projectKey: string }) {
               className={cn(
                 "h-7 rounded-md px-2.5 text-xs",
                 t.platform === tab.platform
-                  ? "bg-interactive-hover text-emphasis"
+                  ? "bg-interactive-hover font-bold text-emphasis"
                   : "text-muted hover:bg-interactive-hover hover:text-default",
               )}
             >
@@ -42,7 +42,11 @@ export function InstallSnippet({ projectKey }: { projectKey: string }) {
         </div>
       )}
       <CodePane file={tab.file} code={code}>
-        <CopyButton text={code} label="Copy snippet" onCopied={() => track("install_snippet_copied")} />
+        <CopyButton
+          text={code}
+          label={tab.copyLabel ?? "Copy snippet"}
+          onCopied={() => track("install_snippet_copied", { platform: tab.platform })}
+        />
       </CodePane>
       {tab.platform === "web" && (
         <details className="group mt-3 text-sm">

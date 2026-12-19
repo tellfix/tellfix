@@ -370,3 +370,103 @@ describe("GET /api/projects issue counts", () => {
     expect(rows.find((r) => r.id === empty.id)).toMatchObject({ issueCount: 0, featureRequestCount: 0 });
   });
 });
+
+describe("GET /api/projects/:id/install-status", () => {
+  it("returns null lastSignal initially, then records ok and origin_blocked pings from POST /ingest/access", async () => {
+    const me = await makeUser();
+    const p = await makeProject(me.id, ["https://allowed.example.com"]);
+    const cookie = await authCookie(me.id);
+
+    const initial = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
+    expect(initial.status).toBe(200);
+    expect(await initial.json()).toEqual({
+      allowedOrigins: ["https://allowed.example.com"],
+      lastSignal: null,
+    });
+
+    const blockedPing = await app.request("/ingest/access", {
+      method: "POST",
+      headers: { "content-type": "text/plain", origin: "https://blocked.example.com" },
+      body: JSON.stringify({ projectKey: p.key }),
+    });
+    expect(blockedPing.status).toBe(403);
+
+    const afterBlocked = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
+    expect(afterBlocked.status).toBe(200);
+    const blockedBody = (await afterBlocked.json()) as {
+      allowedOrigins: string[];
+      lastSignal: { origin: string | null; outcome: string; seenAt: string } | null;
+    };
+    expect(blockedBody.allowedOrigins).toEqual(["https://allowed.example.com"]);
+    expect(blockedBody.lastSignal?.origin).toBe("https://blocked.example.com");
+    expect(blockedBody.lastSignal?.outcome).toBe("origin_blocked");
+    expect(Number.isNaN(Date.parse(blockedBody.lastSignal?.seenAt ?? ""))).toBe(false);
+
+    const okPing = await app.request("/ingest/access", {
+      method: "POST",
+      headers: { "content-type": "text/plain", origin: "https://allowed.example.com" },
+      body: JSON.stringify({ projectKey: p.key }),
+    });
+    expect(okPing.status).toBe(200);
+
+    const afterOk = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
+    expect(afterOk.status).toBe(200);
+    const okBody = (await afterOk.json()) as {
+      allowedOrigins: string[];
+      lastSignal: { origin: string | null; outcome: string; seenAt: string } | null;
+    };
+    expect(okBody.lastSignal?.origin).toBe("https://allowed.example.com");
+    expect(okBody.lastSignal?.outcome).toBe("ok");
+  });
+
+  it("404s another user's project", async () => {
+    const me = await makeUser();
+    const other = await makeUser();
+    const theirs = await makeProject(other.id);
+    const res = await app.request(`/api/projects/${theirs.id}/install-status`, {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/projects/:id/sample-report", () => {
+  it("creates one realistic bug issue in the inbox without dispatching to integrations", async () => {
+    const me = await makeUser();
+    const p = await makeProject(me.id, ["https://staging.acmestore.com"]);
+    const cookie = await authCookie(me.id);
+
+    const res = await app.request(`/api/projects/${p.id}/sample-report`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(res.status).toBe(201);
+    const issue = (await res.json()) as Issue;
+    expect(issue.projectId).toBe(p.id);
+    expect(issue.kind).toBe("bug");
+    expect(issue.text).toMatch(/sample report/i);
+    expect(issue.metadata.url).toBe("https://staging.acmestore.com/checkout");
+    expect(issue.metadata.consoleErrors.length).toBeGreaterThan(0);
+
+    // Confirm it appears in the project's issues list and has no external deliveries.
+    const listRes = await app.request(`/api/projects/${p.id}/issues`, { headers: { cookie } });
+    expect(listRes.status).toBe(200);
+    const list = (await listRes.json()) as Issue[];
+    expect(list.map((i) => i.id)).toContain(issue.id);
+
+    const store = getStore();
+    const deliveries = store.integrations ? await store.integrations.listDeliveries(issue.id) : [];
+    expect(deliveries).toEqual([]);
+  });
+
+  it("404s another user's project", async () => {
+    const me = await makeUser();
+    const other = await makeUser();
+    const theirs = await makeProject(other.id);
+    const res = await app.request(`/api/projects/${theirs.id}/sample-report`, {
+      method: "POST",
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(404);
+  });
+});

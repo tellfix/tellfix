@@ -115,6 +115,10 @@ export default defineSchema({
     // The project's own OpenAI key, sealed by the backend, for duplicate
     // detection. Absent or null without one.
     aiKey: v.optional(nullable(v.string())),
+    // Latest widget access ping recorded by POST /ingest/access.
+    lastInstallOrigin: v.optional(nullable(v.string())),
+    lastInstallOutcome: v.optional(nullable(v.union(v.literal("ok"), v.literal("origin_blocked")))),
+    lastInstallSeenAt: v.optional(nullable(v.number())),
     createdAt: v.number(),
     // Kept up to date by issues.create and project deletion, so listing
     // projects never reads every issue.

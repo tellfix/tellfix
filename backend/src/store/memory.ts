@@ -42,6 +42,9 @@ export function createMemoryStore(): Store {
           allowedApps: [...(input.allowedApps ?? [])],
           sentryOrg: null,
           aiKey: null,
+          lastInstallOrigin: null,
+          lastInstallOutcome: null,
+          lastInstallSeenAt: null,
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -66,6 +69,13 @@ export function createMemoryStore(): Store {
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         return copyProject(row);
+      },
+      async recordInstallSignal(id, signal) {
+        const row = projects.find((p) => p.id === id);
+        if (!row) return;
+        row.lastInstallOrigin = signal.origin;
+        row.lastInstallOutcome = signal.outcome;
+        row.lastInstallSeenAt = new Date(signal.seenAt);
       },
       async delete(id) {
         remove(projects, (p) => p.id === id);
@@ -171,7 +181,14 @@ function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
 }
 
 function copyProject(row: ProjectRecord): ProjectRecord {
-  return { ...row, allowedOrigins: [...row.allowedOrigins], allowedApps: [...row.allowedApps] };
+  return {
+    ...row,
+    allowedOrigins: [...row.allowedOrigins],
+    allowedApps: [...row.allowedApps],
+    ...(row.lastInstallSeenAt !== undefined && {
+      lastInstallSeenAt: row.lastInstallSeenAt ? new Date(row.lastInstallSeenAt) : null,
+    }),
+  };
 }
 
 function copyIssue(row: IssueRecord): IssueRecord {

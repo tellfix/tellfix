@@ -8,6 +8,7 @@ import { z } from "zod";
 import { deliverIssue } from "../integrations/dispatch.ts";
 import { embedIssue } from "../lib/embeddings.ts";
 import { cropRegion } from "../lib/crop.ts";
+import { recordProjectInstallSignal } from "../lib/install-status.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
 import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
@@ -90,9 +91,14 @@ ingest.post(
     ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
     : null;
   if (!project) return c.json({ error: "Unknown project key" }, 401);
-  if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
-
   const now = new Date();
+  const originHeader = c.req.header("origin");
+  if (!originAllowed(project, originHeader)) {
+    await recordProjectInstallSignal(store, project, originHeader, "origin_blocked", now);
+    return c.json({ error: "Origin not allowed" }, 403);
+  }
+
+  await recordProjectInstallSignal(store, project, originHeader, "ok", now);
   const review = await checkReview(store, project, parsed.data.reviewToken, now);
   if (review.link) await touchLink(store, review.link, now);
   return c.json<WidgetAccess>(widgetAccess(review));

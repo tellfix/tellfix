@@ -35,6 +35,7 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectInstallStatus,
   ReviewLink,
   ReviewLinks,
   ProjectDestination,
@@ -216,6 +217,8 @@ export const api = {
   createProject: (body: { name: string; allowedOrigins?: string[]; teamId?: string }) =>
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   getProject: (id: string) => req<Project>(`/api/projects/${id}`),
+  getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
+  createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,

@@ -11,6 +11,7 @@ import type {
   DeviceGrantStatus,
   FeatureStatus,
   Importance,
+  InstallSignalOutcome,
   IntegrationProvider,
   InviteRole,
   IssueCloseReason,
@@ -106,12 +107,26 @@ export interface ProjectRecord {
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
   reviewLinksOnly?: boolean;
+  /** Latest widget access ping recorded by POST /ingest/access. */
+  lastInstallOrigin?: string | null;
+  lastInstallOutcome?: InstallSignalOutcome | null;
+  lastInstallSeenAt?: Date | null;
+}
+
+/** A widget access signal persisted for live install verification. */
+export interface InstallSignalWrite {
+  origin: string | null;
+  outcome: InstallSignalOutcome;
+  seenAt: Date;
 }
 
 /** A new project. `allowedApps` defaults to none (any app). */
 /** A new project starts with no `sentryOrg` and no AI key, and with any app
  *  unless `allowedApps` says otherwise. */
-export type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
+export type NewProject = Omit<
+  ProjectRecord,
+  "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey" | "lastInstallOrigin" | "lastInstallOutcome" | "lastInstallSeenAt"
+> & {
   allowedApps?: string[];
 };
 
@@ -413,6 +428,8 @@ export interface ProjectStore {
       aiKey?: SealedCredentials | null;
     },
   ): Promise<ProjectRecord | null>;
+  /** Records the latest widget access ping for a project. */
+  recordInstallSignal(id: string, signal: InstallSignalWrite): Promise<void>;
   /** Also removes its issues, and whatever the store's other modules keep
    *  for them (features, destinations, deliveries, activity). */
   delete(id: string): Promise<void>;

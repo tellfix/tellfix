@@ -28,19 +28,27 @@ describe("FEATURE_BUTTON_SNIPPET", () => {
 });
 
 describe("installTabs", () => {
-  it("offers the web snippet alone until a native SDK ships", () => {
+  it("offers all six shipped capture channels with HTML first", () => {
     const tabs = installTabs();
-    expect(tabs.map((tab) => tab.platform)).toEqual(["web"]);
-    expect(tabs[0]!.code("pk_abc", "https://x/ingest")).toBe(snippetFor("pk_abc", "https://x/ingest"));
+    expect(tabs.map((tab) => tab.platform)).toEqual(["web", "cli", "extension", "wordpress", "shopify", "gtm"]);
+    expect(tabs.map((tab) => tab.label)).toEqual(["HTML", "CLI", "Extension", "WordPress", "Shopify", "GTM"]);
+    expect(tabs[0]?.code("pk_abc", "https://x/ingest")).toBe(snippetFor("pk_abc", "https://x/ingest"));
+    expect(tabs[1]?.code("pk_abc", "https://x/ingest", "Acme Store")).toBe('npx tellfix init --project "Acme Store"');
+    expect(tabs[3]?.code("pk_abc", "https://x/ingest")).toContain("pk_abc");
+    expect(tabs[5]?.code("pk_abc", "https://x/ingest")).toContain("pk_abc");
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {
     const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
-    expect(installTabs([...installTabs(), ios]).map((tab) => tab.platform)).toEqual(["web"]);
-    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual(["web", "ios"]);
+    const base = installTabs().map((tab) => tab.platform);
+    expect(installTabs([...installTabs(), ios]).map((tab) => tab.platform)).toEqual(base);
+    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual([
+      ...base,
+      "ios",
+    ]);
   });
 
-  it("counts a native SDK as shipped only once its tab is", () => {
+  it("counts a native SDK as shipped only once a native mobile tab is shipped", () => {
     const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
     expect(nativeSdkShipped()).toBe(false);
     expect(nativeSdkShipped([...installTabs(), ios])).toBe(false);

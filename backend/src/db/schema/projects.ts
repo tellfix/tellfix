@@ -1,5 +1,5 @@
 import { boolean, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
-import type { ProjectKey } from "@tellfix/shared";
+import type { InstallSignalOutcome, ProjectKey } from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -34,6 +34,10 @@ export const projects = pgTable("projects", {
   // The widget shows only to visitors who came through a working review link
   // (review-links.ts), and reports without one are refused.
   reviewLinksOnly: boolean("review_links_only").notNull().default(false),
+  // Latest widget access ping recorded by POST /ingest/access.
+  lastInstallOrigin: text("last_install_origin"),
+  lastInstallOutcome: text("last_install_outcome").$type<InstallSignalOutcome>(),
+  lastInstallSeenAt: timestamp("last_install_seen_at", { mode: "date", withTimezone: true }),
   createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
     .notNull()
     .defaultNow(),
