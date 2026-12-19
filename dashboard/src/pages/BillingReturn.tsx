@@ -1,6 +1,6 @@
 import { useSession } from "@hono/auth-js/react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { BillingShell } from "../components/BillingShell";
 import { Button } from "../components/ui/button";
@@ -110,12 +110,9 @@ export function BillingReturn() {
                 Your payment went through, but we haven&rsquo;t finished setting up the
                 account yet. It usually resolves on its own within a minute.
               </p>
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                <Button onClick={retryPoll}>Check again</Button>
-                <Button asChild variant="secondary">
-                  <Link to="/billing">Back to billing</Link>
-                </Button>
-              </div>
+              <Button className="mt-6" onClick={retryPoll}>
+                Check again
+              </Button>
             </>
           )}
 

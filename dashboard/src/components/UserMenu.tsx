@@ -1,6 +1,6 @@
 import { useSession } from "@hono/auth-js/react";
 import { CreditCard, EllipsisVertical, KeyRound, LogOut } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";

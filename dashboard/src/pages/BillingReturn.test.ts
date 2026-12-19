@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import type { BillingState } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -105,7 +105,7 @@ describe("BillingReturn page", () => {
     expect(host.textContent).toContain("You’re in. Taking you to your projects…");
   });
 
-  it("renders slow phase inside BillingShell with Check again, Back to billing link, email, and Sign out", async () => {
+  it("renders slow phase inside BillingShell with Check again, email, and Sign out", async () => {
     let now = 1_000;
     vi.spyOn(Date, "now").mockImplementation(() => {
       const current = now;
@@ -130,10 +130,9 @@ describe("BillingReturn page", () => {
     );
     expect(checkAgainBtn).toBeDefined();
 
-    const backLink = Array.from(host.querySelectorAll("main a")).find(
-      (a) => a.textContent?.trim() === "Back to billing",
-    );
-    expect(backLink?.getAttribute("href")).toBe("/billing");
+    // No way back to the plan picker while the webhook is still on its way:
+    // /billing would offer a second checkout for a payment that went through.
+    expect(host.querySelector('main a[href="/billing"]')).toBeNull();
 
     const signOutBtn = findSignOutButton(host);
     expect(signOutBtn).toBeDefined();
@@ -142,6 +141,14 @@ describe("BillingReturn page", () => {
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
+
+    // Clicking Check again restarts polling in place rather than reloading the window.
+    getBillingStateMock.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      checkAgainBtn?.click();
+    });
+    expect(getBillingStateMock).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Confirming your payment");
   });
 
   it("renders failed phase inside BillingShell with email and Sign out without Projects link", async () => {

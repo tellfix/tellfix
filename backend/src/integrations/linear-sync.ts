@@ -2,9 +2,8 @@ import { firstStateOf, getLinearIssue, setLinearIssueState, type LinearIssueNow 
 import type { IssueStatus, LinearStateType, LinearWorkflowState } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type { IssueRecord } from "../store/types.ts";
 import { linearAccessToken } from "./linear.ts";
-import { isDone, pullStatus, pushStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Linear, on the rules in status-sync.ts. Resolving
@@ -22,7 +21,7 @@ function isLinearDone(state: LinearWorkflowState): boolean {
 
 /** Where a report's status asks its Linear issue to go; null when the issue
  *  is already on that side, or its team has no state for it. */
-export function linearStateFor(status: IssueStatus, issue: LinearIssueNow): LinearWorkflowState | null {
+function linearStateFor(status: IssueStatus, issue: LinearIssueNow): LinearWorkflowState | null {
   if (isDone(status) === isLinearDone(issue.state)) return null;
   const types: LinearStateType[] =
     status === "resolved" ? ["completed"] : status === "closed" ? ["canceled", "completed"] : ["unstarted", "backlog", "triage"];
@@ -72,12 +71,6 @@ export const linearSync: StatusSync = {
     return linearSide((await getLinearIssue(call)).state);
   },
 };
-
-/** After a triage change: move each Linear issue `issue` was filed as
- *  (`pushStatus`). Never throws. */
-export function pushStatusToLinear(deps: Deps, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  return pushStatus(deps, linearSync, before, issue);
-}
 
 /**
  * A Linear issue changed state: move the report it was filed for to the side
