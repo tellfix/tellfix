@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect } from "../lib/api";
@@ -366,6 +367,14 @@ function ReportList({
   );
 }
 
+type FailedProject = { id: string; name: string; error: string };
+
+function partialErrorMessage(failed: FailedProject[], total: number): string {
+  const names = failed.map((p) => p.name).join(", ");
+  const ok = total - failed.length;
+  return `Couldn't load reports for ${names}. Showing reports from ${ok} of ${total} projects.`;
+}
+
 /** How long typing rests before the search lands in `?q=`. */
 const QUERY_WRITE_MS = 300;
 
@@ -460,9 +469,20 @@ export function Reports() {
     issues?: Issue[];
     reading?: boolean;
     error?: string;
+    failedProjects?: FailedProject[];
   } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const scope = project?.id ?? ALL_PROJECTS;
+  const scopeRef = useRef(scope);
+  const sofarRef = useRef<{ scope: string; byProject: Map<string, Issue[]> }>({
+    scope: "",
+    byProject: new Map(),
+  });
+  const readRef = useRef<object>({});
+  useEffect(() => {
+    scopeRef.current = scope;
+  }, [scope]);
   const anchorRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
   const hasSelectionRef = useRef(false);
@@ -585,16 +605,18 @@ export function Reports() {
     // Each project's reports read so far; the list shows them as they arrive,
     // newest first across projects, and says when older ones are still coming.
     const sofar = new Map<string, Issue[]>();
+    sofarRef.current = { scope, byProject: sofar };
     // A report triaged here while older pages were on their way keeps its
     // change: this read's own earlier list has it.
     const read = {};
-    const show = (reading: boolean) =>
+    readRef.current = read;
+    const show = (reading: boolean, failedProjects: FailedProject[] = []) =>
       setResult((prev) => {
         const listed = new Map(prev?.read === read ? (prev.issues ?? []).map((i) => [i.id, i]) : []);
         const issues = shown.flatMap((p) => sofar.get(p.id) ?? []).map((i) => listed.get(i.id) ?? i);
-        return { scope, read, issues: newestFirst(issues), reading };
+        return { scope, read, issues: newestFirst(issues), reading, failedProjects };
       });
-    Promise.all(
+    void Promise.allSettled(
       shown.map((p) =>
         api
           .listIssues(p.id, {
@@ -610,24 +632,101 @@ export function Reports() {
             sofar.set(p.id, issues);
           }),
       ),
-    )
-      .then(() => {
-        if (!cancelled) show(false);
-      })
-      .catch((e: Error) => {
+    ).then((outcomes) => {
+      if (cancelled) return;
+      const failed: FailedProject[] = [];
+      for (let i = 0; i < outcomes.length; i += 1) {
+        const outcome = outcomes[i];
+        const p = shown[i];
+        if (!outcome || !p || outcome.status === "fulfilled") continue;
         // A 401/402 is already navigating away; rendering it just flashes a
         // red banner over a page that is about to be replaced.
-        if (!cancelled && !isAuthRedirect(e)) setResult({ scope, error: e.message });
-      });
+        if (isAuthRedirect(outcome.reason)) return;
+        const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        failed.push({ id: p.id, name: p.name, error: message });
+        // the banner says this project isn't shown, so its first pages aren't
+        sofar.delete(p.id);
+      }
+      if (shown.length > 0 && failed.length === shown.length) {
+        const firstError = failed[0]?.error ?? "Couldn't load reports.";
+        setResult({
+          scope,
+          error: failed.length === 1 ? firstError : "Couldn't load reports for your projects.",
+        });
+        return;
+      }
+      show(false, failed);
+    });
     return () => {
       cancelled = true;
     };
-  }, [project, projects, scope, featuresOn]);
+  }, [project, projects, scope, featuresOn, attempt]);
+
+  const retryAll = useCallback(() => {
+    setResult(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const retryFailedProjects = useCallback(() => {
+    const failedToRetry = result?.scope === scope ? (result.failedProjects ?? []) : [];
+    if (failedToRetry.length === 0) return;
+    const retryScope = scope;
+    const read = readRef.current;
+    const sofar = sofarRef.current.scope === retryScope ? sofarRef.current.byProject : new Map<string, Issue[]>();
+    sofarRef.current = { scope: retryScope, byProject: sofar };
+    const shown = project ? [project] : projects;
+    const kind = featuresOn ? "bug" : undefined;
+    const stopped = () => scopeRef.current !== retryScope || readRef.current !== read;
+
+    setResult((prev) =>
+      prev?.scope === retryScope ? { ...prev, reading: true, failedProjects: [] } : prev,
+    );
+
+    const show = (reading: boolean, failedProjects: FailedProject[]) =>
+      setResult((prev) => {
+        if (scopeRef.current !== retryScope || readRef.current !== read) return prev;
+        const listed = new Map(prev?.read === read ? (prev.issues ?? []).map((i) => [i.id, i]) : []);
+        const issues = shown.flatMap((p) => sofar.get(p.id) ?? []).map((i) => listed.get(i.id) ?? i);
+        return { scope: retryScope, read, issues: newestFirst(issues), reading, failedProjects };
+      });
+
+    void Promise.allSettled(
+      failedToRetry.map((fp) =>
+        api
+          .listIssues(fp.id, {
+            kind,
+            stopped,
+            onPage: (issues) => {
+              if (stopped()) return;
+              sofar.set(fp.id, issues);
+              show(true, []);
+            },
+          })
+          .then((issues) => {
+            sofar.set(fp.id, issues);
+          }),
+      ),
+    ).then((outcomes) => {
+      if (stopped()) return;
+      const stillFailed: FailedProject[] = [];
+      for (let i = 0; i < outcomes.length; i += 1) {
+        const outcome = outcomes[i];
+        const fp = failedToRetry[i];
+        if (!outcome || !fp || outcome.status === "fulfilled") continue;
+        if (isAuthRedirect(outcome.reason)) return;
+        const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        stillFailed.push({ id: fp.id, name: fp.name, error: message });
+        sofar.delete(fp.id);
+      }
+      show(false, stillFailed);
+    });
+  }, [result, scope, project, projects, featuresOn]);
 
   const current = result?.scope === scope ? result : null;
   const issues = current?.issues ?? null;
   const bulk = bulkState?.scope === scope ? bulkState : { busy: false, error: null };
   const error = current?.error ?? null;
+  const failedProjects = current?.failedProjects ?? [];
   const projectNames = useMemo(
     () => (project ? undefined : new Map(projects.map((p) => [p.id, p.name]))),
     [project, projects],
@@ -822,14 +921,12 @@ export function Reports() {
 
   if (error) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <p className="text-sm text-error">{error}</p>
-      </div>
+      <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />
     );
   }
 
   // All view with nothing anywhere: no snippet (it's per-project).
-  if (!project && issues && issues.length === 0) {
+  if (!project && issues && issues.length === 0 && failedProjects.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 py-16">
         <EmptyState icon={<Camera />} title="No reports yet">
@@ -1024,6 +1121,15 @@ export function Reports() {
           )}
         </div>
 
+        {failedProjects.length > 0 && (
+          <LoadError
+            variant="inline"
+            message={partialErrorMessage(failedProjects, project ? 1 : projects.length)}
+            onRetry={retryFailedProjects}
+            className="mt-4"
+          />
+        )}
+
         {triageOn && scoped && scoped.length > 0 && (
           <div className="mt-5 flex flex-wrap items-center gap-1">
             {TRIAGE_TABS.map((t) => (
@@ -1119,7 +1225,7 @@ export function Reports() {
               Loading older reports…
             </p>
           )}
-          {visible && visible.length === 0 && !current?.reading && (
+          {visible && visible.length === 0 && !current?.reading && failedProjects.length === 0 && (
             <p className="pb-4 pt-10 text-center text-sm text-muted">
               {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                 ? "No projects ticked - pick some in the Projects filter."

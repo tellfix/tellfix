@@ -6,6 +6,7 @@ import { Checkbox } from "./DestinationControls";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 import { api, isAuthRedirect } from "../lib/api";
@@ -202,9 +203,20 @@ export function ReviewLinks({
     });
   }
 
+  const retry = () => {
+    setError(null);
+    setReload((n) => n + 1);
+  };
+
   // Only before anything has loaded: once it has, a failed reload must not
   // take the new link's one-time secret off the page with it.
-  if (error && !state) return <p className="rounded-xl bg-elevated px-4 py-3 text-xs text-error">{error}</p>;
+  if (error && !state) {
+    return (
+      <div className="rounded-xl bg-elevated px-4 py-3">
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
+      </div>
+    );
+  }
   if (!state) {
     return (
       <div className="rounded-xl bg-elevated p-4">
@@ -219,7 +231,7 @@ export function ReviewLinks({
         <NewLink projectId={projectId} allowedOrigins={allowedOrigins} onCreated={() => setReload((n) => n + 1)} />
       )}
 
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <LoadError variant="inline" compact message={error} onRetry={retry} />}
       <div className="rounded-xl bg-elevated">
         {state.links.length === 0 ? (
           <p className="px-4 py-3 text-sm text-muted">No review links yet.</p>
