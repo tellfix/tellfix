@@ -3,7 +3,7 @@ import type { IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "./api";
 
-export interface DestinationData {
+interface DestinationData {
   state: IntegrationsState;
   destinations: ProjectDestination[];
 }
@@ -31,5 +31,9 @@ export function useDestinationData(teamId: string, projectId: string) {
   }, [teamId, projectId, version]);
 
   const reload = useCallback(() => setVersion((n) => n + 1), []);
-  return { data, error, reload };
+  const retry = useCallback(() => {
+    setError(null);
+    setVersion((n) => n + 1);
+  }, []);
+  return { data, error, reload, retry };
 }

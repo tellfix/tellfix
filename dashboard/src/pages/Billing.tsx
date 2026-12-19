@@ -1,7 +1,7 @@
 import { useSession } from "@hono/auth-js/react";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import type { BillingPeriod, PlanId, Subscription } from "@tellfix/shared";
 
 import { Eyebrow } from "../components/Eyebrow";

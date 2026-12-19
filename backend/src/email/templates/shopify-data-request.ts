@@ -5,7 +5,7 @@ import type { RenderedEmail } from "./early-access.ts";
 // merchant answers the customer; this tells them what Tellfix holds and where
 // to find it. Inline styles only (email clients strip <style>/external CSS).
 
-export interface ShopifyDataRequest {
+interface ShopifyDataRequest {
   shop: string;
   projectName: string;
   /** Where the project's reports are, on the dashboard. */
