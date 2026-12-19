@@ -79,4 +79,43 @@ describe("bulk bar", () => {
     render(0);
     expect(document.activeElement).toBe(search);
   });
+
+  it("toggles between Select all and Deselect all based on total visible rows", () => {
+    const onSelectAll = vi.fn();
+    const onClear = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const draw = (count: number, total: number) =>
+      act(() =>
+        root.render(
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(BulkBar, {
+              count,
+              total,
+              busy: false,
+              error: null,
+              onApply: vi.fn(),
+              onSelectAll,
+              onClear,
+              returnFocus: () => null,
+            }),
+          ),
+        ),
+      );
+
+    draw(2, 5);
+    const selectAllBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all");
+    expect(selectAllBtn).toBeDefined();
+    act(() => selectAllBtn?.click());
+    expect(onSelectAll).toHaveBeenCalledTimes(1);
+
+    draw(5, 5);
+    const deselectAllBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Deselect all");
+    expect(deselectAllBtn).toBeDefined();
+    act(() => deselectAllBtn?.click());
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
 });

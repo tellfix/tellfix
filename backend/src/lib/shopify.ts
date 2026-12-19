@@ -25,7 +25,7 @@ export interface ShopifyOptions {
 }
 
 /** The Admin API version the routes call; also in shopify.app.toml. */
-export const ADMIN_API_VERSION = "2026-10";
+const ADMIN_API_VERSION = "2026-10";
 
 /** The handle of the app embed block: its file name in
  *  integrations/shopify/extensions/tellfix-embed/blocks/. */
@@ -34,7 +34,7 @@ export const EMBED_HANDLE = "tellfix";
 /** Where the app keeps the project key, on its own installation: an
  *  app-data metafield the embed block reads as
  *  `app.metafields.tellfix.project_key`. */
-export const KEY_METAFIELD = { namespace: "tellfix", key: "project_key" } as const;
+const KEY_METAFIELD = { namespace: "tellfix", key: "project_key" } as const;
 
 // Shopify's own pattern for a shop's permanent host: a letter or digit, then
 // letters, digits and hyphens, then .myshopify.com, and nothing after it.
@@ -97,7 +97,7 @@ export function webhookHmac(rawBody: string, secret: string): string {
 /** Session tokens live a minute; this much clock difference is forgiven. */
 const CLOCK_SKEW_S = 10;
 
-export interface SessionToken {
+interface SessionToken {
   /** The shop it was issued in. */
   shop: string;
   /** The Shopify staff member using the admin, by id. */
@@ -272,7 +272,7 @@ export async function freshGrant(
 }
 
 /** One Admin GraphQL call. Throws on an HTTP failure or a GraphQL error. */
-export async function adminGraphql<T>(
+async function adminGraphql<T>(
   shop: string,
   accessToken: string,
   query: string,
@@ -307,7 +307,7 @@ const SET_METAFIELD = `mutation TellfixSetKey($metafields: [MetafieldsSetInput!]
   }
 }`;
 
-export interface ShopInfo {
+interface ShopInfo {
   installationId: string;
   name: string;
   /** Every origin the storefront answers on: the myshopify.com one, and the

@@ -66,7 +66,7 @@ function NewLink({
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedReviewLink | null>(null);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
