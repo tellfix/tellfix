@@ -414,5 +414,25 @@ describe("GET /api/projects/:id/issues deliveries", () => {
     expect(first?.deliveries).toHaveLength(1);
     expect(first?.deliveries?.[0]).toMatchObject({ provider: "github", status: "failed", error: "HTTP 403" });
     expect(second?.deliveries).toEqual([]);
+
+    // Triage answers with the report as the list shows it, deliveries kept,
+    // so a triaged report doesn't lose its Failed delivery badge.
+    const cookie = await authCookie(me.id);
+    const single = await app.request(`/api/issues/${withDelivery.id}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ priority: "high" }),
+    });
+    expect(single.status).toBe(200);
+    expect(((await single.json()) as Issue).deliveries).toMatchObject([{ status: "failed" }]);
+    const bulk = await app.request(`/api/issues`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ ids: [withDelivery.id, withoutDelivery.id], patch: { priority: "low" } }),
+    });
+    expect(bulk.status).toBe(200);
+    const bulkRows = (await bulk.json()) as Issue[];
+    expect(bulkRows.find((r) => r.id === withDelivery.id)?.deliveries).toMatchObject([{ status: "failed" }]);
+    expect(bulkRows.find((r) => r.id === withoutDelivery.id)?.deliveries).toEqual([]);
   });
 });

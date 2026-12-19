@@ -49,13 +49,21 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   trello: "Trello",
 };
 
-/** Configured providers that have no existing delivery row on the issue. */
-export function unsentProviders(
-  providers: readonly IntegrationProvider[],
-  deliveries: readonly Pick<Delivery, "provider">[],
-): IntegrationProvider[] {
-  const sent = new Set(deliveries.map((d) => d.provider));
-  return providers.filter((p) => !sent.has(p));
+/** The destinations a report can still be sent to by hand: each one set up
+ *  that takes new reports (a webhook only if it picked `issue.created`, as the
+ *  backend sends) and has no delivery of this report yet. Matched by
+ *  destination, not provider, so a second webhook, or a repository added after
+ *  the first was removed, still gets its button. */
+export function unsentDestinations<D extends ProjectDestination>(
+  destinations: readonly D[],
+  deliveries: readonly Pick<Delivery, "destinationId">[],
+): D[] {
+  const sent = new Set(deliveries.map((d) => d.destinationId));
+  return destinations.filter(
+    (d) =>
+      !sent.has(d.id) &&
+      (d.provider !== "webhook" || webhookEventsOf(d.config).includes("issue.created")),
+  );
 }
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
@@ -66,7 +74,7 @@ export function providerList(providers: readonly IntegrationProvider[]): string 
 }
 
 /** "in under a minute", "in 4 min", "in 2 h": when a retry is due. */
-export function retryIn(at: string, now: Date): string {
+function retryIn(at: string, now: Date): string {
   const minutes = Math.round((new Date(at).getTime() - now.getTime()) / 60_000);
   if (minutes < 1) return "in under a minute";
   if (minutes < 90) return `in ${minutes} min`;
@@ -275,7 +283,7 @@ export function linearIdentifier(url: string): string | null {
   return /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z0-9]+-\d+)(?:[/?#]|$)/.exec(url)?.[1] ?? null;
 }
 
-export type LinearInstallResult = "connected" | "cancelled" | "error";
+type LinearInstallResult = "connected" | "cancelled" | "error";
 
 const LINEAR_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 

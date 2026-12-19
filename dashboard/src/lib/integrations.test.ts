@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Delivery, ShortcutWorkflow } from "@tellfix/shared";
+import type { Delivery, ProjectDestination, ShortcutWorkflow } from "@tellfix/shared";
 
 import {
   autoPauseNotice,
@@ -46,7 +46,7 @@ import {
   slackInstallResult,
   stopSendingConfirmationText,
   syncsStatus,
-  unsentProviders,
+  unsentDestinations,
   webhookEventsOf,
 } from "./integrations";
 import { ApiError } from "./api";
@@ -61,25 +61,29 @@ const base: Delivery = {
   updatedAt: "2026-10-11T00:00:00.000Z",
 };
 
-describe("unsentProviders", () => {
-  it("returns all configured providers when no deliveries exist", () => {
-    expect(unsentProviders(["github", "slack", "azure-devops"], [])).toEqual(["github", "slack", "azure-devops"]);
+describe("unsentDestinations", () => {
+  const dest = (id: string, provider: ProjectDestination["provider"], config: unknown = {}) =>
+    ({ id, projectId: "p1", connectionId: `c-${id}`, provider, config, enabled: true, createdAt: "" }) as ProjectDestination;
+  const github = dest("gh", "github");
+  const slack = dest("sl", "slack");
+  const hookA = dest("wa", "webhook", { url: "https://a.example", events: ["issue.created"] });
+  const hookB = dest("wb", "webhook", { url: "https://b.example" });
+  const statusOnly = dest("ws", "webhook", { url: "https://s.example", events: ["issue.status_changed"] });
+
+  it("offers every destination when the report went nowhere yet", () => {
+    expect(unsentDestinations([github, slack], []).map((d) => d.id)).toEqual(["gh", "sl"]);
   });
 
-  it("excludes providers that already have a sent, failed, or pending delivery", () => {
-    expect(
-      unsentProviders(
-        ["slack", "azure-devops", "github", "linear"],
-        [
-          { provider: "slack" },
-          { provider: "azure-devops" },
-        ],
-      ),
-    ).toEqual(["github", "linear"]);
+  it("leaves out destinations with a sent, failed or pending delivery, matched by destination", () => {
+    expect(unsentDestinations([github, slack, hookA, hookB], [{ destinationId: "sl" }, { destinationId: "wa" }]).map((d) => d.id)).toEqual(["gh", "wb"]);
   });
 
-  it("returns an empty array when every configured provider already has a delivery", () => {
-    expect(unsentProviders(["github", "slack"], [{ provider: "github" }, { provider: "slack" }])).toEqual([]);
+  it("still offers a destination when the delivery of its provider went to one since removed", () => {
+    expect(unsentDestinations([github], [{ destinationId: undefined }]).map((d) => d.id)).toEqual(["gh"]);
+  });
+
+  it("never offers a webhook that only takes status changes", () => {
+    expect(unsentDestinations([statusOnly, hookB], []).map((d) => d.id)).toEqual(["wb"]);
   });
 });
 

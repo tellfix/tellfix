@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const signOut = vi.hoisted(() => vi.fn(async () => undefined));
-vi.mock("@hono/auth-js/react", () => ({ signOut }));
+vi.mock("@hono/auth-js/react", () => ({ signOut, authConfigManager: { setConfig: vi.fn() } }));
 
+import { cachedProjects, clearBootCache, setCachedProjects } from "./boot-cache.ts";
 import { logout } from "./logout.ts";
 import { LAST_PROJECT_KEY } from "./useProject.ts";
 
@@ -10,6 +11,16 @@ describe("logout", () => {
   beforeEach(() => {
     signOut.mockClear();
     localStorage.clear();
+    clearBootCache();
+  });
+
+  it("clears cached boot projects so they cannot leak to the next account", async () => {
+    setCachedProjects([{ id: "p1", name: "Secret" } as never]);
+    expect(cachedProjects()).toHaveLength(1);
+
+    await logout();
+
+    expect(cachedProjects()).toBeNull();
   });
 
   it("clears the remembered project so it can't follow the next account in", async () => {

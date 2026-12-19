@@ -5,7 +5,7 @@ import type { CapturedMetadata } from "@tellfix/shared";
 // recording.
 
 /** A tap that has a place on the screen. `ago` is ms before the report. */
-export interface Tap {
+interface Tap {
   ago: number;
   x: number;
   y: number;
@@ -39,7 +39,7 @@ export function tapsIn(events: readonly unknown[]): Tap[] {
 }
 
 /** A mark over the video: where, as a share of its width and height. */
-export interface TapMark {
+interface TapMark {
   key: string;
   left: number;
   top: number;

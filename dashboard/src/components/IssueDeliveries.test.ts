@@ -123,7 +123,7 @@ describe("IssueDeliveries", () => {
       sendGh?.click();
     });
 
-    expect(sendIssue).toHaveBeenCalledWith("i1", "github", undefined);
+    expect(sendIssue).toHaveBeenCalledWith("i1", "github", "dest-gh");
     // All send and retry buttons are disabled while busy; only the clicked provider shows Sending…
     expect(buttons().every((b) => b.disabled)).toBe(true);
     expect(labels()).toEqual(["Retry", "Sending…"]);
@@ -148,5 +148,63 @@ describe("IssueDeliveries", () => {
     });
     await flush();
     expect(onChange).toHaveBeenCalledWith(next);
+  });
+
+  it("offers each unsent webhook by its label, never a status-only one, and no Retry where the destination is gone", async () => {
+    const hook = (id: string, label: string, events: string[]): ProjectDestination =>
+      ({
+        id,
+        projectId: "p1",
+        connectionId: `c-${id}`,
+        provider: "webhook",
+        label,
+        config: { url: `https://${id}.example/hook`, events },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }) as ProjectDestination;
+    const destinations: ProjectDestination[] = [
+      hook("wa", "Zapier", ["issue.created"]),
+      hook("wb", "n8n", ["issue.created"]),
+      hook("ws", "Status feed", ["issue.status_changed"]),
+    ];
+    const deliveries: Delivery[] = [
+      {
+        id: "d-wa",
+        issueId: "i1",
+        destinationId: "wa",
+        provider: "webhook",
+        status: "sent",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d-old",
+        issueId: "i1",
+        provider: "github",
+        status: "failed",
+        error: "HTTP 404",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    const sendIssue = vi.spyOn(api, "sendIssue").mockResolvedValue(deliveries);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries, onChange: vi.fn() })),
+    );
+    await flush();
+
+    const buttons = () => [...host.querySelectorAll("button")];
+    expect(buttons().map((b) => b.textContent?.trim())).toEqual(["Send to Webhook (n8n)"]);
+    await act(async () => {
+      buttons()[0]?.click();
+    });
+    expect(sendIssue).toHaveBeenCalledWith("i1", "webhook", "wb");
   });
 });
