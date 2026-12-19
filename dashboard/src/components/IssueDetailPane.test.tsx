@@ -2,10 +2,11 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Issue, Project } from "@tellfix/shared";
+import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
 
 import { api, ApiError } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
+import { pageLabel } from "../lib/issue";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { TooltipProvider } from "./ui/tooltip";
@@ -28,6 +29,7 @@ vi.mock("@tellfix/replay", () => ({
 
 const TEST_MODULES = new Set(ALL_MODULES);
 const roots: Root[] = [];
+const linkIds: string[] = [];
 
 afterEach(() => {
   act(() => {
@@ -38,6 +40,7 @@ afterEach(() => {
   forgetIssue("iss_poll");
   forgetIssue("iss_err");
   forgetIssue("iss_replay");
+  for (const id of linkIds.splice(0)) forgetIssue(id);
   vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
@@ -265,5 +268,69 @@ describe("IssueDetailPane", () => {
 
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector('[data-testid="replay-ok"]')).not.toBeNull();
+  });
+});
+
+const APP = { platform: "ios", title: "CheckoutViewController", app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" } } as const;
+
+/** Mounts the pane on a report sent from `url`, with any other metadata. */
+async function mountAt(id: string, url: string, metadata: Partial<CapturedMetadata> = {}) {
+  linkIds.push(id);
+  const base = makeIssue(id);
+  vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+  vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+  vi.spyOn(api, "getIssue").mockResolvedValue({ ...base, metadata: { ...base.metadata, url, ...metadata } });
+  const host = renderPane(id);
+  await flush();
+  return host;
+}
+
+describe("IssueDetailPane page link", () => {
+  it("links an http or https page as an external link", async () => {
+    for (const [id, url, href] of [
+      ["iss_link_https", "https://app.example.com/settings?tab=team", "https://app.example.com/settings?tab=team"],
+      ["iss_link_http", "http://app.example.com/billing", "http://app.example.com/billing"],
+      ["iss_link_padded", "  https://app.example.com/settings  ", "https://app.example.com/settings"],
+      ["iss_link_upper", "HTTPS://APP.EXAMPLE.COM/Case", "https://app.example.com/Case"],
+    ] as const) {
+      const host = await mountAt(id, url);
+      const link = host.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
+      expect(link?.getAttribute("href")).toBe(href);
+      expect(link?.getAttribute("rel")).toBe("noreferrer");
+      expect(link?.textContent).toBe(pageLabel(url));
+    }
+  });
+
+  it("shows any other address as plain text, in the header and the Environment panel", async () => {
+    for (const [index, url] of [
+      "custom-handler://example/test",
+      "javascript:alert(1)",
+      "  javascript:alert(1)  ",
+      "data:text/html,<script>alert(1)</script>",
+      "/api/auth/signout",
+      "//example.com/path",
+      "not a url",
+    ].entries()) {
+      const host = await mountAt(`iss_link_unsafe_${index}`, url);
+      const header = host.querySelector("header");
+      // Only the back link to the project is left in the header.
+      expect([...(header?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"))).toEqual(["/projects/p1"]);
+      const page = [...(header?.querySelectorAll("span") ?? [])].find((span) => span.textContent === pageLabel(url));
+      expect(page).toBeDefined();
+      const aside = host.querySelector("aside");
+      expect(aside?.textContent).toContain(url);
+      expect(aside?.querySelector("a")).toBeNull();
+    }
+  });
+
+  it("names an app's screen, linking it only when the app gave a web address", async () => {
+    const deep = await mountAt("iss_link_app_deep", "acme://checkout", APP);
+    expect(deep.querySelector('header a[target="_blank"]')).toBeNull();
+    expect(deep.querySelector("header")?.textContent).toContain("CheckoutViewController");
+
+    const web = await mountAt("iss_link_app_web", "https://acme.test/checkout", APP);
+    const link = web.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
+    expect(link?.getAttribute("href")).toBe("https://acme.test/checkout");
+    expect(link?.textContent).toBe("CheckoutViewController");
   });
 });
