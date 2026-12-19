@@ -33,7 +33,10 @@ dist-bin
 *.sln
 *.sw?
 dashboard/public/widget.js
+dashboard/public/widget-app.js
 dashboard/public/widget-capture.js
+dashboard/public/widget-capture-screenshot.js
+dashboard/public/widget-capture-record.js
 .vercel/
 
 # Local widget UI screenshots (scripts/shoot.mjs)

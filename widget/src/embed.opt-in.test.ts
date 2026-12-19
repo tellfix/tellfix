@@ -50,6 +50,7 @@ describe("widget.js with data-opt-in", () => {
 
     // open, then opt out: the button goes, and the open widget closes
     act(() => window.Tellfix.open());
+    await uiReady();
     expect(labels()).toContain("Close");
     act(() => window.Tellfix.disable());
     expect(window.Tellfix.isEnabled()).toBe(false);

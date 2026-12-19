@@ -52,6 +52,7 @@ CMD ["node", "dist/index.js"]
 FROM caddy:2.10-alpine AS web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/dashboard/dist /srv/app
-# The script tag's two files: widget.js loads widget-capture.js from beside
-# itself the first time someone captures (widget/src/lib/load-capture.ts).
-COPY --from=build /app/widget/dist/widget.js /app/widget/dist/widget-capture.js /srv/app/
+# The script tag's files: widget.js loads widget-app.js on first open, and
+# widget-app.js loads widget-capture-screenshot.js or widget-capture-record.js
+# on first capture of that mode.
+COPY --from=build /app/widget/dist/widget.js /app/widget/dist/widget-app.js /app/widget/dist/widget-capture-screenshot.js /app/widget/dist/widget-capture-record.js /srv/app/

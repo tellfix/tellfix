@@ -11,7 +11,9 @@ const out = join(root, "backend/.worker-assets");
 const sources: [string, string][] = [
   [join(root, "dashboard/dist"), out],
   [join(root, "widget/dist/widget.js"), join(out, "widget.js")],
-  [join(root, "widget/dist/widget-capture.js"), join(out, "widget-capture.js")],
+  [join(root, "widget/dist/widget-app.js"), join(out, "widget-app.js")],
+  [join(root, "widget/dist/widget-capture-screenshot.js"), join(out, "widget-capture-screenshot.js")],
+  [join(root, "widget/dist/widget-capture-record.js"), join(out, "widget-capture-record.js")],
 ];
 
 for (const [from] of sources) {

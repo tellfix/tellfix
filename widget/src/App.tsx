@@ -143,12 +143,7 @@ export function App({
     }
   }, [draft, dispatch, ui]);
 
-  // Fetch the capture libraries while the user is still choosing, so the
-  // screenshot or recording they pick isn't waiting on the network.
   const open = step.name !== "idle";
-  useEffect(() => {
-    if (open) tellfix.preloadCapture();
-  }, [open, tellfix]);
 
   // Not a dialog while recording or commenting: then the user is working in
   // the host page.

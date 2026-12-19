@@ -10,7 +10,9 @@ import {
 import { TellfixProvider } from "@tellfix/react";
 import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Position } from "./lib/position.ts";
+import { ShadowHostContext } from "./lib/host-context.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
+import type { ShadowHost } from "./lib/shadow-host.ts";
 import { widgetStore, type StartMode } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { TellfixWidget } from "./widget.tsx";
@@ -73,26 +75,30 @@ export interface WidgetHandle {
 
 /** Put the widget on the page. This is what the script-tag bundle calls; a
  *  React host should render `<TellfixWidget />` instead. */
-export function mount({
-  trigger,
-  position,
-  theme,
-  featureRequests,
-  commentsForAgent,
-  optIn,
-  optInLink,
-  optInScope,
-  draggable,
-  components,
-  caption,
-  ...options
-}: MountOptions): WidgetHandle {
+export function mount(
+  {
+    trigger,
+    position,
+    theme,
+    featureRequests,
+    commentsForAgent,
+    optIn,
+    optInLink,
+    optInScope,
+    draggable,
+    components,
+    caption,
+    ...options
+  }: MountOptions,
+  host?: ShadowHost,
+): WidgetHandle {
   const tellfix = createTellfix(options);
   const store = widgetStore(tellfix);
   const choice = optInChoice(optInScope);
 
   // The React root itself renders nothing visible: the widget portals into
-  // the shadow host it creates. This element only anchors the tree.
+  // the shadow host it creates (or takes over from the thin script-tag loader).
+  // This element only anchors the tree.
   const anchor = document.createElement("div");
   anchor.setAttribute("data-tellfix-root", "");
   // A page's `div { padding: 1rem }` or `div { min-height: 100vh }` would
@@ -105,19 +111,21 @@ export function mount({
   const root = createRoot(anchor);
   root.render(
     <TellfixProvider tellfix={tellfix}>
-      <TellfixWidget
-        trigger={trigger}
-        position={position}
-        theme={theme}
-        featureRequests={featureRequests}
-        commentsForAgent={commentsForAgent}
-        optIn={optIn}
-        optInLink={optInLink}
-        optInScope={optInScope}
-        draggable={draggable}
-        components={components}
-        caption={caption}
-      />
+      <ShadowHostContext.Provider value={host}>
+        <TellfixWidget
+          trigger={trigger}
+          position={position}
+          theme={theme}
+          featureRequests={featureRequests}
+          commentsForAgent={commentsForAgent}
+          optIn={optIn}
+          optInLink={optInLink}
+          optInScope={optInScope}
+          draggable={draggable}
+          components={components}
+          caption={caption}
+        />
+      </ShadowHostContext.Provider>
     </TellfixProvider>,
   );
 

@@ -17,8 +17,13 @@
     "src/**/*.test.tsx",
     "src/test-setup.ts",
     "src/embed.ts",
-    "src/capture-entry.ts",
+    "src/app-entry.ts",
+    "src/capture-screenshot-entry.ts",
+    "src/capture-record-entry.ts",
+    "src/lib/load-app.ts",
     "src/lib/load-capture.ts",
+    "src/lib/sibling-script.ts",
+    "src/lib/vanilla-launcher.ts",
     "src/dev"
   ]
 }

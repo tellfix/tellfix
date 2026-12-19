@@ -19,20 +19,24 @@ const externals = [
   "react/jsx-runtime",
 ];
 
-/** The capture libraries, which `widget.js` must not contain. embed.ts hands
- *  core a loader that fetches them as `widget-capture.js`, so core's default
- *  loader is never called there; external, its `import()`s stay as two dead
- *  expressions instead of pulling both libraries into the bundle. */
+/** The capture libraries, which `widget.js` and `widget-app.js` must not
+ *  contain. embed.ts hands core a loader that fetches each mode's sibling
+ *  script (`widget-capture-screenshot.js` or `widget-capture-record.js`), so
+ *  core's default loader is never called there; external, its `import()`s stay
+ *  as dead expressions instead of pulling either library into the bundle. */
 const captureLibs = ["rrweb", "modern-screenshot"];
 
-// Four builds from one source:
+// Six builds from one source:
 //
-// - default: the script-tag bundle `widget.js`, a self-contained IIFE with
-//   React, core and the stylesheet (imported `?inline`) all bundled, so the
-//   host page loads one file up front.
-// - `--mode capture`: `widget-capture.js`, rrweb and modern-screenshot as a
-//   second IIFE, fetched by `widget.js` the first time someone captures. Most
-//   page views never file a report, so they never pay for these.
+// - default: the thin vanilla-DOM script-tag loader `widget.js`, with zero
+//   React, zero screens, and only minimal launcher CSS.
+// - `--mode app`: `widget-app.js`, an IIFE with React 19, @tellfix/react, all
+//   seven screens, and the full stylesheet, loaded lazily by `widget.js` on
+//   first user interaction.
+// - `--mode capture-screenshot`: `widget-capture-screenshot.js`,
+//   modern-screenshot as its own IIFE, fetched only when taking a screenshot.
+// - `--mode capture-record`: `widget-capture-record.js`, rrweb as its own IIFE,
+//   fetched only when recording a session.
 // - `--mode extension`: `extension/widget-ext.js`, the copy the browser
 //   extension (extension/) ships and injects into the pages it reports on.
 //   One IIFE with the capture libraries bundled in: an extension may only run
@@ -42,7 +46,9 @@ const captureLibs = ["rrweb", "modern-screenshot"];
 //   external so the host ends up with one copy of each.
 export default defineConfig(({ command, mode }) => {
   const lib = mode === "lib";
-  const capture = mode === "capture";
+  const app = mode === "app";
+  const captureScreenshot = mode === "capture-screenshot";
+  const captureRecord = mode === "capture-record";
   const extension = mode === "extension";
   return {
     plugins: [react(), tailwindcss()],
@@ -63,13 +69,35 @@ export default defineConfig(({ command, mode }) => {
           cssCodeSplit: false,
           emptyOutDir: false,
         }
-      : capture
+      : app
       ? {
           lib: {
-            entry: entry("./src/capture-entry.ts"),
-            name: "TellfixCapture",
+            entry: entry("./src/app-entry.ts"),
+            name: "TellfixApp",
             formats: ["iife"],
-            fileName: () => "widget-capture.js",
+            fileName: () => "widget-app.js",
+          },
+          rollupOptions: { external: captureLibs },
+          cssCodeSplit: false,
+          emptyOutDir: false,
+        }
+      : captureScreenshot
+      ? {
+          lib: {
+            entry: entry("./src/capture-screenshot-entry.ts"),
+            name: "TellfixCaptureScreenshot",
+            formats: ["iife"],
+            fileName: () => "widget-capture-screenshot.js",
+          },
+          emptyOutDir: false,
+        }
+      : captureRecord
+      ? {
+          lib: {
+            entry: entry("./src/capture-record-entry.ts"),
+            name: "TellfixCaptureRecord",
+            formats: ["iife"],
+            fileName: () => "widget-capture-record.js",
           },
           emptyOutDir: false,
         }
