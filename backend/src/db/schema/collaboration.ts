@@ -1,0 +1,99 @@
+import { index, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+
+import { users } from "./auth-schema.ts";
+import { issues } from "./issues.ts";
+import { projects } from "./projects.ts";
+
+// Normalized project-level tags governed by team admins. Renaming a tag updates
+// its display name everywhere immediately; deleting it removes its issue_tags
+// rows by foreign-key cascade.
+export const projectTags = pgTable(
+  "project_tags",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slug: text("slug").notNull(),
+    description: text("description"),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("project_tags_project_slug_idx").on(t.projectId, t.slug),
+    index("project_tags_project_idx").on(t.projectId),
+  ],
+);
+
+// Many-to-many join between issues and normalized project tags.
+export const issueTags = pgTable(
+  "issue_tags",
+  {
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => projectTags.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.issueId, t.tagId] }),
+    index("issue_tags_tag_idx").on(t.tagId),
+  ],
+);
+
+// Internal threaded discussion comments on an issue. Nesting is limited to one
+// level: replies carry `parentCommentId` pointing to a root comment.
+export const issueComments = pgTable(
+  "issue_comments",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    authorId: text("author_id").references(() => users.id, { onDelete: "set null" }),
+    parentCommentId: text("parent_comment_id").references((): AnyPgColumn => issueComments.id, { onDelete: "cascade" }),
+    body: text("body").notNull(),
+    resolvedAt: timestamp("resolved_at", { mode: "date", withTimezone: true }),
+    resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("issue_comments_issue_created_idx").on(t.issueId, t.createdAt),
+    index("issue_comments_parent_idx").on(t.parentCommentId),
+  ],
+);
+
+// Teammates @mentioned in an issue comment, for lookup and email alerts.
+export const commentMentions = pgTable(
+  "comment_mentions",
+  {
+    commentId: text("comment_id")
+      .notNull()
+      .references(() => issueComments.id, { onDelete: "cascade" }),
+    mentionedUserId: text("mentioned_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.commentId, t.mentionedUserId] }),
+    index("comment_mentions_user_idx").on(t.mentionedUserId),
+  ],
+);

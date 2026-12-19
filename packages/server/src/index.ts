@@ -2,11 +2,13 @@
 // the format itself.
 export {
   DEFAULT_INGEST_LIMITS,
+  detectRasterImageMime,
   parseIngest,
   type IngestFiles,
   type IngestLimits,
   type IngestRejection,
   type IngestResult,
+  type RasterImageMime,
 } from "./ingest.ts";
 export {
   DEFAULT_PNG_BOUNDS,

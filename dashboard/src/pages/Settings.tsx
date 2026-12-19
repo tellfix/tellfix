@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
@@ -20,6 +20,7 @@ import { WebhookDestination } from "../components/WebhookDestination";
 import { DiscordDestination, TeamsDestination } from "../components/ChatDestination";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
+import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { Button } from "../components/ui/button";
@@ -44,7 +45,7 @@ function DangerZone({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function destroy(e: React.FormEvent) {
+  async function destroy(e: React.SubmitEvent) {
     e.preventDefault();
     if (name !== project.name) return;
     setBusy(true);
@@ -195,6 +196,16 @@ export function Settings() {
           <CopyButton text={project.key} />
         </div>
       </SettingsSection>
+
+      {has("collaboration") && (
+        <SettingsSection
+          variant="heading"
+          label="Tags"
+          hint="Governed labels shared across this project's reports. Renaming or deleting a tag updates every report immediately."
+        >
+          <ProjectTagsSettings key={`tags:${project.id}`} projectId={project.id} canManage={admin} />
+        </SettingsSection>
+      )}
 
       {admin ? (
         <>

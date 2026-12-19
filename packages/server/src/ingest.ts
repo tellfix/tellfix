@@ -1,27 +1,11 @@
 import type { AppEventLog, CrashContext, FeedbackPayload } from "@tellfix/shared";
 import type { z } from "zod";
 import { appEventLogSchema, crashSchema, withoutTypedText } from "./app-events.ts";
-import {
-  DEFAULT_PNG_BOUNDS,
-  PNG_HEADER_BYTES,
-  hasPngSignature,
-  isPngWithinBounds,
-  parsePngIhdr,
-  type PngBounds,
-} from "./png.ts";
 import { feedbackSchema } from "./schema.ts";
 
-/** Upload caps in bytes, one per file part, plus PNG screenshot dimension bounds. */
+/** Upload caps in bytes, one per file part. */
 export interface IngestLimits {
   screenshotBytes: number;
-  /** Maximum PNG screenshot width in pixels. */
-  screenshotMaxWidth: number;
-  /** Maximum PNG screenshot height in pixels. */
-  screenshotMaxHeight: number;
-  /** Maximum PNG screenshot total pixels (`width * height`). */
-  screenshotMaxPixels: number;
-  /** Maximum estimated uncompressed PNG decoded byte size. */
-  screenshotMaxDecodedBytes: number;
   videoBytes: number;
   sessionBytes: number;
   audioBytes: number;
@@ -31,14 +15,10 @@ export interface IngestLimits {
   crashBytes: number;
 }
 
-/** Screenshot 5MB (up to 7680x7680, 25M pixels, 100 MiB decoded), video 50MB,
- *  session 15MB, audio 10MB, events and crash 1MB each. */
+/** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash
+ *  1MB each. */
 export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   screenshotBytes: 5 * 1024 * 1024,
-  screenshotMaxWidth: DEFAULT_PNG_BOUNDS.maxWidth,
-  screenshotMaxHeight: DEFAULT_PNG_BOUNDS.maxHeight,
-  screenshotMaxPixels: DEFAULT_PNG_BOUNDS.maxPixels,
-  screenshotMaxDecodedBytes: DEFAULT_PNG_BOUNDS.maxDecodedBytes,
   videoBytes: 50 * 1024 * 1024,
   sessionBytes: 15 * 1024 * 1024,
   audioBytes: 10 * 1024 * 1024,
@@ -69,11 +49,48 @@ export interface IngestRejection {
   body: { error: string; issues?: z.core.$ZodIssue[] };
 }
 
+/** The raster image MIME types accepted for screenshots. SVG is excluded
+ *  because it can carry executable script. */
+export type RasterImageMime = "image/png" | "image/jpeg" | "image/webp";
+
+/** Detect a supported raster image format from its leading magic bytes, or
+ *  return null for anything else (including SVG, HTML, or truncated files). */
+export function detectRasterImageMime(bytes: Uint8Array): RasterImageMime | null {
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
 export type IngestResult =
   | {
       ok: true;
       payload: FeedbackPayload;
       files: IngestFiles;
+      /** The server-verified raster MIME type of `files.screenshot`, when present. */
+      screenshotMime?: RasterImageMime;
       /** The `events` part, read and checked: its envelope, and each
        *  event's `at` and `type`. An `input` event keeps only its `field`
        *  (never what was typed); other fields are as sent. Store this, not
@@ -120,21 +137,19 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
 
   // --- capture: a screenshot, a session recording, or a video ---
   const screenshot = file(form, "screenshot");
+  let screenshotMime: RasterImageMime | undefined;
   if (screenshot) {
-    if (!screenshot.type.startsWith("image/")) return reject(400, "screenshot must be an image");
-    if (screenshot.size > limits.screenshotBytes) return reject(413, "screenshot too large");
-    const header = new Uint8Array(await screenshot.slice(0, PNG_HEADER_BYTES).arrayBuffer());
-    if (hasPngSignature(header)) {
-      const ihdr = parsePngIhdr(header);
-      if (!ihdr) return reject(400, "Invalid PNG screenshot");
-      const bounds: PngBounds = {
-        maxWidth: limits.screenshotMaxWidth,
-        maxHeight: limits.screenshotMaxHeight,
-        maxPixels: limits.screenshotMaxPixels,
-        maxDecodedBytes: limits.screenshotMaxDecodedBytes,
-      };
-      if (!isPngWithinBounds(ihdr, bounds)) return reject(413, "screenshot dimensions too large");
+    // The bytes decide the format, not the declared type: a client that says
+    // image/jpg, or labels a JPEG image/png, still gets its report through,
+    // and an SVG or HTML page calling itself image/png does not.
+    if (!screenshot.type.toLowerCase().startsWith("image/")) {
+      return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
     }
+    if (screenshot.size > limits.screenshotBytes) return reject(413, "screenshot too large");
+    const header = new Uint8Array(await screenshot.slice(0, 12).arrayBuffer());
+    const detectedMime = detectRasterImageMime(header);
+    if (!detectedMime) return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
+    screenshotMime = detectedMime;
   }
 
   const video = file(form, "video");
@@ -147,7 +162,11 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   if (session && session.size > limits.sessionBytes) return reject(413, "session too large");
 
   // --- audio (optional) ---
-  const audio = file(form, "audio");
+  // An empty clip (a recorder that handed over nothing) is no clip: the rest
+  // of the report still goes through, and one with nothing else is refused
+  // below like any report without content.
+  const audioPart = file(form, "audio");
+  const audio = audioPart && audioPart.size > 0 ? audioPart : undefined;
   if (audio) {
     if (!audio.type.startsWith("audio/")) return reject(400, "audio must be an audio file");
     if (audio.size > limits.audioBytes) return reject(413, "audio too large");
@@ -190,6 +209,7 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
     ok: true,
     payload: feedback,
     files: { screenshot, video, session, audio, events, crash: crashFile },
+    ...(screenshotMime && { screenshotMime }),
     ...(eventLog && { events: eventLog }),
     ...(crash && { crash }),
     form,

@@ -393,34 +393,125 @@ describe("POST /ingest", () => {
     expect((await post(fd)).status).toBe(400);
   });
 
+  it("stores a JPEG screenshot as a .jpg, whatever image type it was sent as", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0])], "shot.jpg", { type: "image/jpg" });
+
+    const res = await post(form(payload(project.key), jpeg));
+    expect(res.status).toBe(201);
+    const row = (await stored.issues(((await res.json()) as { id: string }).id))[0]!;
+    expect(row.screenshotKey).toMatch(/\/screenshot\.jpg$/);
+    // The close-up is cut from PNGs only.
+    expect(row.cropKey).toBeNull();
+  });
+
+  it("rejects SVG and spoofed PNG screenshots (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>svg-upload-test</text></svg>';
+
+    const svgForm = form(payload(project.key), null);
+    svgForm.append("screenshot", new File([svg], "screenshot.svg", { type: "image/svg+xml" }));
+    expect((await post(svgForm)).status).toBe(400);
+
+    const spoofedForm = form(payload(project.key), null);
+    spoofedForm.append("screenshot", new File([svg], "screenshot.png", { type: "image/png" }));
+    expect((await post(spoofedForm)).status).toBe(400);
+
+    expect(await getStore().issues.countForProject(project.id)).toBe(0);
+  });
+
   it("rejects a missing json part (400)", async () => {
     const fd = new FormData();
     fd.append("screenshot", pngFile());
     expect((await post(fd)).status).toBe(400);
   });
 
-  it("rejects an 8000x8000 PNG bomb with 413 before decoding or storing", async () => {
+  it("keeps a report whose audio file is 0 bytes, without the audio", async () => {
     const user = await makeUser();
     const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([], "voice.m4a", { type: "audio/mp4" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.screenshotKey).toBeTruthy();
+    expect(row?.audioKey).toBeNull();
+    expect(row?.audioMime).toBeNull();
+  });
 
-    // Valid PNG signature + IHDR declaring 8000x8000 8-bit RGBA (256 MB uncompressed).
-    const bombHeader = new Uint8Array(33);
-    bombHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-    const view = new DataView(bombHeader.buffer);
-    view.setUint32(8, 13, false);
-    view.setUint32(12, 0x49484452, false);
-    view.setUint32(16, 8000, false);
-    view.setUint32(20, 8000, false);
-    view.setUint8(24, 8);
-    view.setUint8(25, 6);
+  it("strips codec parameters from audio MIME type and stores under .m4a", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([new Uint8Array([1, 2, 3, 4])], "voice.m4a", { type: "audio/mp4;codecs=mp4a.40.2" }));
 
-    const beforeRss = process.memoryUsage().rss;
-    const res = await post(form(payload(project.key), new File([bombHeader], "bomb.png", { type: "image/png" })));
-    const afterRss = process.memoryUsage().rss;
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.audioKey).toBe(`${project.id}/${id}/audio.m4a`);
+    expect(row?.audioMime).toBe("audio/mp4");
+  });
 
-    expect(res.status).toBe(413);
-    expect(await res.json()).toEqual({ error: "screenshot dimensions too large" });
-    expect(afterRss - beforeRss).toBeLessThan(32 * 1024 * 1024);
+  it("sniffs MP4 container magic bytes even when uploaded as audio/webm", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    // ISO BMFF header: size (4 bytes) + "ftyp" + "M4A "
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([mp4Bytes], "voice.webm", { type: "audio/webm" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.audioKey).toBe(`${project.id}/${id}/audio.m4a`);
+    expect(row?.audioMime).toBe("audio/mp4");
+
+    const cookie = await authCookie(user.id);
+    const served = await app.request(`/api/files/${row?.audioKey}`, { headers: { cookie } });
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("audio/mp4");
+  });
+
+  it("names a codec-qualified video by its container", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key), null);
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.mp4", { type: "video/mp4;codecs=avc1" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.videoKey).toBe(`${project.id}/${id}/recording.mp4`);
+  });
+
+  it("sniffs WebM, Ogg, and WAV container magic bytes over mislabeled client MIME", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const cases = [
+      { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01]), ext: "webm", mime: "audio/webm" },
+      { bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00]), ext: "ogg", mime: "audio/ogg" },
+      {
+        bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]),
+        ext: "wav",
+        mime: "audio/wav",
+      },
+    ];
+
+    for (const c of cases) {
+      const fd = form(payload(project.key));
+      fd.append("audio", new File([c.bytes], "voice.bin", { type: "audio/mpeg" }));
+      const res = await post(fd);
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      const row = (await stored.issues(id))[0];
+      expect(row?.audioKey).toBe(`${project.id}/${id}/audio.${c.ext}`);
+      expect(row?.audioMime).toBe(c.mime);
+    }
   });
 });
 
