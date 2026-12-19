@@ -1,7 +1,14 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
+import { HTTPException } from "hono/http-exception";
+import {
+  crashSummary,
+  detectRasterImageMime,
+  parseIngest,
+  type IngestResult,
+  type RasterImageMime,
+} from "@tellfix/server";
 import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
@@ -15,6 +22,12 @@ import { runInBackground } from "../runtime/background.ts";
 import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type ProjectRecord, type Store } from "../store/types.ts";
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
+
+const SCREENSHOT_EXT: Record<RasterImageMime, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
 
 const AUDIO_EXT: Record<string, string> = {
   "audio/webm": "webm",
@@ -259,11 +272,17 @@ export async function acceptReport(
   let cropKey: string | null = null;
   if (screenshot) {
     const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
-    screenshotKey = `${project.id}/${issueId}/screenshot.png`;
-    await storage.put(screenshotKey, screenshotBytes, screenshot.type);
+    // parseIngest has read the format from the bytes; a caller that built
+    // `parsed` itself is held to the same rule, as a 400.
+    const screenshotMime = parsed.screenshotMime ?? detectRasterImageMime(screenshotBytes);
+    if (!screenshotMime) {
+      throw new HTTPException(400, { message: "screenshot must be a PNG, JPEG, or WebP image" });
+    }
+    screenshotKey = `${project.id}/${issueId}/screenshot.${SCREENSHOT_EXT[screenshotMime]}`;
+    await storage.put(screenshotKey, screenshotBytes, screenshotMime);
 
-    // Auto-crop the highlighted region into a second image (best-effort).
-    if (feedback.region) {
+    // Auto-crop the highlighted region into a second image (best-effort, PNG only).
+    if (feedback.region && screenshotMime === "image/png") {
       try {
         const cropBytes = await cropRegion(
           screenshotBytes,
