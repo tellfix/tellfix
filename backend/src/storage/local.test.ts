@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, sep } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LocalStorage } from "./local.ts";
 
@@ -37,6 +37,9 @@ describe("LocalStorage", () => {
     await writeFile(siblingFile, "sibling-secret");
 
     const storage = new LocalStorage({ publicUrl: "http://localhost:8787", dir });
+    // A canonical file the non-canonical spellings below would name.
+    await storage.put("a/b", new Uint8Array([5]), "text/plain");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const badKeys = [
       "",
       ".",
@@ -57,19 +60,28 @@ describe("LocalStorage", () => {
     for (const key of badKeys) {
       await expect(storage.put(key, new Uint8Array([9]), "text/plain")).rejects.toThrow();
       await expect(storage.read(key)).rejects.toThrow();
-      await expect(storage.delete([key])).rejects.toThrow();
+      // Nothing can be stored under a bad key, so delete skips it.
+      await expect(storage.delete([key])).resolves.toBeUndefined();
     }
+    expect(warn).toHaveBeenCalledTimes(badKeys.length);
+    warn.mockRestore();
 
-    // Outside files must remain completely untouched.
+    // Outside files, and the file the non-canonical keys spell, are untouched.
     expect(await readFile(outsideFile, "utf8")).toBe("outside-secret");
     expect(await readFile(siblingFile, "utf8")).toBe("sibling-secret");
+    expect(Array.from(await storage.read("a/b"))).toEqual([5]);
   });
 
-  it("does not delete valid keys when a batch contains an invalid key", async () => {
+  it("deletes the valid keys of a batch that also holds an invalid one", async () => {
     const storage = new LocalStorage({ publicUrl: "http://localhost:8787", dir });
-    await storage.put("p/keep/file.txt", new Uint8Array([42]), "text/plain");
-    await expect(storage.delete(["p/keep/file.txt", "../outside.txt"])).rejects.toThrow();
-    expect(Array.from(await storage.read("p/keep/file.txt"))).toEqual([42]);
+    const outsideFile = join(parentDir, "outside.txt");
+    await writeFile(outsideFile, "outside-secret");
+    await storage.put("p/gone/file.txt", new Uint8Array([42]), "text/plain");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await storage.delete(["../outside.txt", "p/gone/file.txt"]);
+    warn.mockRestore();
+    await expect(storage.read("p/gone/file.txt")).rejects.toThrow();
+    expect(await readFile(outsideFile, "utf8")).toBe("outside-secret");
   });
 
   it("handles relative and trailing-slash root directories", async () => {

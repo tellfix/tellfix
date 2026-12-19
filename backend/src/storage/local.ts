@@ -21,6 +21,8 @@ export class LocalStorage implements Storage {
     this.publicUrl = options.publicUrl;
   }
 
+  // Confines a key to `dir` by its path text. Symlinks under `dir` are the
+  // operator's own and are followed: no API writes one.
   private resolveKey(key: string): string {
     if (!isValidStorageKey(key)) {
       throw new Error(`Invalid storage key: ${JSON.stringify(key)}`);
@@ -49,8 +51,19 @@ export class LocalStorage implements Storage {
     return readFile(this.resolveKey(key));
   }
 
+  // A key put() would refuse has nothing stored under it, so it is skipped
+  // like any missing key: one bad key in a retention or redaction batch must
+  // not stop the rest of the batch from being deleted.
   async delete(keys: readonly string[]): Promise<void> {
-    const paths = keys.map((key) => this.resolveKey(key));
-    for (const full of paths) await rm(full, { force: true });
+    for (const key of keys) {
+      let full: string;
+      try {
+        full = this.resolveKey(key);
+      } catch {
+        console.warn(`[storage] not deleting invalid key ${JSON.stringify(key)}`);
+        continue;
+      }
+      await rm(full, { force: true });
+    }
   }
 }

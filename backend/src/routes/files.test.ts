@@ -126,6 +126,7 @@ describe("GET /api/files/*", () => {
       `/api/files/${PROJECT_A.id}/issue/%00file.txt`,
       `/api/files/${PROJECT_A.id}//file.txt`,
       `/api/files/${PROJECT_A.id}/issue/`,
+      `/api/files/`,
     ];
 
     for (const path of invalidKeyPaths) {
@@ -135,7 +136,9 @@ describe("GET /api/files/*", () => {
     expect(projectsGet).not.toHaveBeenCalled();
     expect(readSpy).not.toHaveBeenCalled();
 
-    // Dot-segment traversal (raw or percent-encoded) must also return 404 and never call storage.read.
+    // Dot segments, raw or percent-encoded, never reach the key check: the URL
+    // parser collapses them first. They land on another project's prefix,
+    // which projectAccess turns away, or outside the route altogether.
     const dotTraversalPaths = [
       `/api/files/${PROJECT_A.id}/../${PROJECT_B.id}/issue/file.txt`,
       `/api/files/${PROJECT_A.id}/%2e%2e/${PROJECT_B.id}/issue/file.txt`,
@@ -146,6 +149,7 @@ describe("GET /api/files/*", () => {
       const res = await rawGet(port, path);
       expect(res.status, `expected 404 for ${path}`).toBe(404);
     }
+    expect(projectsGet.mock.calls).toEqual([[PROJECT_B.id], [PROJECT_B.id]]);
     expect(readSpy).not.toHaveBeenCalled();
   });
 

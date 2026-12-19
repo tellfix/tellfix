@@ -11,8 +11,8 @@ import type { AppEnv } from "../types.ts";
 export const filesRoute = new Hono<AppEnv>().get("/*", async (c) => {
   const key = c.req.path.replace(/^\/api\/files\//, "");
   if (!isValidStorageKey(key)) return c.json({ error: "Not found" }, 404);
-  const projectId = key.split("/")[0];
-  if (!projectId) return c.json({ error: "Not found" }, 404);
+  // A valid key has a non-empty first segment: the project's id.
+  const projectId = key.split("/")[0] as string;
 
   const access = await projectAccess(c, projectId, "member");
   if (access instanceof Response) return access;
