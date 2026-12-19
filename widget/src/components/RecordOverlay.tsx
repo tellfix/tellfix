@@ -300,7 +300,7 @@ export function RecordOverlay({
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
           tabIndex={0}
           aria-label={recordCanvasAriaLabel(tool)}
-          className={`fixed inset-0 z-[2147483646] touch-none select-none focus:outline-none ${
+          className={`fixed inset-0 z-[2147483646] touch-none select-none focus-ring-none ${
             tool === "text" ? "cursor-text" : "cursor-crosshair"
           }`}
           onFocus={reticle.onFocus}
@@ -384,7 +384,7 @@ export function RecordOverlay({
                 aria-label="Remove mark"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
-                className="pointer-events-auto absolute flex h-[22px] w-[22px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+                className="pointer-events-auto absolute flex h-[22px] w-[22px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
                 style={{ left, top }}
               >
                 <X className="h-3 w-3" />
@@ -413,7 +413,7 @@ export function RecordOverlay({
             title="Cancel recording"
             aria-label="Cancel recording"
             onClick={onCancel}
-            className="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
           >
             <X className="h-3.5 w-3.5" />
             Cancel
@@ -457,7 +457,7 @@ export function RecordOverlay({
                 : "Voice on - click to mute"
           }
           aria-pressed={!muted && micOn}
-          className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40 ${
+          className={`flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs focus-ring disabled:opacity-40 ${
             micOn && !muted
               ? "bg-interactive-hover text-emphasis"
               : "text-muted hover:bg-interactive-hover hover:text-emphasis"
@@ -503,7 +503,7 @@ export function RecordOverlay({
           title="Colour"
           aria-label="Colour"
           onClick={() => setColor(nextColor)}
-          className="flex h-8 w-8 items-center justify-center rounded-full outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="flex h-8 w-8 items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
         >
           <span
             className="h-4 w-4 rounded-full border border-default"
@@ -523,7 +523,7 @@ export function RecordOverlay({
         <button
           type="button"
           onClick={onStop}
-          className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
         >
           <Square className="h-3 w-3" /> Stop
         </button>
@@ -551,7 +551,7 @@ function ToolButton({
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
-      className={`flex h-8 w-8 items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${
+      className={`flex h-8 w-8 items-center justify-center rounded-full focus-ring ${
         active
           ? "bg-brand text-on-brand"
           : "text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -580,7 +580,7 @@ function IconButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="flex h-8 w-8 items-center justify-center rounded-full text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-8 w-8 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

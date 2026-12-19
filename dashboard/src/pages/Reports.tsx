@@ -217,7 +217,7 @@ const ReportRow = memo(function ReportRow({
       onFocus={() => prefetchIssue(issue.id)}
       data-row
       // its row draws the focus (below), so it takes the whole row, tick box and all
-      className="group flex items-center gap-3.5 px-4 py-2.5 focus-visible:outline-none"
+      className="group flex items-center gap-3.5 px-4 py-2.5 focus-ring-none"
     >
       <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-background">
         {thumb ? (
@@ -1588,7 +1588,7 @@ export function Reports() {
             </span>
           </div>
           {hasReports && (
-            <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-within:ring-[3px] focus-within:ring-focus sm:max-w-xs">
+            <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-ring-within sm:max-w-xs">
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <input
                 ref={search}
@@ -1602,7 +1602,7 @@ export function Reports() {
                 placeholder="Search title, reporter, or page…"
                 aria-label="Search reports"
                 aria-keyshortcuts="/"
-                className="peer w-full min-w-0 bg-transparent text-sm text-emphasis outline-none placeholder:text-muted"
+                className="peer w-full min-w-0 bg-transparent text-sm text-emphasis focus-ring-none placeholder:text-muted"
               />
               {/* the key that comes here, until it has */}
               <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">/</Kbd>
@@ -1696,7 +1696,7 @@ export function Reports() {
                   value={assigneeFilter}
                   onValueChange={setAssigneeFilter}
                   align="end"
-                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
                   options={[
                     { value: "all", label: "All assignees" },
                     { value: "unassigned", label: "Unassigned" },
@@ -1710,7 +1710,7 @@ export function Reports() {
                   value={tagFilter}
                   onValueChange={setTagFilter}
                   align="end"
-                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
                   options={[
                     { value: "all", label: "All tags" },
                     ...projectTags.map((t) => ({ value: t.id, label: t.name })),
@@ -1736,7 +1736,7 @@ export function Reports() {
               <DropdownMenu>
                 <DropdownMenuTrigger
                   className={cn(
-                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus",
+                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs focus-ring",
                     activePriorities.size > 0
                       ? "bg-interactive-hover text-emphasis"
                       : "text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",
@@ -1777,7 +1777,7 @@ export function Reports() {
                   value={sort}
                   onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
                   align="end"
-                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
                   options={[
                     { value: "newest", label: "Newest" },
                     { value: "priority", label: "Priority" },

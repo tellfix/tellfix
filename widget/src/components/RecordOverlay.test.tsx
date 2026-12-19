@@ -168,9 +168,8 @@ describe("RecordOverlay", () => {
     const buttons = Array.from(container.querySelectorAll("button"));
     expect(buttons.length).toBeGreaterThanOrEqual(11);
     for (const btn of buttons) {
-      expect(btn.className).toContain("outline-none");
-      expect(btn.className).toContain("focus-visible:ring-[3px]");
-      expect(btn.className).toContain("focus-visible:ring-focus");
+      expect(btn.className.split(/\s+/)).toContain("focus-ring");
+      expect(btn.className).not.toContain("outline-none");
     }
   });
 });

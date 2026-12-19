@@ -128,6 +128,8 @@ describe("TellfixWidget", () => {
     expect(notice?.textContent).toContain("Shipped in 2.4.");
     // dismissed as soon as it shows, so the next page doesn't repeat it
     expect(dismiss).toHaveBeenCalledTimes(1);
+    // keyboard focus shows as an outline, which forced-colors mode keeps
+    expect(findButton("Dismiss")?.className.split(/\s+/)).toContain("focus-ring");
     act(() => findButton("Dismiss")?.click());
     expect(shadow()?.querySelector('[role="status"]')).toBeNull();
   });
