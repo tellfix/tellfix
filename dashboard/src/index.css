@@ -85,9 +85,11 @@
 }
 
 /* @tellfix/replay draws from its own --bb-replay-* properties; point them
-   at our tokens so the player sits in the dashboard like everything else. */
-.bb-replay,
-.bb-replay__error {
+   at our tokens so the player sits in the dashboard like everything else.
+   Its stylesheet comes later, with the report page's code, and sets the same
+   properties on .bb-replay: :root makes ours win whichever loads last. */
+:root .bb-replay,
+:root .bb-replay__error {
   --bb-replay-bg: var(--bg-elevated);
   --bb-replay-frame-bg: var(--bg-background);
   --bb-replay-fg: var(--text-emphasis);

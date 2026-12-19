@@ -3,7 +3,7 @@
 // Nothing here reads the environment; `fromEnv()` is the one way in that does.
 
 export { createApp, createRetryJob } from "./create-app.ts";
-export type { AiOptions, AppDeps, AppOptions, AuthOptions, BillingOptions } from "./deps.ts";
+export type { AiOptions, AppDeps, AppOptions, AuthOptions, BillingOptions, ProxyTrust } from "./deps.ts";
 export type { Embedder } from "./lib/embeddings.ts";
 export type { AppEnv } from "./types.ts";
 

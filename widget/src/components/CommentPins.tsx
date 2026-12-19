@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import { boxOf, onScreen, placePopover, useViewportTick } from "../lib/anchor.ts";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { boxOf, onScreen, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { pageOf, pinElement, visibleName, type CommentPin } from "../lib/comment-pins.ts";
 import { useFocusTrap } from "../lib/modal-focus.ts";
+import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 
 const PIN = 24;
@@ -31,8 +32,8 @@ export function CommentPins({
   const here = pageOf();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
 
-  const close = (id: string) => {
-    pendingFocusRef.current = { kind: "pin", id };
+  const close = (id: string, restoreFocus = true) => {
+    if (restoreFocus) pendingFocusRef.current = { kind: "pin", id };
     setOpen(null);
   };
 
@@ -112,7 +113,7 @@ export function CommentPins({
               aria-label={`Comment ${n}: ${pin.text}`}
               title={pin.text}
               onClick={() => setOpen(expanded ? null : pin.id)}
-              className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl hover:bg-brand-hover"
+              className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
               style={{ left: at.x, top: at.y }}
             >
               {n}
@@ -121,8 +122,10 @@ export function CommentPins({
               <PinCard
                 pin={pin}
                 n={n}
-                at={placePopover(at, CARD, viewport)}
-                onClose={() => close(pin.id)}
+                anchor={at}
+                viewport={viewport}
+                getTrigger={() => buttons.current.get(pin.id) ?? null}
+                onClose={(restoreFocus) => close(pin.id, restoreFocus)}
                 onRemove={() => handleRemove(pin.id)}
               />
             )}
@@ -136,40 +139,71 @@ export function CommentPins({
 function PinCard({
   pin,
   n,
-  at,
+  anchor,
+  viewport,
+  getTrigger,
   onClose,
   onRemove,
 }: {
   pin: CommentPin;
   n: number;
-  at: { left: number; top: number };
-  onClose: () => void;
+  anchor: Rect;
+  viewport: { width: number; height: number };
+  getTrigger: () => HTMLButtonElement | null;
+  onClose: (restoreFocus: boolean) => void;
   onRemove: () => void;
 }) {
   const title = useId();
-  const cardRef = useRef<HTMLDivElement>(null);
-  useFocusTrap(cardRef, { restoreFocus: false });
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState(CARD);
+  const onCloseRef = useRef(onClose);
+  const getTriggerRef = useRef(getTrigger);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+    getTriggerRef.current = getTrigger;
+  });
+
+  useLayoutEffect(() => {
+    const r = ref.current?.getBoundingClientRect();
+    if (r?.width && r.height) {
+      setSize((prev) =>
+        prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
+      );
+    }
+    // The card wraps to the viewport's width: measure again when it changes.
+  }, [pin.id, pin.text, pin.comment.quote, viewport.width, viewport.height]);
+
+  useDismissLayer(true, () => onCloseRef.current(true), 15);
+  useFocusTrap(ref, { restoreFocus: false });
+
+  useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const path = e.composedPath();
+      const card = ref.current;
+      const trigger = getTriggerRef.current();
+      if (card && path.includes(card)) return;
+      if (trigger && path.includes(trigger)) return;
+      onCloseRef.current(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, []);
+
+  const at = placePopover(anchor, size, viewport);
 
   return (
     <div
-      ref={cardRef}
+      ref={ref}
       role="dialog"
       aria-modal="true"
       aria-labelledby={title}
       className="fixed z-[2147483646] w-72 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
       style={at}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-        }
-      }}
     >
       <PanelHeader
         title={`Comment ${n}`}
         titleId={title}
-        onClose={onClose}
+        onClose={() => onClose(true)}
         closeLabel="Close comment"
         closeAutoFocus
         className="mb-2"

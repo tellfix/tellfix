@@ -399,12 +399,14 @@ describe("widget keyboard accessibility and live regions", () => {
     try {
       act(() => {
         root.render(
-          <CommentOverlay
-            onPick={() => ({ element: 'button "Buy now"' })}
-            onUnpick={() => {}}
-            onSubmit={() => {}}
-            onCancel={() => {}}
-          />,
+          <div data-tellfix-host="">
+            <CommentOverlay
+              onPick={() => ({ element: 'button "Buy now"' })}
+              onUnpick={() => {}}
+              onSubmit={() => {}}
+              onCancel={() => {}}
+            />
+          </div>,
         );
       });
 
