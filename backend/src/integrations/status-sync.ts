@@ -45,10 +45,10 @@ export type SyncTarget = Awaited<ReturnType<IntegrationStore["deliveryTargets"]>
  *  Shortcut) or by its id (Linear). */
 export type SentItem = Pick<DeliveryRecord, "externalId" | "externalUrl">;
 
-export type SetResult = { ok: true } | { ok: false; error: string };
+type SetResult = { ok: true } | { ok: false; error: string };
 
 /** Moves one item to the side a report status is on. */
-export type SetSide = (status: IssueStatus) => Promise<SetResult>;
+type SetSide = (status: IssueStatus) => Promise<SetResult>;
 
 /** What a tool gives the sync. */
 export interface StatusSync {

@@ -83,6 +83,18 @@ export function VoiceNote({
     setPhase("stopping");
     try {
       const blob = await rec.stop();
+      if (blob.size === 0) {
+        const message = "No audio recorded - try again";
+        envelopeRef.current = [];
+        setEnvelope([]);
+        setSecs(0);
+        setClipUrl("");
+        setErr(message);
+        setPhase("idle");
+        onChange(null);
+        onErrorRef.current?.(message);
+        return;
+      }
       setEnvelope(envelopeRef.current);
       setClipUrl(URL.createObjectURL(blob));
       setPhase("recorded");

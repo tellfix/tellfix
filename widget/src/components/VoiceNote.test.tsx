@@ -142,6 +142,31 @@ describe("VoiceNote", () => {
     expect(button("Record a voice note")?.disabled).toBe(false);
   });
 
+  it("resets to idle with a retry error when recording yields a 0-byte clip", async () => {
+    const onChange = vi.fn();
+    const onError = vi.fn();
+    const phases: string[] = [];
+    mic.stop.mockResolvedValueOnce(new Blob([], { type: "audio/mp4" }));
+
+    act(() =>
+      root.render(
+        <VoiceNote onChange={onChange} onPhaseChange={(p) => phases.push(p)} onError={onError} />,
+      ),
+    );
+    act(() => button("Record a voice note")?.click());
+    mic.grant();
+    await settle();
+    await act(async () => button("Stop recording")?.click());
+    await settle();
+
+    expect(phases).toEqual(["idle", "requesting", "recording", "stopping", "idle"]);
+    expect(onChange).toHaveBeenCalledWith(null);
+    expect(container.textContent).toContain("No audio recorded - try again");
+    expect(onError).toHaveBeenCalledWith("No audio recorded - try again");
+    expect(button("Record a voice note")?.disabled).toBe(false);
+    expect(container.querySelector("audio")).toBeNull();
+  });
+
   it("calls onError when stopping a recording fails", async () => {
     const onError = vi.fn();
     mic.stop.mockRejectedValueOnce(new Error("encoder failed"));
