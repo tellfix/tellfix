@@ -27,8 +27,13 @@ describe("modulesFrom", () => {
     expect(modulesFrom(null).has("reviewLinks")).toBe(false);
   });
 
+  it("has collaboration only when the backend says so", () => {
+    expect(modulesFrom({ modules: ["collaboration"] }).has("collaboration")).toBe(true);
+    expect(modulesFrom(null).has("collaboration")).toBe(false);
+  });
+
   it("knows every part, so a failed /api/me can assume them all", () => {
-    expect(EVERY_MODULE).toEqual([...ALL_MODULES, "tokens", "reviewLinks"]);
+    expect(EVERY_MODULE).toEqual([...ALL_MODULES, "tokens", "reviewLinks", "collaboration"]);
   });
 
   it("ignores modules this dashboard doesn't know", () => {

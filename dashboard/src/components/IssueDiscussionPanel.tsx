@@ -1,0 +1,508 @@
+import { useMemo, useState } from "react";
+import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
+import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+
+import { api, isAuthRedirect } from "../lib/api";
+import { mentionHandle, mentionsInBody } from "../lib/mentions";
+import { describeEvent } from "../lib/triage";
+import { cn, timeAgo } from "../lib/utils";
+import { Button } from "./ui/button";
+
+function initials(name?: string, email?: string): string {
+  const source = (name?.trim() || email?.trim() || "?").toUpperCase();
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0]?.[0] ?? ""}${parts[1]?.[0] ?? ""}`;
+  return source.slice(0, 2);
+}
+
+/** Renders comment body text with `@mention` tokens emphasized. */
+function CommentBody({ body }: { body: string }) {
+  const parts = body.split(/(@[a-zA-Z0-9._-]+)/g);
+  return (
+    <p className="whitespace-pre-wrap wrap-anywhere text-xs leading-relaxed text-default">
+      {parts.map((part, idx) =>
+        part.startsWith("@") && part.length > 1 ? (
+          <span key={idx} className="rounded-sm bg-background px-1 font-bold text-emphasis">
+            {part}
+          </span>
+        ) : (
+          <span key={idx}>{part}</span>
+        ),
+      )}
+    </p>
+  );
+}
+
+/** Finds an active `@query` token at the end of a draft string for mention autocomplete. */
+function activeMentionQuery(text: string): string | null {
+  const match = /(?:^|\s)@([a-zA-Z0-9._-]*)$/.exec(text);
+  return match ? (match[1] ?? "") : null;
+}
+
+/**
+ * Lower right-rail tabbed panel for IssueDetailPane:
+ * - Discussion tab: 1-level threaded comments, @mention autocomplete, resolve/reopen, edit/delete.
+ * - Activity tab: system triage events only (status, priority, assignee, tags, close_reason, duplicate_of).
+ */
+export function IssueDiscussionPanel({
+  issue,
+  comments,
+  events,
+  members,
+  currentUserId,
+  teamAdmin,
+  collaborationOn,
+  onCommentsChange,
+}: {
+  issue: Issue;
+  comments: readonly IssueComment[];
+  events: readonly IssueEvent[];
+  members: readonly TeamMember[];
+  currentUserId?: string;
+  /** Owners and admins may delete anyone's comment; others only their own. */
+  teamAdmin: boolean;
+  collaborationOn: boolean;
+  onCommentsChange: (next: IssueComment[]) => void;
+}) {
+  const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
+  const [draft, setDraft] = useState("");
+  const [mentionedIds, setMentionedIds] = useState<string[]>([]);
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBody, setEditBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const threads = useMemo(() => {
+    const roots = comments.filter((c) => !c.parentCommentId);
+    const repliesByParent = new Map<string, IssueComment[]>();
+    for (const c of comments) {
+      if (!c.parentCommentId) continue;
+      const list = repliesByParent.get(c.parentCommentId) ?? [];
+      list.push(c);
+      repliesByParent.set(c.parentCommentId, list);
+    }
+    return roots.map((root) => ({
+      root,
+      replies: repliesByParent.get(root.id) ?? [],
+    }));
+  }, [comments]);
+
+  const unresolvedCount = useMemo(
+    () => threads.filter((t) => !t.root.resolvedAt).length,
+    [threads],
+  );
+
+  const mentionQuery = activeMentionQuery(draft);
+  const mentionCandidates = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const q = mentionQuery.toLowerCase();
+    return members
+      .filter((m) => (m.name?.toLowerCase().includes(q) ?? false) || m.email.toLowerCase().includes(q))
+      .slice(0, 5);
+  }, [mentionQuery, members]);
+
+  function insertMention(member: TeamMember) {
+    const handle = mentionHandle(member);
+    setDraft((prev) => prev.replace(/@([a-zA-Z0-9._-]*)$/, `@${handle} `));
+    setMentionedIds((prev) => (prev.includes(member.userId) ? prev : [...prev, member.userId]));
+  }
+
+  async function postRootComment(e: React.FormEvent) {
+    e.preventDefault();
+    const body = draft.trim();
+    if (!body || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const mentioned = mentionsInBody(body, mentionedIds, members);
+      const created = await api.createIssueComment(issue.id, {
+        body,
+        mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
+      });
+      onCommentsChange([...comments, created]);
+      setDraft("");
+      setMentionedIds([]);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function postReply(parentId: string) {
+    const body = (replyDrafts[parentId] ?? "").trim();
+    if (!body || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api.createIssueComment(issue.id, {
+        body,
+        parentCommentId: parentId,
+      });
+      onCommentsChange([...comments, created]);
+      setReplyDrafts((prev) => ({ ...prev, [parentId]: "" }));
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleResolve(comment: IssueComment) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.resolveIssueComment(issue.id, comment.id, !comment.resolvedAt);
+      onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEdit(commentId: string) {
+    const body = editBody.trim();
+    if (!body || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateIssueComment(issue.id, commentId, { body });
+      onCommentsChange(comments.map((c) => (c.id === updated.id ? updated : c)));
+      setEditingId(null);
+      setEditBody("");
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removeComment(comment: IssueComment) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteIssueComment(issue.id, comment.id);
+      onCommentsChange(comments.filter((c) => c.id !== comment.id && c.parentCommentId !== comment.id));
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
+  const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
+
+  return (
+    <section aria-label="Discussion and activity" className="mb-6">
+      <div role="tablist" className="mb-3 flex items-center gap-1">
+        {collaborationOn && (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={effectiveTab === "discussion"}
+            onClick={() => setManualTab("discussion")}
+            className={cn(
+              "border-b-2 px-2.5 py-1.5 text-sm",
+              effectiveTab === "discussion"
+                ? "border-current text-emphasis"
+                : "border-transparent text-muted hover:text-emphasis",
+            )}
+          >
+            Discussion <span className="text-xs tabular-nums">{comments.length}</span>
+          </button>
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={effectiveTab === "activity"}
+          onClick={() => setManualTab("activity")}
+          className={cn(
+            "border-b-2 px-2.5 py-1.5 text-sm",
+            effectiveTab === "activity"
+              ? "border-current text-emphasis"
+              : "border-transparent text-muted hover:text-emphasis",
+          )}
+        >
+          Activity <span className="text-xs tabular-nums">{events.length + 1}</span>
+        </button>
+        {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
+          <span className="ml-auto text-xs text-muted tabular-nums">
+            {unresolvedCount} open
+          </span>
+        )}
+      </div>
+
+      {effectiveTab === "discussion" ? (
+        <div className="space-y-3">
+          {error && <p className="text-xs text-error">{error}</p>}
+
+          {threads.length === 0 ? (
+            <div className="rounded-xl bg-elevated px-4 py-5 text-center">
+              <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
+              <p className="text-xs text-muted">No discussion yet. Mention a teammate with @ to loop them in.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {threads.map(({ root, replies }) => {
+                const resolved = Boolean(root.resolvedAt);
+                const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
+                const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
+                return (
+                  <div
+                    key={root.id}
+                    className={cn("rounded-xl bg-elevated p-3.5 space-y-2.5", resolved && "opacity-75")}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          aria-hidden
+                          className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
+                        >
+                          {initials(root.author?.name, root.author?.email)}
+                        </span>
+                        <div className="min-w-0">
+                          <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                          <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void toggleResolve(root)}
+                          aria-label={resolved ? "Reopen thread" : "Resolve thread"}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                        >
+                          {resolved ? (
+                            <>
+                              <RotateCcw className="size-3" aria-hidden />
+                              Reopen
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="size-3" aria-hidden />
+                              Resolve
+                            </>
+                          )}
+                        </button>
+                        {isAuthor && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditingId(root.id);
+                              setEditBody(root.body);
+                            }}
+                            aria-label="Edit comment"
+                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                          >
+                            <Pencil className="size-3" />
+                          </button>
+                        )}
+                        {(isAuthor || teamAdmin) && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void removeComment(root)}
+                            aria-label="Delete thread"
+                            className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                          >
+                            <Trash2 className="size-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {editingId === root.id ? (
+                      <div className="space-y-2">
+                        <textarea
+                          value={editBody}
+                          onChange={(e) => setEditBody(e.target.value)}
+                          rows={2}
+                          className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <Button size="sm" disabled={busy || !editBody.trim()} onClick={() => void saveEdit(root.id)}>
+                            <Check className="size-3" /> Save
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <CommentBody body={root.body} />
+                    )}
+
+                    {resolved && (
+                      <p className="text-xs text-muted">
+                        Resolved{root.resolvedByUser?.name ? ` by ${root.resolvedByUser.name}` : ""}
+                      </p>
+                    )}
+
+                    {replies.length > 0 && (
+                      <div className="space-y-2 pl-3">
+                        {replies.map((reply) => {
+                          const replyAuthor = reply.author?.name ?? reply.author?.email ?? "Teammate";
+                          const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
+                          return (
+                            <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-xs font-bold text-emphasis">
+                                  {replyAuthor}{" "}
+                                  <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
+                                </span>
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  {isReplyAuthor && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setEditingId(reply.id);
+                                        setEditBody(reply.body);
+                                      }}
+                                      aria-label="Edit reply"
+                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-emphasis"
+                                    >
+                                      <Pencil className="size-3" />
+                                    </button>
+                                  )}
+                                  {(isReplyAuthor || teamAdmin) && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void removeComment(reply)}
+                                      aria-label="Delete reply"
+                                      className="rounded-md p-1 text-muted hover:bg-interactive-hover hover:text-error"
+                                    >
+                                      <Trash2 className="size-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              {editingId === reply.id ? (
+                                <div className="space-y-2">
+                                  <textarea
+                                    value={editBody}
+                                    onChange={(e) => setEditBody(e.target.value)}
+                                    rows={2}
+                                    className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
+                                  />
+                                  <div className="flex items-center gap-1.5">
+                                    <Button
+                                      size="sm"
+                                      disabled={busy || !editBody.trim()}
+                                      onClick={() => void saveEdit(reply.id)}
+                                    >
+                                      Save
+                                    </Button>
+                                    <Button size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                                      Cancel
+                                    </Button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <CommentBody body={reply.body} />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void postReply(root.id);
+                      }}
+                      className="flex items-center gap-1.5 pl-3"
+                    >
+                      <input
+                        value={replyDrafts[root.id] ?? ""}
+                        onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [root.id]: e.target.value }))}
+                        placeholder="Reply to thread…"
+                        aria-label="Reply to thread"
+                        disabled={busy}
+                        className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis placeholder:text-muted focus-ring"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !(replyDrafts[root.id] ?? "").trim()}
+                        aria-label="Send reply"
+                        className="grid size-7 shrink-0 place-items-center rounded-md border border-interactive text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-40"
+                      >
+                        <Send className="size-3" />
+                      </button>
+                    </form>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
+            <textarea
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && draft.trim()) {
+                  e.preventDefault();
+                  void postRootComment(e);
+                }
+              }}
+              rows={2}
+              disabled={busy}
+              placeholder="New comment… Use @ to mention teammates"
+              aria-label="New comment"
+              className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis placeholder:text-muted focus-ring"
+            />
+            {mentionCandidates.length > 0 && (
+              <ul
+                role="listbox"
+                aria-label="Mention teammate"
+                className="rounded-lg border border-default bg-background p-1"
+              >
+                {mentionCandidates.map((m) => (
+                  <li key={m.userId}>
+                    <button
+                      type="button"
+                      onClick={() => insertMention(m)}
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs text-emphasis hover:bg-interactive-hover"
+                    >
+                      <span className="truncate font-bold">{m.name ?? m.email}</span>
+                      <span className="truncate text-muted">{m.email}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted">Cmd/Ctrl + Enter to post</span>
+              <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
+                Post
+              </Button>
+            </div>
+          </form>
+        </div>
+      ) : (
+        <ol className="space-y-2 px-1 text-xs">
+          <li className="flex items-baseline justify-between gap-3">
+            <span className="text-default">Reported</span>
+            <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
+          </li>
+          {events.map((e) => (
+            <li key={e.id} className="flex items-baseline justify-between gap-3">
+              <span className="text-default">{describeEvent(e)}</span>
+              <span className="shrink-0 text-xs text-muted">{timeAgo(e.createdAt)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}

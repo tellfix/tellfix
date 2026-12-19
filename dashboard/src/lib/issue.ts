@@ -1,4 +1,4 @@
-import type { CapturedMetadata, Importance, Issue, IssuePriority } from "@tellfix/shared";
+import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
 import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
@@ -67,11 +67,6 @@ export function importSourceName(source: string): string {
   return known[source] ?? source;
 }
 
-/** Reports is for what's broken; feature requests live under Features. */
-export function isBugReport(issue: Pick<Issue, "kind">): boolean {
-  return issue.kind !== "feature";
-}
-
 /** The Reports-page filter pills: what each report carries. */
 export const REPORT_FILTERS = [
   { key: "all", label: "All", match: () => true },
@@ -89,14 +84,6 @@ export function shownFilters(issues: Issue[]): typeof REPORT_FILTERS[number][] {
   return REPORT_FILTERS.filter((f) => f.key === "all" || issues.some(f.match));
 }
 
-/** The filter in force: the one picked, unless its pill isn't shown for this
- *  list (another project with no recordings, say) - then All, rather than an
- *  empty list filtered by a pill nobody can see to turn off. */
-export function activeFilter(picked: ReportFilterKey, issues: Issue[] | null): ReportFilterKey {
-  if (!issues) return picked;
-  return shownFilters(issues).some((f) => f.key === picked) ? picked : "all";
-}
-
 const IMPORTANCE_LABEL: Record<Importance, string> = {
   nice: "Nice to have",
   important: "Important",
@@ -107,25 +94,6 @@ const IMPORTANCE_LABEL: Record<Importance, string> = {
  *  without. The same words as the ticket. */
 export function importanceLabel(importance: Importance): string {
   return IMPORTANCE_LABEL[importance];
-}
-
-/** The full list pipeline: project untick (all view) → priority → type filter → search. */
-export function visibleReports(
-  issues: Issue[],
-  opts: {
-    filter: ReportFilterKey;
-    query: string;
-    priorities?: ReadonlySet<IssuePriority>;
-    hiddenProjects?: ReadonlySet<string>;
-  },
-): Issue[] {
-  const active = REPORT_FILTERS.find((f) => f.key === opts.filter) ?? REPORT_FILTERS[0];
-  const priorities = opts.priorities && opts.priorities.size > 0 ? opts.priorities : undefined;
-  return issues
-    .filter((i) => !opts.hiddenProjects?.has(i.projectId))
-    .filter((i) => !priorities || priorities.has(i.priority))
-    .filter(active.match)
-    .filter((i) => matchesIssue(i, opts.query));
 }
 
 /** Newest first by createdAt (ISO strings compare lexically). Needed when

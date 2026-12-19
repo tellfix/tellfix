@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
@@ -108,7 +108,7 @@ export function ProjectSwitcher({
     };
   }, [open, busy]);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
