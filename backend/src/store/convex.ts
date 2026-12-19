@@ -106,6 +106,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async update(id, patch) {
         return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
       },
+      async isEmailUnsubscribed(projectId, email) {
+        return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
+      },
+      async unsubscribeEmail(projectId, email) {
+        await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
+      },
       async recordInstallSignal(id, signal) {
         await convex.mutation(api.projects.recordInstallSignal, {
           id,
@@ -164,6 +170,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           status: outcome.status,
           ...(outcome.status === "done" && { text: outcome.text }),
         });
+      },
+      async markEmailSent(id, kind, at) {
+        await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },
     },
 
@@ -697,7 +706,17 @@ function toProject(
   row: Stamped<
     Omit<
       ProjectRecord,
-      "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey" | "installOkAt" | "installBlockedAt"
+      | "key"
+      | "teamId"
+      | "allowedApps"
+      | "sentryOrg"
+      | "aiKey"
+      | "emailCapture"
+      | "sendReceiptEmail"
+      | "sendResolutionEmail"
+      | "teamAlertEmails"
+      | "installOkAt"
+      | "installBlockedAt"
     >,
     "createdAt"
   > & {
@@ -706,6 +725,10 @@ function toProject(
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
+    emailCapture?: ProjectRecord["emailCapture"];
+    sendReceiptEmail?: boolean;
+    sendResolutionEmail?: boolean;
+    teamAlertEmails?: string[];
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -719,6 +742,10 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    emailCapture: row.emailCapture ?? "off",
+    sendReceiptEmail: row.sendReceiptEmail ?? false,
+    sendResolutionEmail: row.sendResolutionEmail ?? false,
+    teamAlertEmails: row.teamAlertEmails ?? [],
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -747,6 +774,8 @@ type IssueDoc = Omit<
   | "embedding"
   | "importSource"
   | "importId"
+  | "receiptEmailSentAt"
+  | "resolutionEmailSentAt"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
@@ -757,6 +786,8 @@ type IssueDoc = Omit<
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    receiptEmailSentAt?: number | null;
+    resolutionEmailSentAt?: number | null;
   };
 
 function toIssue({
@@ -769,6 +800,8 @@ function toIssue({
   embedding,
   importSource,
   importId,
+  receiptEmailSentAt,
+  resolutionEmailSentAt,
   ...row
 }: IssueDoc): IssueRecord {
   return {
@@ -789,6 +822,8 @@ function toIssue({
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
     statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
+    receiptEmailSentAt: receiptEmailSentAt == null ? null : new Date(receiptEmailSentAt),
+    resolutionEmailSentAt: resolutionEmailSentAt == null ? null : new Date(resolutionEmailSentAt),
   };
 }
 

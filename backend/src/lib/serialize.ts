@@ -129,6 +129,12 @@ export async function toIssue(
     ...(row.importSource !== null &&
       row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
     ...(deliveryRows && { deliveries: deliveryRows.map(toDelivery) }),
+    ...((row.receiptEmailSentAt || row.resolutionEmailSentAt) && {
+      emails: {
+        ...(row.receiptEmailSentAt && { receiptSentAt: row.receiptEmailSentAt.toISOString() }),
+        ...(row.resolutionEmailSentAt && { resolutionSentAt: row.resolutionEmailSentAt.toISOString() }),
+      },
+    }),
   };
 }
 
@@ -176,6 +182,10 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps,
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
+    emailCapture: row.emailCapture,
+    sendReceiptEmail: row.sendReceiptEmail,
+    sendResolutionEmail: row.sendResolutionEmail,
+    teamAlertEmails: row.teamAlertEmails,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),

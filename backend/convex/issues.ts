@@ -309,6 +309,22 @@ export const setTranscript = serverMutation({
   },
 });
 
+export const markEmailSent = serverMutation({
+  args: {
+    id: v.string(),
+    kind: v.union(v.literal("receipt"), v.literal("resolution")),
+    at: v.number(),
+  },
+  handler: async (ctx, { id, kind, at }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(row._id, kind === "receipt" ? { receiptEmailSentAt: at } : { resolutionEmailSentAt: at });
+  },
+});
+
 /** Applies one triage patch to every listed issue as planTriageWrite decides.
  *  One mutation, so all of it commits or (if the patch is rejected for any
  *  issue) none of it does. Returns the issues that exist, after the change. */

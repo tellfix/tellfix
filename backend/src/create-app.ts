@@ -34,6 +34,7 @@ import { issueShareRoute, sharedRoute } from "./routes/shares.ts";
 import { signInOptions } from "./routes/sign-in-options.ts";
 import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
+import { unsubscribeRoute } from "./routes/unsubscribe.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
   azureDevopsWebhook,
@@ -90,6 +91,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   app.route("/ingest", ingest);
   // Public signed file links, embedded in external tickets (GitHub issue bodies).
   app.route("/f", publicFiles);
+  // Public signed one-click unsubscribe links for automated reporter emails.
+  app.route("/unsubscribe", unsubscribeRoute);
   // Public marketing waitlist capture - CORS-scoped to the marketing origins.
   if (store.waitlist) app.route("/waitlist", createWaitlistRoute(options.marketingOrigins));
   // Public webhooks - authenticated by signature, not by a session, so they

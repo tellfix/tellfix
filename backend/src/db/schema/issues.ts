@@ -91,6 +91,9 @@ export const issues = pgTable(
   // every report the widget sent.
   importSource: text("import_source"),
   importId: text("import_id"),
+  // When automated reporter emails were sent for this issue.
+  receiptEmailSentAt: timestamp("receipt_email_sent_at", { mode: "date", withTimezone: true }),
+  resolutionEmailSentAt: timestamp("resolution_email_sent_at", { mode: "date", withTimezone: true }),
   },
   (t) => [
     index("issues_feature_id_idx").on(t.featureId),

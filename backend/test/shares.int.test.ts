@@ -93,6 +93,8 @@ async function seedReport() {
     mentionedUserIds: [],
   });
   await getStore().issues.setTranscript(issueId, "audio", { status: "done", text: "The checkout button froze." });
+  // The reporter got a receipt at the address they gave (#69): the Team's business.
+  await getStore().issues.markEmailSent(issueId, "receipt", new Date());
 
   return { me, project, cookie, issueId };
 }
@@ -208,7 +210,7 @@ describe("guest report share links", () => {
 
     // Internal fields omitted: no project id (not even inside a storage key),
     // no deliveries, assignee, tags or the Team's discussion.
-    for (const field of ["projectId", "deliveries", "assigneeId", "assignee", "tags", "unresolvedThreadCount"]) {
+    for (const field of ["projectId", "deliveries", "assigneeId", "assignee", "tags", "unresolvedThreadCount", "emails"]) {
       expect(guest[field]).toBeUndefined();
     }
     expect(raw).not.toContain(project.id);

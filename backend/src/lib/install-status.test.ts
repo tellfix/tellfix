@@ -21,6 +21,10 @@ function makeProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
     allowedApps: [],
     sentryOrg: null,
     aiKey: null,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
     createdAt: new Date("2026-01-01T00:00:00Z"),
     ...overrides,
   };

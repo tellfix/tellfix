@@ -243,8 +243,15 @@
     {
       "idx": 34,
       "version": "7",
-      "when": 1797709234174,
-      "tag": "0034_issue_shares",
+      "when": 1797708759566,
+      "tag": "0034_email_capture_and_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797709666126,
+      "tag": "0035_issue_shares",
       "breakpoints": true
     }
   ]

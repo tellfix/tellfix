@@ -41,10 +41,11 @@ export interface IssueSharePatch {
 
 /** GET /api/shared/:token: read-only guest report payload. Leaves out what
  *  only the Team sees: its project id, deliveries, merges, feature, assignee,
- *  tags and discussion. Unless `includeReporter` is true, it also leaves out the
- *  reporter's identity, custom fields and review link, and the headers and
- *  bodies of captured requests. File URLs go through the share's own token,
- *  and each file's `key` is its kind, not a storage key. */
+ *  tags, discussion, and which emails went to the reporter. Unless
+ *  `includeReporter` is true, it also leaves out the reporter's identity
+ *  (with any email the widget captured), custom fields and review link, and
+ *  the headers and bodies of captured requests. File URLs go through the
+ *  share's own token, and each file's `key` is its kind, not a storage key. */
 export type SharedIssue = Omit<
   Issue,
   | "projectId"
@@ -58,6 +59,7 @@ export type SharedIssue = Omit<
   | "assignee"
   | "tags"
   | "unresolvedThreadCount"
+  | "emails"
 > & {
   projectName: string;
 };

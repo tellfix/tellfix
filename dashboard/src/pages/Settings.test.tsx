@@ -33,6 +33,10 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     allowedApps: [],
     sentryOrg: "acme-sentry",
     aiKey: true,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -292,7 +296,7 @@ describe("Settings page", () => {
       "Tools",
     ]);
     expect(button("General").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Danger zone"]);
+    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Notifications", "Danger zone"]);
 
     await click("Install");
     await flush();
