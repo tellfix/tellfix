@@ -1,7 +1,7 @@
 import type { CapturedMetadata, ComponentInfo, Identity, PageComment, ReportField, SentryContext } from "@tellfix/shared";
 import { redactUrl } from "./redact.ts";
 import { earlyErrors } from "./early.ts";
-import { onConsole, type TrailSnapshot } from "./trail.ts";
+import { cut, onConsole, TEXT_MAX, type TrailSnapshot } from "./trail.ts";
 
 const MAX_ERRORS = 20;
 
@@ -16,12 +16,13 @@ export interface ErrorLog {
 
 /** Start collecting console errors and uncaught exceptions into a new buffer
  *  of the last `max` (default 20), starting with any the <head> snippet kept
- *  from before (`EARLY_SNIPPET`). `console.error` is patched while any log is
+ *  from before (`EARLY_SNIPPET`). Each is cut at 2,000 characters, as the
+ *  trail cuts its lines. `console.error` is patched while any log is
  *  listening; call `stop()` when done. */
 export function captureErrors({ max = MAX_ERRORS }: { max?: number } = {}): ErrorLog {
   const buffer: string[] = [];
   const push = (msg: string) => {
-    buffer.push(msg);
+    buffer.push(cut(msg, TEXT_MAX));
     while (buffer.length > max) buffer.shift();
   };
   // read before the patch below, so nothing is in both

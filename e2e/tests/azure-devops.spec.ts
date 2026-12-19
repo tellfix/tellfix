@@ -22,7 +22,8 @@ test("a report from the app becomes an Azure DevOps work item with its files", a
   });
 
   await test.step("connect Azure DevOps with a token", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await grace.say("connects Azure DevOps with an organization and a personal access token");
     await card.getByLabel("Organization").fill("acme");
     await card.getByLabel("Personal access token").fill("fake-pat");

@@ -17,6 +17,7 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     priority: "none",
     closeReason: null,
     duplicateOf: null,
+    assigneeId: null,
     statusChangedAt: null,
     kind: "bug",
     importance: null,
@@ -41,6 +42,8 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     importId: null,
     metadata: {} as IssueRecord["metadata"],
     embedding: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
     ...over,
   };
 }

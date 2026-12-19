@@ -4,7 +4,7 @@ import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix
 
 import { api, isAuthRedirect } from "../lib/api";
 
-import { deliveryLabel, isDeliveryInFlight, providerList } from "../lib/integrations";
+import { deliveryLabel, isDeliveryInFlight, PROVIDER_NAME, unsentDestinations } from "../lib/integrations";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 
@@ -22,14 +22,15 @@ export function IssueDeliveries({
   onChange: (next: Delivery[]) => void;
 }) {
   const [destinations, setDestinations] = useState<ProjectDestination[]>([]);
-  // One mark and name per provider, however many webhooks there are.
-  const providers = [...new Set(destinations.map((d) => d.provider))];
   // Several webhooks are told apart by their endpoint's label.
-  const endpointOf = (d: Delivery) =>
-    d.provider === "webhook" && destinations.filter((x) => x.provider === "webhook").length > 1
-      ? destinations.find((x) => x.id === d.destinationId)?.label
-      : undefined;
+  const severalWebhooks = destinations.filter((x) => x.provider === "webhook").length > 1;
+  const endpointOf = (d: Pick<Delivery, "provider" | "destinationId">) =>
+    d.provider === "webhook" && severalWebhooks ? destinations.find((x) => x.id === d.destinationId)?.label : undefined;
+  // One button per destination this report hasn't gone to yet.
+  const unsent = unsentDestinations(destinations, deliveries);
   const [busy, setBusy] = useState(false);
+  // The destination whose button says Sending…; a Retry says nothing.
+  const [sendingTo, setSendingTo] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Not an error: a send already running, explained in the backend's words.
   const [notice, setNotice] = useState<string | null>(null);
@@ -52,8 +53,9 @@ export function IssueDeliveries({
     };
   }, [projectId]);
 
-  async function send(provider?: IntegrationProvider, destinationId?: string) {
+  async function send(provider?: IntegrationProvider, destinationId?: string, fromButton = false) {
     setBusy(true);
+    setSendingTo(fromButton ? (destinationId ?? null) : null);
     setError(null);
     setNotice(null);
     try {
@@ -74,10 +76,11 @@ export function IssueDeliveries({
       }
     } finally {
       setBusy(false);
+      setSendingTo(null);
     }
   }
 
-  if (deliveries.length === 0 && providers.length === 0 && !loadError) return null;
+  if (deliveries.length === 0 && unsent.length === 0 && !loadError) return null;
 
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -98,7 +101,8 @@ export function IssueDeliveries({
             ) : (
               <span className="truncate">{label.text}</span>
             )}
-            {d.status === "failed" && (
+            {/* One whose destination was removed has nowhere to go again. */}
+            {d.status === "failed" && d.destinationId && (
               <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void send(d.provider, d.destinationId)}>
                 <RotateCw /> {d.nextAttemptAt ? "Retry now" : "Retry"}
               </Button>
@@ -106,14 +110,24 @@ export function IssueDeliveries({
           </span>
         );
       })}
-      {deliveries.length === 0 && providers.length > 0 && (
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void send()}>
-          {providers.map((p) => (
-            <ProviderMark key={p} provider={p} className="size-3.5" />
-          ))}{" "}
-          {busy ? "Sending…" : `Send to ${providerList(providers)}`}
-        </Button>
-      )}
+      {unsent.map((dest) => {
+        const endpoint = endpointOf({ provider: dest.provider, destinationId: dest.id });
+        return (
+          <Button
+            key={dest.id}
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => void send(dest.provider, dest.id, true)}
+          >
+            <ProviderMark provider={dest.provider} className="size-3.5" />{" "}
+            {sendingTo === dest.id
+              ? "Sending…"
+              : `Send to ${PROVIDER_NAME[dest.provider]}${endpoint ? ` (${endpoint})` : ""}`}
+          </Button>
+        );
+      })}
       {error && <span className="text-error">{error}</span>}
       {notice && <span className="text-muted">{notice}</span>}
       {loadError && <span className="text-error">{loadError}</span>}
