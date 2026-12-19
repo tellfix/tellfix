@@ -202,13 +202,24 @@ export async function teamHasAccess(deps: Deps, teamId: string): Promise<boolean
   return (await teamsWithAccess(deps, [teamId])).has(teamId);
 }
 
+/** How `userCoveredByTeam` looks up a user's Teams and which of them have
+ *  access. The paywall passes request-memoized versions (lib/access.ts). */
+export interface TeamCoverageLookups {
+  teamIdsOf(userId: string): Promise<readonly string[]>;
+  teamsWithAccess(teamIds: readonly string[]): Promise<Set<string>>;
+}
+
 /** Whether the Account belongs to any Team whose Owner may use the product. */
-export async function userCoveredByTeam(deps: Deps, userId: string): Promise<boolean> {
+export async function userCoveredByTeam(deps: Deps, userId: string, lookups?: TeamCoverageLookups): Promise<boolean> {
   const { billing, store } = deps;
-  if (!billing || billing.disabled || !store.teams) return false;
-  const teams = await store.teams.listForUser(userId);
-  if (teams.length === 0) return false;
-  return (await teamsWithAccess(deps, teams.map((t) => t.id))).size > 0;
+  const { teams } = store;
+  if (!billing || billing.disabled || !teams) return false;
+  const teamIds = lookups
+    ? await lookups.teamIdsOf(userId)
+    : (await teams.listForUser(userId)).map((t) => t.id);
+  if (teamIds.length === 0) return false;
+  const granted = lookups ? await lookups.teamsWithAccess(teamIds) : await teamsWithAccess(deps, teamIds);
+  return granted.size > 0;
 }
 
 /** Billing, for a route mounted only on a deployment with it. */

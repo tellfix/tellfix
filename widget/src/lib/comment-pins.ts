@@ -44,7 +44,7 @@ export function pinElement(pin: Pick<CommentPin, "element" | "selector">): Eleme
 /** The pins of one widget, oldest first. Kept in memory only: what a user
  *  typed, and the page text they quoted, is never written to the host's
  *  storage, so a reload takes the pins away. */
-export interface PinStore {
+interface PinStore {
   list(): readonly CommentPin[];
   subscribe(listener: () => void): () => void;
   add(pin: CommentPin): void;

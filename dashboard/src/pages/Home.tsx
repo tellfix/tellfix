@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { Project, ReceivedInvite, Team } from "@tellfix/shared";
 
 import { Wordmark } from "../components/Wordmark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
+import { consumeInvites, setCachedProjects } from "../lib/boot-cache";
 import { landingFor } from "../lib/invites";
 import { logout } from "../lib/logout";
 import { homeTarget, LAST_PROJECT_KEY } from "../lib/useProject";
@@ -28,7 +30,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
@@ -49,6 +51,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
         ...(allowedOrigins ? { allowedOrigins } : {}),
         ...(into ? { teamId: into.id } : {}),
       });
+      setCachedProjects([project]);
       track("project_created", { first: true });
       navigate(`/projects/${project.id}`, { replace: true });
     } catch (err) {
@@ -183,6 +186,7 @@ export function Home() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const teamsOn = useModules().has("teams");
 
   // Invites first: they sit outside the paywall, and listing projects would
@@ -190,7 +194,7 @@ export function Home() {
   useEffect(() => {
     let cancelled = false;
     // Without Teams there is nothing to be invited to.
-    (teamsOn ? api.myInvites() : Promise.resolve([]))
+    (teamsOn ? consumeInvites() : Promise.resolve([]))
       .then((next) => {
         if (!cancelled) setInvites(next);
       })
@@ -209,6 +213,7 @@ export function Home() {
     Promise.all([api.listProjects(), teamsOn ? api.listTeams() : []])
       .then(([nextProjects, nextTeams]) => {
         if (cancelled) return;
+        setCachedProjects(nextProjects);
         setTeams(nextTeams);
         setProjects(nextProjects);
       })
@@ -220,7 +225,12 @@ export function Home() {
     return () => {
       cancelled = true;
     };
-  }, [invites, teamsOn]);
+  }, [invites, teamsOn, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   useEffect(() => {
     if (!projects) return;
@@ -257,9 +267,7 @@ export function Home() {
       </header>
 
       {error ? (
-        <div className="flex flex-1 items-center justify-center px-6">
-          <p className="text-sm text-error">{error}</p>
-        </div>
+        <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
       ) : invites && invites.length > 0 ? (
         <PendingInvites invites={invites} onSkip={() => setInvites([])} />
       ) : projects?.length === 0 ? (

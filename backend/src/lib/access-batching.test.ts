@@ -55,6 +55,7 @@ function makeIssue(id: string, projectId: string): IssueRecord {
     closeReason: null,
     statusChangedAt: null,
     duplicateOf: null,
+    assigneeId: null,
     embedding: null,
     kind: "bug",
     importance: null,
@@ -178,13 +179,8 @@ function buildInstrumentedApp(
     token: { sub: string; email: string } | null;
     exemptEmails?: string[];
     reviewerEmail?: string | null;
-    queryDelayMs?: number;
   },
 ) {
-  const delay = async () => {
-    if (opts.queryDelayMs) await new Promise((r) => setTimeout(r, opts.queryDelayMs));
-  };
-
   const counts = {
     listForUser: 0,
     members: 0,
@@ -201,7 +197,6 @@ function buildInstrumentedApp(
   const teamStore: Partial<TeamStore> = {
     listForUser: vi.fn(async (userId: string) => {
       counts.listForUser++;
-      await delay();
       const result: Array<TeamRecord & { role: TeamRole }> = [];
       for (const team of fixture.teams) {
         const m = fixture.memberships.get(team.id)?.find((x) => x.userId === userId);
@@ -211,23 +206,19 @@ function buildInstrumentedApp(
     }),
     get: vi.fn(async (teamId: string) => {
       counts.teamGet++;
-      await delay();
       return fixture.teams.find((t) => t.id === teamId) ?? null;
     }),
     membership: vi.fn(async (teamId: string, userId: string) => {
       counts.membership++;
-      await delay();
       const m = fixture.memberships.get(teamId)?.find((x) => x.userId === userId);
       return m ? { teamId: m.teamId, userId: m.userId, role: m.role, createdAt: m.createdAt } : null;
     }),
     members: vi.fn(async (teamId: string) => {
       counts.members++;
-      await delay();
       return fixture.memberships.get(teamId) ?? [];
     }),
     ownersForTeams: vi.fn(async (teamIds: readonly string[]) => {
       counts.ownersForTeams++;
-      await delay();
       const unique = [...new Set(teamIds)];
       const owners: Array<{ teamId: string; userId: string; email: string }> = [];
       for (const teamId of unique) {
@@ -242,12 +233,10 @@ function buildInstrumentedApp(
   const billingStore: BillingStore = {
     subscriptionFor: vi.fn(async (userId: string) => {
       counts.subscriptionFor++;
-      await delay();
       return fixture.subscriptions.get(userId) ?? null;
     }),
     subscriptionsForUsers: vi.fn(async (userIds: readonly string[]) => {
       counts.subscriptionsForUsers++;
-      await delay();
       const unique = [...new Set(userIds)];
       const out: SubscriptionRecord[] = [];
       for (const userId of unique) {
@@ -266,7 +255,6 @@ function buildInstrumentedApp(
     projects: {
       listForTeams: vi.fn(async (teamIds: string[]) => {
         counts.projectsListForTeams++;
-        await delay();
         const set = new Set(teamIds);
         return fixture.projects
           .filter((p) => set.has(p.teamId))
@@ -274,7 +262,6 @@ function buildInstrumentedApp(
       }),
       get: vi.fn(async (id: string) => {
         counts.projectsGet++;
-        await delay();
         return fixture.projects.find((p) => p.id === id) ?? null;
       }),
     },
@@ -282,7 +269,6 @@ function buildInstrumentedApp(
       get: vi.fn(async (id: string) => fixture.issues.find((i) => i.id === id) ?? null),
       getMany: vi.fn(async (ids: readonly string[]) => {
         counts.issuesGetMany++;
-        await delay();
         const set = new Set(ids);
         return fixture.issues.filter((i) => set.has(i.id));
       }),
@@ -538,17 +524,16 @@ describe("batched billing queries & per-request access memoization", () => {
     expect((await app.request("/api/projects")).status).toBe(402);
   });
 
-  it("benchmark: records before-and-after query counts and latency for multi-team GET /api/projects and bulk PATCH /api/issues", async () => {
-    const QUERY_DELAY_MS = 2;
+  it("counts the store calls for multi-team GET /api/projects and bulk PATCH /api/issues", async () => {
     const fixture = seedMultiTeamFixture({
       teamCount: 5,
       membersPerTeam: 20,
       memberUserId: "invited_1",
       memberEmail: "invited@acme.test",
-      paidTeamIndices: [4], // worst case for sequential early-exit: last team is the paid one
+      paidTeamIndices: [4], // worst case for a sequential early exit: the last team is the paid one
       issuesInFirstTeam: 50,
     });
-    // Also give team_0 paid access for the bulk PATCH benchmark
+    // Also give team_0 paid access for the bulk PATCH
     const patchFixture = seedMultiTeamFixture({
       teamCount: 5,
       membersPerTeam: 20,
@@ -558,97 +543,29 @@ describe("batched billing queries & per-request access memoization", () => {
       issuesInFirstTeam: 50,
     });
 
-    // Simulate legacy sequential baseline for GET /api/projects:
-    // requireSubscription: subscriptionFor(user) + listForUser + for each team (members + subscriptionFor(owner))
-    // GET /api/projects:   listForUser + for each team (members + subscriptionFor(owner)) + projects.listForTeams
-    const delay = () => new Promise((r) => setTimeout(r, QUERY_DELAY_MS));
-    let beforeProjectsQueries = 0;
-    const beforeProjectsStart = performance.now();
-    // requireSubscription
-    beforeProjectsQueries++;
-    await delay(); // subscriptionFor(user)
-    beforeProjectsQueries++;
-    await delay(); // listForUser
-    for (const team of fixture.teams) {
-      beforeProjectsQueries++;
-      await delay(); // members(team)
-      beforeProjectsQueries++;
-      await delay(); // subscriptionFor(owner)
-      if (team.id === "team_4") break;
-    }
-    // GET /api/projects handler
-    beforeProjectsQueries++;
-    await delay(); // listForUser
-    for (const _team of fixture.teams) {
-      beforeProjectsQueries++;
-      await delay(); // members(team)
-      beforeProjectsQueries++;
-      await delay(); // subscriptionFor(owner)
-    }
-    beforeProjectsQueries++;
-    await delay(); // projects.listForTeams
-    const beforeProjectsMs = performance.now() - beforeProjectsStart;
-
-    // After (batched + memoized) GET /api/projects:
+    // Before batching, GET /api/projects made 1 + 1 + 5 * 2 calls in the
+    // paywall and 1 + 5 * 2 + 1 in the route: 24.
     const projectsBench = buildInstrumentedApp(fixture, {
       token: { sub: "invited_1", email: "invited@acme.test" },
-      queryDelayMs: QUERY_DELAY_MS,
     });
-    const afterProjectsStart = performance.now();
-    const projectsRes = await projectsBench.app.request("/api/projects");
-    const afterProjectsMs = performance.now() - afterProjectsStart;
-    expect(projectsRes.status).toBe(200);
-    const afterProjectsQueries = Object.values(projectsBench.counts).reduce((a, b) => a + b, 0);
+    expect((await projectsBench.app.request("/api/projects")).status).toBe(200);
+    const projectsQueries = Object.values(projectsBench.counts).reduce((a, b) => a + b, 0);
+    // subscriptionFor + listForUser + ownersForTeams + subscriptionsForUsers + projects.listForTeams
+    expect(projectsQueries).toBe(5);
 
-    // Simulate legacy sequential baseline for PATCH /api/issues (50 issues in team_0):
-    // requireSubscription: subscriptionFor + listForUser + members + subscriptionFor(owner)
-    // PATCH /api/issues:   50 * (issues.get + projects.get + membership + team.get + members + subscriptionFor(owner))
-    let beforePatchQueries = 0;
-    const beforePatchStart = performance.now();
-    beforePatchQueries += 4;
-    for (let i = 0; i < 4; i++) await delay();
-    for (let i = 0; i < 50; i++) {
-      beforePatchQueries += 6;
-      for (let q = 0; q < 6; q++) await delay();
-    }
-    const beforePatchMs = performance.now() - beforePatchStart;
-
-    // After (batched + memoized) PATCH /api/issues:
+    // Before, PATCH /api/issues with 50 issues made 4 calls in the paywall and
+    // 6 per issue in the route: 304.
     const patchBench = buildInstrumentedApp(patchFixture, {
       token: { sub: "invited_1", email: "invited@acme.test" },
-      queryDelayMs: QUERY_DELAY_MS,
     });
-    const afterPatchStart = performance.now();
     const patchRes = await patchBench.app.request("/api/issues", {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ids: patchFixture.issues.map((i) => i.id), patch: { status: "open" } }),
     });
-    const afterPatchMs = performance.now() - afterPatchStart;
     expect(patchRes.status).toBe(200);
-    const afterPatchQueries = Object.values(patchBench.counts).reduce((a, b) => a + b, 0);
-
-    // Record benchmark summary in test output and assert dramatic reduction in query count & latency.
-    console.info(
-      JSON.stringify({
-        benchmark: "billing-batching-and-request-cache",
-        getProjects5Teams: {
-          before: { queries: beforeProjectsQueries, ms: Number(beforeProjectsMs.toFixed(2)) },
-          after: { queries: afterProjectsQueries, ms: Number(afterProjectsMs.toFixed(2)) },
-        },
-        patchIssues50Items: {
-          before: { queries: beforePatchQueries, ms: Number(beforePatchMs.toFixed(2)) },
-          after: { queries: afterPatchQueries, ms: Number(afterPatchMs.toFixed(2)) },
-        },
-      }),
-    );
-
-    expect(afterProjectsQueries).toBe(5); // subscriptionFor + listForUser + ownersForTeams + subscriptionsForUsers + projects.listForTeams
-    expect(afterProjectsQueries).toBeLessThan(beforeProjectsQueries / 4);
-    expect(afterProjectsMs).toBeLessThan(beforeProjectsMs);
-
-    expect(afterPatchQueries).toBe(8); // subscriptionFor + listForUser + ownersForTeams + subscriptionsForUsers + issues.getMany + projects.get + membership + team.get
-    expect(afterPatchQueries).toBeLessThan(beforePatchQueries / 30);
-    expect(afterPatchMs).toBeLessThan(beforePatchMs);
+    const patchQueries = Object.values(patchBench.counts).reduce((a, b) => a + b, 0);
+    // subscriptionFor + listForUser + ownersForTeams + subscriptionsForUsers + issues.getMany + projects.get + membership + team.get
+    expect(patchQueries).toBe(8);
   });
 });

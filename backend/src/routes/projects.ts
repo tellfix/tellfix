@@ -12,11 +12,12 @@ import {
   type TeamAccess,
 } from "../lib/access.ts";
 import { userHasAccess } from "../lib/billing.ts";
+import { enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
-import { toIssue, toProject } from "../lib/serialize.ts";
+import { toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import type { IssueCursor } from "../store/types.ts";
@@ -38,7 +39,7 @@ const appId = z
   .max(255)
   .regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/i, "must be a bundle ID or package name like com.acme.app");
 
-export const createSchema = z.object({
+const createSchema = z.object({
   name: z.string().min(1).max(100),
   teamId: z.string().min(1).optional(),
   allowedOrigins: z.array(origin).max(20).optional(),
@@ -98,6 +99,19 @@ const issueQuerySchema = z.object({
   q: z.string().max(500).optional(),
   /** Only the reports merged into this one. */
   duplicateOf: z.string().min(1).optional(),
+  /** Assigned team member's user ID, or "unassigned" for unassigned reports. */
+  assigneeId: z
+    .string()
+    .min(1)
+    .transform((v) => (v === "unassigned" ? null : v))
+    .optional(),
+  /** Filter by a governed project tag ID. */
+  tagId: z.string().min(1).optional(),
+  /** `unresolved=true`: only reports with at least one unresolved discussion thread. */
+  unresolved: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   /** Opaque: a page's X-Next-Cursor, given back as it came. */
   cursor: z
     .string()
@@ -249,7 +263,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
     const { limit, cursor, ...filter } = query.data;
-    const { store, storage } = c.get("deps");
+    const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
     // more than the page says whether another follows.
@@ -283,13 +297,11 @@ export const projectsRoute = new Hono<AppEnv>()
     );
     const org = access.project.sentryOrg;
     return c.json(
-      await Promise.all(
-        rows.map(async (r) => {
-          const issue = await toIssue(r, storage, undefined, org);
-          const n = similar.get(r.id);
-          return n === undefined ? issue : { ...issue, similarCount: n };
-        }),
-      ),
+      await enrichIssues(c.get("deps"), rows, {
+        sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
+        similarByIssue: similar,
+        teamIds: [access.project.teamId],
+      }),
     );
   });
 

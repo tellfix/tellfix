@@ -1,3 +1,4 @@
+import type { TeamRole } from "@tellfix/shared";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Deps, ResolvedBilling } from "../deps.ts";
@@ -9,6 +10,7 @@ import {
   subtractBillingCycle,
   teamHasAccess,
   teamsWithAccess,
+  userCoveredByTeam,
   userHasAccess,
 } from "./billing.ts";
 
@@ -324,5 +326,116 @@ describe("teamsWithAccess & teamHasAccess", () => {
     expect(subscriptionFor).not.toHaveBeenCalled();
     expect(ownersForTeams).toHaveBeenCalledTimes(1);
     expect(subscriptionsForUsers).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("batched team access matches the per-team rule it replaced", () => {
+  // One row per member: [teamId, userId, email, role]. Every status, exempt and
+  // reviewer owners, co-owners, a paying non-owner, an owner-less team, and an
+  // owner of several teams.
+  const rows: Array<[string, string, string, TeamRole]> = [
+    ["t_active", "o_active", "active@acme.test", "owner"],
+    ["t_active", "m_1", "m1@acme.test", "member"],
+    ["t_on_hold", "o_on_hold", "on_hold@acme.test", "owner"],
+    ["t_cancelled", "o_cancelled", "cancelled@acme.test", "owner"],
+    ["t_expired", "o_expired", "expired@acme.test", "owner"],
+    ["t_pending", "o_pending", "pending@acme.test", "owner"],
+    ["t_none", "o_none", "none@acme.test", "owner"],
+    ["t_exempt", "o_exempt", "Founder@Tellfix.io", "owner"],
+    ["t_reviewer", "o_reviewer", "reviewer@tellfix.io", "owner"],
+    ["t_coowners", "o_expired", "expired@acme.test", "owner"],
+    ["t_coowners", "o_active2", "active2@acme.test", "owner"],
+    ["t_paying_member", "o_none", "none@acme.test", "owner"],
+    ["t_paying_member", "o_active", "active@acme.test", "admin"],
+    ["t_exempt_admin", "o_on_hold", "on_hold@acme.test", "owner"],
+    ["t_exempt_admin", "o_exempt", "Founder@Tellfix.io", "member"],
+    ["t_ownerless", "o_active", "active@acme.test", "member"],
+    ["t_same_owner", "o_active", "active@acme.test", "owner"],
+  ];
+  const statuses: Record<string, SubscriptionRecord["status"]> = {
+    o_active: "active",
+    o_active2: "active",
+    o_on_hold: "on_hold",
+    o_cancelled: "cancelled",
+    o_expired: "expired",
+    o_pending: "pending",
+  };
+  const teamIds = [...new Set(rows.map(([t]) => t)), "t_missing"];
+  const expected = new Set(["t_active", "t_exempt", "t_reviewer", "t_coowners", "t_same_owner"]);
+
+  function makeDeps(over: Partial<ResolvedBilling> = {}): Deps {
+    const subscriptionFor = vi.fn(async (userId: string) => {
+      const status = statuses[userId];
+      return status ? makeSubscription({ userId, status }) : null;
+    });
+    const subscriptionsForUsers = vi.fn(async (userIds: readonly string[]) =>
+      [...new Set(userIds)].flatMap((userId) => {
+        const status = statuses[userId];
+        return status ? [makeSubscription({ userId, status })] : [];
+      }),
+    );
+    const billing = makeBilling(
+      { subscriptionFor, subscriptionsForUsers },
+      { exemptEmails: ["founder@tellfix.io"], reviewerEmail: "reviewer@tellfix.io", ...over },
+    );
+    const teams = {
+      members: vi.fn(async (teamId: string) =>
+        rows.filter(([t]) => t === teamId).map(([t, userId, email, role]) => ({ teamId: t, userId, email, role })),
+      ),
+      ownersForTeams: vi.fn(async (ids: readonly string[]) =>
+        rows
+          .filter(([t, , , role]) => ids.includes(t) && role === "owner")
+          .map(([teamId, userId, email]) => ({ teamId, userId, email })),
+      ),
+      listForUser: vi.fn(async (userId: string) =>
+        [...new Set(rows.filter(([, u]) => u === userId).map(([t]) => t))].map((id) => ({ id, name: id })),
+      ),
+    };
+    return { billing, store: { teams } } as unknown as Deps;
+  }
+
+  /** teamHasAccess as it was before batching: each Owner, one at a time. */
+  async function legacyTeamHasAccess(deps: Deps, teamId: string): Promise<boolean> {
+    const { billing, store } = deps;
+    if (!billing || billing.disabled || !store.teams) return true;
+    const owners = (await store.teams.members(teamId)).filter((m) => m.role === "owner");
+    for (const owner of owners) {
+      if (await accountHasAccess(billing, owner.userId, owner.email)) return true;
+    }
+    return false;
+  }
+
+  it("grants the same Teams as the per-owner check, in one batch and one at a time", async () => {
+    const deps = makeDeps();
+    const legacy = new Set<string>();
+    for (const id of teamIds) if (await legacyTeamHasAccess(deps, id)) legacy.add(id);
+    expect(legacy).toEqual(expected);
+
+    expect(await teamsWithAccess(deps, teamIds)).toEqual(expected);
+    for (const id of teamIds) expect(await teamHasAccess(deps, id)).toBe(expected.has(id));
+    // Any subset, in any order, with repeats, answers the same.
+    expect(await teamsWithAccess(deps, ["t_none", "t_coowners", "t_none", "t_missing"])).toEqual(
+      new Set(["t_coowners"]),
+    );
+  });
+
+  it("covers a user exactly when one of their Teams has access", async () => {
+    const deps = makeDeps();
+    const users = [...new Set(rows.map(([, u]) => u)), "nobody"];
+    for (const userId of users) {
+      const ids = rows.filter(([, u]) => u === userId).map(([t]) => t);
+      const legacy = (await Promise.all(ids.map((id) => legacyTeamHasAccess(deps, id)))).some(Boolean);
+      expect(await userCoveredByTeam(deps, userId), userId).toBe(legacy);
+    }
+    // A member of only lapsed Teams is not covered; one paid Team among them is enough.
+    expect(await userCoveredByTeam(deps, "o_on_hold")).toBe(false);
+    expect(await userCoveredByTeam(deps, "o_expired")).toBe(true);
+  });
+
+  it("opens every Team when billing is disabled, and without a teams module", async () => {
+    expect(await teamsWithAccess(makeDeps({ disabled: true }), teamIds)).toEqual(new Set(teamIds));
+    const noTeams = { ...makeDeps(), store: {} } as unknown as Deps;
+    expect(await teamsWithAccess(noTeams, teamIds)).toEqual(new Set(teamIds));
+    expect(await userCoveredByTeam(noTeams, "o_active")).toBe(false);
   });
 });

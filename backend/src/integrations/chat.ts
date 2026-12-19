@@ -20,7 +20,7 @@ import { type WebhookSettings, webhookTransport } from "./webhook.ts";
 export type ChatProvider = "teams" | "discord";
 
 /** What a chat connection's credentials open to. */
-export interface ChatEndpoint {
+interface ChatEndpoint {
   url: string;
   /** Discord's server id, for links to the messages posted. */
   guildId?: string;
@@ -113,7 +113,7 @@ export async function openChatEndpoint(encryptionKey: string, conn: ConnectionRe
 
 /** What a Teams workflow is called where its URL isn't shown: the end of its
  *  workflow id, which tells two apart and posts nothing (the key is `sig`). */
-export function teamsLabel(url: string): string {
+function teamsLabel(url: string): string {
   const id = /\/workflows\/([^/]+)/.exec(new URL(url).pathname)?.[1];
   return id && id.length >= 8 ? `Workflow …${id.slice(-4)}` : "Teams workflow";
 }
