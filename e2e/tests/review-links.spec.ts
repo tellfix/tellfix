@@ -92,7 +92,9 @@ test("an agency's client reports through a review link, until it is revoked", as
 
   await test.step("show the widget only to review-link visitors", async () => {
     await ada.say("shows the widget only to visitors with a review link");
+    page.once("dialog", (dialog) => void dialog.accept());
     await section.getByLabel("Show the widget only to visitors with a review link").check();
+    await expect(section.getByText(/No active review links exist/)).toBeVisible();
     await expect.poll(async () => (await access()).show).toBe(false);
     await section.screenshot({ path: testInfo.outputPath("review-links-settings-revoked.png") });
   });
