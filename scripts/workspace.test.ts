@@ -329,6 +329,43 @@ describe("GitHub Actions", () => {
     expect(external).toBeGreaterThan(0);
     expect(offences).toEqual([]);
   });
+
+  it("gates production deploys on all verification jobs including wordpress", () => {
+    const ci = read(".github/workflows/ci.yml");
+    const start = ci.indexOf("\n  deploy-gate:\n");
+    const end = ci.indexOf("\n  deploy-app:\n");
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const job = ci.slice(start, end);
+
+    const requiredJobs = ["checks", "test", "build", "e2e", "wordpress"];
+    const allGateJobs = [...requiredJobs, "frameworks"];
+
+    const needsMatch = /^\s*needs:\s*\[([^\]]+)\]/m.exec(job);
+    expect(needsMatch).not.toBeNull();
+    const needs = (needsMatch?.[1] ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "");
+    expect(needs.toSorted()).toEqual(allGateJobs.toSorted());
+
+    const verifyStep = job.indexOf("name: Verify required checks");
+    expect(verifyStep).toBeGreaterThan(0);
+    const verifyBlock = job.slice(verifyStep);
+    expect(job).not.toMatch(/continue-on-error|\|\| true/);
+
+    for (const name of allGateJobs) {
+      const envName = name.toUpperCase();
+      expect(verifyBlock, name).toMatch(new RegExp(`^\\s*${envName}:\\s*\\$\\{\\{\\s*needs\\.${name}\\.result\\s*\\}\\}`, "m"));
+    }
+
+    const loopMatch = /for entry in ([^;]+); do/.exec(verifyBlock);
+    expect(loopMatch).not.toBeNull();
+    const checkedEntries = [...(loopMatch?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1] ?? "");
+    expect(checkedEntries.toSorted()).toEqual(requiredJobs.map((name) => `${name}:$${name.toUpperCase()}`).toSorted());
+    expect(verifyBlock).toContain('[ "$result" != "success" ]');
+    expect(verifyBlock).toContain('[ "$FRAMEWORKS" != "success" ] && [ "$FRAMEWORKS" != "skipped" ]');
+  });
 });
 
 describe("typecheck", () => {

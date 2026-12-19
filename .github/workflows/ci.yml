@@ -1,25 +1,27 @@
-# Every pull request and every push to main runs four jobs side by side once
+# Every pull request and every push to main runs five jobs side by side once
 # `scope` has said what to check: lint and typecheck (one job that lists every
-# failure), the unit and integration tests over Postgres, the build, and the
-# browser tests over Postgres. A pull request checks only what it touched:
-# the packages it changed and the packages that depend on them (pnpm's
-# "...[HEAD^1]", against the main it would merge into), plus the packages
-# whose tests read the changed files without depending on them, and the
-# browser tests only when the app or the CLI's installers changed. Root
+# failure), the unit and integration tests over Postgres, the build, the
+# WordPress plugin PHP tests, and the browser tests over Postgres. A pull
+# request checks only what it touched: the packages it changed and the packages
+# that depend on them (pnpm's "...[HEAD^1]", against the main it would merge
+# into), plus the packages whose tests read the changed files without depending
+# on them, the WordPress plugin tests when `integrations/wordpress/**` changed,
+# and the browser tests only when the app or the CLI's installers changed. Root
 # config, the lockfile and the workflows reach everything, so a change to one
 # runs it all, and so does every push to main, except the frameworks test,
 # which installs eleven apps from npm and so runs only when what it installs
 # or the test itself changed, on a pull request or a push to main alike. A
-# manual run runs it too. A push to main that passes all four (and the
-# frameworks test when it runs) via `deploy-gate` then deploys what it changed
-# to Cloudflare: the app (dashboard, widget and API, the `brainbox` Worker,
-# after migrating its database), and releases the standalone CLI when its
-# version is new (the `tellfix-cli` bucket, served at tellfix.app/cli).
-# Deploys use the `production` environment's secrets, which only runs on main
-# can reach, and run only where the CLOUDFLARE_ACCOUNT_ID variable is set, so
-# a fork checks its main without trying to deploy. A manual run (Actions → CI
-# → Run workflow, on main) checks and deploys, for when a push's own run
-# never started.
+# manual run runs it too. A push to main that passes all five (`checks`,
+# `test`, `build`, `e2e`, and `wordpress`, plus the `frameworks` test when it
+# runs) via `deploy-gate` then deploys what it changed to Cloudflare: the app
+# (dashboard, widget and API, the `brainbox` Worker, after migrating its
+# database), and releases the standalone CLI when its version is new (the
+# `tellfix-cli` bucket, served at tellfix.app/cli). Deploys use the
+# `production` environment's secrets, which only runs on main can reach, and
+# run only where the CLOUDFLARE_ACCOUNT_ID variable is set, so a fork checks
+# its main without trying to deploy. A manual run (Actions → CI → Run
+# workflow, on main) checks and deploys, for when a push's own run never
+# started.
 name: CI
 
 on:
@@ -378,11 +380,12 @@ jobs:
               - .github/workflows/**
               - packages/cli/**
 
-  # Production deploy gate: wait for the four core verification jobs to pass,
-  # plus `frameworks` whenever it ran (accepting `skipped` when its files did
-  # not change). Keeps deploy jobs' dependencies and conditions consistent.
+  # Production deploy gate: wait for the five required verification jobs
+  # (`checks`, `test`, `build`, `e2e`, and `wordpress`) to pass, plus
+  # `frameworks` whenever it ran (accepting `skipped` when its files did not
+  # change). Keeps deploy jobs' dependencies and conditions consistent.
   deploy-gate:
-    needs: [checks, test, build, e2e, frameworks]
+    needs: [checks, test, build, e2e, frameworks, wordpress]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -394,9 +397,10 @@ jobs:
           BUILD: ${{ needs.build.result }}
           E2E: ${{ needs.e2e.result }}
           FRAMEWORKS: ${{ needs.frameworks.result }}
+          WORDPRESS: ${{ needs.wordpress.result }}
         run: |
           failed=0
-          for entry in "checks:$CHECKS" "test:$TEST" "build:$BUILD" "e2e:$E2E"; do
+          for entry in "checks:$CHECKS" "test:$TEST" "build:$BUILD" "e2e:$E2E" "wordpress:$WORDPRESS"; do
             job="${entry%%:*}"
             result="${entry#*:}"
             if [ "$result" != "success" ]; then
@@ -411,7 +415,7 @@ jobs:
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
-          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS)."
+          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS, wordpress=$WORDPRESS)."
 
   deploy-app:
     needs: [deploy-gate, changes]
