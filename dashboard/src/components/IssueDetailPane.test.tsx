@@ -271,6 +271,61 @@ describe("IssueDetailPane", () => {
   });
 });
 
+describe("IssueDetailPane note display", () => {
+  async function mountNote(id: string, overrides: Partial<Issue>) {
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id, overrides));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const host = renderPane(id);
+    await flush();
+    forgetIssue(id);
+    return host;
+  }
+  const noteFigure = (host: HTMLElement) =>
+    [...host.querySelectorAll("figure")].find((f) => f.textContent?.includes("Note"));
+
+  it("renders a 100-character single-line note in full in the header without line-clamp-2 or Note figure", async () => {
+    const note = "Checkout button stops responding after applying a coupon code on Safari 17 mobile during payment now";
+    expect(note.length).toBe(100);
+
+    const host = await mountNote("iss_note_short", { text: note });
+    const heading = host.querySelector("h2");
+    expect(heading?.textContent).toBe(note);
+    expect(heading?.className).not.toContain("line-clamp-2");
+    expect(noteFigure(host)).toBeUndefined();
+  });
+
+  it("renders a multi-line note in full inside the Note figure and clamps the heading", async () => {
+    const note = "Line one: tapped Pay Now.\nLine two: spinner never stopped.";
+    expect(note.length).toBeLessThan(140);
+
+    const host = await mountNote("iss_note_lines", { text: note });
+    expect(host.querySelector("h2")?.className).toContain("line-clamp-2");
+    const paragraph = noteFigure(host)?.querySelector("p");
+    expect(paragraph?.textContent).toBe(note);
+    expect(paragraph?.className).toContain("whitespace-pre-wrap");
+  });
+
+  it("renders a 160-character note in full inside the Note figure and clamps the heading", async () => {
+    const note = "A".repeat(160);
+
+    const host = await mountNote("iss_note_long", { text: note });
+    expect(host.querySelector("h2")?.className).toContain("line-clamp-2");
+    expect(noteFigure(host)?.querySelector("p")?.textContent).toBe(note);
+  });
+
+  it("clamps a heading that falls back to the page when the report has no note", async () => {
+    const host = await mountNote("iss_note_none", {
+      text: undefined,
+      metadata: { ...makeIssue("x").metadata, title: `Checkout ${"step ".repeat(60)}` },
+    });
+    const heading = host.querySelector("h2");
+    expect(heading?.textContent).toContain("Checkout step");
+    expect(heading?.className).toContain("line-clamp-2");
+    expect(noteFigure(host)).toBeUndefined();
+  });
+});
+
 const APP = { platform: "ios", title: "CheckoutViewController", app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" } } as const;
 
 /** Mounts the pane on a report sent from `url`, with any other metadata. */

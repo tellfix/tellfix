@@ -80,6 +80,42 @@ describe("bulk bar", () => {
     expect(document.activeElement).toBe(search);
   });
 
+  it("wraps controls cleanly on narrow viewports and renders errors without clipping", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(BulkBar, {
+            count: 2,
+            total: 5,
+            busy: false,
+            error: "Couldn't update reports",
+            onApply: vi.fn(),
+            onSelectAll: vi.fn(),
+            onClear: vi.fn(),
+            returnFocus: () => null,
+          }),
+        ),
+      ),
+    );
+    const toolbar = host.querySelector('[role="toolbar"]');
+    expect(toolbar?.className).toContain("flex-wrap");
+    expect(toolbar?.className).toContain("w-full");
+    expect(toolbar?.textContent).toContain("2 selected");
+    expect(toolbar?.textContent).toContain("Set status");
+    expect(toolbar?.textContent).toContain("Set priority");
+    expect(toolbar?.textContent).toContain("Couldn't update reports");
+    expect(toolbar?.textContent).toContain("Clear");
+    // phones: the count, Select all and Clear share the first row, the menus the second
+    const button = (text: string) => [...(toolbar?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text);
+    expect(button("Select all")?.className.split(" ")).toContain("order-1");
+    expect(button("Clear")?.className.split(" ")).toContain("order-2");
+  });
+
   it("toggles between Select all and Deselect all based on total visible rows", () => {
     const onSelectAll = vi.fn();
     const onClear = vi.fn();

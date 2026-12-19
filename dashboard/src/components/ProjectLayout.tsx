@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
-import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
+import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
@@ -219,14 +218,7 @@ export function ProjectLayout() {
                 <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />
               )}
             </nav>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              aria-label="Sign out"
-              className="shrink-0 rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-emphasis"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <UserMenu compact />
           </div>
         </header>
         <main className="flex min-h-0 flex-1 flex-col">
