@@ -8,6 +8,7 @@ import "@tellfix/replay/styles.css";
 import "./index.css";
 import "./lib/authConfig";
 import { router } from "./App";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initAnalytics, trackPageview } from "./lib/analytics";
 import { movedTo } from "./lib/moved-host";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -29,25 +30,27 @@ if (moved) {
   if (!root) throw new Error("Root element #root not found");
   createRoot(root).render(
     <StrictMode>
-      <SessionProvider>
-        <TooltipProvider>
-          <RouterProvider router={router} />
-        </TooltipProvider>
-        {/* One for the app, at the root so a toast outlives the screen that raised
-            it. Dark like the page (Sonner doesn't follow it), on our surfaces,
-            a raised panel with no border. */}
-        <Toaster
-          theme="dark"
-          position="bottom-right"
-          style={
-            {
-              "--normal-bg": "var(--bg-elevated)",
-              "--normal-border": "var(--bg-elevated)",
-              "--normal-text": "var(--text-emphasis)",
-            } as CSSProperties
-          }
-        />
-      </SessionProvider>
+      <ErrorBoundary>
+        <SessionProvider>
+          <TooltipProvider>
+            <RouterProvider router={router} />
+          </TooltipProvider>
+          {/* One for the app, at the root so a toast outlives the screen that raised
+              it. Dark like the page (Sonner doesn't follow it), on our surfaces,
+              a raised panel with no border. */}
+          <Toaster
+            theme="dark"
+            position="bottom-right"
+            style={
+              {
+                "--normal-bg": "var(--bg-elevated)",
+                "--normal-border": "var(--bg-elevated)",
+                "--normal-text": "var(--text-emphasis)",
+              } as CSSProperties
+            }
+          />
+        </SessionProvider>
+      </ErrorBoundary>
     </StrictMode>,
   );
 }

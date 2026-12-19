@@ -1,0 +1,355 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApiToken, FeatureDetail, McpConnectRequest, Project, TeamMember } from "@tellfix/shared";
+
+import { ProjectLayout } from "../components/ProjectLayout";
+import { api } from "../lib/api";
+import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import type { ProjectOutletContext } from "../lib/useProject";
+import { Connect } from "./Connect";
+import { FeaturePage } from "./Feature";
+import { Features } from "./Features";
+import { Home } from "./Home";
+import { StandaloneTeam, Team } from "./Team";
+import { Tokens } from "./Tokens";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("@hono/auth-js/react", () => ({
+  authConfigManager: { setConfig: () => {} },
+  signOut: vi.fn(),
+  useSession: () => ({
+    data: { user: { name: "Alex Rivera", email: "alex@acme.io" } },
+    status: "authenticated",
+  }),
+}));
+
+const TEST_MODULES = new Set(ALL_MODULES);
+const roots: Root[] = [];
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function makeProject(id = "p1", name = "Web App"): Project {
+  return {
+    id,
+    name,
+    key: `pk_${id}`,
+    allowedOrigins: [],
+    allowedApps: [],
+    aiKey: false,
+    team: { id: "t1", name: "Core", role: "owner" },
+    createdAt: "2026-07-01T00:00:00.000Z",
+  };
+}
+
+function ProjectOutletProvider({ project }: { project: Project }) {
+  const ctx: ProjectOutletContext = {
+    project,
+    projects: [project],
+    setProject: vi.fn(),
+    removeProject: vi.fn(),
+    setTeamName: vi.fn(),
+  };
+  return <Outlet context={ctx} />;
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function mount(node: React.ReactElement) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(<ModulesContext.Provider value={TEST_MODULES}>{node}</ModulesContext.Provider>);
+  });
+  return host;
+}
+
+function clickRetry(host: HTMLElement) {
+  const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+  expect(btn).toBeDefined();
+  return act(async () => {
+    btn?.click();
+  });
+}
+
+describe("inline LoadError and Try again across dashboard views", () => {
+  it("Home retries project loading on Try again", async () => {
+    vi.spyOn(api, "myInvites").mockResolvedValue([]);
+    vi.spyOn(api, "listTeams").mockResolvedValue([]);
+    const listProjects = vi
+      .spyOn(api, "listProjects")
+      .mockRejectedValueOnce(new Error("Projects offline"))
+      .mockResolvedValueOnce([]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/"]}>
+        <Home />
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Projects offline");
+    await clickRetry(host);
+    await flush();
+
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("ProjectLayout retries listProjects on Try again", async () => {
+    const project = makeProject();
+    const listProjects = vi
+      .spyOn(api, "listProjects")
+      .mockRejectedValueOnce(new Error("Layout load failed"))
+      .mockResolvedValueOnce([project]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/projects/p1"]}>
+        <Routes>
+          <Route path="/projects/:projectId" element={<ProjectLayout />}>
+            <Route index element={<p>Inside layout</p>} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Layout load failed");
+    await clickRetry(host);
+    await flush();
+
+    expect(listProjects).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Inside layout");
+  });
+
+  it("Features retries loading features and requests on Try again", async () => {
+    const project = makeProject();
+    const listFeatures = vi
+      .spyOn(api, "listFeatures")
+      .mockRejectedValueOnce(new Error("Features unreachable"))
+      .mockResolvedValueOnce([]);
+    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/projects/p1/features"]}>
+        <Routes>
+          <Route element={<ProjectOutletProvider project={project} />}>
+            <Route path="/projects/:projectId/features" element={<Features />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Features unreachable");
+    await clickRetry(host);
+    await flush();
+
+    expect(listFeatures).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("Features shows a failed create without a Try again that would only reload the board", async () => {
+    const project = makeProject();
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    const createFeature = vi.spyOn(api, "createFeature").mockRejectedValue(new Error("500 Internal Server Error"));
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/projects/p1/features"]}>
+        <Routes>
+          <Route element={<ProjectOutletProvider project={project} />}>
+            <Route path="/projects/:projectId/features" element={<Features />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    const newFeature = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New feature"));
+    act(() => newFeature?.click());
+    const input = host.querySelector<HTMLInputElement>("form input");
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setValue?.call(input, "Export invoices");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector("form")?.requestSubmit();
+    });
+    await flush();
+
+    expect(createFeature).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("500 Internal Server Error");
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Try again")).toBe(false);
+  });
+
+  it("Feature retries loading feature detail on Try again", async () => {
+    const project = makeProject();
+    const detail: FeatureDetail = {
+      id: "f1",
+      projectId: "p1",
+      title: "Export CSV",
+      status: "planned",
+      requestCount: 1,
+      createdAt: "2026-07-01T00:00:00.000Z",
+      updatedAt: "2026-07-01T00:00:00.000Z",
+      requests: [],
+    };
+    const getFeature = vi
+      .spyOn(api, "getFeature")
+      .mockRejectedValueOnce(new Error("Feature failed"))
+      .mockResolvedValueOnce(detail);
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/projects/p1/features/f1"]}>
+        <Routes>
+          <Route element={<ProjectOutletProvider project={project} />}>
+            <Route path="/projects/:projectId/features/:featureId" element={<FeaturePage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Feature failed");
+    await clickRetry(host);
+    await flush();
+
+    expect(getFeature).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("Team retries loading members on Try again", async () => {
+    const project = makeProject();
+    const members: TeamMember[] = [
+      {
+        userId: "u1",
+        email: "alex@acme.io",
+        name: "Alex Rivera",
+        image: null,
+        role: "owner",
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ];
+    const listMembers = vi
+      .spyOn(api, "listMembers")
+      .mockRejectedValueOnce(new Error("Members unavailable"))
+      .mockResolvedValueOnce(members);
+    vi.spyOn(api, "listInvites").mockResolvedValue([]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/projects/p1/team"]}>
+        <Routes>
+          <Route element={<ProjectOutletProvider project={project} />}>
+            <Route path="/projects/:projectId/team" element={<Team />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Members unavailable");
+    await clickRetry(host);
+    await flush();
+
+    expect(listMembers).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Alex Rivera");
+  });
+
+  it("StandaloneTeam retries listTeams on Try again", async () => {
+    const listTeams = vi
+      .spyOn(api, "listTeams")
+      .mockRejectedValueOnce(new Error("Teams offline"))
+      .mockResolvedValueOnce([{ id: "t1", name: "Core", role: "owner", createdAt: "2026-07-01T00:00:00.000Z" }]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "listInvites").mockResolvedValue([]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/teams/t1"]}>
+        <Routes>
+          <Route path="/teams/:teamId" element={<StandaloneTeam />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Teams offline");
+    await clickRetry(host);
+    await flush();
+
+    expect(listTeams).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("Tokens retries listTokens on Try again", async () => {
+    const token: ApiToken = {
+      id: "tok1",
+      name: "CI runner",
+      kind: "personal",
+      createdAt: "2026-07-01T00:00:00.000Z",
+    };
+    const listTokens = vi
+      .spyOn(api, "listTokens")
+      .mockRejectedValueOnce(new Error("Tokens failed"))
+      .mockResolvedValueOnce([token]);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/account/tokens"]}>
+        <Tokens />
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Tokens failed");
+    await clickRetry(host);
+    await flush();
+
+    expect(listTokens).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("CI runner");
+  });
+
+  it("Connect retries getMcpConnect on Try again", async () => {
+    const req: McpConnectRequest = {
+      clientName: "Cursor",
+      redirectTarget: "cursor://callback",
+      expiresAt: "2026-07-01T00:10:00.000Z",
+    };
+    const getMcpConnect = vi
+      .spyOn(api, "getMcpConnect")
+      .mockRejectedValueOnce(new Error("Connect lookup failed"))
+      .mockResolvedValueOnce(req);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/connect?request=req_123"]}>
+        <Connect />
+      </MemoryRouter>,
+    );
+    await flush();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Connect lookup failed");
+    await clickRetry(host);
+    await flush();
+
+    expect(getMcpConnect).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Connect Cursor to Tellfix?");
+  });
+});

@@ -20,6 +20,7 @@ import {
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
@@ -57,7 +58,7 @@ function TeamName({ teamId, name, editable, onRenamed }: {
     );
   }
 
-  async function save(e: React.FormEvent) {
+  async function save(e: React.SubmitEvent) {
     e.preventDefault();
     if (!value.trim() || value.trim() === name) return;
     setBusy(true);
@@ -89,7 +90,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<CreatedInvite | null>(null);
 
-  async function invite(e: React.FormEvent) {
+  async function invite(e: React.SubmitEvent) {
     e.preventDefault();
     if (!email.trim()) return;
     setBusy(true);
@@ -239,7 +240,15 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
       )}
 
       <SettingsSection label="Members" hint={admin ? "Change what people can do, or remove them." : "Who's in this team."}>
-        <SettingsListCard loading={!members} error={error} actionError={actionError}>
+        <SettingsListCard
+          loading={!members}
+          error={error}
+          onRetry={() => {
+            setError(null);
+            setReload((n) => n + 1);
+          }}
+          actionError={actionError}
+        >
           {members?.map((m) => {
             const self = m.email.toLowerCase() === myEmail;
             // The API refuses to leave a Team without an Owner, so the
@@ -362,6 +371,7 @@ export function StandaloneTeam() {
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<ProjectTeam | null>();
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -376,12 +386,17 @@ export function StandaloneTeam() {
     return () => {
       cancelled = true;
     };
-  }, [teamId]);
+  }, [teamId, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   return (
     <StandaloneSettingsShell>
       {error ? (
-        <p className="p-8 text-center text-sm text-error">{error}</p>
+        <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
       ) : team === undefined ? (
         <div className="grid flex-1 place-items-center">
           <Loading />

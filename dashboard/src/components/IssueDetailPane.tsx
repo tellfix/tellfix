@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
@@ -16,6 +16,7 @@ import { timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { Eyebrow } from "./Eyebrow";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueFeature } from "./IssueFeature";
@@ -27,8 +28,19 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { PriorityMenu, StatusMenu } from "./TriageControls";
 import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
+
+function renderReplayFallback(error: Error, reset: () => void) {
+  return (
+    <LoadError
+      variant="inline"
+      message={`Session replay failed: ${error.message}`}
+      onRetry={reset}
+    />
+  );
+}
 
 function Figure({
   label,
@@ -181,6 +193,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [reloadAttempt, setReloadAttempt] = useState(0);
+  const [pollRetry, setPollRetry] = useState(0);
+  const hasIssueRef = useRef(issue !== null);
+  useEffect(() => {
+    hasIssueRef.current = issue !== null;
+  }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
@@ -398,15 +417,38 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     api
       .getIssue(issueId)
       .then((loaded) => {
-        if (!cancelled && issueGate.isCurrent(ticket)) setIssue(loaded);
+        if (!cancelled && issueGate.isCurrent(ticket)) {
+          setIssue(loaded);
+          setError(null);
+          setRefreshError(null);
+        }
       })
       .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
+        if (cancelled || isAuthRedirect(e)) return;
+        // gone, or no longer this person's to see: a cached copy must not
+        // stay on screen with its triage menus working
+        const gone = e instanceof ApiError && (e.status === 404 || e.status === 403);
+        if (hasIssueRef.current && !gone) {
+          setRefreshError(e.message);
+          return;
+        }
+        if (gone) {
+          forgetIssue(issueId);
+          setIssue(null);
+          setRefreshError(null);
+        }
+        setError(e.message);
       });
     return () => {
       cancelled = true;
     };
-  }, [issueId, issueGate]);
+  }, [issueId, issueGate, reloadAttempt]);
+
+  const retryLoad = () => {
+    setError(null);
+    setRefreshError(null);
+    setReloadAttempt((n) => n + 1);
+  };
 
   // transcription runs in the background after ingest - poll while pending so
   // the transcript appears without a manual refresh
@@ -417,6 +459,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       issue?.deliveries?.some((d) => d.status === "pending");
     if (!pending) return;
     let cancelled = false;
+    const delay = Math.min(30_000, 3_000 * 2 ** pollRetry);
     const t = setTimeout(() => {
       const ticket = issueGate.next();
       api
@@ -425,17 +468,21 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           // a triage still out would be undone by a read taken before it
           // landed; its answer re-arms this poll
           if (cancelled || triageInFlight.current || !issueGate.isCurrent(ticket)) return;
+          setPollRetry(0);
+          setRefreshError(null);
           setIssue(next);
         })
-        .catch(() => {
-          /* keep showing the stale issue; the next poll retries */
+        .catch((e: unknown) => {
+          // a read gone stale meanwhile says nothing about the current one
+          if (cancelled || isAuthRedirect(e) || !issueGate.isCurrent(ticket)) return;
+          setPollRetry((n) => n + 1);
         });
-    }, 3000);
+    }, delay);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [issue, issueId, issueGate]);
+  }, [issue, issueId, issueGate, pollRetry]);
 
   // a feature request is reached from, and goes back to, Features
   const fromFeatures = issue?.kind === "feature";
@@ -465,11 +512,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     </div>
   );
 
-  if (error) {
+  if (error && !issue) {
     return (
       <div className="p-4 sm:p-6">
         {back}
-        <p className="text-sm text-error">{error}</p>
+        <LoadError variant="section" message={error} onRetry={retryLoad} />
       </div>
     );
   }
@@ -511,6 +558,14 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     <article className="mx-auto w-full max-w-6xl">
       <header className="px-4 pt-6 sm:px-6">
         {back}
+        {refreshError && (
+          <LoadError
+            variant="inline"
+            message={`Couldn't refresh report: ${refreshError}`}
+            onRetry={retryLoad}
+            className="mb-3"
+          />
+        )}
         <h2 className="line-clamp-2 text-lg tracking-tight text-emphasis wrap-anywhere">
           {issueTitle(issue)}
         </h2>
@@ -562,14 +617,16 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         <div className="min-w-0 space-y-6">
           {issue.session?.url && (
             <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
-              <SessionReplay
-                url={issue.session.url}
-                audioUrl={issue.audio?.url}
-                vw={m.viewport.width}
-                vh={m.viewport.height}
-                // local storage serves files behind the session cookie
-                credentials="include"
-              />
+              <ErrorBoundary resetKey={issue.session.url} fallback={renderReplayFallback}>
+                <SessionReplay
+                  url={issue.session.url}
+                  audioUrl={issue.audio?.url}
+                  vw={m.viewport.width}
+                  vh={m.viewport.height}
+                  // local storage serves files behind the session cookie
+                  credentials="include"
+                />
+              </ErrorBoundary>
             </Figure>
           )}
           {issue.crash && <CrashBlock crash={issue.crash} />}
