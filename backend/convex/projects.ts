@@ -122,6 +122,11 @@ export const remove = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const comments = await ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
+        .collect();
+      for (const comment of comments) await ctx.db.delete(comment._id);
       await clearDuplicatesOf(ctx.db, issue.id);
       await ctx.db.delete(issue._id);
     }

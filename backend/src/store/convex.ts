@@ -10,6 +10,7 @@ import type {
   DeliveryRecord,
   DestinationRecord,
   DeviceGrantRecord,
+  IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
   IssueFilter,
@@ -199,6 +200,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
+      },
+      async listComments(issueId) {
+        return (await convex.query(api.issues.listComments, { issueId })).map(toIssueComment);
+      },
+      async getComment(id) {
+        return maybe(await convex.query(api.issues.getComment, { id }), toIssueComment);
+      },
+      async createComment(input) {
+        return toIssueComment(await convex.mutation(api.issues.createComment, input));
+      },
+      async updateComment(id, patch) {
+        return maybe(
+          await convex.mutation(api.issues.updateComment, {
+            id,
+            body: patch.body,
+            mentions: patch.mentions,
+            editedAt: patch.editedAt.getTime(),
+          }),
+          toIssueComment,
+        );
+      },
+      async deleteComment(id) {
+        await convex.mutation(api.issues.deleteComment, { id });
       },
     },
 
@@ -583,12 +607,16 @@ type IssueDoc = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
+  | "tags"
   | "embedding"
   | "importSource"
   | "importId"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
+    assigneeId?: string | null;
+    tags?: string[];
     embedding?: number[] | null;
     closeReason?: IssueRecord["closeReason"];
     statusChangedAt?: number | null;
@@ -597,10 +625,24 @@ type IssueDoc = Omit<
     crash?: IssueRecord["crash"];
   };
 
-function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, embedding, importSource, importId, ...row }: IssueDoc): IssueRecord {
+function toIssue({
+  status,
+  priority,
+  closeReason,
+  statusChangedAt,
+  duplicateOf,
+  assigneeId,
+  tags,
+  embedding,
+  importSource,
+  importId,
+  ...row
+}: IssueDoc): IssueRecord {
   return {
     ...row,
     duplicateOf: duplicateOf ?? null,
+    assigneeId: assigneeId ?? null,
+    tags: tags ?? [],
     embedding: embedding ?? null,
     importSource: importSource ?? null,
     importId: importId ?? null,
@@ -620,6 +662,14 @@ function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, 
 
 function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRecord {
   return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toIssueComment(row: Stamped<IssueCommentRecord, "createdAt" | "editedAt">): IssueCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    editedAt: date(row.editedAt),
+  };
 }
 
 function toFeature(row: Stamped<FeatureRecord, "createdAt" | "updatedAt">): FeatureRecord {

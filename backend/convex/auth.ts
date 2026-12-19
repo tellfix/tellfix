@@ -87,6 +87,40 @@ export const updateUser = serverMutation({
   },
 });
 
+export const deleteUser = serverMutation({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await userById(ctx, id);
+    if (!row) return;
+    const assigned = await ctx.db
+      .query("issues")
+      .withIndex("by_assignee", (q) => q.eq("assigneeId", id))
+      .collect();
+    for (const issue of assigned) await ctx.db.patch(issue._id, { assigneeId: null });
+    const comments = await ctx.db
+      .query("issueComments")
+      .withIndex("by_author", (q) => q.eq("authorId", id))
+      .collect();
+    for (const comment of comments) await ctx.db.patch(comment._id, { authorId: null });
+    const events = await ctx.db
+      .query("issueEvents")
+      .withIndex("by_actor", (q) => q.eq("actorId", id))
+      .collect();
+    for (const event of events) await ctx.db.patch(event._id, { actorId: null });
+    const accounts = await ctx.db
+      .query("authAccounts")
+      .withIndex("by_user", (q) => q.eq("userId", id))
+      .collect();
+    for (const account of accounts) await ctx.db.delete(account._id);
+    const memberships = await ctx.db
+      .query("teamMembers")
+      .withIndex("by_user", (q) => q.eq("userId", id))
+      .collect();
+    for (const member of memberships) await ctx.db.delete(member._id);
+    await ctx.db.delete(row._id);
+  },
+});
+
 export const linkAccount = serverMutation({
   args: {
     userId: v.string(),

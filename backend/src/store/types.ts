@@ -126,6 +126,10 @@ export interface IssueRecord {
   /** The issue this one was merged into. Only on an issue closed as a
    *  duplicate (`planTriageWrite` keeps it so). */
   duplicateOf: string | null;
+  /** Team member assigned to this issue; null when unassigned. */
+  assigneeId: string | null;
+  /** Normalized lowercase tags stored directly on the issue. */
+  tags: string[];
   /** What the report says as a vector, when the project has an AI key
    *  (`triage.setEmbedding`). Compared for duplicate detection only. */
   embedding: number[] | null;
@@ -180,6 +184,8 @@ export type NewIssue = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
+  | "tags"
   | "embedding"
   | "importSource"
   | "importId"
@@ -211,6 +217,18 @@ export interface IssueEventRecord {
   from: string | null;
   to: string | null;
   createdAt: Date;
+}
+
+/** One team member's comment on an issue. `authorId` is null when the author's
+ *  Account has since been deleted. */
+export interface IssueCommentRecord {
+  id: string;
+  issueId: string;
+  authorId: string | null;
+  body: string;
+  mentions: string[];
+  createdAt: Date;
+  editedAt: Date | null;
 }
 
 export interface FeatureRecord {
@@ -553,6 +571,20 @@ export interface TriageStore {
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;
+  /** Comments on an issue, oldest first. */
+  listComments(issueId: string): Promise<IssueCommentRecord[]>;
+  getComment(id: string): Promise<IssueCommentRecord | null>;
+  createComment(input: {
+    issueId: string;
+    authorId: string;
+    body: string;
+    mentions: string[];
+  }): Promise<IssueCommentRecord>;
+  updateComment(
+    id: string,
+    patch: { body: string; mentions: string[]; editedAt: Date },
+  ): Promise<IssueCommentRecord | null>;
+  deleteComment(id: string): Promise<void>;
 }
 
 /** Features and the feature requests attached to them. */

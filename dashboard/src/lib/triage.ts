@@ -5,7 +5,10 @@ import type {
   IssuePriority,
   IssueStatus,
   IssueTriagePatch,
+  TeamMember,
 } from "@tellfix/shared";
+
+import { memberLabel } from "./use-team-members";
 
 /** Every status in workflow order, with how the dashboard names and marks it.
  *  The mark is a shade of the one neutral (no status colours): the brightest
@@ -67,6 +70,29 @@ export function byPriority<T extends Pick<Issue, "priority" | "createdAt">>(issu
   );
 }
 
+/** Normalize a single tag input into `[a-z0-9-]`, max 32 chars. */
+export function normalizeTagInput(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+}
+
+/** Normalize and deduplicate a tag list, mirroring the backend's rules. */
+export function normalizeTags(tags: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of tags) {
+    const t = raw.trim().toLowerCase();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out;
+}
+
 /** The issue as it will be once the server applies `patch`, for updating the
  *  screen before the response arrives. Mirrors the backend's rule: a close
  *  reason only survives on a closed issue. */
@@ -82,7 +108,17 @@ export function applyTriage(issue: Issue, patch: IssueTriagePatch): Issue {
       : patch.duplicateOf !== undefined
         ? (patch.duplicateOf ?? undefined)
         : issue.duplicateOf;
-  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf };
+  const assigneeId = patch.assigneeId !== undefined ? (patch.assigneeId ?? undefined) : issue.assigneeId;
+  const tags = patch.tags !== undefined ? normalizeTags(patch.tags) : issue.tags;
+  return {
+    ...issue,
+    status,
+    priority: patch.priority ?? issue.priority,
+    closeReason,
+    duplicateOf,
+    assigneeId,
+    tags: tags && tags.length > 0 ? tags : undefined,
+  };
 }
 
 /** Whether `patch` can change the status: a merge closes. */
@@ -102,7 +138,7 @@ function touchesClosing(patch: IssueTriagePatch): boolean {
  *  may have changed while the request was out and is kept. */
 export function revertTriage(
   current: Issue,
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">,
   patch: IssueTriagePatch,
 ): Issue {
   const next = { ...current };
@@ -112,13 +148,15 @@ export function revertTriage(
     next.closeReason = before.closeReason;
     next.duplicateOf = before.duplicateOf;
   }
+  if (patch.assigneeId !== undefined) next.assigneeId = before.assigneeId;
+  if (patch.tags !== undefined) next.tags = before.tags;
   return next;
 }
 
 /** The patch that puts back what `patch` changed, for an Undo after the
  *  screen has moved on. Same fields as `revertTriage`. */
 export function undoPatch(
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">,
   patch: IssueTriagePatch,
 ): IssueTriagePatch {
   const undo: IssueTriagePatch = {};
@@ -129,13 +167,36 @@ export function undoPatch(
     // a merge undone points back where it did, or nowhere
     if (before.duplicateOf || patch.duplicateOf !== undefined) undo.duplicateOf = before.duplicateOf ?? null;
   }
+  if (patch.assigneeId !== undefined) undo.assigneeId = before.assigneeId ?? null;
+  if (patch.tags !== undefined) undo.tags = before.tags ?? [];
   return undo;
 }
 
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
  *  "Ada set the close reason to Duplicate". */
-export function describeEvent(event: IssueEvent): string {
+export function describeEvent(
+  event: IssueEvent,
+  membersById?: ReadonlyMap<string, Pick<TeamMember, "name" | "email">>,
+): string {
   const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
+  if (event.kind === "assignee") {
+    const nameOf = (id: string) => {
+      const m = membersById?.get(id);
+      return m ? memberLabel(m) : "a teammate";
+    };
+    if (event.to === null) return `${who} unassigned ${event.from ? nameOf(event.from) : "it"}`;
+    return `${who} assigned to ${nameOf(event.to)}`;
+  }
+  if (event.kind === "tags") {
+    const toList = event.to ? event.to.split(",").filter(Boolean) : [];
+    const fromList = event.from ? event.from.split(",").filter(Boolean) : [];
+    if (toList.length === 0) return `${who} cleared tags`;
+    const added = toList.filter((t) => !fromList.includes(t));
+    const removed = fromList.filter((t) => !toList.includes(t));
+    if (added.length > 0 && removed.length === 0) return `${who} added ${added.join(", ")}`;
+    if (removed.length > 0 && added.length === 0) return `${who} removed ${removed.join(", ")}`;
+    return `${who} updated tags to ${toList.join(", ")}`;
+  }
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
     return `${who} merged it into another report`;

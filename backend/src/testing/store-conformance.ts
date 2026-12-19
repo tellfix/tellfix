@@ -86,6 +86,12 @@ async function newUser(store: StoreWith<"auth">, email = `u-${unique()}@conforma
   return adapter.createUser({ id: crypto.randomUUID(), email, emailVerified: null, name: "Conformance" });
 }
 
+/** A User id a store can reference: a real User when auth is present, any id otherwise. */
+async function newUserId(store: Store): Promise<string> {
+  if (!store.auth) return crypto.randomUUID();
+  return (await newUser({ ...store, auth: store.auth })).id;
+}
+
 /** A Team id a project can belong to: a real Team when the store keeps them
  *  (a database may insist), any id otherwise. */
 async function newTeamId(store: Store): Promise<string> {
@@ -1077,6 +1083,90 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect((await store.issues.listForProject(project.id))[0]?.embedding).toEqual([0.25, -0.5, 1]);
     expect(await store.triage.listEvents(issue.id)).toEqual([]);
     await store.triage.setEmbedding(crypto.randomUUID(), [1]);
+  });
+
+  it("assigns, tags, logs audit events, and matches tags in search", async () => {
+    const store = get();
+    const ownerId = await newUserId(store);
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id, { text: "Payment button broken" });
+    expect(issue.assigneeId).toBeNull();
+    expect(issue.tags).toEqual([]);
+
+    const [updated] = await store.triage.apply(
+      [issue.id],
+      { assigneeId: ownerId, tags: [" Checkout ", "checkout", "P1-Bug"] },
+      ownerId,
+    );
+    expect(updated?.assigneeId).toBe(ownerId);
+    expect(updated?.tags).toEqual(["checkout", "p1-bug"]);
+    expect((await store.issues.get(issue.id))?.assigneeId).toBe(ownerId);
+    expect((await store.issues.get(issue.id))?.tags).toEqual(["checkout", "p1-bug"]);
+
+    const events = await store.triage.listEvents(issue.id);
+    expect(events.map((e) => [e.kind, e.from, e.to])).toEqual([
+      ["assignee", null, ownerId],
+      ["tags", null, "checkout,p1-bug"],
+    ]);
+
+    expect((await store.issues.listForProject(project.id, { q: "p1-bug" })).map((r) => r.id)).toEqual([issue.id]);
+
+    const [cleared] = await store.triage.apply([issue.id], { assigneeId: null, tags: [] }, ownerId);
+    expect(cleared?.assigneeId).toBeNull();
+    expect(cleared?.tags).toEqual([]);
+  });
+
+  it("creates, lists, updates, deletes, and cleans up issue comments", async () => {
+    const store = get();
+    const authorId = await newUserId(store);
+    const mentionedId = await newUserId(store);
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+
+    expect(await store.triage.listComments(issue.id)).toEqual([]);
+
+    const first = await store.triage.createComment({
+      issueId: issue.id,
+      authorId,
+      body: "First comment",
+      mentions: [mentionedId],
+    });
+    expect(first).toMatchObject({
+      issueId: issue.id,
+      authorId,
+      body: "First comment",
+      mentions: [mentionedId],
+      editedAt: null,
+    });
+    expect(await store.triage.getComment(first.id)).toEqual(first);
+
+    await tick();
+    const second = await store.triage.createComment({
+      issueId: issue.id,
+      authorId: mentionedId,
+      body: "Second comment",
+      mentions: [],
+    });
+    expect((await store.triage.listComments(issue.id)).map((c) => c.id)).toEqual([first.id, second.id]);
+
+    const editedAt = new Date();
+    const edited = await store.triage.updateComment(first.id, {
+      body: "Edited comment",
+      mentions: [],
+      editedAt,
+    });
+    expect(edited?.body).toBe("Edited comment");
+    expect(edited?.mentions).toEqual([]);
+    expect(edited?.editedAt).toBeInstanceOf(Date);
+    expect(await store.triage.updateComment(crypto.randomUUID(), { body: "x", mentions: [], editedAt })).toBeNull();
+
+    await store.triage.deleteComment(first.id);
+    expect(await store.triage.getComment(first.id)).toBeNull();
+    await store.triage.deleteComment(first.id);
+    expect((await store.triage.listComments(issue.id)).map((c) => c.id)).toEqual([second.id]);
+
+    await store.projects.delete(project.id);
+    expect(await store.triage.listComments(issue.id)).toEqual([]);
   });
 }
 

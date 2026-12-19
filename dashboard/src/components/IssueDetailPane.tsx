@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";
+import type { Issue, IssueComment, IssueEvent, IssueTriagePatch, TeamMember, TeamRole } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
 
 import { api, isAuthRedirect } from "../lib/api";
@@ -11,12 +11,13 @@ import { notForShortcuts, shortcutKey } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
-import { applyTriage, closeReasonLabel, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
-import { timeAgo } from "../lib/utils";
-import { useModules } from "../lib/modules";
+import { applyTriage, closeReasonLabel, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
+import { useMe, useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
+import { useTeamMembers } from "../lib/use-team-members";
 import { CopyButton } from "./CopyButton";
 import { Eyebrow } from "./Eyebrow";
+import { IssueActivity } from "./IssueActivity";
 import { IssueDeliveries } from "./IssueDeliveries";
 import { IssueFeature } from "./IssueFeature";
 import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
@@ -25,7 +26,7 @@ import { ReporterCard } from "./IssueReporter";
 import { IssueSentry } from "./IssueSentry";
 import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
-import { PriorityMenu, StatusMenu } from "./TriageControls";
+import { AssigneeMenu, PriorityMenu, StatusMenu, TagsMenu } from "./TriageControls";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
@@ -66,15 +67,17 @@ function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: 
   );
 }
 
-/** Status, priority and the one obvious next step, with its shortcut. */
+/** Status, priority, assignee, tags, and the one obvious next step, with shortcuts. */
 function TriageBar({
   issue,
+  members,
   busy,
   error,
   onChange,
   onQuick,
 }: {
   issue: Issue;
+  members: readonly TeamMember[];
   busy: boolean;
   error: string | null;
   onChange: (patch: IssueTriagePatch) => void;
@@ -86,6 +89,16 @@ function TriageBar({
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <StatusMenu status={issue.status} closeReason={issue.closeReason ?? undefined} onChange={onChange} disabled={busy} shortcut="s" />
       <PriorityMenu priority={issue.priority} onChange={onChange} disabled={busy} shortcut="p" />
+      {members.length > 0 && (
+        <AssigneeMenu
+          assigneeId={issue.assigneeId}
+          members={members}
+          onChange={onChange}
+          disabled={busy}
+          shortcut="u"
+        />
+      )}
+      <TagsMenu tags={issue.tags ?? []} onChange={onChange} disabled={busy} shortcut="t" />
       {issue.status === "closed" && issue.closeReason && (
         <span className="text-xs text-muted">{closeReasonLabel(issue.closeReason)}</span>
       )}
@@ -146,26 +159,6 @@ function Step({
   );
 }
 
-function Activity({ issue, events }: { issue: Issue; events: IssueEvent[] }) {
-  return (
-    <div className="mb-6">
-      <Eyebrow className="block px-1 pb-2">Activity</Eyebrow>
-      <ol className="space-y-2 px-1 text-xs">
-        <li className="flex items-baseline justify-between gap-3">
-          <span className="text-default">Reported</span>
-          <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
-        </li>
-        {events.map((e) => (
-          <li key={e.id} className="flex items-baseline justify-between gap-3">
-            <span className="text-default">{describeEvent(e)}</span>
-            <span className="shrink-0 text-xs text-muted">{timeAgo(e.createdAt)}</span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
@@ -177,17 +170,29 @@ function Meta({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function IssueDetailPane({ issueId, projectId }: { issueId: string; projectId: string }) {
+export function IssueDetailPane({
+  issueId,
+  projectId,
+  teamId,
+  teamRole,
+}: {
+  issueId: string;
+  projectId: string;
+  teamId?: string;
+  teamRole?: TeamRole;
+}) {
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
   const [error, setError] = useState<string | null>(null);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
+  const [comments, setComments] = useState<IssueComment[]>([]);
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
   const [activityGate] = useState(requestGate);
+  const [commentsGate] = useState(requestGate);
   const triageInFlight = useRef(false);
   // Set once this report has sent the screen on to another: keys pressed before
   // the next one is up still reach this one's listener, and must not act on it.
@@ -202,7 +207,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, []);
 
   const { has } = useModules();
+  const { userId: currentUserId } = useMe();
   const triageOn = has("triage");
+  const teamIds = useMemo(() => (teamId ? [teamId] : []), [teamId]);
+  const { byUser: membersById, allMembers: members } = useTeamMembers(teamIds);
+  const canModerate = teamRole === "owner" || teamRole === "admin";
   // An app's steps: loaded once per report, not again each time a poll
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
@@ -238,6 +247,44 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     return () => activityGate.invalidate();
   }, [loadActivity, activityGate]);
 
+  useEffect(() => {
+    if (!triageOn) return;
+    const ticket = commentsGate.next();
+    api
+      .listIssueComments(issueId)
+      .then((next) => {
+        if (commentsGate.isCurrent(ticket)) setComments(next);
+      })
+      .catch(() => {
+        /* comments are secondary; the issue itself still renders */
+      });
+    return () => commentsGate.invalidate();
+  }, [issueId, triageOn, commentsGate]);
+
+  const handleCreateComment = useCallback(
+    async (body: string, mentions: string[]) => {
+      const created = await api.createIssueComment(issueId, { body, mentions });
+      setComments((prev) => [...prev, created]);
+    },
+    [issueId],
+  );
+
+  const handleUpdateComment = useCallback(
+    async (commentId: string, body: string, mentions: string[]) => {
+      const updated = await api.updateIssueComment(issueId, commentId, { body, mentions });
+      setComments((prev) => prev.map((c) => (c.id === commentId ? updated : c)));
+    },
+    [issueId],
+  );
+
+  const handleDeleteComment = useCallback(
+    async (commentId: string) => {
+      await api.deleteIssueComment(issueId, commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+    },
+    [issueId],
+  );
+
   /** A change made here, applied to the issue as it is now - not as it was
    *  when the action started - and outranking any poll already out. */
   const updateIssue = useCallback(
@@ -259,6 +306,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         priority: issue.priority,
         closeReason: issue.closeReason,
         duplicateOf: issue.duplicateOf,
+        assigneeId: issue.assigneeId,
+        tags: issue.tags,
       };
       triageInFlight.current = true;
       updateIssue((prev) => applyTriage(prev, patch));
@@ -528,6 +577,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         {triageOn && (
           <TriageBar
             issue={issue}
+            members={members}
             busy={triage.busy}
             error={triage.error}
             onChange={(patch) => void changeTriage(patch)}
@@ -647,7 +697,19 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <IssueSentry issue={issue} />
 
-          <Activity issue={issue} events={events} />
+          <IssueActivity
+            issue={issue}
+            events={events}
+            comments={comments}
+            members={members}
+            membersById={membersById}
+            currentUserId={currentUserId}
+            canModerate={canModerate}
+            triageOn={triageOn}
+            onCreateComment={handleCreateComment}
+            onUpdateComment={handleUpdateComment}
+            onDeleteComment={handleDeleteComment}
+          />
 
           <Eyebrow className="block px-1 pb-1">Environment</Eyebrow>
           {issue.imported && (

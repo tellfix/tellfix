@@ -10,6 +10,7 @@ import {
   features,
   ingestKeys,
   integrationConnections,
+  issueComments,
   issueEvents,
   issues,
   projectDestinations,
@@ -53,6 +54,7 @@ import type {
 // keeps a word from matching across two of them.
 const issueHaystack = sql`lower(concat_ws(' ',
   ${issues.text}, ${issues.audioTranscript}, ${issues.videoTranscript},
+  (select string_agg(t, ' ') from jsonb_array_elements_text(${issues.tags}) as t),
   ${issues.metadata}->>'url', ${issues.metadata}->>'title',
   (select string_agg(e, ' ') from jsonb_array_elements_text(${issues.metadata}->'consoleErrors') as e),
   ${issues.metadata}->'identity'->>'email', ${issues.metadata}->'identity'->>'name',
@@ -497,6 +499,8 @@ export function createPostgresStore(db: DB): FullStore {
               priority: write.values.priority,
               closeReason: write.values.closeReason,
               duplicateOf: write.values.duplicateOf,
+              assigneeId: write.values.assigneeId,
+              tags: write.values.tags,
               statusChangedAt: write.values.statusChangedAt ?? current.statusChangedAt,
             });
           }
@@ -508,6 +512,8 @@ export function createPostgresStore(db: DB): FullStore {
               priority = v.priority,
               close_reason = v.close_reason,
               duplicate_of = v.duplicate_of,
+              assignee_id = v.assignee_id,
+              tags = v.tags,
               status_changed_at = v.status_changed_at
             from unnest(
               array[${sql.join(writes.map(({ current }) => sql`${current.id}`), sql`, `)}]::text[],
@@ -515,6 +521,8 @@ export function createPostgresStore(db: DB): FullStore {
               array[${sql.join(writes.map(({ write }) => sql`${write.values.priority}`), sql`, `)}]::text[],
               array[${sql.join(writes.map(({ write }) => sql`${write.values.closeReason}`), sql`, `)}]::text[],
               array[${sql.join(writes.map(({ write }) => sql`${write.values.duplicateOf}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.assigneeId}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${JSON.stringify(write.values.tags)}`), sql`, `)}]::jsonb[],
               array[${sql.join(
                 writes.map(({ current, write }) => {
                   const at = write.values.statusChangedAt ?? current.statusChangedAt;
@@ -522,7 +530,7 @@ export function createPostgresStore(db: DB): FullStore {
                 }),
                 sql`, `,
               )}]::timestamptz[]
-            ) as v(id, status, priority, close_reason, duplicate_of, status_changed_at)
+            ) as v(id, status, priority, close_reason, duplicate_of, assignee_id, tags, status_changed_at)
             where i.id = v.id
             returning i.id
           `);
@@ -548,6 +556,45 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async setEmbedding(issueId, embedding) {
         await db.update(issues).set({ embedding: [...embedding] }).where(eq(issues.id, issueId));
+      },
+      async listComments(issueId) {
+        return db
+          .select()
+          .from(issueComments)
+          .where(eq(issueComments.issueId, issueId))
+          .orderBy(asc(issueComments.createdAt));
+      },
+      async getComment(id) {
+        const [row] = await db.select().from(issueComments).where(eq(issueComments.id, id)).limit(1);
+        return row ?? null;
+      },
+      async createComment(input) {
+        const [row] = await db
+          .insert(issueComments)
+          .values({
+            issueId: input.issueId,
+            authorId: input.authorId,
+            body: input.body,
+            mentions: [...input.mentions],
+          })
+          .returning();
+        if (!row) throw new Error("insert issue_comments returned nothing");
+        return row;
+      },
+      async updateComment(id, patch) {
+        const [row] = await db
+          .update(issueComments)
+          .set({
+            body: patch.body,
+            mentions: [...patch.mentions],
+            editedAt: patch.editedAt,
+          })
+          .where(eq(issueComments.id, id))
+          .returning();
+        return row ?? null;
+      },
+      async deleteComment(id) {
+        await db.delete(issueComments).where(eq(issueComments.id, id));
       },
     },
 

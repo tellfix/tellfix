@@ -35,6 +35,10 @@ export interface IssueTriagePatch {
    *  pointing there. Null removes the pointer and leaves it closed. Leaving
    *  `closed`, or closing for another reason, removes it too. */
   duplicateOf?: string | null;
+  /** Team member assigned to triage/fix the report; null unassigns. */
+  assigneeId?: string | null;
+  /** Normalized lowercase tags (`[a-z0-9-]`, max 32 chars, max 10 tags). */
+  tags?: string[];
 }
 
 /** Why two reports look like the same problem (`SimilarIssue.reasons`). */
@@ -56,12 +60,27 @@ export interface SimilarIssue {
 export interface IssueEvent {
   id: string;
   issueId: string;
-  /** `duplicate_of`'s `from`/`to` are report ids. */
-  kind: "status" | "priority" | "close_reason" | "duplicate_of";
+  /** `duplicate_of`'s `from`/`to` are report ids; `assignee`'s are user ids;
+   *  `tags`'s are comma-joined normalized tags (null when empty). */
+  kind: "status" | "priority" | "close_reason" | "duplicate_of" | "assignee" | "tags";
   from: string | null;
   to: string | null;
   actor?: { id: string; name?: string };
   createdAt: string;
+}
+
+/** One team member's comment on a report, shown inline in the activity timeline. */
+export interface IssueComment {
+  id: string;
+  issueId: string;
+  /** Absent when the author's Account has since been deleted. */
+  author?: { id: string; name?: string; email?: string; image?: string | null };
+  body: string;
+  /** User ids of team members mentioned in this comment. */
+  mentions: string[];
+  createdAt: string;
+  /** Present once the comment has been edited. */
+  editedAt?: string;
 }
 
 /** Where an imported report came from. */
@@ -85,6 +104,10 @@ export interface Issue {
   /** The report this one was merged into: only when it is closed as a
    *  `duplicate`, and only if one was named. */
   duplicateOf?: string;
+  /** Team member assigned to this report; absent when unassigned. */
+  assigneeId?: string;
+  /** Normalized lowercase tags on this report. */
+  tags?: string[];
   /** How many open reports look like the same problem (`SimilarIssue`), when
    *  any do. On the project's issue list, for its newest 200 open reports. */
   similarCount?: number;

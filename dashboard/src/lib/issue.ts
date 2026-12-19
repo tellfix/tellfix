@@ -20,7 +20,7 @@ export interface IndexedIssue {
 /** Precompute `title`, `path`, `reporter`, and lowercased `searchHaystack`
  *  once per report, matching `issueTitle`, `pageLabel`, `placeLine`,
  *  `cleanIdentity`, and `matchesIssue`. */
-export function indexIssue(issue: Pick<Issue, "text" | "metadata">): IndexedIssue {
+export function indexIssue(issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "tags">>): IndexedIssue {
   const title = issueTitle(issue);
   const path = placeLine(issue);
   const { name, email, phone } = cleanIdentity(issue.metadata.identity);
@@ -29,8 +29,11 @@ export function indexIssue(issue: Pick<Issue, "text" | "metadata">): IndexedIssu
 }
 
 /** What a search looks in, lower-cased: the title, the page, who sent it,
- *  the host's fields, and an app report's version, build, id and device. */
-function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTitle(issue)): string {
+ *  the host's fields, its tags, and an app report's version, build, id and device. */
+function searchHaystack(
+  issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "tags">>,
+  title = issueTitle(issue),
+): string {
   const { identity, fields, app, device } = issue.metadata;
   return [
     title,
@@ -39,6 +42,7 @@ function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTi
     identity?.email ?? "",
     identity?.phone ?? "",
     ...(fields ?? []).map((field) => field.value),
+    ...(issue.tags ?? []),
     app?.version ?? "",
     app?.build ?? "",
     app?.id ?? "",
@@ -131,7 +135,10 @@ export function newestFirst<T extends Pick<Issue, "createdAt">>(issues: T[]): T[
  *  (name, email, phone), the app's own field values, so a clinic name finds
  *  its reports, and a mobile report's app version, build and device. An empty
  *  query matches everything. */
-export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: string): boolean {
+export function matchesIssue(
+  issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "tags">>,
+  query: string,
+): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return searchHaystack(issue).includes(q);

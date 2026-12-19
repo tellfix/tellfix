@@ -139,7 +139,8 @@ export default defineSchema({
     // an imported issue by where it came from: one per (source, id)
     .index("by_project_import", ["projectId", "importSource", "importId"])
     .index("by_feature", ["featureId"])
-    .index("by_duplicate_of", ["duplicateOf"]),
+    .index("by_duplicate_of", ["duplicateOf"])
+    .index("by_assignee", ["assigneeId"]),
 
   // An upload's Idempotency-Key and the issue it made (src/store/types.ts,
   // IssueStore.create). Removed with the project (projects.remove).
@@ -163,7 +164,23 @@ export default defineSchema({
     from: nullable(v.string()),
     to: nullable(v.string()),
     createdAt: v.number(),
-  }).index("by_issue", ["issueId", "createdAt"]),
+  })
+    .index("by_issue", ["issueId", "createdAt"])
+    .index("by_actor", ["actorId"]),
+
+  // Team comments on an issue; removed with its issue (projects.remove, issues.removeMany).
+  issueComments: defineTable({
+    id: v.string(),
+    issueId: v.string(),
+    authorId: nullable(v.string()),
+    body: v.string(),
+    mentions: v.array(v.string()),
+    createdAt: v.number(),
+    editedAt: nullable(v.number()),
+  })
+    .index("with_id", ["id"])
+    .index("by_issue", ["issueId", "createdAt"])
+    .index("by_author", ["authorId"]),
 
   connections: defineTable({
     id: v.string(),

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
+import { getEmailer } from "../src/email/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { stored } from "./harness.ts";
 import { addMember, authCookie, makeIssue, makeProject, makeTeam, makeTeamProject, makeUser } from "./helpers.ts";
@@ -314,5 +315,178 @@ describe("issue triage", () => {
 
     await getStore().projects.delete(project.id);
     expect(await getStore().triage.listEvents(issue.id)).toEqual([]);
+  });
+
+  it("assigns team members, normalizes tags, logs audit events, and rejects non-members with 400", async () => {
+    const owner = await makeUser();
+    const teammate = await makeUser();
+    const outsider = await makeUser();
+    const team = await makeTeam(owner.id, "Core");
+    await addMember(team.id, teammate.id, "member");
+    const project = await makeTeamProject(team.id);
+    const issueA = await makeIssue(project.id);
+    const issueB = await makeIssue(project.id);
+    const cookie = await authCookie(owner.id);
+
+    // Non-member rejected on single and bulk PATCH without mutating issues
+    expect((await patch(`/api/issues/${issueA.id}`, cookie, { assigneeId: outsider.id })).status).toBe(400);
+    expect((await stored.issues(issueA.id))[0]!.assigneeId).toBeNull();
+    expect(
+      (await patch("/api/issues", cookie, { ids: [issueA.id, issueB.id], patch: { assigneeId: outsider.id } })).status,
+    ).toBe(400);
+    expect((await stored.issues(issueA.id))[0]!.assigneeId).toBeNull();
+    expect((await stored.issues(issueB.id))[0]!.assigneeId).toBeNull();
+
+    // Valid member + tags on single PATCH
+    const single = await patch(`/api/issues/${issueA.id}`, cookie, {
+      assigneeId: teammate.id,
+      tags: [" Checkout ", "checkout", "P1-Bug"],
+    });
+    expect(single.status).toBe(200);
+    const singleBody = (await single.json()) as { assigneeId?: string; tags?: string[] };
+    expect(singleBody.assigneeId).toBe(teammate.id);
+    expect(singleBody.tags).toEqual(["checkout", "p1-bug"]);
+
+    const events = await getStore().triage.listEvents(issueA.id);
+    expect(events.map((e) => [e.kind, e.from, e.to])).toEqual([
+      ["assignee", null, teammate.id],
+      ["tags", null, "checkout,p1-bug"],
+    ]);
+
+    // Bulk assign + tags
+    const bulk = await patch("/api/issues", cookie, {
+      ids: [issueA.id, issueB.id],
+      patch: { assigneeId: owner.id, tags: ["billing"] },
+    });
+    expect(bulk.status).toBe(200);
+    expect((await stored.issues(issueA.id))[0]).toMatchObject({ assigneeId: owner.id, tags: ["billing"] });
+    expect((await stored.issues(issueB.id))[0]).toMatchObject({ assigneeId: owner.id, tags: ["billing"] });
+
+    // Unassign
+    const unassign = await patch(`/api/issues/${issueA.id}`, cookie, { assigneeId: null });
+    expect(unassign.status).toBe(200);
+    expect((await stored.issues(issueA.id))[0]!.assigneeId).toBeNull();
+
+    // Invalid tags rejected with 400
+    expect((await patch(`/api/issues/${issueA.id}`, cookie, { tags: ["bad tag!"] })).status).toBe(400);
+    expect(
+      (await patch(`/api/issues/${issueA.id}`, cookie, { tags: Array.from({ length: 11 }, (_, i) => `t${i}`) })).status,
+    ).toBe(400);
+  });
+
+  it("clears assigneeId when the assigned user is deleted", async () => {
+    const owner = await makeUser();
+    const teammate = await makeUser();
+    const team = await makeTeam(owner.id, "Core");
+    await addMember(team.id, teammate.id, "member");
+    const project = await makeTeamProject(team.id);
+    const issue = await makeIssue(project.id);
+
+    const assigned = await patch(`/api/issues/${issue.id}`, await authCookie(owner.id), { assigneeId: teammate.id });
+    expect(assigned.status).toBe(200);
+    expect((await stored.issues(issue.id))[0]!.assigneeId).toBe(teammate.id);
+
+    await getStore().auth.adapter().deleteUser?.(teammate.id);
+    expect((await stored.issues(issue.id))[0]!.assigneeId).toBeNull();
+  });
+});
+
+describe("issue comments", () => {
+  async function post(path: string, cookie: string, body: unknown) {
+    return app.request(path, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  it("supports CRUD, enforces edit/delete permissions, validates length, and emails mentioned teammates", async () => {
+    const owner = await makeUser("owner@example.com");
+    const author = await makeUser("author@example.com");
+    const mentioned = await makeUser("mentioned@example.com");
+    const outsider = await makeUser("outsider@example.com");
+
+    const team = await makeTeam(owner.id, "Product");
+    await addMember(team.id, author.id, "member");
+    await addMember(team.id, mentioned.id, "member");
+    const project = await makeTeamProject(team.id);
+    const issue = await makeIssue(project.id, { text: "Checkout button unresponsive" });
+
+    const ownerCookie = await authCookie(owner.id);
+    const authorCookie = await authCookie(author.id);
+    const mentionedCookie = await authCookie(mentioned.id);
+
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_mention" });
+    try {
+      // Rejects empty and >4000-char bodies
+      expect((await post(`/api/issues/${issue.id}/comments`, authorCookie, { body: "   " })).status).toBe(400);
+      expect((await post(`/api/issues/${issue.id}/comments`, authorCookie, { body: "x".repeat(4001) })).status).toBe(
+        400,
+      );
+
+      // Creates a comment mentioning teammate, self (ignored for email), and outsider (dropped)
+      const createRes = await post(`/api/issues/${issue.id}/comments`, authorCookie, {
+        body: "Hey @mentioned can you reproduce this?",
+        mentions: [mentioned.id, author.id, outsider.id],
+      });
+      expect(createRes.status).toBe(201);
+      const created = (await createRes.json()) as {
+        id: string;
+        issueId: string;
+        body: string;
+        mentions: string[];
+        author?: { id: string; name?: string };
+        editedAt?: string;
+      };
+      expect(created.issueId).toBe(issue.id);
+      expect(created.body).toBe("Hey @mentioned can you reproduce this?");
+      expect(created.mentions).toEqual([mentioned.id, author.id]);
+      expect(created.author?.id).toBe(author.id);
+      expect(created.editedAt).toBeUndefined();
+
+      // Background mention email sent only to mentioned teammate (not author, not outsider)
+      await new Promise((r) => setTimeout(r, 25));
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(sendSpy.mock.calls[0]![0]).toMatchObject({
+        to: "mentioned@example.com",
+        subject: expect.stringContaining("Checkout button unresponsive"),
+      });
+
+      // Lists comments chronologically
+      const listRes = await app.request(`/api/issues/${issue.id}/comments`, { headers: { cookie: ownerCookie } });
+      expect(listRes.status).toBe(200);
+      const list = (await listRes.json()) as Array<{ id: string }>;
+      expect(list.map((c) => c.id)).toEqual([created.id]);
+
+      // Only the author can edit (even owner gets 403)
+      expect(
+        (await patch(`/api/issues/${issue.id}/comments/${created.id}`, ownerCookie, { body: "Hijack" })).status,
+      ).toBe(403);
+      const editRes = await patch(`/api/issues/${issue.id}/comments/${created.id}`, authorCookie, {
+        body: "Updated comment",
+        mentions: [],
+      });
+      expect(editRes.status).toBe(200);
+      const edited = (await editRes.json()) as { body: string; editedAt?: string };
+      expect(edited.body).toBe("Updated comment");
+      expect(edited.editedAt).toBeDefined();
+
+      // Regular non-author member cannot delete
+      const forbiddenDel = await app.request(`/api/issues/${issue.id}/comments/${created.id}`, {
+        method: "DELETE",
+        headers: { cookie: mentionedCookie },
+      });
+      expect(forbiddenDel.status).toBe(403);
+
+      // Team owner can delete any comment in their team
+      const ownerDel = await app.request(`/api/issues/${issue.id}/comments/${created.id}`, {
+        method: "DELETE",
+        headers: { cookie: ownerCookie },
+      });
+      expect(ownerDel.status).toBe(200);
+      expect(await getStore().triage.listComments(issue.id)).toEqual([]);
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 });

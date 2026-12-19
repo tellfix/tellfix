@@ -41,6 +41,9 @@ export function createConvexAuthAdapter(convex: ConvexCaller): Adapter {
         }),
       );
     },
+    async deleteUser(userId) {
+      await convex.mutation(api.auth.deleteUser, { id: userId });
+    },
     async linkAccount(account) {
       await convex.mutation(api.auth.linkAccount, accountFields(account));
     },

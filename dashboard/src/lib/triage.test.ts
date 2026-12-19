@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { Issue, IssueEvent } from "@tellfix/shared";
 
-import { applyTriage, byPriority, defaultTab, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "./triage";
+import {
+  applyTriage,
+  byPriority,
+  defaultTab,
+  describeEvent,
+  normalizeTagInput,
+  revertTriage,
+  TRIAGE_TABS,
+  undoPatch,
+} from "./triage";
 
 const issue = (over: Partial<Issue> & { id: string }): Issue => ({
   projectId: "p1",
@@ -77,6 +86,22 @@ describe("applyTriage", () => {
     expect(applyTriage(closed, { priority: "low" }).closeReason).toBe("spam");
     expect(applyTriage(closed, { status: "open" }).closeReason).toBeUndefined();
   });
+  it("applies and reverts assigneeId and tags", () => {
+    const before = issue({ id: "1", assigneeId: "u1", tags: ["checkout"] });
+    const next = applyTriage(before, { assigneeId: "u2", tags: [" Billing ", "billing", "p1"] });
+    expect(next.assigneeId).toBe("u2");
+    expect(next.tags).toEqual(["billing", "p1"]);
+
+    const reverted = revertTriage(next, before, { assigneeId: "u2", tags: ["billing", "p1"] });
+    expect(reverted.assigneeId).toBe("u1");
+    expect(reverted.tags).toEqual(["checkout"]);
+
+    expect(undoPatch(before, { assigneeId: "u2", tags: ["billing"] })).toEqual({
+      assigneeId: "u1",
+      tags: ["checkout"],
+    });
+    expect(normalizeTagInput("  Check Out!!  ")).toBe("check-out");
+  });
 });
 
 describe("revertTriage", () => {
@@ -139,6 +164,19 @@ describe("describeEvent", () => {
     const system: IssueEvent = { ...event };
     delete system.actor;
     expect(describeEvent(system)).toBe("Tellfix changed status from New to Resolved");
+  });
+
+  it("describes assignee and tags events with teammate names", () => {
+    const members = new Map([["u2", { name: "Grace", email: "grace@example.com" }]]);
+    expect(describeEvent({ ...event, kind: "assignee", from: null, to: "u2" }, members)).toBe("Ada assigned to Grace");
+    expect(describeEvent({ ...event, kind: "assignee", from: "u2", to: null }, members)).toBe("Ada unassigned Grace");
+    expect(describeEvent({ ...event, kind: "tags", from: null, to: "checkout,p1" }, members)).toBe(
+      "Ada added checkout, p1",
+    );
+    expect(describeEvent({ ...event, kind: "tags", from: "checkout,p1", to: "checkout" }, members)).toBe(
+      "Ada removed p1",
+    );
+    expect(describeEvent({ ...event, kind: "tags", from: "checkout", to: null }, members)).toBe("Ada cleared tags");
   });
 });
 

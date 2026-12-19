@@ -22,6 +22,7 @@ import type {
   IntegrationsState,
   InviteRole,
   Issue,
+  IssueComment,
   IssueEvent,
   IssueTriagePatch,
   GitlabProject,
@@ -249,6 +250,13 @@ export const api = {
   triageIssues: (ids: string[], patch: IssueTriagePatch) =>
     req<Issue[]>("/api/issues", { method: "PATCH", body: JSON.stringify({ ids, patch }) }),
   getIssueActivity: (id: string) => req<IssueEvent[]>(`/api/issues/${id}/activity`),
+  listIssueComments: (id: string) => req<IssueComment[]>(`/api/issues/${id}/comments`),
+  createIssueComment: (id: string, body: { body: string; mentions?: string[] }) =>
+    req<IssueComment>(`/api/issues/${id}/comments`, { method: "POST", body: JSON.stringify(body) }),
+  updateIssueComment: (id: string, commentId: string, body: { body: string; mentions?: string[] }) =>
+    req<IssueComment>(`/api/issues/${id}/comments/${commentId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteIssueComment: (id: string, commentId: string) =>
+    req<{ ok: boolean }>(`/api/issues/${id}/comments/${commentId}`, { method: "DELETE" }),
   /** Attach a feature request to a feature, or send it back to waiting with null. */
   setIssueFeature: (id: string, featureId: string | null) =>
     req<Issue>(`/api/issues/${id}/feature`, { method: "PUT", body: JSON.stringify({ featureId }) }),

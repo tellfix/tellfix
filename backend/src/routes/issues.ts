@@ -2,16 +2,19 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 import type { IssueStatus, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
 
+import { commentMentionEmail } from "../email/templates/comment-mention.ts";
 import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
+import { type CommentAuthorProfile, toDelivery, toIssue, toIssueComment, toIssueEvent } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
-import { triageError } from "../store/issue-triage.ts";
+import { atLeast } from "../lib/teams.ts";
+import { MAX_ISSUE_TAGS, MAX_TAG_LENGTH, normalizeTags, triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
-import type { IssueRecord } from "../store/types.ts";
+import type { Deps } from "../deps.ts";
+import type { IssueCommentRecord, IssueRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 const featureLink = z.object({ featureId: z.string().min(1).nullable() });
@@ -27,6 +30,17 @@ const sendSchema = z
   })
   .nullable();
 
+const tagSchema = z
+  .string()
+  .transform((s) => s.trim().toLowerCase())
+  .pipe(
+    z
+      .string()
+      .min(1, "Tag cannot be empty")
+      .max(MAX_TAG_LENGTH, `Tags must be at most ${MAX_TAG_LENGTH} characters`)
+      .regex(/^[a-z0-9-]+$/, "Tags must contain only lowercase letters, numbers, and hyphens"),
+  );
+
 const triageSchema = z
   .object({
     status: z.enum(["new", "open", "in_progress", "resolved", "closed"]).optional(),
@@ -34,12 +48,127 @@ const triageSchema = z
     closeReason: z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"]).nullable().optional(),
     /** Merge into this report: closes as a duplicate pointing there. */
     duplicateOf: z.string().min(1).nullable().optional(),
+    assigneeId: z.string().min(1).nullable().optional(),
+    tags: z
+      .array(tagSchema)
+      .transform((tags) => normalizeTags(tags))
+      .refine((tags) => tags.length <= MAX_ISSUE_TAGS, {
+        message: `At most ${MAX_ISSUE_TAGS} tags are allowed`,
+      })
+      .optional(),
   })
   .refine(
     (p) =>
-      p.status !== undefined || p.priority !== undefined || p.closeReason !== undefined || p.duplicateOf !== undefined,
+      p.status !== undefined ||
+      p.priority !== undefined ||
+      p.closeReason !== undefined ||
+      p.duplicateOf !== undefined ||
+      p.assigneeId !== undefined ||
+      p.tags !== undefined,
     { message: "nothing to update" },
   );
+
+const MAX_COMMENT_LENGTH = 4000;
+
+const commentSchema = z.object({
+  body: z.string().trim().min(1, "Comment cannot be empty").max(MAX_COMMENT_LENGTH),
+  mentions: z.array(z.string().min(1)).max(50).optional(),
+});
+
+/** Validates that a non-null `assigneeId` belongs to every owning team. */
+async function validateAssignee(
+  c: Context<AppEnv>,
+  teamIds: readonly string[],
+  assigneeId: string | null | undefined,
+): Promise<Response | null> {
+  if (typeof assigneeId !== "string") return null;
+  const { teams } = c.get("store");
+  if (!teams) return null;
+  for (const teamId of new Set(teamIds)) {
+    const member = await teams.membership(teamId, assigneeId);
+    if (!member) {
+      return c.json({ error: "Assignee must be a member of the project's team" }, 400);
+    }
+  }
+  return null;
+}
+
+function reportTitle(issue: IssueRecord): string {
+  const text = issue.text?.trim();
+  if (text) return text.length > 100 ? `${text.slice(0, 99).trimEnd()}…` : text;
+  return issue.metadata.title?.trim() || issue.metadata.url || "Untitled report";
+}
+
+async function resolveCommentAuthors(
+  store: Deps["store"],
+  comments: readonly IssueCommentRecord[],
+): Promise<Map<string, CommentAuthorProfile>> {
+  const adapter = requireModule(store, "auth").adapter();
+  const authors = new Map<string, CommentAuthorProfile>();
+  for (const authorId of new Set(comments.map((cm) => cm.authorId))) {
+    if (!authorId) continue;
+    const user = await adapter.getUser?.(authorId);
+    if (user) {
+      authors.set(authorId, { name: user.name, email: user.email, image: user.image });
+    }
+  }
+  return authors;
+}
+
+/** Keeps only deduplicated user ids who belong to the project's owning team. */
+async function filterTeamMentions(
+  store: Deps["store"],
+  teamId: string,
+  mentions: readonly string[] | undefined,
+): Promise<string[]> {
+  if (!mentions || mentions.length === 0) return [];
+  const unique = [...new Set(mentions)];
+  if (!store.teams) return unique;
+  const valid: string[] = [];
+  for (const uid of unique) {
+    if (await store.teams.membership(teamId, uid)) valid.push(uid);
+  }
+  return valid;
+}
+
+/** Emails mentioned teammates (excluding the comment author) in the background. */
+async function notifyMentionedMembers(
+  deps: Deps,
+  input: {
+    issue: IssueRecord;
+    authorId: string;
+    authorName: string | null;
+    body: string;
+    mentionedIds: readonly string[];
+  },
+): Promise<void> {
+  const recipients = input.mentionedIds.filter((id) => id !== input.authorId);
+  if (recipients.length === 0) return;
+  const adapter = deps.store.auth?.adapter();
+  if (!adapter?.getUser) return;
+  const url = `${deps.options.dashboardOrigin}/projects/${input.issue.projectId}/issues/${input.issue.id}`;
+  const rendered = commentMentionEmail({
+    author: input.authorName,
+    reportTitle: reportTitle(input.issue),
+    body: input.body,
+    url,
+  });
+  await Promise.all(
+    recipients.map(async (uid) => {
+      try {
+        const user = await adapter.getUser?.(uid);
+        if (!user?.email) return;
+        await deps.emailer.send({
+          to: user.email,
+          ...rendered,
+          ...(deps.options.replyTo ? { replyTo: deps.options.replyTo } : {}),
+        });
+      } catch (err) {
+        console.error("[issues] sending comment mention email failed:", err);
+      }
+    }),
+  );
+}
 
 /** How far a chain of merges is followed to the report at its end. */
 const MAX_MERGE_HOPS = 10;
@@ -126,6 +255,8 @@ export const triageRoute = new Hono<AppEnv>()
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const error = triageError(access.issue, parsed.data);
     if (error) return c.json({ error }, 400);
+    const assigneeErr = await validateAssignee(c, [access.project.teamId], parsed.data.assigneeId);
+    if (assigneeErr) return assigneeErr;
     const patch = await mergeTarget(c, [access.issue], parsed.data);
     if (patch instanceof Response) return patch;
     const triage = requireModule(c.get("store"), "triage");
@@ -162,6 +293,9 @@ export const triageRoute = new Hono<AppEnv>()
       sentryOrgs.set(id, access.projects.get(issue.projectId)?.sentryOrg ?? null);
       found.push(issue);
     }
+    const teamIds = [...access.projects.values()].map((p) => p.teamId);
+    const assigneeErr = await validateAssignee(c, teamIds, parsed.data.patch.assigneeId);
+    if (assigneeErr) return assigneeErr;
     const patch = await mergeTarget(c, found, parsed.data.patch);
     if (patch instanceof Response) return patch;
     const updated = await requireModule(c.get("store"), "triage").apply(unique, patch, access.uid);
@@ -196,6 +330,94 @@ export const triageRoute = new Hono<AppEnv>()
       if (name) names.set(actorId, name);
     }
     return c.json(events.map((e) => toIssueEvent(e, names)));
+  })
+  .get("/:id/comments", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const store = c.get("store");
+    const comments = await requireModule(store, "triage").listComments(access.issue.id);
+    const authors = await resolveCommentAuthors(store, comments);
+    return c.json(comments.map((cm) => toIssueComment(cm, authors)));
+  })
+  .post("/:id/comments", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const parsed = commentSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const deps = c.get("deps");
+    const store = c.get("store");
+    const mentions = await filterTeamMentions(store, access.project.teamId, parsed.data.mentions);
+    const comment = await requireModule(store, "triage").createComment({
+      issueId: access.issue.id,
+      authorId: access.uid,
+      body: parsed.data.body,
+      mentions,
+    });
+    const authors = await resolveCommentAuthors(store, [comment]);
+    const author = authors.get(access.uid);
+    const authorName = author?.name?.trim() || author?.email || null;
+    runInBackground(
+      c,
+      notifyMentionedMembers(deps, {
+        issue: access.issue,
+        authorId: access.uid,
+        authorName,
+        body: comment.body,
+        mentionedIds: mentions,
+      }),
+    );
+    return c.json(toIssueComment(comment, authors), 201);
+  })
+  .patch("/:id/comments/:commentId", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const parsed = commentSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const deps = c.get("deps");
+    const store = c.get("store");
+    const triage = requireModule(store, "triage");
+    const existing = await triage.getComment(c.req.param("commentId"));
+    if (!existing || existing.issueId !== access.issue.id) return c.json({ error: "Not found" }, 404);
+    if (existing.authorId !== access.uid) {
+      return c.json({ error: "Only the comment author can edit this comment" }, 403);
+    }
+    const mentions = await filterTeamMentions(store, access.project.teamId, parsed.data.mentions);
+    const updated = await triage.updateComment(existing.id, {
+      body: parsed.data.body,
+      mentions,
+      editedAt: new Date(),
+    });
+    if (!updated) return c.json({ error: "Not found" }, 404);
+    const authors = await resolveCommentAuthors(store, [updated]);
+    const prevMentions = new Set(existing.mentions);
+    const newlyMentioned = mentions.filter((uid) => !prevMentions.has(uid));
+    if (newlyMentioned.length > 0) {
+      const author = authors.get(access.uid);
+      const authorName = author?.name?.trim() || author?.email || null;
+      runInBackground(
+        c,
+        notifyMentionedMembers(deps, {
+          issue: access.issue,
+          authorId: access.uid,
+          authorName,
+          body: updated.body,
+          mentionedIds: newlyMentioned,
+        }),
+      );
+    }
+    return c.json(toIssueComment(updated, authors));
+  })
+  .delete("/:id/comments/:commentId", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const triage = requireModule(c.get("store"), "triage");
+    const existing = await triage.getComment(c.req.param("commentId"));
+    if (!existing || existing.issueId !== access.issue.id) return c.json({ error: "Not found" }, 404);
+    if (existing.authorId !== access.uid && !atLeast(access.role, "admin")) {
+      return c.json({ error: "Only the comment author or a team admin can delete this comment" }, 403);
+    }
+    await triage.deleteComment(existing.id);
+    return c.json({ ok: true });
   });
 
 /** Attach a feature request to one of its project's features, or send it

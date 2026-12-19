@@ -6,6 +6,7 @@ import type {
   Feature,
   IntegrationConnection,
   Issue,
+  IssueComment,
   IssueEvent,
   Project,
   ProjectDestination,
@@ -28,6 +29,7 @@ import type {
   DeliveryRecord as DeliveryRow,
   DestinationRecord as DestinationRow,
   DeviceGrantRecord as DeviceGrantRow,
+  IssueCommentRecord as IssueCommentRow,
   IssueEventRecord as IssueEventRow,
   FeatureRecord as FeatureRow,
   IssueRecord as IssueRow,
@@ -91,6 +93,8 @@ export async function toIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    assigneeId: row.assigneeId ?? undefined,
+    tags: row.tags,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
@@ -124,6 +128,35 @@ export function toIssueEvent(row: IssueEventRow, names: ReadonlyMap<string, stri
     to: row.to,
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export interface CommentAuthorProfile {
+  name?: string | null;
+  email?: string | null;
+  image?: string | null;
+}
+
+export function toIssueComment(
+  row: IssueCommentRow,
+  authors: ReadonlyMap<string, CommentAuthorProfile>,
+): IssueComment {
+  const profile = row.authorId ? authors.get(row.authorId) : undefined;
+  return {
+    id: row.id,
+    issueId: row.issueId,
+    ...(row.authorId && {
+      author: {
+        id: row.authorId,
+        ...(profile?.name && { name: profile.name }),
+        ...(profile?.email && { email: profile.email }),
+        ...(profile?.image !== undefined && { image: profile.image }),
+      },
+    }),
+    body: row.body,
+    mentions: row.mentions,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.editedAt && { editedAt: row.editedAt.toISOString() }),
   };
 }
 

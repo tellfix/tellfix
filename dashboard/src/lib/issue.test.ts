@@ -87,6 +87,13 @@ describe("visibleReports", () => {
       ids(visibleReports(issues, { filter: "replay", query: "", hiddenProjects: new Set(["p1"]) })),
     ).toEqual([]);
   });
+
+  it("matches issue tags in searchHaystack and matchesIssue", () => {
+    const tagged = issue({ id: "t1", projectId: "p1", text: "Button broken", tags: ["checkout", "p1-bug"] });
+    expect(matchesIssue(tagged, "p1-bug")).toBe(true);
+    expect(indexIssue(tagged).searchHaystack).toContain("checkout");
+    expect(matchesIssue(tagged, "nonexistent")).toBe(false);
+  });
 });
 
 describe("newestFirst", () => {

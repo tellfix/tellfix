@@ -35,6 +35,7 @@ async function* matching(
       kind: row.kind ?? "bug",
       duplicateOf: row.duplicateOf ?? null,
       featureId: row.featureId ?? null,
+      tags: row.tags ?? [],
     });
 
   if (filter.featureId !== undefined) {
@@ -145,6 +146,8 @@ const {
   statusChangedAt: _statusChangedAt,
   featureId: _feature,
   duplicateOf: _duplicateOf,
+  assigneeId: _assigneeId,
+  tags: _tags,
   embedding: _embedding,
   importSource: _importSource,
   importId: _importId,
@@ -219,6 +222,8 @@ export const create = serverMutation({
       videoTranscript: null,
       featureId: null,
       duplicateOf: null,
+      assigneeId: null,
+      tags: [],
       embedding: null,
     });
     await ctx.db.patch(project._id, {
@@ -262,6 +267,8 @@ export const triage = serverMutation({
       priority: v.optional(issuePriority),
       closeReason: v.optional(nullable(issueCloseReason)),
       duplicateOf: v.optional(nullable(v.string())),
+      assigneeId: v.optional(nullable(v.string())),
+      tags: v.optional(v.array(v.string())),
     }),
     actorId: nullable(v.string()),
   },
@@ -286,6 +293,8 @@ export const triage = serverMutation({
         priority: row.priority ?? "none",
         closeReason: row.closeReason ?? null,
         duplicateOf: row.duplicateOf ?? null,
+        assigneeId: row.assigneeId ?? null,
+        tags: row.tags ?? [],
       };
       const write = planTriageWrite(current, patch, nowDate);
       if (!write) {
@@ -339,6 +348,81 @@ export const listEvents = serverQuery({
       .withIndex("by_issue", (q) => q.eq("issueId", issueId))
       .collect();
     return rows.map(strip);
+  },
+});
+
+/** Comments on an issue, oldest first. */
+export const listComments = serverQuery({
+  args: { issueId: v.string() },
+  handler: async (ctx, { issueId }) => {
+    const rows = await ctx.db
+      .query("issueComments")
+      .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+      .collect();
+    return rows.map(strip);
+  },
+});
+
+export const getComment = serverQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    return row && strip(row);
+  },
+});
+
+export const createComment = serverMutation({
+  args: {
+    issueId: v.string(),
+    authorId: v.string(),
+    body: v.string(),
+    mentions: v.array(v.string()),
+  },
+  handler: async (ctx, { issueId, authorId, body, mentions }) => {
+    const record = {
+      id: crypto.randomUUID(),
+      issueId,
+      authorId,
+      body,
+      mentions,
+      createdAt: Date.now(),
+      editedAt: null,
+    };
+    await ctx.db.insert("issueComments", record);
+    return record;
+  },
+});
+
+export const updateComment = serverMutation({
+  args: {
+    id: v.string(),
+    body: v.string(),
+    mentions: v.array(v.string()),
+    editedAt: v.number(),
+  },
+  handler: async (ctx, { id, body, mentions, editedAt }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return null;
+    await ctx.db.patch(row._id, { body, mentions, editedAt });
+    const updated = await ctx.db.get(row._id);
+    return updated && strip(updated);
+  },
+});
+
+export const deleteComment = serverMutation({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (row) await ctx.db.delete(row._id);
   },
 });
 
@@ -426,6 +510,11 @@ export const removeMany = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const comments = await ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const comment of comments) await ctx.db.delete(comment._id);
       await clearDuplicatesOf(ctx.db, id);
       await ctx.db.delete(issue._id);
       removed++;

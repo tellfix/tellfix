@@ -1,7 +1,9 @@
 import type { IssueFilter, IssueRecord } from "../store/types.ts";
 
 /** What a search reads of an issue. */
-type Searchable = Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript" | "metadata">;
+type Searchable = Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript" | "metadata"> & {
+  tags?: readonly string[];
+};
 
 /** The words of a search, as typed. Empty when there are none. A store that
  *  folds case itself (Postgres `lower()`) folds these, so the words and what
@@ -25,6 +27,7 @@ export function issueMatches(row: Searchable, words: readonly string[]): boolean
     row.text,
     row.audioTranscript,
     row.videoTranscript,
+    ...(row.tags ?? []),
     metadata.url,
     metadata.title,
     ...metadata.consoleErrors,

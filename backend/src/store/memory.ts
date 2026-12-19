@@ -133,6 +133,8 @@ export function createMemoryStore(): Store {
           importId: importId ?? null,
           statusChangedAt: null,
           duplicateOf: null,
+          assigneeId: null,
+          tags: [],
           embedding: null,
           featureId: null,
           audioTranscript: null,

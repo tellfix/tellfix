@@ -45,6 +45,10 @@ export const issues = pgTable(
   // The issue this one was merged into, set only with close_reason
   // "duplicate". Deleting that issue leaves this one closed, pointing nowhere.
   duplicateOf: text("duplicate_of").references((): AnyPgColumn => issues.id, { onDelete: "set null" }),
+  // Team member assigned to this issue. Deleting the Account unassigns it.
+  assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
+  // Normalized lowercase area tags stored directly on the issue for single-query lists.
+  tags: jsonb("tags").$type<string[]>().notNull().default([]),
   // What the report says as a vector, when its project has an AI key of its
   // own: compared to find duplicates. Null otherwise.
   embedding: jsonb("embedding").$type<number[]>(),
@@ -93,6 +97,7 @@ export const issues = pgTable(
     index("issues_feature_id_idx").on(t.featureId),
     // the issues merged into one, and the cascade when it is deleted
     index("issues_duplicate_of_idx").on(t.duplicateOf),
+    index("issues_assignee_id_idx").on(t.assigneeId),
     // A project's issues, newest first (the id settles a tie): the list
     // reads a page of them
     index("issues_project_created_idx").on(t.projectId, t.createdAt, t.id),
@@ -122,6 +127,28 @@ export const issueEvents = pgTable(
       .defaultNow(),
   },
   (t) => [index("issue_events_issue_idx").on(t.issueId, t.createdAt)],
+);
+
+// Team comments on an issue, merged with issue_events in the activity timeline.
+// Deleting an Account leaves its comments with `author_id` null.
+export const issueComments = pgTable(
+  "issue_comments",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    authorId: text("author_id").references(() => users.id, { onDelete: "set null" }),
+    body: text("body").notNull(),
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    editedAt: timestamp("edited_at", { mode: "date", withTimezone: true }),
+  },
+  (t) => [index("issue_comments_issue_idx").on(t.issueId, t.createdAt)],
 );
 
 // An upload's Idempotency-Key, so a client that retries after a timeout gets

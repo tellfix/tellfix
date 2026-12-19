@@ -1,16 +1,17 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Camera, Copy, Mic, Play, Search, Video } from "lucide-react";
-import type { Issue, IssueTriagePatch } from "@tellfix/shared";
+import { Camera, Copy, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import type { Issue, IssueTriagePatch, TeamMember } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
-import { PriorityIcon, StatusDot } from "../components/TriageControls";
+import { AssigneeAvatar, PriorityIcon, StatusDot } from "../components/TriageControls";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
@@ -30,7 +31,8 @@ import {
 import { priorityLabel, statusLabel, TRIAGE_TABS, byPriority, defaultTab, type TriageTabKey } from "../lib/triage";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
 import { cn, isToday, timeAgo } from "../lib/utils";
-import { useModules } from "../lib/modules";
+import { useMe, useModules } from "../lib/modules";
+import { memberLabel, useTeamMembers } from "../lib/use-team-members";
 import { hoverIntent } from "../lib/intent";
 import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey, useShortcut } from "../lib/keys";
@@ -77,6 +79,7 @@ const ReportRow = memo(function ReportRow({
   path,
   reporter,
   projectLabel,
+  assignee,
   triage,
   queue,
   onOpen,
@@ -86,6 +89,7 @@ const ReportRow = memo(function ReportRow({
   path: string;
   reporter: string;
   projectLabel?: string;
+  assignee?: TeamMember;
   triage: boolean;
   /** The list as shown, so the report can step through it. */
   queue: Queue;
@@ -168,6 +172,18 @@ const ReportRow = memo(function ReportRow({
           </span>
         )}
       </span>
+      {triage && issue.tags && issue.tags.length > 0 && (
+        <span className="hidden shrink-0 items-center gap-1 md:flex">
+          {issue.tags.slice(0, 2).map((tag) => (
+            <span key={tag} className="rounded-md bg-background px-1.5 py-0.5 text-xs text-muted">
+              {tag}
+            </span>
+          ))}
+          {issue.tags.length > 2 && (
+            <span className="text-xs text-muted">+{issue.tags.length - 2}</span>
+          )}
+        </span>
+      )}
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
         {issue.session && (
           <Chip>
@@ -205,6 +221,13 @@ const ReportRow = memo(function ReportRow({
           <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
         </Chip>
       )}
+      {triage && assignee && (
+        <Tip label={`Assigned to ${memberLabel(assignee)}`}>
+          <span className="flex shrink-0">
+            <AssigneeAvatar member={assignee} className="size-5" />
+          </span>
+        </Tip>
+      )}
       <span className="w-14 shrink-0 text-right text-xs text-muted">
         {timeAgo(issue.createdAt)}
       </span>
@@ -218,6 +241,7 @@ const ReportListItem = memo(function ReportListItem({
   path,
   reporter,
   projectLabel,
+  assignee,
   isSelected,
   anySelected,
   onToggle,
@@ -230,6 +254,7 @@ const ReportListItem = memo(function ReportListItem({
   path: string;
   reporter: string;
   projectLabel?: string;
+  assignee?: TeamMember;
   isSelected: boolean;
   anySelected: boolean;
   onToggle?: (id: string) => void;
@@ -280,6 +305,7 @@ const ReportListItem = memo(function ReportListItem({
           path={path}
           reporter={reporter}
           projectLabel={projectLabel}
+          assignee={assignee}
           triage={Boolean(onToggle)}
           queue={queue}
           onOpen={onOpen}
@@ -293,6 +319,7 @@ function ReportList({
   issues,
   issueIndex,
   projectNames,
+  membersById,
   selected,
   onToggle,
   locked = false,
@@ -305,6 +332,7 @@ function ReportList({
   onOpen: (id: string) => void;
   /** Present in the all-projects view: id → name for the row meta line. */
   projectNames?: Map<string, string>;
+  membersById: ReadonlyMap<string, TeamMember>;
   selected: ReadonlySet<string>;
   /** Absent when the backend has no triage: nothing to select rows for. */
   onToggle?: (id: string) => void;
@@ -324,6 +352,7 @@ function ReportList({
             path={indexed?.path ?? ""}
             reporter={indexed?.reporter ?? ""}
             projectLabel={projectNames?.get(issue.projectId)}
+            assignee={issue.assigneeId ? membersById.get(issue.assigneeId) : undefined}
             isSelected={selected.has(issue.id)}
             anySelected={anySelected}
             onToggle={onToggle}
@@ -340,11 +369,19 @@ function ReportList({
 export function Reports() {
   const { project, projects } = useProject();
   const { has } = useModules();
+  const { userId: currentUserId } = useMe();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
   const featuresOn = has("features");
   const [pickedFilter, setFilter] = useState<ReportFilterKey>("all");
+  const [assigneeFilter, setAssigneeFilter] = useState<string>("all");
+  const [selectedTags, setSelectedTags] = useState<ReadonlySet<string>>(EMPTY_SET);
+  const teamIds = useMemo(
+    () => (project ? (project.team ? [project.team.id] : []) : projects.flatMap((p) => (p.team ? [p.team.id] : []))),
+    [project, projects],
+  );
+  const { byTeam: membersByTeam, byUser: membersById, allMembers } = useTeamMembers(teamIds);
   // Both keyed by scope, so another project starts on its default tab with
   // nothing ticked. No tab picked yet means it follows the data (defaultTab).
   const location = useLocation();
@@ -543,18 +580,47 @@ export function Reports() {
     }
     return counts;
   }, [tabIssues]);
+  const allTags = useMemo(() => {
+    if (!scoped) return [];
+    const set = new Set<string>();
+    for (const issue of scoped) {
+      for (const tag of issue.tags ?? []) set.add(tag);
+    }
+    return [...set].sort();
+  }, [scoped]);
+  const activeSelectedTags = useMemo(() => {
+    if (selectedTags.size === 0) return EMPTY_SET;
+    const known = new Set(allTags);
+    const next = new Set([...selectedTags].filter((t) => known.has(t)));
+    return next;
+  }, [selectedTags, allTags]);
   const filtered = useMemo(() => {
     if (!tabIssues) return null;
     const q = query.trim().toLowerCase();
-    if (!q && active.key === "all") return tabIssues;
     const { match: matchesFilter } = active;
     return tabIssues.filter((issue) => {
       if (!matchesFilter(issue)) return false;
+      if (assigneeFilter === "unassigned" && issue.assigneeId) return false;
+      if (assigneeFilter === "me" && (!currentUserId || issue.assigneeId !== currentUserId)) return false;
+      if (
+        assigneeFilter !== "all" &&
+        assigneeFilter !== "unassigned" &&
+        assigneeFilter !== "me" &&
+        issue.assigneeId !== assigneeFilter
+      ) {
+        return false;
+      }
+      if (activeSelectedTags.size > 0) {
+        const tags = issue.tags ?? [];
+        for (const tag of activeSelectedTags) {
+          if (!tags.includes(tag)) return false;
+        }
+      }
       if (!q) return true;
       const indexed = issueIndex.get(issue.id);
       return indexed ? indexed.searchHaystack.includes(q) : matchesIssue(issue, q);
     });
-  }, [tabIssues, active, query, issueIndex]);
+  }, [tabIssues, active, assigneeFilter, currentUserId, activeSelectedTags, query, issueIndex]);
   const visible = useMemo(
     () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
     [filtered, sort],
@@ -573,6 +639,24 @@ export function Reports() {
     () => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [],
     [visible, selected],
   );
+  // Bulk assignee picker: only offer teammates who belong to every ticked report's team.
+  const bulkMembers = useMemo(() => {
+    if (project?.team) return membersByTeam.get(project.team.id) ?? allMembers;
+    if (ticked.length === 0) return allMembers;
+    const projectTeam = new Map(projects.map((p) => [p.id, p.team?.id]));
+    const tickedSet = new Set(ticked);
+    const teams = new Set<string>();
+    for (const issue of visible ?? []) {
+      if (!tickedSet.has(issue.id)) continue;
+      const tid = projectTeam.get(issue.projectId);
+      if (tid) teams.add(tid);
+    }
+    if (teams.size === 1) {
+      const [only] = teams;
+      return only ? (membersByTeam.get(only) ?? []) : [];
+    }
+    return [];
+  }, [project, projects, ticked, visible, membersByTeam, allMembers]);
   // what a report opened from here steps through: this list, in this order
   const queue = useMemo<Queue>(
     () => ({
@@ -691,7 +775,7 @@ export function Reports() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
-                placeholder="Search title, reporter, or page…"
+                placeholder="Search title, reporter, tag, or page…"
                 aria-label="Search reports"
                 aria-keyshortcuts="/"
                 className="peer w-full min-w-0 bg-transparent text-sm text-emphasis outline-none placeholder:text-muted"
@@ -719,6 +803,78 @@ export function Reports() {
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
                 </button>
               ))}
+              {triageOn && allMembers.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    aria-label="Filter by assignee"
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",
+                      assigneeFilter === "all" ? "text-muted" : "bg-interactive-hover text-emphasis",
+                    )}
+                  >
+                    <User className="size-3 shrink-0" aria-hidden />
+                    {assigneeFilter === "all"
+                      ? "Assignee"
+                      : assigneeFilter === "me"
+                        ? "Assigned to me"
+                        : assigneeFilter === "unassigned"
+                          ? "Unassigned"
+                          : (() => {
+                              const m = membersById.get(assigneeFilter);
+                              return m ? memberLabel(m) : "Assignee";
+                            })()}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-48">
+                    <DropdownMenuItem onSelect={() => setAssigneeFilter("all")}>All assignees</DropdownMenuItem>
+                    {currentUserId && (
+                      <DropdownMenuItem onSelect={() => setAssigneeFilter("me")}>Assigned to me</DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onSelect={() => setAssigneeFilter("unassigned")}>Unassigned</DropdownMenuItem>
+                    {allMembers.map((m) => (
+                      <DropdownMenuItem key={m.userId} onSelect={() => setAssigneeFilter(m.userId)}>
+                        <AssigneeAvatar member={m} />
+                        <span className="truncate">{memberLabel(m)}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+              {triageOn && allTags.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    aria-label="Filter by tags"
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",
+                      activeSelectedTags.size === 0 ? "text-muted" : "bg-interactive-hover text-emphasis",
+                    )}
+                  >
+                    <Tag className="size-3 shrink-0" aria-hidden />
+                    Tags{activeSelectedTags.size > 0 ? ` (${activeSelectedTags.size})` : ""}
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="min-w-44">
+                    {allTags.map((tag) => (
+                      <DropdownMenuCheckboxItem
+                        key={tag}
+                        checked={activeSelectedTags.has(tag)}
+                        onCheckedChange={(checked) =>
+                          setSelectedTags((prev) => {
+                            const next = new Set(prev);
+                            if (checked === true) next.add(tag);
+                            else next.delete(tag);
+                            return next;
+                          })
+                        }
+                        onSelect={(e) => e.preventDefault()}
+                      >
+                        {tag}
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    {activeSelectedTags.size > 0 && (
+                      <DropdownMenuItem onSelect={() => setSelectedTags(EMPTY_SET)}>Clear tags</DropdownMenuItem>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {/* last in the right-aligned row: its right edge stays put while
                   button widths change, so the open menu doesn't jump around */}
               {!project && (
@@ -796,14 +952,14 @@ export function Reports() {
         <div ref={lists} className={cn("mt-6", triageOn ? "pb-24" : "pb-6")}>
           {!visible && <Loading className="block pt-10 text-center" />}
           {visible && visible.length > 0 && !grouped && (
-            <ReportList issues={visible} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+            <ReportList issues={visible} issueIndex={issueIndex} projectNames={projectNames} membersById={membersById} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
           )}
           {visible && grouped && (
             <>
               <GroupLabel>Today</GroupLabel>
-              <ReportList issues={today} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+              <ReportList issues={today} issueIndex={issueIndex} projectNames={projectNames} membersById={membersById} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
               <GroupLabel>Earlier</GroupLabel>
-              <ReportList issues={earlier} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+              <ReportList issues={earlier} issueIndex={issueIndex} projectNames={projectNames} membersById={membersById} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
             </>
           )}
           {visible && current?.reading && (
@@ -829,6 +985,8 @@ export function Reports() {
           count={ticked.length}
           busy={bulk.busy}
           error={bulk.error}
+          members={bulkMembers}
+          availableTags={allTags}
           onApply={(patch) => void applyBulk(patch)}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}

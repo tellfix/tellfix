@@ -31,3 +31,14 @@ export function useModules(): { has: (module: BackendModule) => boolean } {
   const modules = useContext(ModulesContext);
   return { has: (module) => modules.has(module) };
 }
+
+export interface MeState {
+  userId: string | null;
+}
+
+export const MeContext = createContext<MeState>({ userId: null });
+
+/** The signed-in user's account id, populated once `/api/me` resolves. */
+export function useMe(): MeState {
+  return useContext(MeContext);
+}

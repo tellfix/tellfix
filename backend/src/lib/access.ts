@@ -99,11 +99,11 @@ export async function isProjectMember(c: Context<AppEnv>, project: ProjectRecord
 export async function issueAccess(
   c: Context<AppEnv>,
   id: string,
-): Promise<{ uid: string; issue: IssueRecord; project: ProjectRecord } | Response> {
+): Promise<{ uid: string; role: TeamRole; issue: IssueRecord; project: ProjectRecord } | Response> {
   const issue = await c.get("store").issues.get(id);
   if (!issue) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, issue.projectId, "member");
-  return access instanceof Response ? access : { uid: access.uid, issue, project: access.project };
+  return access instanceof Response ? access : { uid: access.uid, role: access.role, issue, project: access.project };
 }
 
 /**
