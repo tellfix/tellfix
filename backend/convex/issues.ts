@@ -18,24 +18,54 @@ const issueFilterArgs = {
   q: v.optional(v.string()),
   duplicateOf: v.optional(v.string()),
   featureId: v.optional(v.string()),
+  assigneeId: v.optional(nullable(v.string())),
+  tagId: v.optional(v.string()),
+  unresolved: v.optional(v.boolean()),
 };
 
 /** The project's issues, newest first, that match the filter, as the
  *  backend reads them (a missing status is "open", a missing kind "bug"). */
 async function* matching(
   ctx: QueryCtx,
-  { projectId, ...filter }: ObjectType<typeof issueFilterArgs>,
+  { projectId, tagId, unresolved, ...filter }: ObjectType<typeof issueFilterArgs>,
   after?: { createdAt: number; id: string },
 ) {
   const matches = issueFilter(filter);
-  const matchesRow = (row: Doc<"issues">) =>
-    matches({
-      ...row,
-      status: row.status ?? "open",
-      kind: row.kind ?? "bug",
-      duplicateOf: row.duplicateOf ?? null,
-      featureId: row.featureId ?? null,
-    });
+  const taggedIds =
+    tagId !== undefined
+      ? new Set(
+          (
+            await ctx.db
+              .query("issueTags")
+              .withIndex("by_tag", (q) => q.eq("tagId", tagId))
+              .collect()
+          ).map((r) => r.issueId),
+        )
+      : null;
+
+  const matchesRow = async (row: Doc<"issues">) => {
+    if (taggedIds && !taggedIds.has(row.id)) return false;
+    if (
+      !matches({
+        ...row,
+        status: row.status ?? "open",
+        kind: row.kind ?? "bug",
+        duplicateOf: row.duplicateOf ?? null,
+        featureId: row.featureId ?? null,
+        assigneeId: row.assigneeId ?? null,
+      })
+    ) {
+      return false;
+    }
+    if (unresolved) {
+      const comments = await ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", row.id))
+        .collect();
+      if (!comments.some((c) => c.parentCommentId === null && c.resolvedAt === null)) return false;
+    }
+    return true;
+  };
 
   if (filter.featureId !== undefined) {
     const rows = (
@@ -50,7 +80,7 @@ async function* matching(
       if (after && (row.createdAt > after.createdAt || (row.createdAt === after.createdAt && row.id >= after.id))) {
         continue;
       }
-      if (matchesRow(row)) yield row;
+      if (await matchesRow(row)) yield row;
     }
     return;
   }
@@ -64,7 +94,7 @@ async function* matching(
   for await (const row of rows) {
     // of the issues as old as `after`, only those with a lower id come after it
     if (after && row.createdAt === after.createdAt && row.id >= after.id) continue;
-    if (matchesRow(row)) yield row;
+    if (await matchesRow(row)) yield row;
   }
 }
 
@@ -145,6 +175,7 @@ const {
   statusChangedAt: _statusChangedAt,
   featureId: _feature,
   duplicateOf: _duplicateOf,
+  assigneeId: _assigneeId,
   embedding: _embedding,
   importSource: _importSource,
   importId: _importId,
@@ -219,6 +250,7 @@ export const create = serverMutation({
       videoTranscript: null,
       featureId: null,
       duplicateOf: null,
+      assigneeId: null,
       embedding: null,
     });
     await ctx.db.patch(project._id, {
@@ -262,6 +294,7 @@ export const triage = serverMutation({
       priority: v.optional(issuePriority),
       closeReason: v.optional(nullable(issueCloseReason)),
       duplicateOf: v.optional(nullable(v.string())),
+      assigneeId: v.optional(nullable(v.string())),
     }),
     actorId: nullable(v.string()),
   },
@@ -286,6 +319,7 @@ export const triage = serverMutation({
         priority: row.priority ?? "none",
         closeReason: row.closeReason ?? null,
         duplicateOf: row.duplicateOf ?? null,
+        assigneeId: row.assigneeId ?? null,
       };
       const write = planTriageWrite(current, patch, nowDate);
       if (!write) {
@@ -426,6 +460,23 @@ export const removeMany = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const tags = await ctx.db
+        .query("issueTags")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const tag of tags) await ctx.db.delete(tag._id);
+      const comments = await ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const comment of comments) {
+        const mentions = await ctx.db
+          .query("commentMentions")
+          .withIndex("by_comment", (q) => q.eq("commentId", comment.id))
+          .collect();
+        for (const m of mentions) await ctx.db.delete(m._id);
+        await ctx.db.delete(comment._id);
+      }
       await clearDuplicatesOf(ctx.db, id);
       await ctx.db.delete(issue._id);
       removed++;

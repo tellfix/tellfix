@@ -1,0 +1,457 @@
+import { v } from "convex/values";
+
+import { serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { nullable } from "./validators.ts";
+
+// Store.collaboration. See src/store/types.ts for the contract.
+
+export const listTags = serverQuery({
+  args: { projectId: v.string() },
+  handler: async (ctx, { projectId }) => {
+    const rows = await ctx.db
+      .query("projectTags")
+      .withIndex("by_project", (q) => q.eq("projectId", projectId))
+      .collect();
+    return rows
+      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+      .map(strip);
+  },
+});
+
+export const getTag = serverQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("projectTags")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    return row && strip(row);
+  },
+});
+
+export const createTag = serverMutation({
+  args: {
+    projectId: v.string(),
+    name: v.string(),
+    slug: v.string(),
+    description: nullable(v.string()),
+  },
+  handler: async (ctx, { projectId, name, slug, description }) => {
+    const existing = await ctx.db
+      .query("projectTags")
+      .withIndex("by_project_slug", (q) => q.eq("projectId", projectId).eq("slug", slug))
+      .unique();
+    if (existing) throw new Error(`Tag "${slug}" already exists in this project`);
+    const record = {
+      id: crypto.randomUUID(),
+      projectId,
+      name,
+      slug,
+      description,
+      createdAt: Date.now(),
+    };
+    await ctx.db.insert("projectTags", record);
+    return record;
+  },
+});
+
+export const updateTag = serverMutation({
+  args: {
+    projectId: v.string(),
+    tagId: v.string(),
+    name: v.optional(v.string()),
+    slug: v.optional(v.string()),
+    description: v.optional(nullable(v.string())),
+  },
+  handler: async (ctx, { projectId, tagId, name, slug, description }) => {
+    const row = await ctx.db
+      .query("projectTags")
+      .withIndex("with_id", (q) => q.eq("id", tagId))
+      .unique();
+    if (!row || row.projectId !== projectId) return null;
+    if (slug !== undefined && slug !== row.slug) {
+      const conflict = await ctx.db
+        .query("projectTags")
+        .withIndex("by_project_slug", (q) => q.eq("projectId", projectId).eq("slug", slug))
+        .unique();
+      if (conflict && conflict.id !== tagId) {
+        throw new Error(`Tag "${slug}" already exists in this project`);
+      }
+    }
+    await ctx.db.patch(row._id, {
+      ...(name !== undefined && { name }),
+      ...(slug !== undefined && { slug }),
+      ...(description !== undefined && { description }),
+    });
+    const updated = await ctx.db.get(row._id);
+    return updated && strip(updated);
+  },
+});
+
+/** Deletes a project tag and cascades deletion to all issueTags links. */
+export const deleteTag = serverMutation({
+  args: { projectId: v.string(), tagId: v.string() },
+  handler: async (ctx, { projectId, tagId }) => {
+    const row = await ctx.db
+      .query("projectTags")
+      .withIndex("with_id", (q) => q.eq("id", tagId))
+      .unique();
+    if (!row || row.projectId !== projectId) return false;
+    const links = await ctx.db
+      .query("issueTags")
+      .withIndex("by_tag", (q) => q.eq("tagId", tagId))
+      .collect();
+    for (const link of links) await ctx.db.delete(link._id);
+    await ctx.db.delete(row._id);
+    return true;
+  },
+});
+
+export const tagsForIssues = serverQuery({
+  args: { issueIds: v.array(v.string()) },
+  handler: async (ctx, { issueIds }) => {
+    const unique = [...new Set(issueIds)];
+    if (unique.length === 0) return [];
+    type StrippedTag = {
+      id: string;
+      projectId: string;
+      name: string;
+      slug: string;
+      description: string | null;
+      createdAt: number;
+    };
+    const tagCache = new Map<string, StrippedTag | null>();
+    const out: Array<{ issueId: string; tags: StrippedTag[] }> = [];
+    for (const issueId of unique) {
+      const links = await ctx.db
+        .query("issueTags")
+        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+        .collect();
+      const tags: StrippedTag[] = [];
+      for (const link of links) {
+        let tag = tagCache.get(link.tagId);
+        if (tag === undefined) {
+          const found = await ctx.db
+            .query("projectTags")
+            .withIndex("with_id", (q) => q.eq("id", link.tagId))
+            .unique();
+          tag = found ? strip(found) : null;
+          tagCache.set(link.tagId, tag);
+        }
+        if (tag) tags.push(tag);
+      }
+      tags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+      if (tags.length > 0) out.push({ issueId, tags });
+    }
+    return out;
+  },
+});
+
+export const setIssueTags = serverMutation({
+  args: { issueId: v.string(), tagIds: v.array(v.string()), actorId: nullable(v.string()) },
+  handler: async (ctx, { issueId, tagIds, actorId }) => {
+    const unique = [...new Set(tagIds)];
+    const existingLinks = await ctx.db
+      .query("issueTags")
+      .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+      .collect();
+    const beforeTags = [];
+    for (const link of existingLinks) {
+      const t = await ctx.db
+        .query("projectTags")
+        .withIndex("with_id", (q) => q.eq("id", link.tagId))
+        .unique();
+      if (t) beforeTags.push(strip(t));
+    }
+    beforeTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+    const beforeIds = beforeTags.map((t) => t.id).sort();
+    const afterIds = [...unique].sort();
+    if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
+      return beforeTags;
+    }
+
+    for (const link of existingLinks) await ctx.db.delete(link._id);
+    const now = Date.now();
+    const afterTags = [];
+    for (const tagId of unique) {
+      const t = await ctx.db
+        .query("projectTags")
+        .withIndex("with_id", (q) => q.eq("id", tagId))
+        .unique();
+      if (t) {
+        await ctx.db.insert("issueTags", { issueId, tagId, createdAt: now });
+        afterTags.push(strip(t));
+      }
+    }
+    afterTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+    await ctx.db.insert("issueEvents", {
+      id: crypto.randomUUID(),
+      issueId,
+      actorId,
+      kind: "tags",
+      from: beforeTags.length > 0 ? beforeTags.map((t) => t.name).join(", ") : null,
+      to: afterTags.length > 0 ? afterTags.map((t) => t.name).join(", ") : null,
+      createdAt: now,
+    });
+    return afterTags;
+  },
+});
+
+export const bulkUpdateIssueTags = serverMutation({
+  args: {
+    issueIds: v.array(v.string()),
+    addTagIds: v.optional(v.array(v.string())),
+    removeTagIds: v.optional(v.array(v.string())),
+    actorId: nullable(v.string()),
+  },
+  handler: async (ctx, { issueIds, addTagIds = [], removeTagIds = [], actorId }) => {
+    const uniqueIssues = [...new Set(issueIds)];
+    const toAdd = [...new Set(addTagIds)];
+    const toRemove = new Set(removeTagIds);
+    if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
+
+    const now = Date.now();
+    const tagById = new Map<string, { id: string; name: string }>();
+    for (const tagId of toAdd) {
+      const t = await ctx.db
+        .query("projectTags")
+        .withIndex("with_id", (q) => q.eq("id", tagId))
+        .unique();
+      if (t) tagById.set(t.id, { id: t.id, name: t.name });
+    }
+
+    for (const issueId of uniqueIssues) {
+      const links = await ctx.db
+        .query("issueTags")
+        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+        .collect();
+      const beforeTags: Array<{ id: string; name: string }> = [];
+      for (const link of links) {
+        let info = tagById.get(link.tagId);
+        if (!info) {
+          const t = await ctx.db
+            .query("projectTags")
+            .withIndex("with_id", (q) => q.eq("id", link.tagId))
+            .unique();
+          if (t) {
+            info = { id: t.id, name: t.name };
+            tagById.set(t.id, info);
+          }
+        }
+        if (info) beforeTags.push(info);
+      }
+      beforeTags.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+
+      const nextMap = new Map(beforeTags.map((t) => [t.id, t]));
+      let changed = false;
+      for (const link of links) {
+        if (toRemove.has(link.tagId)) {
+          await ctx.db.delete(link._id);
+          nextMap.delete(link.tagId);
+          changed = true;
+        }
+      }
+      for (const tagId of toAdd) {
+        const info = tagById.get(tagId);
+        if (info && !nextMap.has(tagId)) {
+          await ctx.db.insert("issueTags", { issueId, tagId, createdAt: now });
+          nextMap.set(tagId, info);
+          changed = true;
+        }
+      }
+      if (changed) {
+        const afterTags = [...nextMap.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        await ctx.db.insert("issueEvents", {
+          id: crypto.randomUUID(),
+          issueId,
+          actorId,
+          kind: "tags",
+          from: beforeTags.length > 0 ? beforeTags.map((t) => t.name).join(", ") : null,
+          to: afterTags.length > 0 ? afterTags.map((t) => t.name).join(", ") : null,
+          createdAt: now,
+        });
+      }
+    }
+  },
+});
+
+export const listComments = serverQuery({
+  args: { issueId: v.string() },
+  handler: async (ctx, { issueId }) => {
+    const rows = await ctx.db
+      .query("issueComments")
+      .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+      .collect();
+    rows.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    return Promise.all(
+      rows.map(async (row) => {
+        const mentions = await ctx.db
+          .query("commentMentions")
+          .withIndex("by_comment", (q) => q.eq("commentId", row.id))
+          .collect();
+        return { ...strip(row), mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+      }),
+    );
+  },
+});
+
+export const getComment = serverQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return null;
+    const mentions = await ctx.db
+      .query("commentMentions")
+      .withIndex("by_comment", (q) => q.eq("commentId", id))
+      .collect();
+    return { ...strip(row), mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+  },
+});
+
+export const createComment = serverMutation({
+  args: {
+    issueId: v.string(),
+    authorId: nullable(v.string()),
+    parentCommentId: nullable(v.string()),
+    body: v.string(),
+    mentionedUserIds: v.array(v.string()),
+  },
+  handler: async (ctx, { issueId, authorId, parentCommentId, body, mentionedUserIds }) => {
+    if (parentCommentId !== null) {
+      const parent = await ctx.db
+        .query("issueComments")
+        .withIndex("with_id", (q) => q.eq("id", parentCommentId))
+        .unique();
+      if (!parent || parent.issueId !== issueId) {
+        throw new Error("Parent comment not found");
+      }
+      if (parent.parentCommentId !== null) {
+        throw new Error("Replies cannot be nested more than one level");
+      }
+    }
+    const now = Date.now();
+    const record = {
+      id: crypto.randomUUID(),
+      issueId,
+      authorId,
+      parentCommentId,
+      body,
+      resolvedAt: null,
+      resolvedBy: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await ctx.db.insert("issueComments", record);
+    const uniqueMentions = [...new Set(mentionedUserIds)];
+    for (const mentionedUserId of uniqueMentions) {
+      await ctx.db.insert("commentMentions", { commentId: record.id, mentionedUserId, createdAt: now });
+    }
+    return { ...record, mentionedUserIds: uniqueMentions };
+  },
+});
+
+export const updateComment = serverMutation({
+  args: {
+    id: v.string(),
+    body: v.string(),
+    mentionedUserIds: v.array(v.string()),
+  },
+  handler: async (ctx, { id, body, mentionedUserIds }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return null;
+    const now = Date.now();
+    await ctx.db.patch(row._id, { body, updatedAt: now });
+    const oldMentions = await ctx.db
+      .query("commentMentions")
+      .withIndex("by_comment", (q) => q.eq("commentId", id))
+      .collect();
+    for (const m of oldMentions) await ctx.db.delete(m._id);
+    const uniqueMentions = [...new Set(mentionedUserIds)];
+    for (const mentionedUserId of uniqueMentions) {
+      await ctx.db.insert("commentMentions", { commentId: id, mentionedUserId, createdAt: now });
+    }
+    const updated = await ctx.db.get(row._id);
+    return updated ? { ...strip(updated), mentionedUserIds: uniqueMentions } : null;
+  },
+});
+
+/** Deletes a comment, its replies (if root), and all their mentions. */
+export const deleteComment = serverMutation({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return false;
+    const replies = await ctx.db
+      .query("issueComments")
+      .withIndex("by_parent", (q) => q.eq("parentCommentId", id))
+      .collect();
+    for (const reply of replies) {
+      const replyMentions = await ctx.db
+        .query("commentMentions")
+        .withIndex("by_comment", (q) => q.eq("commentId", reply.id))
+        .collect();
+      for (const m of replyMentions) await ctx.db.delete(m._id);
+      await ctx.db.delete(reply._id);
+    }
+    const mentions = await ctx.db
+      .query("commentMentions")
+      .withIndex("by_comment", (q) => q.eq("commentId", id))
+      .collect();
+    for (const m of mentions) await ctx.db.delete(m._id);
+    await ctx.db.delete(row._id);
+    return true;
+  },
+});
+
+export const setCommentResolved = serverMutation({
+  args: { id: v.string(), resolved: v.boolean(), actorId: nullable(v.string()) },
+  handler: async (ctx, { id, resolved, actorId }) => {
+    const row = await ctx.db
+      .query("issueComments")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return null;
+    if (row.parentCommentId !== null) {
+      throw new Error("Only root comment threads can be resolved");
+    }
+    await ctx.db.patch(row._id, {
+      resolvedAt: resolved ? Date.now() : null,
+      resolvedBy: resolved ? actorId : null,
+    });
+    const updated = await ctx.db.get(row._id);
+    if (!updated) return null;
+    const mentions = await ctx.db
+      .query("commentMentions")
+      .withIndex("by_comment", (q) => q.eq("commentId", id))
+      .collect();
+    return { ...strip(updated), mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+  },
+});
+
+export const unresolvedThreadCounts = serverQuery({
+  args: { issueIds: v.array(v.string()) },
+  handler: async (ctx, { issueIds }) => {
+    const unique = [...new Set(issueIds)];
+    const out: Array<{ issueId: string; count: number }> = [];
+    for (const issueId of unique) {
+      const comments = await ctx.db
+        .query("issueComments")
+        .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+        .collect();
+      const n = comments.filter((c) => c.parentCommentId === null && c.resolvedAt === null).length;
+      if (n > 0) out.push({ issueId, count: n });
+    }
+    return out;
+  },
+});

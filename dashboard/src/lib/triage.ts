@@ -82,7 +82,9 @@ export function applyTriage(issue: Issue, patch: IssueTriagePatch): Issue {
       : patch.duplicateOf !== undefined
         ? (patch.duplicateOf ?? undefined)
         : issue.duplicateOf;
-  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf };
+  const assigneeId = patch.assigneeId !== undefined ? (patch.assigneeId ?? undefined) : issue.assigneeId;
+  const assignee = patch.assigneeId === null ? undefined : issue.assignee;
+  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf, assigneeId, assignee };
 }
 
 /** Whether `patch` can change the status: a merge closes. */
@@ -102,7 +104,7 @@ function touchesClosing(patch: IssueTriagePatch): boolean {
  *  may have changed while the request was out and is kept. */
 export function revertTriage(
   current: Issue,
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "assignee">,
   patch: IssueTriagePatch,
 ): Issue {
   const next = { ...current };
@@ -112,13 +114,17 @@ export function revertTriage(
     next.closeReason = before.closeReason;
     next.duplicateOf = before.duplicateOf;
   }
+  if (patch.assigneeId !== undefined) {
+    next.assigneeId = before.assigneeId;
+    next.assignee = before.assignee;
+  }
   return next;
 }
 
 /** The patch that puts back what `patch` changed, for an Undo after the
  *  screen has moved on. Same fields as `revertTriage`. */
 export function undoPatch(
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId">,
   patch: IssueTriagePatch,
 ): IssueTriagePatch {
   const undo: IssueTriagePatch = {};
@@ -128,6 +134,9 @@ export function undoPatch(
     undo.closeReason = before.closeReason;
     // a merge undone points back where it did, or nowhere
     if (before.duplicateOf || patch.duplicateOf !== undefined) undo.duplicateOf = before.duplicateOf ?? null;
+  }
+  if (patch.assigneeId !== undefined) {
+    undo.assigneeId = before.assigneeId ?? null;
   }
   return undo;
 }
@@ -139,6 +148,15 @@ export function describeEvent(event: IssueEvent): string {
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
     return `${who} merged it into another report`;
+  }
+  if (event.kind === "assignee") {
+    if (event.to === null) return `${who} unassigned it`;
+    if (event.from === null) return `${who} assigned it to ${event.to}`;
+    return `${who} reassigned it from ${event.from} to ${event.to}`;
+  }
+  if (event.kind === "tags") {
+    if (!event.to) return `${who} cleared tags`;
+    return `${who} set tags to ${event.to}`;
   }
   if (event.kind === "close_reason") {
     const reason = (v: string) => closeReasonLabel(v as IssueCloseReason);

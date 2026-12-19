@@ -1,0 +1,213 @@
+import type { CommentUser, Issue, IssueAssignee, IssueComment, ProjectTag } from "@tellfix/shared";
+
+import type { Deps } from "../deps.ts";
+import { commentMentionEmail } from "../email/templates/mention.ts";
+import type {
+  DeliveryRecord,
+  IssueCommentRecord,
+  IssueRecord,
+  ProjectRecord,
+  ProjectTagRecord,
+  TeamMemberProfile,
+} from "../store/types.ts";
+import { toIssue } from "./serialize.ts";
+
+/** Normalizes a tag name into a URL-safe project-unique slug. */
+export function slugifyTag(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function toProjectTag(row: ProjectTagRecord): ProjectTag {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    name: row.name,
+    slug: row.slug,
+    ...(row.description !== null && { description: row.description }),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toIssueComment(
+  row: IssueCommentRecord,
+  users: ReadonlyMap<string, CommentUser>,
+): IssueComment {
+  const author = row.authorId ? users.get(row.authorId) : undefined;
+  const resolvedByUser = row.resolvedBy ? users.get(row.resolvedBy) : undefined;
+  return {
+    id: row.id,
+    issueId: row.issueId,
+    ...(row.authorId && { authorId: row.authorId }),
+    ...(author && { author }),
+    ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
+    body: row.body,
+    mentionedUserIds: row.mentionedUserIds,
+    ...(row.resolvedAt && { resolvedAt: row.resolvedAt.toISOString() }),
+    ...(row.resolvedBy && { resolvedBy: row.resolvedBy }),
+    ...(resolvedByUser && { resolvedByUser }),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** Resolves mentioned team member IDs from explicit IDs plus `@Name` or `@email`
+ *  tokens in `body`. Only valid team members are returned (deduplicated). */
+export function resolveMentionedUserIds(
+  body: string,
+  explicitIds: readonly string[] | undefined,
+  members: readonly TeamMemberProfile[],
+): string[] {
+  const memberById = new Map(members.map((m) => [m.userId, m]));
+  const matched = new Set<string>();
+
+  if (explicitIds) {
+    for (const id of explicitIds) {
+      if (memberById.has(id)) matched.add(id);
+    }
+  }
+
+  const lowerBody = body.toLowerCase();
+  for (const member of members) {
+    const emailToken = `@${member.email.toLowerCase()}`;
+    if (lowerBody.includes(emailToken)) {
+      matched.add(member.userId);
+      continue;
+    }
+    const localPart = member.email.split("@")[0]?.toLowerCase();
+    if (localPart && new RegExp(`@${escapeRegex(localPart)}(?![a-z0-9._-])`, "i").test(body)) {
+      matched.add(member.userId);
+      continue;
+    }
+    const name = member.name?.trim();
+    if (name && new RegExp(`@${escapeRegex(name)}(?![a-z0-9])`, "i").test(body)) {
+      matched.add(member.userId);
+    }
+  }
+
+  return [...matched];
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Batch-serializes issues with their normalized tags, unresolved thread counts,
+ *  and assignee profiles in O(1) store queries (zero N+1). */
+export async function enrichIssues(
+  deps: Deps,
+  rows: readonly IssueRecord[],
+  opts: {
+    deliveriesByIssue?: ReadonlyMap<string, DeliveryRecord[]>;
+    sentryOrgByIssue?: ReadonlyMap<string, string | null>;
+    similarByIssue?: ReadonlyMap<string, number>;
+    teamIds?: readonly string[];
+  } = {},
+): Promise<Issue[]> {
+  if (rows.length === 0) return [];
+  const { store, storage } = deps;
+  const issueIds = rows.map((r) => r.id);
+
+  const [tagsMap, unresolvedMap] = store.collaboration
+    ? await Promise.all([
+        store.collaboration.tagsForIssues(issueIds),
+        store.collaboration.unresolvedThreadCounts(issueIds),
+      ])
+    : [new Map<string, ProjectTagRecord[]>(), new Map<string, number>()];
+
+  const assigneeIds = [...new Set(rows.map((r) => r.assigneeId).filter((id): id is string => id !== null))];
+  const assignees = new Map<string, IssueAssignee>();
+  if (assigneeIds.length > 0) {
+    const assigneeSet = new Set(assigneeIds);
+    const teams = store.teams;
+    if (teams && opts.teamIds && opts.teamIds.length > 0) {
+      const uniqueTeams = [...new Set(opts.teamIds)];
+      const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
+      for (const m of memberLists.flat()) {
+        if (!assigneeSet.has(m.userId)) continue;
+        assignees.set(m.userId, {
+          id: m.userId,
+          email: m.email,
+          ...(m.name && { name: m.name }),
+          ...(m.image && { image: m.image }),
+        });
+      }
+    }
+    const missing = assigneeIds.filter((id) => !assignees.has(id));
+    if (missing.length > 0 && store.auth) {
+      const adapter = store.auth.adapter();
+      await Promise.all(
+        missing.map(async (id) => {
+          const user = await adapter.getUser?.(id);
+          if (user) {
+            assignees.set(id, {
+              id: user.id,
+              email: user.email,
+              ...(user.name && { name: user.name }),
+              ...(user.image && { image: user.image }),
+            });
+          }
+        }),
+      );
+    }
+  }
+
+  return Promise.all(
+    rows.map(async (row) => {
+      const issue = await toIssue(
+        row,
+        storage,
+        opts.deliveriesByIssue?.get(row.id),
+        opts.sentryOrgByIssue?.get(row.id),
+      );
+      const similarCount = opts.similarByIssue?.get(row.id);
+      const tags = store.collaboration ? (tagsMap.get(row.id) ?? []).map(toProjectTag) : undefined;
+      const unresolvedThreadCount = store.collaboration ? (unresolvedMap.get(row.id) ?? 0) : undefined;
+      const assignee = row.assigneeId ? assignees.get(row.assigneeId) : undefined;
+      return {
+        ...issue,
+        ...(similarCount !== undefined && { similarCount }),
+        ...(assignee && { assignee }),
+        ...(tags !== undefined && { tags }),
+        ...(unresolvedThreadCount !== undefined && { unresolvedThreadCount }),
+      };
+    }),
+  );
+}
+
+/** Sends email alerts to mentioned teammates (excluding the comment author). */
+export async function sendMentionEmails(
+  deps: Deps,
+  input: {
+    issue: IssueRecord;
+    project: ProjectRecord;
+    commentBody: string;
+    authorId: string;
+    authorName: string;
+    mentionedMembers: readonly TeamMemberProfile[];
+  },
+): Promise<void> {
+  const recipients = input.mentionedMembers.filter((m) => m.userId !== input.authorId && m.email);
+  if (recipients.length === 0) return;
+  const issueTitle = input.issue.text?.trim().slice(0, 80) || input.issue.metadata.title || input.issue.metadata.url;
+  const url = `${deps.options.dashboardOrigin.replace(/\/$/, "")}/projects/${input.project.id}/issues/${input.issue.id}`;
+  const rendered = commentMentionEmail({
+    authorName: input.authorName,
+    projectName: input.project.name,
+    issueTitle,
+    commentBody: input.commentBody,
+    url,
+  });
+  await Promise.allSettled(
+    recipients.map((member) =>
+      deps.emailer.send({
+        to: member.email,
+        ...rendered,
+        replyTo: deps.options.replyTo,
+      }),
+    ),
+  );
+}

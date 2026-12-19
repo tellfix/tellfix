@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Camera, Copy, Mic, Play, Search, Video } from "lucide-react";
-import type { Issue, IssueTriagePatch } from "@tellfix/shared";
+import { Camera, Copy, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import type { Issue, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
@@ -169,6 +169,36 @@ const ReportRow = memo(function ReportRow({
         )}
       </span>
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        {issue.tags && issue.tags.slice(0, 2).map((tag) => (
+          <span
+            key={tag.id}
+            className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
+          >
+            <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
+            <span className="truncate">{tag.name}</span>
+          </span>
+        ))}
+        {issue.tags && issue.tags.length > 2 && (
+          <span className="text-xs text-muted tabular-nums">+{issue.tags.length - 2}</span>
+        )}
+        {issue.assignee && (
+          <Tip label={`Assigned to ${issue.assignee.name ?? issue.assignee.email}`}>
+            <span className="inline-flex max-w-24 items-center gap-1 truncate text-xs text-muted">
+              <User className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{issue.assignee.name ?? issue.assignee.email}</span>
+            </span>
+          </Tip>
+        )}
+        {issue.unresolvedThreadCount !== undefined && issue.unresolvedThreadCount > 0 && (
+          <Tip label={`${issue.unresolvedThreadCount} unresolved ${issue.unresolvedThreadCount === 1 ? "thread" : "threads"}`}>
+            <span className="flex">
+              <Chip>
+                <MessageSquare className="h-2.5 w-2.5" aria-hidden />
+                <span className="tabular-nums">{issue.unresolvedThreadCount}</span>
+              </Chip>
+            </span>
+          </Tip>
+        )}
         {issue.session && (
           <Chip>
             <Play className="h-2.5 w-2.5" aria-hidden />
@@ -344,7 +374,20 @@ export function Reports() {
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
   const featuresOn = has("features");
+  const collaborationOn = has("collaboration");
+  const teamsOn = has("teams");
   const [pickedFilter, setFilter] = useState<ReportFilterKey>("all");
+  const [collabFilter, setCollabFilter] = useState<{
+    scope: string;
+    assignee: string;
+    tag: string;
+    unresolved: boolean;
+  } | null>(null);
+  const [collabData, setCollabData] = useState<{
+    scope: string;
+    members: TeamMember[];
+    tags: ProjectTag[];
+  } | null>(null);
   // Both keyed by scope, so another project starts on its default tab with
   // nothing ticked. No tab picked yet means it follows the data (defaultTab).
   const location = useLocation();
@@ -478,6 +521,66 @@ export function Reports() {
     };
   }, [project, projects, scope, featuresOn]);
 
+  // Fetch per-project members and governed tags when viewing a project
+  useEffect(() => {
+    if (!project) return;
+    let cancelled = false;
+    Promise.all([
+      teamsOn ? api.listMembers(project.team.id).catch(() => [] as TeamMember[]) : Promise.resolve([] as TeamMember[]),
+      collaborationOn
+        ? api.listProjectTags(project.id).catch(() => [] as ProjectTag[])
+        : Promise.resolve([] as ProjectTag[]),
+    ]).then(([membersList, tagsList]) => {
+      if (!cancelled) setCollabData({ scope: project.id, members: membersList, tags: tagsList });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project, teamsOn, collaborationOn]);
+
+  const members = useMemo(
+    () => (project && collabData?.scope === project.id ? collabData.members : []),
+    [project, collabData],
+  );
+  const projectTags = useMemo(
+    () => (project && collabData?.scope === project.id ? collabData.tags : []),
+    [project, collabData],
+  );
+  const activeCollab = collabFilter?.scope === scope ? collabFilter : null;
+  const assigneeFilter = activeCollab?.assignee ?? "all";
+  const tagFilter = activeCollab?.tag ?? "all";
+  const unresolvedOnly = activeCollab?.unresolved ?? false;
+  const setAssigneeFilter = useCallback(
+    (assignee: string) =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee,
+        tag: prev?.scope === scope ? prev.tag : "all",
+        unresolved: prev?.scope === scope ? prev.unresolved : false,
+      })),
+    [scope],
+  );
+  const setTagFilter = useCallback(
+    (tag: string) =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee: prev?.scope === scope ? prev.assignee : "all",
+        tag,
+        unresolved: prev?.scope === scope ? prev.unresolved : false,
+      })),
+    [scope],
+  );
+  const toggleUnresolvedOnly = useCallback(
+    () =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee: prev?.scope === scope ? prev.assignee : "all",
+        tag: prev?.scope === scope ? prev.tag : "all",
+        unresolved: prev?.scope === scope ? !prev.unresolved : true,
+      })),
+    [scope],
+  );
+
   const current = result?.scope === scope ? result : null;
   const issues = current?.issues ?? null;
   const bulk = bulkState?.scope === scope ? bulkState : { busy: false, error: null };
@@ -546,15 +649,22 @@ export function Reports() {
   const filtered = useMemo(() => {
     if (!tabIssues) return null;
     const q = query.trim().toLowerCase();
-    if (!q && active.key === "all") return tabIssues;
+    const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
+    if (!q && active.key === "all" && !hasCollabFilter) return tabIssues;
     const { match: matchesFilter } = active;
     return tabIssues.filter((issue) => {
       if (!matchesFilter(issue)) return false;
+      if (assigneeFilter === "unassigned" && issue.assigneeId) return false;
+      if (assigneeFilter !== "all" && assigneeFilter !== "unassigned" && issue.assigneeId !== assigneeFilter) {
+        return false;
+      }
+      if (tagFilter !== "all" && !(issue.tags ?? []).some((t) => t.id === tagFilter)) return false;
+      if (unresolvedOnly && !(issue.unresolvedThreadCount && issue.unresolvedThreadCount > 0)) return false;
       if (!q) return true;
       const indexed = issueIndex.get(issue.id);
       return indexed ? indexed.searchHaystack.includes(q) : matchesIssue(issue, q);
     });
-  }, [tabIssues, active, query, issueIndex]);
+  }, [tabIssues, active, query, issueIndex, assigneeFilter, tagFilter, unresolvedOnly]);
   const visible = useMemo(
     () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
     [filtered, sort],
@@ -773,20 +883,65 @@ export function Reports() {
                 {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
               </button>
             ))}
-            <label className="ml-auto flex items-center gap-1.5 pb-1 text-xs text-muted">
-              Sort
-              <Select
-                aria-label="Sort"
-                value={sort}
-                onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
-                align="end"
-                className="gap-1 rounded-md px-1 py-0.5 text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
-                options={[
-                  { value: "newest", label: "Newest" },
-                  { value: "priority", label: "Priority" },
-                ]}
-              />
-            </label>
+            <div className="ml-auto flex flex-wrap items-center gap-2 pb-1">
+              {collaborationOn && project && members.length > 0 && (
+                <Select
+                  aria-label="Filter by assignee"
+                  value={assigneeFilter}
+                  onValueChange={setAssigneeFilter}
+                  align="end"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "all", label: "All assignees" },
+                    { value: "unassigned", label: "Unassigned" },
+                    ...members.map((m) => ({ value: m.userId, label: m.name ?? m.email })),
+                  ]}
+                />
+              )}
+              {collaborationOn && project && projectTags.length > 0 && (
+                <Select
+                  aria-label="Filter by tag"
+                  value={tagFilter}
+                  onValueChange={setTagFilter}
+                  align="end"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "all", label: "All tags" },
+                    ...projectTags.map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                />
+              )}
+              {collaborationOn && (
+                <button
+                  type="button"
+                  aria-pressed={unresolvedOnly}
+                  onClick={toggleUnresolvedOnly}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
+                    unresolvedOnly
+                      ? "bg-interactive-hover text-emphasis"
+                      : "text-muted hover:text-emphasis",
+                  )}
+                >
+                  <MessageSquare className="size-3" aria-hidden />
+                  Unresolved
+                </button>
+              )}
+              <label className="flex items-center gap-1.5 text-xs text-muted">
+                Sort
+                <Select
+                  aria-label="Sort"
+                  value={sort}
+                  onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
+                  align="end"
+                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "newest", label: "Newest" },
+                    { value: "priority", label: "Priority" },
+                  ]}
+                />
+              </label>
+            </div>
           </div>
         )}
 
@@ -829,6 +984,8 @@ export function Reports() {
           count={ticked.length}
           busy={bulk.busy}
           error={bulk.error}
+          members={project ? members : undefined}
+          tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}

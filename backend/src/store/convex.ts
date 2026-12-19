@@ -10,11 +10,13 @@ import type {
   DeliveryRecord,
   DestinationRecord,
   DeviceGrantRecord,
+  IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
   IssueFilter,
   IssueRecord,
   ProjectRecord,
+  ProjectTagRecord,
   ReviewLinkRecord,
   FullStore,
   ShopifyShopRecord,
@@ -192,13 +194,93 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
     triage: {
       async apply(ids, patch, actorId) {
-        return (await convex.mutation(api.issues.triage, { ids: [...ids], patch, actorId })).map(toIssue);
+        return (
+          await convex.mutation(api.issues.triage, {
+            ids: [...ids],
+            patch: {
+              ...(patch.status !== undefined && { status: patch.status }),
+              ...(patch.priority !== undefined && { priority: patch.priority }),
+              ...(patch.closeReason !== undefined && { closeReason: patch.closeReason }),
+              ...(patch.duplicateOf !== undefined && { duplicateOf: patch.duplicateOf }),
+              ...(patch.assigneeId !== undefined && { assigneeId: patch.assigneeId }),
+            },
+            actorId,
+          })
+        ).map(toIssue);
       },
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
+      },
+    },
+
+    collaboration: {
+      async listTags(projectId) {
+        return (await convex.query(api.collaboration.listTags, { projectId })).map(toProjectTag);
+      },
+      async getTag(id) {
+        return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
+      },
+      async createTag(input) {
+        return toProjectTag(await convex.mutation(api.collaboration.createTag, input));
+      },
+      async updateTag(projectId, tagId, patch) {
+        return maybe(await convex.mutation(api.collaboration.updateTag, { projectId, tagId, ...patch }), toProjectTag);
+      },
+      async deleteTag(projectId, tagId) {
+        return convex.mutation(api.collaboration.deleteTag, { projectId, tagId });
+      },
+      async tagsForIssues(issueIds) {
+        const rows = await convex.query(api.collaboration.tagsForIssues, { issueIds: [...issueIds] });
+        return new Map(rows.map((r) => [r.issueId, r.tags.map(toProjectTag)]));
+      },
+      async setIssueTags(issueId, tagIds, actorId) {
+        return (await convex.mutation(api.collaboration.setIssueTags, { issueId, tagIds: [...tagIds], actorId })).map(
+          toProjectTag,
+        );
+      },
+      async bulkUpdateIssueTags(issueIds, { addTagIds, removeTagIds }, actorId) {
+        await convex.mutation(api.collaboration.bulkUpdateIssueTags, {
+          issueIds: [...issueIds],
+          ...(addTagIds && { addTagIds: [...addTagIds] }),
+          ...(removeTagIds && { removeTagIds: [...removeTagIds] }),
+          actorId,
+        });
+      },
+      async listComments(issueId) {
+        return (await convex.query(api.collaboration.listComments, { issueId })).map(toIssueComment);
+      },
+      async getComment(id) {
+        return maybe(await convex.query(api.collaboration.getComment, { id }), toIssueComment);
+      },
+      async createComment(input) {
+        return toIssueComment(
+          await convex.mutation(api.collaboration.createComment, {
+            ...input,
+            mentionedUserIds: [...input.mentionedUserIds],
+          }),
+        );
+      },
+      async updateComment(id, body, mentionedUserIds) {
+        return maybe(
+          await convex.mutation(api.collaboration.updateComment, { id, body, mentionedUserIds: [...mentionedUserIds] }),
+          toIssueComment,
+        );
+      },
+      async deleteComment(id) {
+        return convex.mutation(api.collaboration.deleteComment, { id });
+      },
+      async setCommentResolved(id, resolved, actorId) {
+        return maybe(
+          await convex.mutation(api.collaboration.setCommentResolved, { id, resolved, actorId }),
+          toIssueComment,
+        );
+      },
+      async unresolvedThreadCounts(issueIds) {
+        const rows = await convex.query(api.collaboration.unresolvedThreadCounts, { issueIds: [...issueIds] });
+        return new Map(rows.map((r) => [r.issueId, r.count]));
       },
     },
 
@@ -491,7 +573,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
 /** The filter's own keys only: Convex rejects an argument it has no
  *  validator for, where the other stores ignore what they don't read. */
-function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId }: IssueFilter = {}) {
+function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {}) {
   return {
     ...(status && { status: [...status] }),
     ...(kind && { kind }),
@@ -499,6 +581,9 @@ function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId }: 
     ...(q !== undefined && { q }),
     ...(duplicateOf !== undefined && { duplicateOf }),
     ...(featureId !== undefined && { featureId }),
+    ...(assigneeId !== undefined && { assigneeId }),
+    ...(tagId !== undefined && { tagId }),
+    ...(unresolved && { unresolved }),
   };
 }
 
@@ -583,12 +668,14 @@ type IssueDoc = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
   | "embedding"
   | "importSource"
   | "importId"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
+    assigneeId?: string | null;
     embedding?: number[] | null;
     closeReason?: IssueRecord["closeReason"];
     statusChangedAt?: number | null;
@@ -597,10 +684,22 @@ type IssueDoc = Omit<
     crash?: IssueRecord["crash"];
   };
 
-function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, embedding, importSource, importId, ...row }: IssueDoc): IssueRecord {
+function toIssue({
+  status,
+  priority,
+  closeReason,
+  statusChangedAt,
+  duplicateOf,
+  assigneeId,
+  embedding,
+  importSource,
+  importId,
+  ...row
+}: IssueDoc): IssueRecord {
   return {
     ...row,
     duplicateOf: duplicateOf ?? null,
+    assigneeId: assigneeId ?? null,
     embedding: embedding ?? null,
     importSource: importSource ?? null,
     importId: importId ?? null,
@@ -615,6 +714,21 @@ function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, 
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
     statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
+  };
+}
+
+function toProjectTag(row: Stamped<ProjectTagRecord, "createdAt">): ProjectTagRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toIssueComment(
+  row: Stamped<IssueCommentRecord, "createdAt" | "updatedAt" | "resolvedAt">,
+): IssueCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+    resolvedAt: row.resolvedAt == null ? null : new Date(row.resolvedAt),
   };
 }
 

@@ -192,4 +192,16 @@ describe("undoPatch", () => {
     const undo = undoPatch({ status: "new", priority: "none" }, { status: "resolved" });
     expect(JSON.parse(JSON.stringify(undo))).toEqual({ status: "new" });
   });
+
+  it("describes assignee and tags events and reverts assignee changes", () => {
+    const base = { id: "e", issueId: "1", createdAt: "2026-10-01T10:00:00.000Z", actor: { id: "u", name: "Ada" } };
+    expect(describeEvent({ ...base, kind: "assignee", from: null, to: "Alex" })).toBe("Ada assigned it to Alex");
+    expect(describeEvent({ ...base, kind: "assignee", from: "Alex", to: null })).toBe("Ada unassigned it");
+    expect(describeEvent({ ...base, kind: "tags", from: null, to: "Checkout, iOS" })).toBe("Ada set tags to Checkout, iOS");
+    const i = issue({ id: "1", assigneeId: "u1" });
+    const unassigned = applyTriage(i, { assigneeId: null });
+    expect(unassigned.assigneeId).toBeUndefined();
+    expect(revertTriage(unassigned, i, { assigneeId: null }).assigneeId).toBe("u1");
+    expect(undoPatch(i, { assigneeId: null })).toEqual({ assigneeId: "u1" });
+  });
 });

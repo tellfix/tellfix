@@ -1,6 +1,13 @@
 import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Minus, OctagonAlert, SignalHigh, SignalLow, SignalMedium } from "lucide-react";
-import type { IssueCloseReason, IssuePriority, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
+import { Check, ChevronDown, Minus, OctagonAlert, SignalHigh, SignalLow, SignalMedium, Tag, User, UserX } from "lucide-react";
+import type {
+  IssueCloseReason,
+  IssuePriority,
+  IssueStatus,
+  IssueTriagePatch,
+  ProjectTag,
+  TeamMember,
+} from "@tellfix/shared";
 
 import { menuDigit, useShortcut } from "../lib/keys";
 import { CLOSE_REASONS, PRIORITIES, STATUSES, priorityLabel, statusLabel } from "../lib/triage";
@@ -196,6 +203,95 @@ export function PriorityMenu({
           <PriorityIcon priority={p.value} />
           {p.label}
           <ItemEnd current={priority === p.value} n={i + 1} />
+        </DropdownMenuItem>
+      ))}
+    </TriageMenu>
+  );
+}
+
+/** Monochrome assignee picker for single-issue Properties card and BulkBar. */
+export function AssigneeMenu({
+  assigneeId,
+  members,
+  onChange,
+  disabled,
+  label = "Unassigned",
+  shortcut,
+}: {
+  assigneeId?: string | null;
+  members: readonly TeamMember[];
+  onChange: (patch: IssueTriagePatch) => void;
+  disabled?: boolean;
+  label?: string;
+  shortcut?: string;
+}) {
+  const current = assigneeId ? members.find((m) => m.userId === assigneeId) : undefined;
+  const triggerLabel = current ? (current.name ?? current.email) : label;
+  return (
+    <TriageMenu
+      tip={current ? `Assigned to ${triggerLabel}` : "Assign teammate"}
+      shortcut={shortcut}
+      disabled={disabled}
+      className="min-w-52 max-h-64 overflow-y-auto"
+      triggerContent={
+        <>
+          <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+          <span className="max-w-36 truncate">{triggerLabel}</span>
+        </>
+      }
+    >
+      <DropdownMenuItem onSelect={() => onChange({ assigneeId: null })}>
+        <UserX aria-hidden className="size-3.5 shrink-0 text-muted" />
+        Unassigned
+        {!assigneeId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
+      </DropdownMenuItem>
+      {members.map((m) => (
+        <DropdownMenuItem key={m.userId} onSelect={() => onChange({ assigneeId: m.userId })}>
+          <User aria-hidden className="size-3.5 shrink-0 text-muted" />
+          <span className="truncate">{m.name ?? m.email}</span>
+          {assigneeId === m.userId && <Check aria-label="Current" className="ml-auto size-3.5 text-emphasis" />}
+        </DropdownMenuItem>
+      ))}
+    </TriageMenu>
+  );
+}
+
+/** Bulk governed-tag attach/detach menu for BulkBar. */
+export function BulkTagMenu({
+  tags,
+  onChange,
+  disabled,
+  label = "Tags",
+}: {
+  tags: readonly ProjectTag[];
+  onChange: (patch: IssueTriagePatch) => void;
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <TriageMenu
+      tip="Add or remove governed tags"
+      disabled={disabled || tags.length === 0}
+      className="min-w-52 max-h-72 overflow-y-auto"
+      triggerContent={
+        <>
+          <Tag aria-hidden className="size-3.5 shrink-0 text-muted" />
+          {label}
+        </>
+      }
+    >
+      <DropdownMenuLabel className="text-xs text-muted">Add tag</DropdownMenuLabel>
+      {tags.map((t) => (
+        <DropdownMenuItem key={`add:${t.id}`} onSelect={() => onChange({ addTagIds: [t.id] })}>
+          <Tag aria-hidden className="size-3 shrink-0 text-muted" />
+          <span className="truncate">{t.name}</span>
+        </DropdownMenuItem>
+      ))}
+      <DropdownMenuLabel className="mt-2 text-xs text-muted">Remove tag</DropdownMenuLabel>
+      {tags.map((t) => (
+        <DropdownMenuItem key={`rm:${t.id}`} onSelect={() => onChange({ removeTagIds: [t.id] })}>
+          <Minus aria-hidden className="size-3 shrink-0 text-muted" />
+          <span className="truncate">{t.name}</span>
         </DropdownMenuItem>
       ))}
     </TriageMenu>

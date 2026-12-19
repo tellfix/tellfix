@@ -1,0 +1,299 @@
+import type { Issue, IssueComment, IssueEvent, ProjectTag } from "@tellfix/shared";
+import { describe, expect, it, vi } from "vitest";
+
+import { app } from "../src/app.ts";
+import { getEmailer } from "../src/email/index.ts";
+import { addMember, authCookie, makeIssue, makeProject, makeTeam, makeTeamProject, makeUser } from "./helpers.ts";
+
+function jsonReq(path: string, method: string, cookie: string, body?: unknown) {
+  return app.request(path, {
+    method,
+    headers: { cookie, ...(body !== undefined && { "content-type": "application/json" }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+}
+
+describe("project tags, assignment, and threaded discussions", () => {
+  it("exposes collaboration module on /api/me", async () => {
+    const me = await makeUser();
+    const res = await app.request("/api/me", { headers: { cookie: await authCookie(me.id) } });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { modules: string[] };
+    expect(body.modules).toContain("collaboration");
+  });
+
+  it("creates, renames, and deletes governed project tags and propagates immediately to reports", async () => {
+    const owner = await makeUser("owner@acme.test");
+    const project = await makeProject(owner.id);
+    const issue = await makeIssue(project.id);
+    const cookie = await authCookie(owner.id);
+
+    // Create tag
+    const createRes = await jsonReq(`/api/projects/${project.id}/tags`, "POST", cookie, {
+      name: "Checkout Flow",
+      description: "Payments and cart issues",
+    });
+    expect(createRes.status).toBe(201);
+    const tag = (await createRes.json()) as ProjectTag;
+    expect(tag.name).toBe("Checkout Flow");
+    expect(tag.slug).toBe("checkout-flow");
+
+    // Duplicate slug rejected with 409
+    const dupRes = await jsonReq(`/api/projects/${project.id}/tags`, "POST", cookie, {
+      name: "checkout-flow",
+    });
+    expect(dupRes.status).toBe(409);
+
+    // Attach tag to issue
+    const patchRes = await jsonReq(`/api/issues/${issue.id}`, "PATCH", cookie, { tagIds: [tag.id] });
+    expect(patchRes.status).toBe(200);
+    const updated = (await patchRes.json()) as Issue;
+    expect(updated.tags?.map((t) => t.name)).toEqual(["Checkout Flow"]);
+
+    // Rename tag — immediately reflects on GET /api/issues/:id and GET /api/projects/:id/issues
+    const renameRes = await jsonReq(`/api/projects/${project.id}/tags/${tag.id}`, "PATCH", cookie, {
+      name: "Billing & Checkout",
+    });
+    expect(renameRes.status).toBe(200);
+    const renamed = (await renameRes.json()) as ProjectTag;
+    expect(renamed.name).toBe("Billing & Checkout");
+    expect(renamed.slug).toBe("billing-checkout");
+
+    const afterRename = (await (
+      await app.request(`/api/issues/${issue.id}`, { headers: { cookie } })
+    ).json()) as Issue;
+    expect(afterRename.tags?.map((t) => t.name)).toEqual(["Billing & Checkout"]);
+
+    // Delete tag — immediately removed from report
+    const delRes = await jsonReq(`/api/projects/${project.id}/tags/${tag.id}`, "DELETE", cookie);
+    expect(delRes.status).toBe(200);
+
+    const afterDelete = (await (
+      await app.request(`/api/issues/${issue.id}`, { headers: { cookie } })
+    ).json()) as Issue;
+    expect(afterDelete.tags).toEqual([]);
+  });
+
+  it("assigns issues single and bulk, rejects non-team users with 400, and logs assignee activity events", async () => {
+    const owner = await makeUser("owner@team.test");
+    const teammate = await makeUser("teammate@team.test");
+    const outsider = await makeUser("outsider@other.test");
+    const team = await makeTeam(owner.id, "Core Team");
+    await addMember(team.id, teammate.id, "member");
+    const project = await makeTeamProject(team.id);
+    const i1 = await makeIssue(project.id);
+    const i2 = await makeIssue(project.id);
+    const cookie = await authCookie(owner.id);
+
+    // Reject non-team user on single PATCH
+    const badSingle = await jsonReq(`/api/issues/${i1.id}`, "PATCH", cookie, { assigneeId: outsider.id });
+    expect(badSingle.status).toBe(400);
+
+    // Reject non-team user on bulk PATCH
+    const badBulk = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id, i2.id],
+      patch: { assigneeId: outsider.id },
+    });
+    expect(badBulk.status).toBe(400);
+
+    // Valid single assignment
+    const assignRes = await jsonReq(`/api/issues/${i1.id}`, "PATCH", cookie, { assigneeId: teammate.id });
+    expect(assignRes.status).toBe(200);
+    const assigned = (await assignRes.json()) as Issue;
+    expect(assigned.assigneeId).toBe(teammate.id);
+    expect(assigned.assignee?.email).toBe("teammate@team.test");
+
+    // Activity logs assignee event with display name
+    const actRes = await app.request(`/api/issues/${i1.id}/activity`, { headers: { cookie } });
+    expect(actRes.status).toBe(200);
+    const events = (await actRes.json()) as IssueEvent[];
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "assignee", to: "Test" }),
+      ]),
+    );
+
+    // Valid bulk assignment & unassignment
+    const bulkRes = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id, i2.id],
+      patch: { assigneeId: owner.id },
+    });
+    expect(bulkRes.status).toBe(200);
+    const bulkIssues = (await bulkRes.json()) as Issue[];
+    expect(bulkIssues.every((i) => i.assigneeId === owner.id)).toBe(true);
+
+    const unassignRes = await jsonReq(`/api/issues/${i2.id}`, "PATCH", cookie, { assigneeId: null });
+    expect(unassignRes.status).toBe(200);
+    const unassigned = (await unassignRes.json()) as Issue;
+    expect(unassigned.assigneeId).toBeUndefined();
+    expect(unassigned.assignee).toBeUndefined();
+  });
+
+  it("supports bulk attach/detach of governed tags and rejects cross-project tags", async () => {
+    const owner = await makeUser("owner@tags.test");
+    const p1 = await makeProject(owner.id);
+    const p2 = await makeProject(owner.id);
+    const i1 = await makeIssue(p1.id);
+    const i2 = await makeIssue(p1.id);
+    const cookie = await authCookie(owner.id);
+
+    const t1 = (await (await jsonReq(`/api/projects/${p1.id}/tags`, "POST", cookie, { name: "Mobile" })).json()) as ProjectTag;
+    const t2 = (await (await jsonReq(`/api/projects/${p1.id}/tags`, "POST", cookie, { name: "Regression" })).json()) as ProjectTag;
+    const foreignTag = (await (await jsonReq(`/api/projects/${p2.id}/tags`, "POST", cookie, { name: "Other" })).json()) as ProjectTag;
+
+    // Foreign tag rejected with 400
+    const badTag = await jsonReq(`/api/issues/${i1.id}`, "PATCH", cookie, { tagIds: [foreignTag.id] });
+    expect(badTag.status).toBe(400);
+
+    // Bulk add
+    const bulkAdd = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id, i2.id],
+      patch: { addTagIds: [t1.id, t2.id] },
+    });
+    expect(bulkAdd.status).toBe(200);
+    const addedIssues = (await bulkAdd.json()) as Issue[];
+    expect(addedIssues[0]!.tags?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+    expect(addedIssues[1]!.tags?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+
+    // Bulk remove
+    const bulkRemove = await jsonReq(`/api/issues`, "PATCH", cookie, {
+      ids: [i1.id],
+      patch: { removeTagIds: [t1.id] },
+    });
+    expect(bulkRemove.status).toBe(200);
+    const removedIssues = (await bulkRemove.json()) as Issue[];
+    expect(removedIssues[0]!.tags?.map((t) => t.id)).toEqual([t2.id]);
+  });
+
+  it("supports 1-level threaded comments, @mention email alerts, thread resolution, and separates Discussion from Activity", async () => {
+    const alice = await makeUser("alice@acme.test");
+    const bob = await makeUser("bob@acme.test");
+    const team = await makeTeam(alice.id, "Eng");
+    await addMember(team.id, bob.id, "member");
+    const project = await makeTeamProject(team.id);
+    const issue = await makeIssue(project.id);
+    const aliceCookie = await authCookie(alice.id, "alice@acme.test");
+    const bobCookie = await authCookie(bob.id, "bob@acme.test");
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_mention" });
+
+    try {
+      // Create root comment mentioning Bob
+      const rootRes = await jsonReq(`/api/issues/${issue.id}/comments`, "POST", aliceCookie, {
+        body: "Hey @bob, can you check this Safari layout bug?",
+      });
+      expect(rootRes.status).toBe(201);
+      const root = (await rootRes.json()) as IssueComment;
+      expect(root.mentionedUserIds).toEqual([bob.id]);
+      expect(root.author?.email).toBe("alice@acme.test");
+
+      // Mention email sent to Bob (not Alice)
+      const calls = sendSpy.mock.calls.map(([msg]) => msg);
+      expect(calls.some((e) => e.to === "bob@acme.test" && e.subject.includes("mentioned you"))).toBe(true);
+      expect(calls.some((e) => e.to === "alice@acme.test")).toBe(false);
+
+      // Create 1-level reply
+      const replyRes = await jsonReq(`/api/issues/${issue.id}/comments`, "POST", bobCookie, {
+        body: "Looking into it now.",
+        parentCommentId: root.id,
+      });
+      expect(replyRes.status).toBe(201);
+      const reply = (await replyRes.json()) as IssueComment;
+      expect(reply.parentCommentId).toBe(root.id);
+
+      // Reject 2nd-level nested reply with 400
+      const deepReply = await jsonReq(`/api/issues/${issue.id}/comments`, "POST", aliceCookie, {
+        body: "Nested reply",
+        parentCommentId: reply.id,
+      });
+      expect(deepReply.status).toBe(400);
+
+      // Unresolved thread count is 1
+      const issueWithThread = (await (
+        await app.request(`/api/issues/${issue.id}`, { headers: { cookie: aliceCookie } })
+      ).json()) as Issue;
+      expect(issueWithThread.unresolvedThreadCount).toBe(1);
+
+      // Activity endpoint contains ONLY system triage events (no comments)
+      const activityRes = await app.request(`/api/issues/${issue.id}/activity`, { headers: { cookie: aliceCookie } });
+      expect(activityRes.status).toBe(200);
+      const activityEvents = (await activityRes.json()) as IssueEvent[];
+      expect(activityEvents).toEqual([]);
+
+      // Resolve thread
+      const resolveRes = await jsonReq(`/api/issues/${issue.id}/comments/${root.id}/resolve`, "POST", bobCookie, {
+        resolved: true,
+      });
+      expect(resolveRes.status).toBe(200);
+      const resolved = (await resolveRes.json()) as IssueComment;
+      expect(resolved.resolvedAt).toBeDefined();
+      expect(resolved.resolvedBy).toBe(bob.id);
+
+      // Unresolved thread count drops to 0
+      const issueAfterResolve = (await (
+        await app.request(`/api/issues/${issue.id}`, { headers: { cookie: aliceCookie } })
+      ).json()) as Issue;
+      expect(issueAfterResolve.unresolvedThreadCount).toBe(0);
+
+      // Edit comment (author only)
+      const forbiddenEdit = await jsonReq(`/api/issues/${issue.id}/comments/${root.id}`, "PATCH", bobCookie, {
+        body: "Not my comment",
+      });
+      expect(forbiddenEdit.status).toBe(403);
+
+      const editRes = await jsonReq(`/api/issues/${issue.id}/comments/${root.id}`, "PATCH", aliceCookie, {
+        body: "Updated: confirmed on Safari 18.",
+      });
+      expect(editRes.status).toBe(200);
+      expect(((await editRes.json()) as IssueComment).body).toBe("Updated: confirmed on Safari 18.");
+
+      // Delete root comment removes both root and reply
+      const delRes = await jsonReq(`/api/issues/${issue.id}/comments/${root.id}`, "DELETE", aliceCookie);
+      expect(delRes.status).toBe(200);
+      const listAfterDel = (await (
+        await app.request(`/api/issues/${issue.id}/comments`, { headers: { cookie: aliceCookie } })
+      ).json()) as IssueComment[];
+      expect(listAfterDel).toEqual([]);
+    } finally {
+      sendSpy.mockRestore();
+    }
+  });
+
+  it("filters GET /api/projects/:id/issues by assigneeId, tagId, and unresolved", async () => {
+    const owner = await makeUser("owner@filter.test");
+    const dev = await makeUser("dev@filter.test");
+    const team = await makeTeam(owner.id, "Filter Team");
+    await addMember(team.id, dev.id, "member");
+    const project = await makeTeamProject(team.id);
+    const i1 = await makeIssue(project.id);
+    const i2 = await makeIssue(project.id);
+    const cookie = await authCookie(owner.id);
+
+    const tag = (await (await jsonReq(`/api/projects/${project.id}/tags`, "POST", cookie, { name: "Checkout" })).json()) as ProjectTag;
+    await jsonReq(`/api/issues/${i1.id}`, "PATCH", cookie, { assigneeId: dev.id, tagIds: [tag.id] });
+    await jsonReq(`/api/issues/${i1.id}/comments`, "POST", cookie, { body: "Needs investigation" });
+
+    // Filter by assigneeId
+    const byDev = (await (
+      await app.request(`/api/projects/${project.id}/issues?assigneeId=${dev.id}`, { headers: { cookie } })
+    ).json()) as Issue[];
+    expect(byDev.map((i) => i.id)).toEqual([i1.id]);
+
+    // Filter by unassigned
+    const unassigned = (await (
+      await app.request(`/api/projects/${project.id}/issues?assigneeId=unassigned`, { headers: { cookie } })
+    ).json()) as Issue[];
+    expect(unassigned.map((i) => i.id)).toEqual([i2.id]);
+
+    // Filter by tagId
+    const byTag = (await (
+      await app.request(`/api/projects/${project.id}/issues?tagId=${tag.id}`, { headers: { cookie } })
+    ).json()) as Issue[];
+    expect(byTag.map((i) => i.id)).toEqual([i1.id]);
+
+    // Filter by unresolved=true
+    const byUnresolved = (await (
+      await app.request(`/api/projects/${project.id}/issues?unresolved=true`, { headers: { cookie } })
+    ).json()) as Issue[];
+    expect(byUnresolved.map((i) => i.id)).toEqual([i1.id]);
+  });
+});
