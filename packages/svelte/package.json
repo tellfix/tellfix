@@ -1,0 +1,40 @@
+{
+  "name": "@tellfix/svelte",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Svelte 5 bindings for the Tellfix web SDK: initTellfix() puts the widget on the page, useTellfix() opens it. Bundled into @tellfix/web as its /svelte entry.",
+  "license": "MIT",
+  "homepage": "https://tellfix.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/svelte"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../../scripts/test-reset.ts --conditions=browser --preload ./src/test-setup.ts src"
+  },
+  "dependencies": {
+    "@tellfix/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "svelte": "^5.0.0"
+  },
+  "devDependencies": {
+    "bun-types": "catalog:",
+    "jsdom": "catalog:",
+    "svelte": "5.60.2",
+    "typescript": "catalog:"
+  }
+}

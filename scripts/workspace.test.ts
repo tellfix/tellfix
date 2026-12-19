@@ -29,11 +29,12 @@ const manifest = (dir: string): Manifest => JSON.parse(read(`${dir}/package.json
 const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
 
 /** The packages on npm: the web SDK and the CLI. Everything else stays in the
- *  monorepo: the web package's build bundles core, react, widget and shared
- *  into it, and the CLI uses shared for types only. */
+ *  monorepo: the web package's build bundles core, the framework bindings
+ *  (react, vue, svelte, angular), widget and shared into it, and the CLI uses
+ *  shared for types only. */
 const PUBLISHED = ["packages/web", "packages/cli"];
 const PRIVATE = [
-  ...["shared", "core", "react", "server", "integrations", "replay", "vscode"].map((name) => `packages/${name}`),
+  ...["shared", "core", "react", "vue", "svelte", "angular", "server", "integrations", "replay", "vscode"].map((name) => `packages/${name}`),
   "widget",
   "extension",
   "integrations/segment",
@@ -95,15 +96,48 @@ describe("what each library may depend on", () => {
     expect(Object.keys(manifest("packages/react").peerDependencies ?? {})).toContain("react");
   });
 
+  it("vue, svelte and angular take their framework as a peer, and web's init() as an argument, not a dependency", () => {
+    const frameworks: Record<string, string[]> = {
+      vue: ["vue"],
+      svelte: ["svelte"],
+      angular: ["@angular/common", "@angular/core"],
+    };
+    for (const [name, peers] of Object.entries(frameworks)) {
+      const dir = `packages/${name}`;
+      // Only core, for its types: web bundles these packages, so depending
+      // on web would be a cycle.
+      expect(deps(dir), dir).toEqual(["@tellfix/core"]);
+      expect(Object.keys(manifest(dir).peerDependencies ?? {}).toSorted(), dir).toEqual(peers);
+      expect(read(`${dir}/src/index.ts`), dir).not.toMatch(/from "@tellfix\/web/);
+    }
+  });
+
   it("web bundles the browser packages, so a host installs only the libraries they use", () => {
-    const m = manifest("packages/web");
+    const m = manifest("packages/web") as Manifest & {
+      devDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    };
     expect(deps("packages/web").toSorted()).toEqual(["modern-screenshot", "rrweb"]);
-    expect(Object.keys(m.peerDependencies ?? {}).toSorted()).toEqual(["react", "react-dom"]);
-    const dev = Object.keys((m as Manifest & { devDependencies?: Record<string, string> }).devDependencies ?? {});
+    expect(Object.keys(m.peerDependencies ?? {}).toSorted()).toEqual([
+      "@angular/common",
+      "@angular/core",
+      "react",
+      "react-dom",
+      "svelte",
+      "vue",
+    ]);
+    // An app has the framework it is written in: npm installs no other. React
+    // is not optional: the widget draws its own UI with it.
+    const optional = Object.entries(m.peerDependenciesMeta ?? {}).flatMap(([name, meta]) => (meta.optional ? [name] : []));
+    expect(optional.toSorted()).toEqual(["@angular/common", "@angular/core", "svelte", "vue"]);
+    const dev = Object.keys(m.devDependencies ?? {});
     expect(dev.filter((name) => name.startsWith("@tellfix/")).toSorted()).toEqual([
+      "@tellfix/angular",
       "@tellfix/core",
       "@tellfix/react",
       "@tellfix/shared",
+      "@tellfix/svelte",
+      "@tellfix/vue",
       "@tellfix/widget",
     ]);
   });

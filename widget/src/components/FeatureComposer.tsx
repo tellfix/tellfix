@@ -4,6 +4,7 @@ import type { EmailCaptureMode } from "@tellfix/shared";
 import { Camera, ImageOff, Send, X } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -42,6 +43,11 @@ export interface FeatureComposerProps {
   /** Whether the form holds something the user typed, said or picked, each
    *  time that changes. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Keep what the user types in this tab's `sessionStorage` under this name
+   *  (the widget passes the project key), so a reload on the same page brings
+   *  it back. Unset, the default, keeps it in memory only. Only the words are
+   *  kept; whoever sends the report calls `clearStoredDraft(draftScope)`. */
+  draftScope?: string;
   /** False while the form is put away with its draft: a voice note being
    *  recorded stops and keeps its clip. */
   active?: boolean;
@@ -62,11 +68,15 @@ export function FeatureComposer({
   emailMode = "off",
   defaultEmail = "",
   onDirtyChange,
+  draftScope,
   active = true,
 }: FeatureComposerProps) {
-  const [text, setText] = useState("");
+  const [restored] = useState(() =>
+    draftScope === undefined ? null : loadStoredDraft(draftScope, "feature"),
+  );
+  const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
-  const [importance, setImportance] = useState<Importance | undefined>();
+  const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
   const [email, setEmail] = useState(defaultEmail);
 
   // Held while a voice note is recording or handing over its clip: sending
@@ -85,6 +95,16 @@ export function FeatureComposer({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
+  const handleTextChange = (next: string) => {
+    setText(next);
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance });
+  };
+
+  const toggleImportance = (value: Importance) => {
+    const next = importance === value ? undefined : value;
+    setImportance(next);
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next });
+  };
   const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
   const hasShot = !!screenshotUrl || !!capturePending;
 
@@ -124,7 +144,7 @@ export function FeatureComposer({
           maxLength={10000}
           autoFocus
           data-autofocus=""
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value)}
           placeholder="What are you trying to do, and what's in the way?"
           aria-label="Your idea"
           className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
@@ -145,7 +165,7 @@ export function FeatureComposer({
             key={option.value}
             type="button"
             aria-pressed={importance === option.value}
-            onClick={() => setImportance((v) => (v === option.value ? undefined : option.value))}
+            onClick={() => toggleImportance(option.value)}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
             className={`flex-1 rounded-lg border px-2 py-1.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${

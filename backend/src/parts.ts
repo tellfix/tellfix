@@ -20,6 +20,7 @@ export { createMemoryStore } from "./store/memory.ts";
 
 // Files.
 export {
+  presignGetMany,
   RangeNotSatisfiableError,
   readStored,
   type ByteRange,
