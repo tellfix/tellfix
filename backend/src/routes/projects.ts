@@ -9,7 +9,7 @@ import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
-import { toIssue, toProject } from "../lib/serialize.ts";
+import { toIssues, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import type { IssueCursor } from "../store/types.ts";
@@ -273,14 +273,12 @@ export const projectsRoute = new Hono<AppEnv>()
       candidates,
     );
     const org = access.project.sentryOrg;
+    const issues = await toIssues(rows, storage, { sentryOrg: org });
     return c.json(
-      await Promise.all(
-        rows.map(async (r) => {
-          const issue = await toIssue(r, storage, undefined, org);
-          const n = similar.get(r.id);
-          return n === undefined ? issue : { ...issue, similarCount: n };
-        }),
-      ),
+      issues.map((issue) => {
+        const n = similar.get(issue.id);
+        return n === undefined ? issue : { ...issue, similarCount: n };
+      }),
     );
   });
 

@@ -4,6 +4,10 @@ export interface Storage {
   // A URL the dashboard can use to fetch the object. S3/R2 → a short-lived
   // presigned URL; Convex → its file URL; local → a cookie-gated /api/files route.
   presignGet(key: string): Promise<string>;
+  // Batch version of presignGet for drivers where each key is a network round
+  // trip (Convex). Drivers without it fall back to parallel presignGet calls
+  // via the presignGetMany() helper below.
+  presignGetMany?(keys: readonly string[]): Promise<Map<string, string>>;
   // The stored bytes. Only for a driver whose presignGet points back at this
   // API (local): the file routes stream from read() when it exists, and
   // redirect to presignGet when it does not.
@@ -13,6 +17,22 @@ export interface Storage {
   // here has it. Without it, reports past RETENTION_DAYS are kept, files and
   // all (lib/retention.ts), rather than deleted with their files left behind.
   delete?(keys: readonly string[]): Promise<void>;
+}
+
+/** Presign many storage keys at once: deduplicates keys, uses the driver's
+ *  batch `presignGetMany` when available, and otherwise resolves them in
+ *  parallel via `presignGet`. */
+export async function presignGetMany(
+  storage: Storage,
+  keys: readonly string[],
+): Promise<Map<string, string>> {
+  const unique = [...new Set(keys)];
+  if (unique.length === 0) return new Map();
+  if (storage.presignGetMany) return storage.presignGetMany(unique);
+  const entries = await Promise.all(
+    unique.map(async (key): Promise<[string, string]> => [key, await storage.presignGet(key)]),
+  );
+  return new Map(entries);
 }
 
 /** A stored file's bytes from any driver: read() where there is one, else its

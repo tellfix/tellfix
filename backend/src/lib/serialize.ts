@@ -20,7 +20,7 @@ import type {
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
-import type { Storage } from "../storage/types.ts";
+import { presignGetMany, type Storage } from "../storage/types.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
@@ -39,45 +39,70 @@ import type {
 } from "../store/types.ts";
 import { inviteUrl } from "./teams.ts";
 
-/** Map a DB issue row → the shared Issue, minting file URLs via storage.
- *  `sentryOrg` is the project's Sentry organization, for links to the
- *  report's Sentry ids. */
-export async function toIssue(
+export interface ToIssuesOptions {
+  /** The project's Sentry organization (or a per-row lookup for cross-project
+   *  batches), for links to each report's Sentry ids. */
+  sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);
+  /** Optional deliveries keyed by issue id. */
+  deliveries?: ReadonlyMap<string, DeliveryRow[]>;
+}
+
+/** Collect every storage key that `buildIssue` will turn into a signed URL. */
+function issueAttachmentKeys(row: IssueRow): string[] {
+  const keys: string[] = [];
+  if (row.screenshotKey) keys.push(row.screenshotKey);
+  if (row.cropKey) keys.push(row.cropKey);
+  if (row.videoKey) keys.push(row.videoKey);
+  if (row.sessionKey) keys.push(row.sessionKey);
+  if (row.eventsKey) keys.push(row.eventsKey);
+  if (row.crash && row.crashKey) keys.push(row.crashKey);
+  if (row.audioKey) keys.push(row.audioKey);
+  return keys;
+}
+
+function urlFor(urls: ReadonlyMap<string, string>, key: string): string {
+  const url = urls.get(key);
+  if (url === undefined) throw new Error(`no stored file for ${key}`);
+  return url;
+}
+
+/** Pure mapping from a DB issue row + pre-resolved attachment URLs → Issue. */
+function buildIssue(
   row: IssueRow,
-  storage: Storage,
+  urls: ReadonlyMap<string, string>,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
-): Promise<Issue> {
+): Issue {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const screenshot = row.screenshotKey
-    ? { key: row.screenshotKey, url: await storage.presignGet(row.screenshotKey) }
+    ? { key: row.screenshotKey, url: urlFor(urls, row.screenshotKey) }
     : undefined;
   const crop = row.cropKey
-    ? { key: row.cropKey, url: await storage.presignGet(row.cropKey) }
+    ? { key: row.cropKey, url: urlFor(urls, row.cropKey) }
     : undefined;
   const video = row.videoKey
     ? {
         key: row.videoKey,
-        url: await storage.presignGet(row.videoKey),
+        url: urlFor(urls, row.videoKey),
         mime: row.videoMime ?? "video/webm",
         transcript: row.videoTranscript ?? undefined,
         transcriptStatus: row.videoTranscriptStatus ?? undefined,
       }
     : undefined;
   const session = row.sessionKey
-    ? { key: row.sessionKey, url: await storage.presignGet(row.sessionKey) }
+    ? { key: row.sessionKey, url: urlFor(urls, row.sessionKey) }
     : undefined;
   const events = row.eventsKey
-    ? { key: row.eventsKey, url: await storage.presignGet(row.eventsKey) }
+    ? { key: row.eventsKey, url: urlFor(urls, row.eventsKey) }
     : undefined;
   const crash =
     row.crash && row.crashKey
-      ? { ...row.crash, key: row.crashKey, url: await storage.presignGet(row.crashKey) }
+      ? { ...row.crash, key: row.crashKey, url: urlFor(urls, row.crashKey) }
       : undefined;
   const audio = row.audioKey
     ? {
         key: row.audioKey,
-        url: await storage.presignGet(row.audioKey),
+        url: urlFor(urls, row.audioKey),
         mime: row.audioMime ?? "application/octet-stream",
         transcript: row.audioTranscript ?? undefined,
         transcriptStatus: row.audioTranscriptStatus ?? undefined,
@@ -110,6 +135,36 @@ export async function toIssue(
       row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
     ...(deliveryRows && { deliveries: deliveryRows.map(toDelivery) }),
   };
+}
+
+/** Map a DB issue row → the shared Issue, minting file URLs in one batch.
+ *  `sentryOrg` is the project's Sentry organization, for links to the
+ *  report's Sentry ids. */
+export async function toIssue(
+  row: IssueRow,
+  storage: Storage,
+  deliveryRows?: DeliveryRow[],
+  sentryOrg?: string | null,
+): Promise<Issue> {
+  const urls = await presignGetMany(storage, issueAttachmentKeys(row));
+  return buildIssue(row, urls, deliveryRows, sentryOrg);
+}
+
+/** Map many DB issue rows → shared Issues, resolving all attachment URLs in a
+ *  single batched pass through storage. */
+export async function toIssues(
+  rows: readonly IssueRow[],
+  storage: Storage,
+  options?: ToIssuesOptions,
+): Promise<Issue[]> {
+  if (rows.length === 0) return [];
+  const keys = rows.flatMap(issueAttachmentKeys);
+  const urls = await presignGetMany(storage, keys);
+  const orgOption = options?.sentryOrg;
+  return rows.map((row) => {
+    const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
+    return buildIssue(row, urls, options?.deliveries?.get(row.id), org);
+  });
 }
 
 /** `names` maps actor ids to display names; an actor missing from it shows

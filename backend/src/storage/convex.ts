@@ -34,6 +34,26 @@ export class ConvexStorage implements Storage {
     return url;
   }
 
+  async presignGetMany(keys: readonly string[]): Promise<Map<string, string>> {
+    const unique = [...new Set(keys)];
+    const chunks: string[][] = [];
+    // A batch per call keeps each query well inside Convex's limits.
+    for (let i = 0; i < unique.length; i += 100) {
+      chunks.push(unique.slice(i, i + 100));
+    }
+    const batches = await Promise.all(
+      chunks.map((batch) => this.convex.query(api.files.urls, { keys: batch })),
+    );
+    const out = new Map<string, string>();
+    for (const batch of batches) {
+      for (const { key, url } of batch) {
+        if (!url) throw new Error(`no stored file for ${key}`);
+        out.set(key, url);
+      }
+    }
+    return out;
+  }
+
   async delete(keys: readonly string[]): Promise<void> {
     // A batch per call keeps each mutation well inside Convex's limits.
     for (let i = 0; i < keys.length; i += 100) {

@@ -5,7 +5,7 @@ import type { Feature, FeatureDetail } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
 import { projectAccess } from "../lib/access.ts";
-import { toFeature, toIssue } from "../lib/serialize.ts";
+import { toFeature, toIssues } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import type { FeatureRecord, FeatureStore } from "../store/types.ts";
@@ -99,7 +99,7 @@ export const featuresRoute = new Hono<AppEnv>()
     const { storage } = c.get("deps");
     const detail: FeatureDetail = {
       ...toFeature(feature, rows.length),
-      requests: await Promise.all(rows.map((r) => toIssue(r, storage))),
+      requests: await toIssues(rows, storage),
     };
     return c.json(detail);
   })
