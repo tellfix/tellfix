@@ -30,12 +30,8 @@ const TARGETS = {
   cline: { name: "Cline", dir: [".cline", "skills"], when: [".cline"] },
   kiro: { name: "Kiro", dir: [".kiro", "skills"], when: [".kiro"] },
   // Antigravity reads .agents/skills in a project, so only its home folder is its own.
-  antigravity: {
-    name: "Antigravity",
-    dir: [".gemini", "config", "skills"],
-    when: [".gemini", "config"],
-    homeOnly: true,
-  },
+  // biome-ignore format: the site's agents test matches this entry on one line
+  antigravity: { name: "Antigravity", dir: [".gemini", "config", "skills"], when: [".gemini", "config"], homeOnly: true },
 } as const satisfies Record<string, Where>;
 
 type Target = keyof typeof TARGETS;
