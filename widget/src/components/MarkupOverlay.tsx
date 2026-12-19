@@ -5,14 +5,17 @@ import {
   hitTest,
   DEFAULT_COLOR,
   isDegenerate,
+  isTyping,
   nextColor,
   pixelateRegion,
+  shortcutEventKey,
   type Mark,
   type Tool,
 } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
+import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
@@ -93,6 +96,7 @@ export function MarkupOverlay({
 }: MarkupOverlayProps) {
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
+  const [shortcutMode, setShortcutMode] = useShortcutMode();
   const [marks, setMarks] = useState<Mark[]>([]);
   const [past, setPast] = useState<Mark[][]>([]);
   const [future, setFuture] = useState<Mark[][]>([]);
@@ -297,9 +301,10 @@ export function MarkupOverlay({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // While the text box is open every key belongs to it; once the capture
-      // has failed, the drawing and history keys are off with their buttons.
-      if (typing || captureFailed) return;
+      // While the text box is open every key belongs to it, as do keys typed
+      // into any other field; once the capture has failed, the drawing and
+      // history keys are off with their buttons.
+      if (typing || captureFailed || isTyping(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -316,13 +321,14 @@ export function MarkupOverlay({
         removeSelected();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() === "c") {
+      const key = shortcutEventKey(e, shortcutMode);
+      if (!key) return;
+      if (key === "c") {
         e.preventDefault();
         setColor(nextColor);
         return;
       }
-      const next = KEY_TO_TOOL[e.key.toLowerCase()];
+      const next = KEY_TO_TOOL[key];
       if (next) {
         e.preventDefault();
         selectTool(next);
@@ -330,7 +336,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [captureFailed, redo, removeSelected, selectTool, typing, undo]);
+  }, [captureFailed, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     reticle.markPointerInteraction();
@@ -721,6 +727,8 @@ export function MarkupOverlay({
         canUndo={past.length > 0}
         canRedo={future.length > 0}
         canDelete={!!selected}
+        shortcutMode={shortcutMode}
+        onShortcutMode={setShortcutMode}
         disabled={captureFailed}
         onTool={(t) => {
           commitTyping();

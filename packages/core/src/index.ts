@@ -69,6 +69,21 @@ export {
   takeOptInLink,
   type OptInChoice,
 } from "./opt-in.ts";
+export {
+  SHORTCUT_MODE_KEY,
+  SHORTCUT_MODE_LABELS,
+  SHORTCUT_MODES,
+  formatAriaKeyShortcuts,
+  formatShortcutHint,
+  isShortcutMode,
+  isTyping,
+  loadShortcutMode,
+  saveShortcutMode,
+  shortcutEventKey,
+  shortcutModeKey,
+  shortcutModePreference,
+  type ShortcutModePreference,
+} from "./shortcuts.ts";
 export * from "./marks.ts";
 export type {
   CapturedMetadata,
@@ -81,5 +96,6 @@ export type {
   ReportField,
   ReportFieldType,
   SentryContext,
+  ShortcutMode,
   WidgetAccess,
 } from "@tellfix/shared";

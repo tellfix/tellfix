@@ -61,7 +61,7 @@ import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
 import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
-import { notForShortcuts, shortcutKey, useShortcut } from "../lib/keys";
+import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcut, useShortcutMode } from "../lib/keys";
 import { readFrom, readTab, stepIndex, type Queue } from "../lib/queue";
 import {
   appendPage,
@@ -637,6 +637,8 @@ export function Reports() {
   const [fallbackTab, setFallbackTab] = useState<{ scope: string; tab: TriageTabKey } | null>(null);
 
   const scope = project?.id ?? ALL_PROJECTS;
+  const shortcutMode = useShortcutMode();
+  const searchShortcutHint = formatShortcutHint("/", shortcutMode);
   const pickedTab = params.tab ?? stateTab;
   const activeTab: TriageTabKey = !triageOn
     ? "all"
@@ -723,7 +725,8 @@ export function Reports() {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         if (
-          notForShortcuts(e) ||
+          // not a character key, so the shortcut mode doesn't apply to it
+          notForShortcuts(e, "single") ||
           document.querySelector('[role="menu"], [role="listbox"]') !== null ||
           !hasSelectionRef.current ||
           bulkBusyRef.current
@@ -743,6 +746,7 @@ export function Reports() {
       // the row with focus anywhere in it: its link, or its tick box
       const current = rows.findIndex((row) => row.closest("li")?.contains(document.activeElement));
       if (key === "x") {
+        e.preventDefault();
         rows[current]?.closest("li")?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
         return;
       }
@@ -1601,11 +1605,15 @@ export function Reports() {
                 }}
                 placeholder="Search title, reporter, or page…"
                 aria-label="Search reports"
-                aria-keyshortcuts="/"
+                aria-keyshortcuts={formatAriaKeyShortcuts("/", shortcutMode)}
                 className="peer w-full min-w-0 bg-transparent text-sm text-emphasis focus-ring-none placeholder:text-muted"
               />
               {/* the key that comes here, until it has */}
-              <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">/</Kbd>
+              {searchShortcutHint && (
+                <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">
+                  {searchShortcutHint}
+                </Kbd>
+              )}
             </label>
           )}
           {hasReports && (
