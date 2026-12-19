@@ -72,7 +72,7 @@ This is what `tellfixTransport()` in `@tellfix/core` sends and what
 | Part | Type | Required | Notes |
 |---|---|---|---|
 | `json` | text | yes | A JSON string, shape below |
-| `screenshot` | file, `image/*` | optional; a bug needs a capture, `text`, or `audio` | PNG, the viewport with the user's marks baked in |
+| `screenshot` | file, `image/*` | optional; a bug needs a capture, `text`, or `audio` | PNG, the viewport with the user's marks baked in. The bytes must be PNG, JPEG or WebP (anything else, SVG included, is a 400) |
 | `session` | file, `application/gzip` or `application/json` | | rrweb event log `{ v: 1, events, audioOffsetMs? }`, gzipped when the browser can |
 | `video` | file, `video/*` | | a screen recording (older clients) |
 | `audio` | file, `audio/*` | optional; satisfies a bug or feature request without `text` | voice note, or the mic track of a recording |

@@ -2,12 +2,14 @@
 // the format itself.
 export {
   DEFAULT_INGEST_LIMITS,
+  detectRasterImageMime,
   maxIngestBodyBytes,
   parseIngest,
   type IngestFiles,
   type IngestLimits,
   type IngestRejection,
   type IngestResult,
+  type RasterImageMime,
 } from "./ingest.ts";
 export {
   APP_LIMITS,

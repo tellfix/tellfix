@@ -91,6 +91,7 @@ export async function toIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    assigneeId: row.assigneeId ?? undefined,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
@@ -245,7 +246,7 @@ interface TicketLinkOptions {
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const { loadFile } = links;
-  // Named as stored: screenshot.png, crop.png, recording.webm, audio.webm.
+  // Named as stored: screenshot.png (or .jpg, .webp), crop.png, recording.webm, audio.webm.
   const file = (key: string | null, contentType: string | null): TicketFile | undefined =>
     key && loadFile
       ? { name: key.split("/").pop() ?? key, contentType: contentType ?? mimeForKey(key), load: () => loadFile(key) }
@@ -270,7 +271,8 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
       video: row.videoKey ? links.fileUrl(row.videoKey) : undefined,
     },
     files: {
-      screenshot: file(row.screenshotKey, "image/png"),
+      // png, jpg or webp, as ingest read it from the bytes: the key says which.
+      screenshot: file(row.screenshotKey, null),
       crop: file(row.cropKey, "image/png"),
       audio: file(row.audioKey, row.audioMime),
       video: file(row.videoKey, row.videoMime),

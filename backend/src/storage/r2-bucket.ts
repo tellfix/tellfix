@@ -1,3 +1,4 @@
+import { safeStorageContentType } from "./mime.ts";
 import type { Storage } from "./types.ts";
 
 /** The part of a Workers R2 binding this driver uses. Structural, so the
@@ -35,7 +36,7 @@ export class R2BucketStorage implements Storage {
   }
 
   async put(key: string, body: Uint8Array, contentType: string): Promise<void> {
-    await this.bucket.put(key, body, { httpMetadata: { contentType } });
+    await this.bucket.put(key, body, { httpMetadata: { contentType: safeStorageContentType(contentType) } });
   }
 
   async presignGet(key: string): Promise<string> {

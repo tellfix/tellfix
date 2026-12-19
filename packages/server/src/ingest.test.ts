@@ -17,7 +17,18 @@ const payload = {
   },
 };
 
-const png = (bytes = 4) => new File([new Uint8Array(bytes)], "s.png", { type: "image/png" });
+const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47] as const;
+const JPEG_MAGIC = [0xff, 0xd8, 0xff, 0xe0] as const;
+const WEBP_MAGIC = [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50] as const;
+
+const png = (bytes = 4) => {
+  const data = new Uint8Array(Math.max(bytes, PNG_MAGIC.length));
+  data.set(PNG_MAGIC);
+  return new File([data], "s.png", { type: "image/png" });
+};
+
+const jpeg = () => new File([new Uint8Array(JPEG_MAGIC)], "s.jpg", { type: "image/jpeg" });
+const webp = () => new File([new Uint8Array(WEBP_MAGIC)], "s.webp", { type: "image/webp" });
 
 /** A widget upload: the json part (`null` to leave it out) plus whatever
  *  files the test adds. */
@@ -113,7 +124,7 @@ describe("parseIngest", () => {
     const txt = new File(["x"], "s.txt", { type: "text/plain" });
     expect(await parse(upload(payload, { screenshot: txt }))).toMatchObject({
       status: 400,
-      body: { error: "screenshot must be an image" },
+      body: { error: "screenshot must be a PNG, JPEG, or WebP image" },
     });
     expect(await parse(upload(payload, { screenshot: png(), audio: txt }))).toMatchObject({
       status: 400,
@@ -125,14 +136,74 @@ describe("parseIngest", () => {
     });
   });
 
+  it("accepts valid PNG, JPEG, and WebP screenshots with canonical screenshotMime", async () => {
+    for (const [file, expectedMime] of [
+      [png(), "image/png"],
+      [jpeg(), "image/jpeg"],
+      [webp(), "image/webp"],
+    ] as const) {
+      const result = await parse(upload(payload, { screenshot: file }));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.screenshotMime).toBe(expectedMime);
+    }
+  });
+
+  it("reads a screenshot's format from its bytes, whatever image type it was sent as", async () => {
+    const jpegBytes = new Uint8Array(JPEG_MAGIC);
+    for (const file of [
+      new File([jpegBytes], "s.jpg", { type: "image/jpg" }),
+      new File([jpegBytes], "s.jpg", { type: "image/pjpeg" }),
+      new File([jpegBytes], "screenshot.png", { type: "image/png" }),
+    ]) {
+      const result = await parse(upload(payload, { screenshot: file }));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.screenshotMime).toBe("image/jpeg");
+    }
+  });
+
+  it("rejects SVG screenshots, spoofed MIME types, and unsupported image formats", async () => {
+    const svgPayload = '<svg xmlns="http://www.w3.org/2000/svg"><text>svg-upload-test</text></svg>';
+    const svg = new File([svgPayload], "screenshot.svg", { type: "image/svg+xml" });
+    const spoofedPng = new File([svgPayload], "screenshot.png", { type: "image/png" });
+    const notAnImage = new File([new Uint8Array(PNG_MAGIC)], "s.png", { type: "application/octet-stream" });
+    const gif = new File([new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61])], "s.gif", { type: "image/gif" });
+    const truncatedWebp = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0])], "s.webp", { type: "image/webp" });
+
+    for (const bad of [svg, spoofedPng, notAnImage, gif, truncatedWebp]) {
+      expect(await parse(upload(payload, { screenshot: bad }))).toMatchObject({
+        ok: false,
+        status: 400,
+        body: { error: "screenshot must be a PNG, JPEG, or WebP image" },
+      });
+    }
+  });
+
+  it("drops a 0-byte audio file and keeps the rest of the report", async () => {
+    const emptyAudio = new File([], "voice.m4a", { type: "audio/mp4" });
+    const kept = await parse(upload(payload, { screenshot: png(), audio: emptyAudio }));
+    expect(kept.ok).toBe(true);
+    if (kept.ok) expect(kept.files.audio).toBeUndefined();
+    // an untyped empty part (sent as application/octet-stream) is dropped too
+    const untyped = new File([], "voice.webm", { type: "" });
+    expect((await parse(upload(payload, { screenshot: png(), audio: untyped }))).ok).toBe(true);
+    // with nothing else to show, it is a report without content
+    expect(await parse(upload({ ...payload, text: undefined, kind: "bug" }, { audio: emptyAudio }))).toEqual({
+      ok: false,
+      status: 400,
+      body: { error: "Missing screenshot, video, session, text or audio" },
+    });
+  });
+
   it("rejects files over the limit with 413", async () => {
-    const small: IngestLimits = { ...DEFAULT_INGEST_LIMITS, screenshotBytes: 3 };
-    expect(await parse(upload(payload, { screenshot: png(4) }), small)).toMatchObject({
+    const small: IngestLimits = { ...DEFAULT_INGEST_LIMITS, screenshotBytes: 4 };
+    expect(await parse(upload(payload, { screenshot: png(5) }), small)).toMatchObject({
       status: 413,
       body: { error: "screenshot too large" },
     });
     // at the limit is fine
-    expect((await parse(upload(payload, { screenshot: png(3) }), small)).ok).toBe(true);
+    expect((await parse(upload(payload, { screenshot: png(4) }), small)).ok).toBe(true);
   });
 
   it("rejects a json part over jsonBytes with 413 before JSON.parse", async () => {
