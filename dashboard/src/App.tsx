@@ -3,8 +3,9 @@ import {
   Navigate,
   type RouteObject,
   type ShouldRevalidateFunction,
-} from "react-router-dom";
+} from "react-router";
 
+import { RouteErrorFallback } from "./components/ErrorBoundary";
 import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
@@ -47,9 +48,11 @@ export const appRoutes: RouteObject[] = [
         <Login />
       </GuestOnly>
     ),
+    errorElement: <RouteErrorFallback />,
   },
   {
     element: <ProtectedRoute />,
+    errorElement: <RouteErrorFallback />,
     loader: () => {
       prefetchMe();
       return null;
@@ -97,7 +100,11 @@ export const appRoutes: RouteObject[] = [
       },
       {
         path: "/projects/:projectId",
+        // errorElement, not an ErrorBoundary around the element: the router's
+        // boundary resets when the location changes, so a crash on one
+        // project doesn't stay up after moving to another.
         element: <ProjectLayout />,
+        errorElement: <RouteErrorFallback />,
         loader: () => {
           prefetchProjects();
           return null;
@@ -105,38 +112,43 @@ export const appRoutes: RouteObject[] = [
         shouldRevalidate: () => false,
         children: [
           {
-            index: true,
-            element: <Reports />,
-            loader: ({ params }) => {
-              if (params.projectId && params.projectId !== ALL_PROJECTS) {
-                prefetchIssues(params.projectId, defaultIssueKind());
-              }
-              return null;
-            },
-            shouldRevalidate: onPathnameChange,
-          },
-          {
-            path: "issues/:issueId",
-            element: <Report />,
-            loader: ({ params }) => {
-              if (params.issueId && params.projectId !== ALL_PROJECTS) {
-                prefetchBootIssue(params.issueId);
-              }
-              return null;
-            },
-            shouldRevalidate: onPathnameChange,
-          },
-          {
-            element: <RequireModule module="features" />,
+            errorElement: <RouteErrorFallback variant="section" />,
             children: [
-              { path: "features", element: <Features /> },
-              { path: "features/:featureId", element: <FeaturePage /> },
+              {
+                index: true,
+                element: <Reports />,
+                loader: ({ params }) => {
+                  if (params.projectId && params.projectId !== ALL_PROJECTS) {
+                    prefetchIssues(params.projectId, defaultIssueKind());
+                  }
+                  return null;
+                },
+                shouldRevalidate: onPathnameChange,
+              },
+              {
+                path: "issues/:issueId",
+                element: <Report />,
+                loader: ({ params }) => {
+                  if (params.issueId && params.projectId !== ALL_PROJECTS) {
+                    prefetchBootIssue(params.issueId);
+                  }
+                  return null;
+                },
+                shouldRevalidate: onPathnameChange,
+              },
+              {
+                element: <RequireModule module="features" />,
+                children: [
+                  { path: "features", element: <Features /> },
+                  { path: "features/:featureId", element: <FeaturePage /> },
+                ],
+              },
+              { path: "settings", element: <Settings /> },
+              {
+                element: <RequireModule module="teams" />,
+                children: [{ path: "team", element: <Team /> }],
+              },
             ],
-          },
-          { path: "settings", element: <Settings /> },
-          {
-            element: <RequireModule module="teams" />,
-            children: [{ path: "team", element: <Team /> }],
           },
         ],
       },

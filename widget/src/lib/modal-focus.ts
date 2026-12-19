@@ -50,7 +50,7 @@ function isDisabled(el: HTMLElement): boolean {
 }
 
 /** Whether `el` is currently visible, enabled, and reachable via Tab. */
-export function isVisibleTabbable(el: Element | null): el is HTMLElement {
+function isVisibleTabbable(el: Element | null): el is HTMLElement {
   if (!(el instanceof HTMLElement)) return false;
   if (!el.matches(TABBABLE_SELECTOR)) return false;
   if (el.tabIndex < 0) return false;
@@ -105,7 +105,7 @@ function focusElement(el: HTMLElement | null): boolean {
   return true;
 }
 
-export interface UseModalDialogOptions {
+interface UseModalDialogOptions {
   hostEl: HTMLElement;
   open: boolean;
   modal: boolean;
