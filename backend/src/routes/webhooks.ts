@@ -1,0 +1,687 @@
+import {
+  clickupTaskEvent,
+  clickupTaskUrl,
+  shortcutStoriesMoved,
+  shortcutStoryUrl,
+  trelloCardEvent,
+  verifyClickupSignature,
+  verifyGithubSignature,
+  verifyGitlabToken,
+  verifyJiraWebhookJwt,
+  verifyLinearSignature,
+  verifyShortcutSignature,
+  verifySlackSignature,
+  verifyTrelloSignature,
+} from "@tellfix/integrations";
+import { Hono } from "hono";
+import { Webhook } from "standardwebhooks";
+import { z } from "zod";
+import type { SubscriptionStatus } from "@tellfix/shared";
+
+import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
+import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
+import { pullStatusFromGithub } from "../integrations/github-sync.ts";
+import { gitlabHookSecret } from "../integrations/gitlab.ts";
+import { pullStatusFromGitlab } from "../integrations/gitlab-sync.ts";
+import { pullStatusFromJira } from "../integrations/jira-sync.ts";
+import { pullStatusFromLinear } from "../integrations/linear-sync.ts";
+import { appUrlOf, openShortcut, type ShortcutCredentials } from "../integrations/shortcut.ts";
+import { pullStatusFromShortcut } from "../integrations/shortcut-sync.ts";
+import { pushStatusEverywhere } from "../integrations/syncs.ts";
+import { reportUnreadableToken } from "../integrations/tokens.ts";
+import { trelloWebhookUrl } from "../integrations/trello.ts";
+import { cardSync, pullStatusFromTrello, staleCard } from "../integrations/trello-sync.ts";
+import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
+import { UnreadableCredentialsError } from "../store/credentials.ts";
+import { planForProductId, type DodoSettings } from "../lib/dodo.ts";
+import { requireBilling } from "../lib/billing.ts";
+import { runInBackground } from "../runtime/background.ts";
+import { requireModule } from "../store/modules.ts";
+import type { SubscriptionChange } from "../store/types.ts";
+import type { AppEnv } from "../types.ts";
+
+// Dodo's subscription states -> ours. Anything unmapped is ignored rather than
+// guessed at: writing a wrong status here either locks a paying customer out or
+// lets a lapsed one stay in.
+const STATUS: Record<string, SubscriptionStatus> = {
+  active: "active",
+  on_hold: "on_hold",
+  cancelled: "cancelled",
+  canceled: "cancelled",
+  expired: "expired",
+  pending: "pending",
+  failed: "on_hold",
+};
+
+interface SubscriptionPayload {
+  subscription_id?: string;
+  customer?: { customer_id?: string };
+  product_id?: string;
+  status?: string;
+  next_billing_date?: string;
+  metadata?: Record<string, string>;
+}
+
+// Public: authenticated by signature, not by session. Mounted before the auth
+// gate in create-app.ts, each with what it changes: Dodo's with billing, and
+// GitHub's with the integrations module.
+
+export const dodoWebhook = new Hono<AppEnv>().post("/dodo", async (c) => {
+  const billing = requireBilling(c);
+  if (!billing.webhookSecret) {
+    // Refusing unverifiable payment events is the only safe default. 500 (not
+    // 4xx) so Dodo retries once the secret is configured instead of discarding.
+    console.error("[webhooks] the Dodo webhook secret (DODO_WEBHOOK_SECRET) is not set - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+
+  // Signature covers the exact bytes sent, so verify the raw text before any
+  // parsing. Re-serialising a parsed object would change the bytes and fail.
+  const raw = await c.req.text();
+  const headers = {
+    "webhook-id": c.req.header("webhook-id") ?? "",
+    "webhook-signature": c.req.header("webhook-signature") ?? "",
+    "webhook-timestamp": c.req.header("webhook-timestamp") ?? "",
+  };
+
+  try {
+    new Webhook(billing.webhookSecret).verify(raw, headers);
+  } catch (err) {
+    console.error("[webhooks] signature verification failed:", err);
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+
+  const event = JSON.parse(raw) as { type?: string; data?: SubscriptionPayload };
+  const type = event.type ?? "";
+  // Dodo sends unix seconds. Used to order events, not to trust their clock.
+  const sentAtSeconds = Number(headers["webhook-timestamp"]);
+  const sentAt = Number.isFinite(sentAtSeconds) ? new Date(sentAtSeconds * 1000) : new Date();
+
+  try {
+    // The store records the event id and applies the change in one
+    // transaction. Recording first is what makes redelivery a no-op; doing
+    // both atomically means a failure leaves no record, so Dodo's retry is
+    // processed rather than skipped as a duplicate.
+    const result = await billing.store.applySubscriptionEvent({
+      eventId: headers["webhook-id"],
+      eventType: type,
+      change: subscriptionChange(billing.dodo, type, event.data ?? {}, sentAt),
+    });
+    return c.json(result === "applied" ? { received: true } : { received: true, duplicate: true });
+  } catch (err) {
+    // 500 so Dodo retries; nothing was recorded. The type is quoted so a line
+    // break in it can't forge a log line.
+    console.error(`[webhooks] failed to apply ${JSON.stringify(type)}:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+});
+
+// GitHub App events. An uninstall removes its connections, and their
+// destinations with them. An issue Tellfix filed being closed or reopened
+// does the same to its report (integrations/github-sync.ts).
+export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
+  const deps = c.get("deps");
+  const github = deps.integrations.github;
+  const secret = github?.webhookSecret;
+  if (!secret) {
+    console.error("[webhooks] the GitHub webhook secret (GITHUB_WEBHOOK_SECRET) is not set - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  const ok = await verifyGithubSignature(raw, c.req.header("x-hub-signature-256"), secret);
+  const deliveryId = c.req.header("x-github-delivery");
+  if (!ok || !deliveryId) return c.json({ error: "Invalid signature" }, 400);
+
+  const type = c.req.header("x-github-event") ?? "";
+  let payload: {
+    action?: string;
+    installation?: { id?: number };
+    issue?: { html_url?: string };
+    sender?: { login?: string };
+  };
+  try {
+    payload = JSON.parse(raw) as typeof payload;
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const installationId = payload.installation?.id;
+  const uninstalled =
+    type === "installation" && payload.action === "deleted" && installationId !== undefined;
+
+  // Issue events aren't recorded: there are many (every edit and label in
+  // every repository the app can see), and a close or reopen is applied as
+  // the issue is when it is read, so one handled twice changes nothing.
+  if (type === "issues") {
+    const issueUrl = payload.issue?.html_url;
+    const statusChange = payload.action === "closed" || payload.action === "reopened";
+    // A change Tellfix made itself comes back as one by the app's bot.
+    const ours = github?.slug !== undefined && payload.sender?.login === `${github.slug}[bot]`;
+    if (!statusChange || !issueUrl || installationId === undefined || ours) return c.json({ received: true });
+    try {
+      const moved = await pullStatusFromGithub(deps, { issueUrl, installationId: String(installationId) });
+      // After the answer: GitHub gives up on a webhook that takes 10 seconds.
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "github"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "github" }));
+      }
+      return c.json({ received: true });
+    } catch (err) {
+      console.error(`[webhooks] failed to sync github issue status from ${JSON.stringify(issueUrl)}:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  }
+
+  try {
+    const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
+      eventId: `github:${deliveryId}`,
+      eventType: `${type}.${payload.action ?? ""}`,
+      provider: "github",
+      removedExternalId: uninstalled ? String(installationId) : null,
+    });
+    return c.json(result === "applied" ? { received: true } : { received: true, duplicate: true });
+  } catch (err) {
+    console.error(`[webhooks] failed to apply github ${type}:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+});
+
+const slackEvent = z.object({
+  type: z.string(),
+  challenge: z.string().optional(),
+  event_id: z.string().optional(),
+  team_id: z.string().optional(),
+  event: z
+    .object({
+      type: z.string(),
+      tokens: z.object({ bot: z.array(z.string()).optional() }).optional(),
+    })
+    .optional(),
+});
+
+// Slack's Events API, for our Slack app. Two events change anything: the app
+// was removed from a workspace, or its bot token there was revoked. Either
+// way that workspace's connections go, for every Team that had one, and
+// their destinations with them. Slack wants an answer within three seconds
+// and sends an event again when it doesn't get one; the event id makes the
+// second one a no-op.
+export const slackWebhook = new Hono<AppEnv>().post("/slack", async (c) => {
+  const secret = c.get("deps").integrations.slack?.signingSecret;
+  if (!secret) {
+    console.error(
+      "[webhooks] Slack isn't set up (SLACK_CLIENT_ID, SLACK_CLIENT_SECRET, SLACK_SIGNING_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  const ok = await verifySlackSignature(
+    raw,
+    { signature: c.req.header("x-slack-signature"), timestamp: c.req.header("x-slack-request-timestamp") },
+    secret,
+  );
+  if (!ok) return c.json({ error: "Invalid signature" }, 400);
+
+  let payload: z.infer<typeof slackEvent>;
+  try {
+    const parsed = slackEvent.safeParse(JSON.parse(raw));
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    payload = parsed.data;
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  // Slack checks the URL once, when it is set in the app's settings.
+  if (payload.type === "url_verification") return c.json({ challenge: payload.challenge ?? "" });
+  if (payload.type !== "event_callback" || !payload.event || !payload.event_id) return c.json({ received: true });
+
+  const type = payload.event.type;
+  // `tokens.bot` lists the bot users whose token was revoked. A user's own
+  // token being revoked (`tokens.oauth`) leaves the bot's working.
+  const removed = type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
+
+  try {
+    const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
+      eventId: `slack:${payload.event_id}`,
+      eventType: type,
+      provider: "slack",
+      removedExternalId: removed && payload.team_id ? payload.team_id : null,
+    });
+    return c.json(result === "applied" ? { received: true } : { received: true, duplicate: true });
+  } catch (err) {
+    // 500 so Slack sends it again; nothing was recorded.
+    console.error(`[webhooks] failed to apply slack ${JSON.stringify(type)}:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+});
+
+const linearEvent = z.object({
+  type: z.string(),
+  action: z.string(),
+  organizationId: z.string().optional(),
+  data: z.object({ id: z.string().optional() }).loose().optional(),
+  updatedFrom: z.record(z.string(), z.unknown()).optional(),
+});
+
+// Our Linear app's webhook, set once in the app's settings and sent for every
+// workspace that approved it. Two events change anything: an issue's state
+// changed, which moves the report it was filed for (integrations/linear-sync.ts),
+// and the app's access to a workspace was revoked, which removes that
+// workspace's connections, for every Team that had one, and their
+// destinations with them. Linear wants a 200 within five seconds.
+export const linearWebhook = new Hono<AppEnv>().post("/linear", async (c) => {
+  const deps = c.get("deps");
+  const secret = deps.integrations.linear?.webhookSecret;
+  if (!secret) {
+    console.error(
+      "[webhooks] Linear isn't set up (LINEAR_CLIENT_ID, LINEAR_CLIENT_SECRET, LINEAR_WEBHOOK_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  if (!(await verifyLinearSignature(raw, c.req.header("linear-signature"), secret))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  let payload: z.infer<typeof linearEvent>;
+  try {
+    const parsed = linearEvent.safeParse(JSON.parse(raw));
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    payload = parsed.data;
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const { type, action, organizationId } = payload;
+  if (!organizationId) return c.json({ received: true });
+
+  // Issue events aren't recorded: Linear sends one for every change to every
+  // issue in the workspace. Only a state change matters, and it is applied as
+  // the issue is when it is read, so one handled twice changes nothing.
+  if (type === "Issue") {
+    const issueId = payload.data?.id;
+    const stateChanged = action === "update" && payload.updatedFrom !== undefined && "stateId" in payload.updatedFrom;
+    if (!stateChanged || !issueId) return c.json({ received: true });
+    try {
+      const moved = await pullStatusFromLinear(deps, { organizationId, issueId });
+      // After the answer: Linear wants one within five seconds.
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "linear"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "linear" }));
+      }
+      return c.json({ received: true });
+    } catch (err) {
+      console.error(
+        `[webhooks] failed to sync linear issue ${JSON.stringify(issueId)}'s status:`,
+        err instanceof Error ? err.message : err,
+      );
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  }
+
+  if (type !== "OAuthApp" || action !== "revoked") return c.json({ received: true });
+  const deliveryId = c.req.header("linear-delivery");
+  if (!deliveryId) return c.json({ error: "Missing Linear-Delivery" }, 400);
+  try {
+    const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
+      eventId: `linear:${deliveryId}`,
+      eventType: `${type}.${action}`,
+      provider: "linear",
+      removedExternalId: organizationId,
+    });
+    return c.json(result === "applied" ? { received: true } : { received: true, duplicate: true });
+  } catch (err) {
+    // 500 so Linear sends it again; nothing was recorded.
+    console.error("[webhooks] failed to apply linear OAuthApp.revoked:", err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+});
+
+// A Shortcut workspace's outgoing webhook, one per connection: the path
+// names the connection, whose sealed secret signs the body (`Payload-
+// Signature`). A story Tellfix filed moving to another workflow state moves
+// its report to the side the story is on now (integrations/shortcut-sync.ts).
+// Every other event (any change to any story, epic or comment in the
+// workspace) is answered and ignored. Nothing is recorded: a move is applied
+// as the story is when it is read, so one handled twice changes nothing.
+export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.shortcut;
+  if (!settings) {
+    console.error("[webhooks] Shortcut isn't set up (INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  const conn = await requireModule(c.get("store"), "integrations").getConnection(c.req.param("connectionId"));
+  // Disconnected: Shortcut gives no way to remove the webhook through the
+  // API, so it may keep sending until an admin deletes it there.
+  if (!conn || conn.provider !== "shortcut") return c.json({ error: "Unknown webhook" }, 404);
+  let creds: ShortcutCredentials;
+  try {
+    creds = await openShortcut(settings, conn);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // 500 so Shortcut sends it again once the key is put back.
+    reportUnreadableToken(conn, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  if (!(await verifyShortcutSignature(raw, c.req.header("payload-signature"), creds.webhookSecret))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  for (const storyId of shortcutStoriesMoved(payload)) {
+    const storyUrls = [creds.slug, ...creds.pastSlugs].map((slug) => shortcutStoryUrl(slug, storyId, appUrlOf(settings)));
+    try {
+      const moved = await pullStatusFromShortcut(deps, { connectionId: conn.id, storyUrls });
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "shortcut"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "shortcut" }));
+      }
+    } catch (err) {
+      console.error(`[webhooks] failed to sync shortcut story ${storyId}'s status:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  }
+  return c.json({ received: true });
+});
+
+const jiraEvent = z.object({
+  webhookEvent: z.string(),
+  issue: z.object({ key: z.string().min(1).max(100), self: z.string().max(2000) }).optional(),
+  changelog: z
+    .object({ items: z.array(z.object({ field: z.string().optional(), fieldId: z.string().optional() })).optional() })
+    .optional(),
+});
+
+// Jira's dynamic webhook for our Atlassian app: an issue changed on a site
+// with a destination that syncs. Only a change of status does anything: the
+// report follows the issue across the line between to do and done
+// (integrations/jira-sync.ts). Each delivery carries a JWT signed with the
+// app's client secret. Not recorded: a status is applied as the issue is when
+// read, so one handled twice changes nothing.
+export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.jira;
+  if (!settings) {
+    console.error("[webhooks] Jira isn't set up (JIRA_CLIENT_ID, JIRA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const ok = await verifyJiraWebhookJwt(c.req.header("authorization"), {
+    secret: settings.clientSecret,
+    audience: settings.clientId,
+  });
+  if (!ok) return c.json({ error: "Invalid signature" }, 401);
+
+  let payload: z.infer<typeof jiraEvent>;
+  try {
+    const parsed = jiraEvent.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    payload = parsed.data;
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const statusChanged = (payload.changelog?.items ?? []).some((i) => i.fieldId === "status" || i.field === "status");
+  if (payload.webhookEvent !== "jira:issue_updated" || !statusChanged || !payload.issue) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromJira(deps, payload.issue);
+    // After the answer, as for GitHub: Jira gives up on a slow webhook.
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "jira"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "jira" }));
+    }
+    return c.json({ received: true });
+  } catch (err) {
+    console.error(`[webhooks] failed to sync jira issue status from ${JSON.stringify(payload.issue.key)}:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+});
+
+const gitlabEvent = z.object({
+  object_kind: z.string().optional(),
+  project: z.object({ id: z.number().int() }).loose(),
+  object_attributes: z
+    .object({ action: z.string().optional(), iid: z.number().int().optional(), url: z.string().optional() })
+    .loose()
+    .optional(),
+});
+
+// A GitLab project webhook Tellfix made for a destination (integrations/gitlab.ts),
+// one per project, at /webhooks/gitlab/<connection id>. Each event carries the
+// secret token the hook was made with in X-Gitlab-Token; it is worked out
+// again from the connection and the project the event is about, so a hook
+// can only speak for its own project. An issue closed or reopened moves the
+// report it was filed for (integrations/gitlab-sync.ts). GitLab turns a hook
+// off after it fails four times in a row, so an event that changes nothing is
+// still answered 200; one for a connection that's gone is a 404, which ends a
+// hook nobody removed.
+export const gitlabWebhook = new Hono<AppEnv>().post("/gitlab/:connectionId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.gitlab;
+  if (!settings) {
+    console.error("[webhooks] GitLab isn't set up (INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const conn = await requireModule(c.get("store"), "integrations").getConnection(c.req.param("connectionId"));
+  if (conn?.provider !== "gitlab") return c.json({ error: "Not found" }, 404);
+  const raw = await c.req.text();
+  let payload: z.infer<typeof gitlabEvent>;
+  try {
+    const parsed = gitlabEvent.safeParse(JSON.parse(raw));
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    payload = parsed.data;
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const expected = await gitlabHookSecret(settings, conn.id, payload.project.id);
+  if (!(await verifyGitlabToken(c.req.header("x-gitlab-token"), expected))) {
+    return c.json({ error: "Invalid token" }, 401);
+  }
+
+  // Issue events aren't recorded: a close or reopen is applied as the issue
+  // is when it is read, so one handled twice changes nothing.
+  const event = c.req.header("x-gitlab-event");
+  const isIssue = event === "Issue Hook" || event === "Confidential Issue Hook";
+  const action = payload.object_attributes?.action;
+  const iid = payload.object_attributes?.iid;
+  if (!isIssue || (action !== "close" && action !== "reopen") || iid === undefined) return c.json({ received: true });
+  const issueUrl = payload.object_attributes?.url ?? `${payload.project.id}#${iid}`;
+  try {
+    const moved = await pullStatusFromGitlab(deps, { connection: conn, projectId: payload.project.id, iid });
+    // After the answer: GitLab wants one within ten seconds.
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "gitlab"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "gitlab" }));
+    }
+    return c.json({ received: true });
+  } catch (err) {
+    console.error(
+      `[webhooks] failed to sync gitlab issue status from ${JSON.stringify(issueUrl)}:`,
+      err instanceof Error ? err.message : err,
+    );
+    return c.json({ error: "Processing failed" }, 500);
+  }
+});
+
+// A ClickUp destination's webhook: the path names the connection and the
+// project, whose ClickUp destination keeps the webhook's id and its sealed
+// secret, which signs the body (`X-Signature`). A task Tellfix filed
+// changing status moves its report to the side the task is on now
+// (integrations/clickup-sync.ts). A deleted task leaves its report as it is:
+// deleting a task isn't finishing it. Nothing is recorded: a move is applied
+// as the task is when it is read, so one handled twice changes nothing.
+export const clickupWebhook = new Hono<AppEnv>().post("/clickup/:connectionId/:projectId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.clickup;
+  if (!settings) {
+    console.error("[webhooks] ClickUp isn't set up (CLICKUP_CLIENT_ID, CLICKUP_CLIENT_SECRET) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  const connectionId = c.req.param("connectionId");
+  const projectId = c.req.param("projectId");
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "clickup" && t.connection.id === connectionId,
+  );
+  const config = target?.destination.provider === "clickup" ? target.destination.config : null;
+  // Removed or moved: its webhook was removed with it, or will be.
+  if (!target || !config?.webhook) return c.json({ error: "Unknown webhook" }, 404);
+  let secret: string;
+  try {
+    secret = await openWebhookSecret(settings, target.connection, projectId, config.webhook);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // 500 so ClickUp sends it again once the key is put back.
+    reportUnreadableToken(target.connection, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  // Another webhook's event: an older one for this project, not yet gone,
+  // signs with its own secret. Taken and dropped, so ClickUp doesn't count
+  // it as a failed delivery; nothing in it is acted on.
+  const webhookId = (payload as { webhook_id?: unknown } | null)?.webhook_id;
+  if (webhookId !== config.webhook.id) return c.json({ received: true });
+  if (!(await verifyClickupSignature(raw, c.req.header("x-signature"), secret))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  const event = clickupTaskEvent(payload);
+  // One Tellfix doesn't act on.
+  if (!event || event.kind !== "status") return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromClickup(deps, {
+      connectionId,
+      taskUrl: clickupTaskUrl(event.taskId, clickupAppUrlOf(settings)),
+    });
+    // After the answer: ClickUp gives up on a slow webhook.
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "clickup"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "clickup" }));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync clickup task ${event.taskId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});
+
+// A Trello card's webhook, one per card Tellfix filed with status sync on.
+// The path names the connection; Trello signs the body and this address with
+// our OAuth 2.0 client's secret (`X-Trello-Webhook`). Trello checks the
+// address with a HEAD request before it makes a webhook, which has to answer
+// 200. A card that moved list, or was archived or brought back, moves its
+// report to the side the card is on now (integrations/trello-sync.ts): into
+// the done list or the archive resolves it. An
+// event for a card that no longer syncs (its destination changed or went,
+// sync is off, the connection is gone) is answered 410, which makes Trello
+// delete the webhook: Tellfix doesn't keep the ids to delete them itself.
+// Nothing is recorded: a move is applied as the card is when it is read, so
+// one handled twice changes nothing.
+export const trelloWebhook = new Hono<AppEnv>()
+  // Hono answers a HEAD with the GET route, without the body.
+  .get("/trello/:connectionId", (c) => c.body(null, 200))
+  .post("/trello/:connectionId", async (c) => {
+    const deps = c.get("deps");
+    const settings = deps.integrations.trello;
+    if (!settings) {
+      console.error("[webhooks] Trello isn't set up (TRELLO_CLIENT_ID, TRELLO_CLIENT_SECRET) - rejecting");
+      return c.json({ error: "Webhooks not configured" }, 500);
+    }
+    const raw = await c.req.text();
+    const connectionId = c.req.param("connectionId");
+    const callbackUrl = trelloWebhookUrl(deps.options.publicUrl, connectionId);
+    if (!(await verifyTrelloSignature(raw, callbackUrl, c.req.header("x-trello-webhook"), settings.clientSecret))) {
+      return c.json({ error: "Invalid signature" }, 400);
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return c.json({ error: "Invalid JSON" }, 400);
+    }
+    const conn = await requireModule(c.get("store"), "integrations").getConnection(connectionId);
+    // Disconnected: Trello deletes the webhook on a 410.
+    if (!conn || conn.provider !== "trello") return c.json({ error: "Unknown webhook" }, 410);
+    const event = trelloCardEvent(payload);
+    // One Tellfix doesn't act on (a comment, a label), or a card with no link to find it by.
+    if (!event?.shortLink) return c.json({ received: true });
+    const card = { connectionId, shortLink: event.shortLink };
+    try {
+      const sync = await cardSync(deps, card);
+      if (sync === "stopped") return c.json({ error: "Card no longer syncs" }, 410);
+      if (sync === "unknown") {
+        // Not one a report names: Trello deletes the webhook of a card
+        // that has had time to be recorded.
+        return staleCard(event.cardId) ? c.json({ error: "Unknown card" }, 410) : c.json({ received: true });
+      }
+      // Sync is off for now: keep the webhook for when it comes back on.
+      if (sync === "paused") return c.json({ received: true });
+      const moved = await pullStatusFromTrello(deps, card);
+      // After the answer: Trello gives up on a webhook slower than 30 seconds.
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "trello"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "trello" }));
+      }
+    } catch (err) {
+      console.error(`[webhooks] failed to sync trello card ${event.shortLink}'s status:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+    return c.json({ received: true });
+  });
+
+/**
+ * What a Dodo event asks the store to change. Null for events that are only
+ * recorded: not about a subscription, or a status we do not map. Throws for a
+ * subscription event without an id, which the route answers with a 500.
+ */
+function subscriptionChange(
+  dodo: DodoSettings,
+  type: string,
+  data: SubscriptionPayload,
+  sentAt: Date,
+): SubscriptionChange | null {
+  if (!type.startsWith("subscription.")) return null;
+
+  const dodoSubscriptionId = data.subscription_id;
+  if (!dodoSubscriptionId) throw new Error("subscription event without subscription_id");
+
+  const status = STATUS[data.status ?? ""];
+  if (!status) {
+    console.warn(`[webhooks] ignoring ${JSON.stringify(type)} with unmapped status ${JSON.stringify(data.status)}`);
+    return null;
+  }
+
+  // Only needed the first time we see this subscription: the checkout we
+  // started. `metadata.userId` is the only link back to the Account, since the
+  // webhook arrives out-of-band with no session.
+  const userId = data.metadata?.userId;
+  const productId = data.product_id ?? "";
+  const mapped = planForProductId(dodo, productId);
+  const create = !userId
+    ? { error: `${type} for unknown subscription and no metadata.userId` }
+    : !mapped
+      ? { error: `${type} references unconfigured product ${productId}` }
+      : {
+          userId,
+          dodoCustomerId: data.customer?.customer_id ?? "",
+          dodoProductId: productId,
+          plan: mapped.plan,
+          period: mapped.period,
+        };
+
+  return {
+    dodoSubscriptionId,
+    status,
+    // Without one the stored date is kept (planSubscriptionWrite).
+    currentPeriodEnd: data.next_billing_date ? new Date(data.next_billing_date) : null,
+    sentAt,
+    // A plan change (subscription.plan_changed, or any event after one) names
+    // the new product; one we don't sell leaves the stored plan alone.
+    product: mapped ? { dodoProductId: productId, plan: mapped.plan, period: mapped.period } : null,
+    create,
+  };
+}

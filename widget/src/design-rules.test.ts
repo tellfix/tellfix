@@ -1,0 +1,102 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+// The design rules, held over the widget's own source.
+// Tests are left out (they name what they ban) and so is src/dev/, the dev
+// harness that stands in for a host page.
+
+const SRC = fileURLToPath(new URL(".", import.meta.url));
+
+function sourceFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return name === "dev" ? [] : sourceFiles(full);
+    return /\.(tsx?|css)$/.test(name) && !name.includes(".test.") ? [full] : [];
+  });
+}
+
+const FILES = sourceFiles(SRC).map((file) => ({
+  name: relative(SRC, file),
+  lines: readFileSync(file, "utf8").split("\n"),
+}));
+
+/** Every `file:line: text` where `pattern` matches. */
+function offenders(pattern: RegExp, files = FILES): string[] {
+  return files.flatMap(({ name, lines }) =>
+    lines.flatMap((line, i) => (pattern.test(line) ? [`${name}:${i + 1}: ${line.trim()}`] : [])),
+  );
+}
+
+/** Every `file:line: token` for a token `pattern` finds that `allowed` rejects. */
+function badTokens(pattern: RegExp, allowed: (token: string) => boolean): string[] {
+  return FILES.flatMap(({ name, lines }) =>
+    lines.flatMap((line, i) =>
+      Array.from(line.matchAll(pattern), (m) => m[0])
+        .filter((token) => !allowed(token))
+        .map((token) => `${name}:${i + 1}: ${token}`),
+    ),
+  );
+}
+
+describe("the widget's design rules", () => {
+  it("finds the source it checks", () => {
+    expect(FILES.map((f) => f.name)).toContain("components/Composer.tsx");
+    expect(FILES.map((f) => f.name)).toContain("index.css");
+  });
+
+  it("uses Regular and Bold only", () => {
+    expect(offenders(/\bfont-(thin|extralight|light|medium|semibold|extrabold|black)\b|\bfont-\[/)).toEqual([]);
+    const weight = (t: string) => /\b(400|700|normal|bold|inherit)\b/.test(t);
+    expect(badTokens(/font-weight:\s*[^;}]+/g, weight)).toEqual([]);
+    expect(badTokens(/fontWeight[=:]\s*\{?[^,}\s]+/g, weight)).toEqual([]);
+  });
+
+  it("sets type at 12, 14 or 16 pixels only", () => {
+    const sizes = /(?<![\w-])text-(xs|sm|base|lg|xl|\dxl|\[[^\]]+\])(?![\w-])/g;
+    const allowed = new Set(["text-xs", "text-sm", "text-base", "text-[16px]", "text-[12px]", "text-[14px]"]);
+    expect(badTokens(sizes, (t) => allowed.has(t))).toEqual([]);
+    expect(badTokens(/font-size:\s*[^;}]+/g, (t) => /\b(12px|14px|16px|inherit)\b/.test(t))).toEqual([]);
+  });
+
+  it("colours text with the three text shades, never a raw gray or the placeholder", () => {
+    expect(offenders(/\btext-gray-|\btext-placeholder\b/)).toEqual([]);
+  });
+
+  it("has no colour besides the neutrals and red", () => {
+    const hue = /(?<![\w-])(?:[a-z]+:)*(text|bg|border|ring|fill|stroke|outline|decoration|from|via|to|accent|caret)-(blue|green|amber|yellow|info|success|warning|link)\b/;
+    expect(offenders(hue)).toEqual([]);
+  });
+
+  it("takes its colours from the tokens, not raw white, black, blur or hex", () => {
+    expect(offenders(/\btext-(?:white|black)\b|\bbackdrop-blur|-\[#|background:\s*"#/)).toEqual([]);
+  });
+
+  it("does not move: no keyframes, animations or transitions", () => {
+    expect(offenders(/@keyframes|\banimate-|transition/i)).toEqual([]);
+  });
+
+  it("has no pills: nothing round all over with padding for words in it", () => {
+    // A class string, quoted or templated, holding both. Templates can run
+    // over several lines, so this one reads whole files.
+    const pills = FILES.flatMap(({ name, lines }) =>
+      Array.from(lines.join("\n").matchAll(/"[^"\n]*"|`[^`]*`/g), (m) => m[0])
+        .filter((s) => /\brounded-full\b/.test(s) && /(?<![\w-])px-/.test(s))
+        .map((s) => `${name}: ${s.replace(/\s+/g, " ")}`),
+    );
+    expect(pills).toEqual([]);
+  });
+
+  it("has no dividers between sections or rows", () => {
+    expect(offenders(/\bdivide-[xy]\b|<hr\b|(?<![\w-])border-[tb](?![\w-])/)).toEqual([]);
+  });
+
+  it("has no em dashes, in copy or anywhere else", () => {
+    expect(offenders(/—/)).toEqual([]);
+  });
+
+  it("sets type in the system face: no monospace, Inter, Geist or Instrument Serif", () => {
+    expect(offenders(/\bfont-mono\b|monospace|\bInter\b|Geist|Instrument Serif/)).toEqual([]);
+  });
+});

@@ -1,0 +1,30 @@
+# Starts Postgres 17 in the background and returns at once, so the image pull
+# overlaps the rest of setup instead of blocking the job before its first step
+# the way a service container does. `wait` blocks until it accepts connections.
+# Data lives in memory and is never fsynced: it is thrown away with the runner.
+name: Postgres
+description: Start Postgres 17 in the background, or wait until it is up
+inputs:
+  wait:
+    description: "true: wait for the server started earlier in this job"
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - if: inputs.wait != 'true'
+      shell: bash
+      run: |
+        (docker run -d --name postgres -p 5432:5432 \
+          -e POSTGRES_USER=tellfix -e POSTGRES_PASSWORD=tellfix -e POSTGRES_DB=tellfix \
+          --tmpfs /var/lib/postgresql/data \
+          postgres:17-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+          > "$RUNNER_TEMP/postgres.log" 2>&1 &)
+    - if: inputs.wait == 'true'
+      shell: bash
+      run: |
+        until docker exec postgres pg_isready -U tellfix -h 127.0.0.1 >/dev/null 2>&1; do
+          if ! docker inspect postgres >/dev/null 2>&1 && ! pgrep -f "docker run -d --name postgres" >/dev/null; then
+            cat "$RUNNER_TEMP/postgres.log"; exit 1
+          fi
+          sleep 0.2
+        done

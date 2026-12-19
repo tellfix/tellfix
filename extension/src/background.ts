@@ -1,0 +1,21 @@
+import { createApi } from "./api.ts";
+import { browserApi } from "./browser-api.ts";
+import { createBackground } from "./background-core.ts";
+import { API_URL, CLIENT_NAME } from "./config.ts";
+
+// The background service worker (Chrome) or event page (Firefox): wires the
+// background (background-core.ts) to the browser and to Tellfix.
+
+const ext = browserApi();
+const background = createBackground({ ext, api: createApi(API_URL), clientName: CLIENT_NAME });
+
+ext.runtime.onMessage.addListener((message, sender, respond) => {
+  background.handle(message, sender).then(
+    (result) => respond({ ok: true, result: result ?? null }),
+    (err: unknown) => respond({ ok: false, error: err instanceof Error ? err.message : "Something went wrong" }),
+  );
+  // the answer comes later
+  return true;
+});
+
+void background.resume();

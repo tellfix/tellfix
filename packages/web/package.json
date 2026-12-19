@@ -1,0 +1,112 @@
+{
+  "name": "@tellfix/web",
+  "version": "0.5.0",
+  "description": "The Tellfix web SDK in one package: init() for any page, a component for React and Next.js, and the capture engine and screens for a UI of your own.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/web"
+  },
+  "homepage": "https://tellfix.app",
+  "bugs": {
+    "url": "https://tellfix.app/support",
+    "email": "hello@tellfix.app"
+  },
+  "keywords": [
+    "bug-report",
+    "feedback",
+    "widget",
+    "screenshot",
+    "session-replay",
+    "react",
+    "nextjs",
+    "coding-agents"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./react": {
+      "types": "./src/react.tsx",
+      "default": "./src/react.tsx"
+    },
+    "./core": {
+      "types": "./src/core.ts",
+      "default": "./src/core.ts"
+    },
+    "./ui": {
+      "types": "./src/ui.ts",
+      "default": "./src/ui.ts"
+    },
+    "./markup": {
+      "types": "./src/markup.ts",
+      "default": "./src/markup.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./core": {
+        "types": "./dist/core.d.ts",
+        "default": "./dist/core.js"
+      },
+      "./ui": {
+        "types": "./dist/ui.d.ts",
+        "default": "./dist/ui.js"
+      },
+      "./markup": {
+        "types": "./dist/markup.d.ts",
+        "default": "./dist/markup.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json && node scripts/bundle-types.mjs",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../../scripts/test-reset.ts --preload ./src/test-setup.ts src"
+  },
+  "dependencies": {
+    "modern-screenshot": "^4.6.0",
+    "rrweb": "^2.1.0"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tellfix/core": "workspace:*",
+    "@tellfix/react": "workspace:*",
+    "@tellfix/shared": "workspace:*",
+    "@tellfix/widget": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "^19.2.16",
+    "@types/react-dom": "^19.2.3",
+    "bun-types": "catalog:",
+    "jsdom": "catalog:",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "typescript": "catalog:",
+    "vite": "^8.0.16"
+  }
+}

@@ -1,0 +1,108 @@
+@import "tailwindcss";
+@import "./styles/primitives.css";
+@import "./styles/tokens.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ============================================================
+   TELLFIX - two-layer tokens: Radix primitives (primitives.css)
+   + the semantic layer (tokens.css). Dark first (html.dark).
+   This file holds the theme scalars. Nothing here moves
+   (design-rules.test.ts), and nothing is ornament.
+   ============================================================ */
+
+@theme inline {
+  --font-sans: "Hanken Grotesk", ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* shadows */
+  --shadow-button: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-3xl: 0 16px 48px -12px rgba(0, 0, 0, 0.6);
+}
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+  .dark {
+    color-scheme: dark;
+  }
+  * {
+    border-color: var(--border-default);
+  }
+  html {
+    overflow-x: hidden;
+    /* Every control here has its own hover and :active state; the browser's
+       grey tap flash on top of them reads as a web page, not an app. */
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Taps fire at once, with no wait to see whether a double-tap zoom follows. */
+  a,
+  button,
+  label,
+  summary,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+  body {
+    background: var(--bg-background);
+    color: var(--text-emphasis);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    letter-spacing: -0.011em;
+    overflow-x: hidden;
+  }
+  /* The browser and Tailwind's preflight set code and keys in a fixed-width
+     face; the dashboard has one face. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: inherit;
+  }
+  ::selection {
+    background: var(--gray-a5);
+    color: var(--gray-12);
+  }
+  /* A native select's open list follows the select's colors on Windows: light
+     text on the browser's white list unless the options say otherwise. */
+  select option {
+    background-color: var(--bg-elevated);
+    color: var(--text-emphasis);
+  }
+}
+
+/* iOS Safari zooms the page into any field under 16px and leaves it zoomed.
+   On touch screens fields get 18px, the next of the four type sizes up; a
+   mouse keeps the design's 14px. Outside any layer, so it outranks the
+   text-sm on each field. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"]),
+  select,
+  textarea {
+    font-size: 18px;
+  }
+}
+
+/* @tellfix/replay draws from its own --bb-replay-* properties; point them
+   at our tokens so the player sits in the dashboard like everything else. */
+.bb-replay {
+  --bb-replay-bg: var(--bg-elevated);
+  --bb-replay-frame-bg: var(--bg-background);
+  --bb-replay-fg: var(--text-emphasis);
+  --bb-replay-muted: var(--text-muted);
+  --bb-replay-accent: var(--bg-brand);
+  --bb-replay-accent-hover: var(--bg-brand-hover);
+  --bb-replay-accent-fg: var(--text-on-brand);
+  --bb-replay-error-bg: var(--bg-error);
+  --bb-replay-error-fg: var(--text-error);
+}
+
+/* Sonner slides its toasts in and out; here they are just there, as Sonner
+   itself does them under reduced motion. */
+[data-sonner-toast],
+[data-sonner-toast] > *,
+.sonner-loading-bar {
+  transition: none !important;
+  animation: none !important;
+}

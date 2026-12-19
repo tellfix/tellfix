@@ -1,0 +1,289 @@
+import type { ProjectTeam } from "@tellfix/shared";
+import { Hono, type Context } from "hono";
+import { z } from "zod";
+
+import { projectWebhookRemover } from "../integrations/clickup.ts";
+import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
+import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
+import { sealAiKey } from "../lib/embeddings.ts";
+import { isValidAllowedOrigin } from "../lib/origins.ts";
+import { generateProjectKey } from "../lib/projectKey.ts";
+import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
+import { toIssue, toProject } from "../lib/serialize.ts";
+import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
+import { defaultTeamName } from "../lib/teams.ts";
+import type { IssueCursor } from "../store/types.ts";
+import type { AppEnv } from "../types.ts";
+
+// An origin as browsers send it (exact, leftmost subdomain wildcard, or localhost port wildcard).
+export const origin = z
+  .string()
+  .max(300)
+  .refine(
+    isValidAllowedOrigin,
+    "must be an origin like https://app.example.com, https://*.example.com, or http://localhost:*",
+  );
+
+// A bundle ID (iOS) or application ID (Android): reverse-DNS, two parts or
+// more, as the stores take them.
+const appId = z
+  .string()
+  .max(255)
+  .regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/i, "must be a bundle ID or package name like com.acme.app");
+
+export const createSchema = z.object({
+  name: z.string().min(1).max(100),
+  teamId: z.string().min(1).optional(),
+  allowedOrigins: z.array(origin).max(20).optional(),
+  allowedApps: z.array(appId).max(20).optional(),
+});
+
+const updateSchema = z
+  .object({
+    name: z.string().min(1).max(100).optional(),
+    allowedOrigins: z.array(origin).max(20).optional(),
+    allowedApps: z.array(appId).max(20).optional(),
+    /** The Sentry organization's slug, or null (or "") to clear it. */
+    sentryOrg: z
+      .union([
+        z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(SENTRY_ORG_SLUG, "must be a Sentry organization slug, like acme in acme.sentry.io"),
+        z.literal("").transform(() => null),
+        z.null(),
+      ])
+      .optional(),
+    /** The project's own OpenAI key, for duplicate detection; null removes it. */
+    aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
+  })
+  .refine(
+    (b) =>
+      b.name !== undefined ||
+      b.allowedOrigins !== undefined ||
+      b.allowedApps !== undefined ||
+      b.sentryOrg !== undefined ||
+      b.aiKey !== undefined,
+    { message: "nothing to update" },
+  );
+
+/** Optional filters on a project's issues (IssueFilter), and paging. Without
+ *  them, the whole list. With a limit, only that many are read and serialized
+ *  (each signs its media URLs); X-Total-Count says how many matched, and
+ *  X-Next-Cursor, when more follow, is the `cursor` that reads the next page.
+ *  A page read with a cursor leaves out X-Total-Count: the first page said it,
+ *  and counting again on every page would read the whole history after all. */
+const issueQuerySchema = z.object({
+  status: z
+    .string()
+    .transform((s) => s.split(",").filter(Boolean))
+    .pipe(z.array(z.enum(["new", "open", "in_progress", "resolved", "closed"])))
+    .optional(),
+  kind: z.enum(["bug", "feature"]).optional(),
+  /** `forAgent=true`: only the reports sent to a coding agent. */
+  forAgent: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  /** Words that must all appear: see lib/issue-search.ts. */
+  q: z.string().max(500).optional(),
+  /** Only the reports merged into this one. */
+  duplicateOf: z.string().min(1).optional(),
+  /** Opaque: a page's X-Next-Cursor, given back as it came. */
+  cursor: z
+    .string()
+    .max(200)
+    .transform((s, ctx) => {
+      const cursor = readCursor(s);
+      if (!cursor) ctx.addIssue({ code: "custom", message: "not a cursor this API gave" });
+      return cursor ?? z.NEVER;
+    })
+    .optional(),
+});
+
+/** Every project in every Team the caller belongs to, leaving out Teams
+ *  whose plan has lapsed: opening one would only meet the paywall. Also
+ *  what the Shopify app lists (routes/shopify.ts). */
+export async function listProjects(c: Context<AppEnv>, uid: string) {
+  const deps = c.get("deps");
+  const teams = [];
+  for (const team of await teamsOf(c, uid)) {
+    if (await teamHasAccess(deps, team.id)) teams.push(team);
+  }
+  const byId = new Map(teams.map((t) => [t.id, t]));
+  const rows = await deps.store.projects.listForTeams(teams.map((t) => t.id));
+  return rows.flatMap((r) => {
+    const team = byId.get(r.teamId);
+    if (!team) return [];
+    const project = toProject(r, { id: team.id, name: team.name, role: team.role });
+    return [{ ...project, issueCount: r.issueCount, featureRequestCount: r.featureRequestCount }];
+  });
+}
+
+/**
+ * A new project for the signed-in caller. Into `teamId` when given. Without
+ * it, into the Team the caller owns, or a new one for them when they own
+ * none: their first project is how an Account comes to have a Team. Without
+ * the teams module, into the one implicit Team. Otherwise the response to
+ * send. Also how the Shopify app makes one.
+ */
+export async function createProject(
+  c: Context<AppEnv>,
+  input: z.infer<typeof createSchema>,
+): Promise<ReturnType<typeof toProject> | Response> {
+  const token = c.get("authUser").token;
+  const uid = token?.sub;
+  if (!uid) return c.json({ error: "Unauthorized" }, 401);
+  const deps = c.get("deps");
+  const { store } = deps;
+  const teamId =
+    input.teamId ??
+    (store.teams ? (await store.teams.listForUser(uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
+  let team: ProjectTeam;
+  if (teamId || !store.teams) {
+    const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");
+    if (access instanceof Response) return access;
+    team = { id: access.team.id, name: access.team.name, role: access.role };
+  } else {
+    // Paid for by the caller's own plan, not by a Team they are only in.
+    if (!(await userHasAccess(deps, uid, token?.email))) {
+      return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
+    }
+    const created = await store.teams.create({
+      name: defaultTeamName(token?.name, token?.email),
+      ownerId: uid,
+    });
+    team = { id: created.id, name: created.name, role: "owner" };
+  }
+  const row = await store.projects.create({
+    teamId: team.id,
+    name: input.name,
+    key: generateProjectKey(),
+    allowedOrigins: input.allowedOrigins ?? [],
+    allowedApps: input.allowedApps ?? [],
+  });
+  return toProject(row, team);
+}
+
+/** Where the next page starts: after the last issue of this one. */
+function writeCursor({ createdAt, id }: IssueCursor): string {
+  return `${createdAt.getTime().toString(36)}.${id}`;
+}
+
+function readCursor(s: string): IssueCursor | null {
+  const dot = s.indexOf(".");
+  const ms = Number.parseInt(s.slice(0, dot), 36);
+  const id = s.slice(dot + 1);
+  if (dot < 1 || !/^[0-9a-z]+$/.test(s.slice(0, dot)) || !id) return null;
+  const createdAt = new Date(ms);
+  return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id };
+}
+
+export const projectsRoute = new Hono<AppEnv>()
+  .get("/", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    return c.json(await listProjects(c, uid));
+  })
+  .post("/", async (c) => {
+    const parsed = createSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    }
+    const made = await createProject(c, parsed.data);
+    return made instanceof Response ? made : c.json(made, 201);
+  })
+  .patch("/:id", async (c) => {
+    const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    }
+    const access = await projectAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const { aiKey, ...rest } = parsed.data;
+    const { ai } = c.get("deps");
+    if (aiKey && !ai) {
+      return c.json({ error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" }, 409);
+    }
+    const patch = {
+      ...rest,
+      ...(aiKey !== undefined && {
+        aiKey: aiKey && ai ? await sealAiKey(ai.encryptionKey, access.project.id, aiKey) : null,
+      }),
+    };
+    const row = await c.get("store").projects.update(access.project.id, patch);
+    if (!row) return c.json({ error: "Not found" }, 404);
+    return c.json(toProject(row, teamOf(access)));
+  })
+  .get("/:id", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    return c.json(toProject(access.project, teamOf(access)));
+  })
+  .delete("/:id", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    // Issues go with it, and what the store's modules keep for them; stored
+    // media is orphaned for now (the Storage
+    // interface has no delete yet). Its ClickUp webhook is removed in ClickUp.
+    const deps = c.get("deps");
+    const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
+    await deps.store.projects.delete(access.project.id);
+    await removeClickupWebhook();
+    return c.json({ ok: true });
+  })
+  .get("/:id/issues", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = issueQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const { limit, cursor, ...filter } = query.data;
+    const { store, storage } = c.get("deps");
+    // The store filters and stops at the limit, so a page of a long history
+    // never reads the rest of it; counting is a second, narrower read. One
+    // more than the page says whether another follows.
+    const projectId = access.project.id;
+    const read = await store.issues.listForProject(projectId, {
+      ...filter,
+      ...(limit !== undefined && { limit: limit + 1 }),
+      ...(cursor && { after: cursor }),
+    });
+    const more = limit !== undefined && read.length > limit;
+    const rows = more ? read.slice(0, limit) : read;
+    const last = rows.at(-1);
+    if (more && last) c.header("X-Next-Cursor", writeCursor(last));
+    if (!cursor) {
+      // The count is a read of its own, so a report written in between could
+      // put it below the page; never claim fewer than were returned.
+      const total = more ? Math.max(rows.length, await store.issues.countForProject(projectId, filter)) : rows.length;
+      c.header("X-Total-Count", String(total));
+    }
+    // How many open reports look like each open one listed, among the
+    // project's newest open reports, and only for those: one bounded read,
+    // compared in memory, however long the list.
+    const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
+    const candidates = listsOpen
+      ? await store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
+      : [];
+    const pool = new Set(candidates.map((r) => r.id));
+    const similar = similarCounts(
+      rows.filter((r) => pool.has(r.id)),
+      candidates,
+    );
+    const org = access.project.sentryOrg;
+    return c.json(
+      await Promise.all(
+        rows.map(async (r) => {
+          const issue = await toIssue(r, storage, undefined, org);
+          const n = similar.get(r.id);
+          return n === undefined ? issue : { ...issue, similarCount: n };
+        }),
+      ),
+    );
+  });
+
+function teamOf({ team, role }: TeamAccess): ProjectTeam {
+  return { id: team.id, name: team.name, role };
+}

@@ -1,0 +1,375 @@
+import { v, type Infer } from "convex/values";
+
+// Validators for the shapes Tellfix stores, mirroring @tellfix/shared.
+// Kept in one place so tables and function arguments agree. A field added to
+// the shared report types or to the Postgres schema belongs here too:
+// src/db/convex-parity.test.ts fails until it is.
+
+export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
+
+export const componentInfo = v.object({
+  stack: v.array(v.string()),
+  source: v.optional(v.object({ file: v.string(), line: v.number(), column: v.optional(v.number()) })),
+});
+
+export const region = v.object({
+  x: v.number(),
+  y: v.number(),
+  width: v.number(),
+  height: v.number(),
+  selector: v.optional(v.string()),
+  component: v.optional(componentInfo),
+});
+
+export const consoleEntry = v.object({
+  at: v.number(),
+  level: v.union(v.literal("error"), v.literal("warn"), v.literal("info"), v.literal("log"), v.literal("debug")),
+  text: v.string(),
+  repeats: v.optional(v.number()),
+});
+
+export const requestEntry = v.object({
+  at: v.number(),
+  method: v.string(),
+  url: v.string(),
+  status: v.optional(v.number()),
+  ms: v.optional(v.number()),
+  failed: v.optional(v.union(v.literal("network"), v.literal("aborted"), v.literal("timeout"))),
+});
+
+export const capturedMetadata = v.object({
+  url: v.string(),
+  title: v.string(),
+  viewport: v.object({ width: v.number(), height: v.number() }),
+  devicePixelRatio: v.number(),
+  userAgent: v.string(),
+  language: v.string(),
+  timezone: v.string(),
+  selector: v.optional(v.string()),
+  component: v.optional(componentInfo),
+  consoleErrors: v.array(v.string()),
+  console: v.optional(v.array(consoleEntry)),
+  requests: v.optional(v.array(requestEntry)),
+  identity: v.optional(
+    v.object({
+      id: v.optional(v.string()),
+      email: v.optional(v.string()),
+      name: v.optional(v.string()),
+      phone: v.optional(v.string()),
+    }),
+  ),
+  fields: v.optional(
+    v.array(
+      v.object({
+        label: v.string(),
+        value: v.string(),
+        type: v.optional(
+          v.union(v.literal("text"), v.literal("email"), v.literal("phone"), v.literal("url"), v.literal("id")),
+        ),
+        highlight: v.optional(v.boolean()),
+      }),
+    ),
+  ),
+  // Set by the backend, never taken from a client: a report sent from the
+  // browser extension, and the review link a report came through.
+  source: v.optional(v.literal("extension")),
+  platform: v.optional(v.union(v.literal("web"), v.literal("ios"), v.literal("android"))),
+  app: v.optional(
+    v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() }),
+  ),
+  device: v.optional(
+    v.object({
+      model: v.string(),
+      manufacturer: v.optional(v.string()),
+      osName: v.string(),
+      osVersion: v.string(),
+      orientation: v.optional(v.union(v.literal("portrait"), v.literal("landscape"))),
+      network: v.optional(
+        v.union(
+          v.literal("wifi"),
+          v.literal("cellular"),
+          v.literal("ethernet"),
+          v.literal("offline"),
+          v.literal("unknown"),
+        ),
+      ),
+    }),
+  ),
+  sdk: v.optional(v.object({ name: v.string(), version: v.string() })),
+  reviewLink: v.optional(v.object({ id: v.string(), name: v.string() })),
+  comment: v.optional(v.object({ quote: v.optional(v.string()), element: v.optional(v.string()) })),
+  forAgent: v.optional(v.boolean()),
+  sentry: v.optional(
+    v.object({
+      eventId: v.optional(v.string()),
+      replayId: v.optional(v.string()),
+      traceId: v.optional(v.string()),
+      orgId: v.optional(v.string()),
+      projectId: v.optional(v.string()),
+      host: v.optional(v.string()),
+    }),
+  ),
+});
+
+export const issueStatus = v.union(
+  v.literal("new"),
+  v.literal("open"),
+  v.literal("in_progress"),
+  v.literal("resolved"),
+  v.literal("closed"),
+);
+export const issuePriority = v.union(
+  v.literal("none"),
+  v.literal("low"),
+  v.literal("medium"),
+  v.literal("high"),
+  v.literal("urgent"),
+);
+export const issueCloseReason = v.union(
+  v.literal("wont_fix"),
+  v.literal("duplicate"),
+  v.literal("not_reproducible"),
+  v.literal("spam"),
+);
+export const issueEventKind = v.union(
+  v.literal("status"),
+  v.literal("priority"),
+  v.literal("close_reason"),
+  v.literal("duplicate_of"),
+);
+
+export const issueKind = v.union(v.literal("bug"), v.literal("feature"));
+export const importance = v.union(v.literal("nice"), v.literal("important"), v.literal("critical"));
+export const featureStatus = v.union(
+  v.literal("under_review"),
+  v.literal("planned"),
+  v.literal("in_progress"),
+  v.literal("shipped"),
+  v.literal("declined"),
+);
+export const transcriptStatus = v.union(v.literal("pending"), v.literal("done"), v.literal("failed"));
+export const provider = v.union(
+  v.literal("github"),
+  v.literal("azure-devops"),
+  v.literal("slack"),
+  v.literal("linear"),
+  v.literal("webhook"),
+  v.literal("teams"),
+  v.literal("discord"),
+  v.literal("shortcut"),
+  v.literal("gitlab"),
+  v.literal("jira"),
+  v.literal("clickup"),
+  v.literal("trello"),
+);
+export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
+export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
+export const deliveryStatus = v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"));
+
+export const githubConfig = v.object({
+  owner: v.string(),
+  repo: v.string(),
+  labels: v.array(v.string()),
+  featureLabels: v.optional(v.array(v.string())),
+  syncStatus: v.optional(v.boolean()),
+});
+const named = v.object({ id: v.string(), name: v.string() });
+const azureDevopsWorkItem = v.object({
+  type: v.string(),
+  iteration: v.union(
+    v.object({ kind: v.literal("backlog"), path: v.string() }),
+    v.object({ kind: v.literal("current") }),
+    v.object({ kind: v.literal("fixed"), path: v.string() }),
+  ),
+  tags: v.array(v.string()),
+  priority: v.optional(v.number()),
+  fields: v.array(v.object({ referenceName: v.string(), value: v.string() })),
+  bodyField: v.string(),
+  systemInfoField: v.optional(v.string()),
+});
+export const azureDevopsConfig = v.object({
+  organization: v.string(),
+  project: named,
+  team: named,
+  areaPath: v.string(),
+  assignedTo: v.optional(v.string()),
+  bug: azureDevopsWorkItem,
+  feature: azureDevopsWorkItem,
+});
+const shortcutState = v.object({ id: v.number(), name: v.string() });
+export const shortcutConfig = v.object({
+  workflow: shortcutState,
+  state: shortcutState,
+  doneState: shortcutState,
+  group: v.optional(named),
+  labels: v.array(v.string()),
+  syncStatus: v.optional(v.boolean()),
+});
+export const jiraIssue = v.object({
+  issueType: named,
+  labels: v.array(v.string()),
+  priority: v.optional(named),
+  fields: v.array(
+    v.object({
+      id: v.string(),
+      name: v.string(),
+      kind: v.union(v.literal("text"), v.literal("number"), v.literal("option"), v.literal("options")),
+      value: v.string(),
+    }),
+  ),
+  environment: v.boolean(),
+});
+export const jiraConfig = v.object({
+  siteUrl: v.string(),
+  project: v.object({ id: v.string(), key: v.string(), name: v.string() }),
+  bug: jiraIssue,
+  feature: jiraIssue,
+  syncStatus: v.optional(v.boolean()),
+});
+export const slackConfig = v.object({ channel: named, featureChannel: v.optional(named) });
+const linearIssue = v.object({ labels: v.array(named), state: v.optional(named) });
+export const linearConfig = v.object({
+  team: v.object({ id: v.string(), name: v.string(), key: v.string() }),
+  project: v.optional(named),
+  bug: linearIssue,
+  feature: linearIssue,
+  syncStatus: v.optional(v.boolean()),
+});
+export const gitlabConfig = v.object({
+  project: v.object({ id: v.number(), pathWithNamespace: v.string() }),
+  labels: v.array(v.string()),
+  featureLabels: v.array(v.string()),
+  confidential: v.optional(v.boolean()),
+  syncStatus: v.optional(v.boolean()),
+  hook: v.optional(v.object({ id: v.number() })),
+});
+export const webhookEventType = v.union(
+  v.literal("issue.created"),
+  v.literal("issue.status_changed"),
+  v.literal("feature.status_changed"),
+);
+// Absent on webhooks saved before they had a choice: new reports only.
+export const webhookConfig = v.object({ events: v.optional(v.array(webhookEventType)) });
+export const clickupConfig = v.object({
+  workspace: named,
+  space: named,
+  folder: v.optional(named),
+  list: named,
+  status: v.optional(v.string()),
+  doneStatus: v.string(),
+  tags: v.array(v.string()),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), secret: v.optional(v.string()) })),
+});
+export const trelloConfig = v.object({
+  board: named,
+  list: named,
+  doneList: v.optional(named),
+  labels: v.array(v.object({ id: v.string(), name: v.string(), color: v.optional(v.string()) })),
+  syncStatus: v.optional(v.boolean()),
+});
+export const destinationConfig = v.union(
+  githubConfig,
+  azureDevopsConfig,
+  slackConfig,
+  linearConfig,
+  webhookConfig,
+  shortcutConfig,
+  gitlabConfig,
+  jiraConfig,
+  clickupConfig,
+  trelloConfig,
+);
+/** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
+export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });
+
+export const planId = v.union(v.literal("pro"), v.literal("business"));
+export const billingPeriod = v.union(v.literal("monthly"), v.literal("annual"));
+export const subscriptionStatus = v.union(
+  v.literal("active"),
+  v.literal("on_hold"),
+  v.literal("cancelled"),
+  v.literal("expired"),
+  v.literal("pending"),
+);
+export const apiTokenKind = v.union(v.literal("cli"), v.literal("personal"));
+export const deviceGrantStatus = v.union(v.literal("pending"), v.literal("approved"), v.literal("denied"));
+export const waitlistEmailStatus = v.union(v.literal("pending"), v.literal("sent"), v.literal("failed"));
+
+// Timestamps are epoch milliseconds; the backend's Convex store turns them
+// into Dates. Ids are UUID strings in an `id` field, the same ids the Postgres
+// store hands out, so records look identical whichever store holds them.
+
+export const crashSummary = v.object({
+  kind: v.union(v.literal("crash"), v.literal("anr"), v.literal("hang")),
+  at: v.number(),
+  reason: v.string(),
+  exception: v.optional(v.string()),
+  signal: v.optional(v.string()),
+  appVersion: v.string(),
+  build: v.string(),
+  stackHead: v.string(),
+  stackLines: v.number(),
+});
+
+export const issueFields = {
+  id: v.string(),
+  projectId: v.string(),
+  createdAt: v.number(),
+  // Triage. Optional because issues stored before triage existed lack them;
+  // the backend reads a missing status as "open" (see src/store/convex.ts),
+  // the same backfill the Postgres migration did.
+  status: v.optional(issueStatus),
+  priority: v.optional(issuePriority),
+  closeReason: v.optional(nullable(issueCloseReason)),
+  statusChangedAt: v.optional(nullable(v.number())),
+  // Optional because issues stored before duplicate detection have neither:
+  // the issue merged into (only on one closed as a duplicate), and what the
+  // report says as a vector when its project has an AI key of its own.
+  duplicateOf: v.optional(nullable(v.string())),
+  embedding: v.optional(nullable(v.array(v.float64()))),
+  // Optional because issues stored before feature requests have neither; the
+  // backend's Convex store reads a missing kind as "bug".
+  kind: v.optional(issueKind),
+  importance: v.optional(nullable(importance)),
+  // Optional for the same reason: issues stored before features have none.
+  featureId: v.optional(nullable(v.string())),
+  text: nullable(v.string()),
+  screenshotKey: nullable(v.string()),
+  cropKey: nullable(v.string()),
+  videoKey: nullable(v.string()),
+  videoMime: nullable(v.string()),
+  videoTranscript: nullable(v.string()),
+  videoTranscriptStatus: nullable(transcriptStatus),
+  sessionKey: nullable(v.string()),
+  // Optional: issues stored before native apps' steps and crashes lack them.
+  eventsKey: v.optional(nullable(v.string())),
+  crashKey: v.optional(nullable(v.string())),
+  crash: v.optional(nullable(crashSummary)),
+  audioKey: nullable(v.string()),
+  audioMime: nullable(v.string()),
+  audioTranscript: nullable(v.string()),
+  audioTranscriptStatus: nullable(transcriptStatus),
+  region: nullable(region),
+  metadata: capturedMetadata,
+  // An imported issue's tool and its id there. Optional: issues stored
+  // before imports have neither, and read as not imported.
+  importSource: v.optional(nullable(v.string())),
+  importId: v.optional(nullable(v.string())),
+};
+
+export const featureFields = {
+  id: v.string(),
+  projectId: v.string(),
+  title: v.string(),
+  description: nullable(v.string()),
+  status: featureStatus,
+  createdAt: v.number(),
+  updatedAt: v.number(),
+};
+
+export const issueDoc = v.object(issueFields);
+export type IssueDoc = Infer<typeof issueDoc>;
+
+export const teamRole = v.union(v.literal("owner"), v.literal("admin"), v.literal("member"));
+export const inviteRole = v.union(v.literal("admin"), v.literal("member"));

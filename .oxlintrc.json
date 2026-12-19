@@ -1,0 +1,1204 @@
+{
+  "plugins": [
+    "eslint",
+    "typescript",
+    "unicorn",
+    "react",
+    "oxc",
+    "import",
+    "jsx-a11y",
+    "vitest",
+    "promise",
+    "node",
+    "react-perf"
+  ],
+  "categories": {
+    "correctness": "off",
+    "suspicious": "off",
+    "pedantic": "off",
+    "perf": "off",
+    "style": "off",
+    "restriction": "off",
+    "nursery": "off"
+  },
+  "ignorePatterns": [
+    "**/dist/**",
+    "backend/drizzle/**",
+    "backend/convex/_generated/**",
+    "backend/.worker-assets/**",
+    "backend/.wrangler/**",
+    "e2e/test-results/**",
+    "e2e/playwright-report/**",
+    "e2e/.auth/**",
+    "e2e/frameworks/apps/**"
+  ],
+  "rules": {
+    "accessor-pairs": "error",
+    "array-callback-return": "error",
+    "arrow-body-style": "error",
+    "block-scoped-var": "error",
+    "bun/axios-no-unbounded-requests": "error",
+    "bun/consistent-directive-prefix": "error",
+    "bun/fast-check-no-unseeded-random": "error",
+    "bun/jsx-no-forbidden-nesting": "error",
+    "bun/no-array-just-to-count": "error",
+    "bun/no-cast-to-brand": "error",
+    "bun/no-cwd-dependent-path": "error",
+    "bun/no-eager-native-addon": "error",
+    "bun/no-literal-temp-dir": "error",
+    "bun/no-redundant-catch-type": "error",
+    "bun/no-restricted-text": "error",
+    "bun/no-unhandled-emitter-errors": "error",
+    "bun/prefer-local-module": "error",
+    "bun/prefer-timeout-signal": "error",
+    "bun/react-no-local-render-helpers": "error",
+    "bun/react-no-namespace-hooks": "error",
+    "consistent-this": "error",
+    "constructor-super": "error",
+    "default-case-last": "error",
+    "default-param-last": "error",
+    "dot-notation": "error",
+    "for-direction": "error",
+    "func-name-matching": "error",
+    "getter-return": "error",
+    "global-require": "error",
+    "grouped-accessor-pairs": "error",
+    "guard-for-in": "error",
+    "handle-callback-err": "error",
+    "id-blacklist": "error",
+    "id-denylist": "error",
+    "id-match": "error",
+    "import/default": "error",
+    "import/enforce-node-protocol-usage": "error",
+    "import/export": "error",
+    "import/extensions": "error",
+    "import/named": "error",
+    "import/namespace": "error",
+    "import/no-absolute-path": "error",
+    "import/no-amd": "error",
+    "import/no-commonjs": "error",
+    "import/no-cycle": "error",
+    "import/no-dynamic-require": "error",
+    "import/no-empty-named-blocks": "error",
+    "import/no-extraneous-dependencies": "error",
+    "import/no-import-module-exports": "error",
+    "import/no-mutable-exports": "error",
+    "import/no-named-default": "error",
+    "import/no-restricted-paths": "error",
+    "import/no-self-import": "error",
+    "import/no-unused-modules": "error",
+    "import/no-useless-path-segments": "error",
+    "import/no-webpack-loader-syntax": "error",
+    "jsx_a11y/alt-text": "error",
+    "jsx_a11y/anchor-ambiguous-text": "error",
+    "jsx_a11y/anchor-has-content": "error",
+    "jsx_a11y/anchor-is-valid": "error",
+    "jsx_a11y/aria-activedescendant-has-tabindex": "error",
+    "jsx_a11y/aria-props": "error",
+    "jsx_a11y/aria-proptypes": "error",
+    "jsx_a11y/aria-role": "error",
+    "jsx_a11y/aria-unsupported-elements": "error",
+    "jsx_a11y/autocomplete-valid": "error",
+    "jsx_a11y/heading-has-content": "error",
+    "jsx_a11y/html-has-lang": "error",
+    "jsx_a11y/iframe-has-title": "error",
+    "jsx_a11y/img-redundant-alt": "error",
+    "jsx_a11y/interactive-supports-focus": "error",
+    "jsx_a11y/lang": "error",
+    "jsx_a11y/mouse-events-have-key-events": "error",
+    "jsx_a11y/no-access-key": "error",
+    "jsx_a11y/no-aria-hidden-on-focusable": "error",
+    "jsx_a11y/no-distracting-elements": "error",
+    "jsx_a11y/no-interactive-element-to-noninteractive-role": "error",
+    "jsx_a11y/no-noninteractive-tabindex": "error",
+    "jsx_a11y/no-redundant-roles": "error",
+    "jsx_a11y/role-has-required-aria-props": "error",
+    "jsx_a11y/role-supports-aria-props": "error",
+    "jsx_a11y/scope": "error",
+    "jsx_a11y/tabindex-no-positive": "error",
+    "logical-assignment-operators": "error",
+    "max-depth": "error",
+    "max-nested-callbacks": "error",
+    "no-array-constructor": "error",
+    "no-async-promise-executor": "error",
+    "no-buffer-constructor": "error",
+    "no-caller": "error",
+    "no-case-declarations": "error",
+    "no-catch-shadow": "error",
+    "no-class-assign": "error",
+    "no-compare-neg-zero": "error",
+    "no-cond-assign": "error",
+    "no-const-assign": "error",
+    "no-constant-binary-expression": "error",
+    "no-constant-condition": "error",
+    "no-constructor-return": "error",
+    "no-control-regex": "error",
+    "no-debugger": "error",
+    "no-delete-var": "error",
+    "no-div-regex": "error",
+    "no-dupe-args": "error",
+    "no-dupe-class-members": "error",
+    "no-dupe-else-if": "error",
+    "no-dupe-keys": "error",
+    "no-duplicate-case": "error",
+    "no-else-return": "error",
+    "no-empty": "error",
+    "no-empty-character-class": "error",
+    "no-empty-pattern": "error",
+    "no-empty-static-block": "error",
+    "no-eval": "error",
+    "no-ex-assign": "error",
+    "no-extend-native": "error",
+    "no-extra-bind": "error",
+    "no-extra-boolean-cast": "error",
+    "no-extra-label": "error",
+    "no-fallthrough": "error",
+    "no-func-assign": "error",
+    "no-global-assign": "error",
+    "no-implicit-globals": "error",
+    "no-implied-eval": "error",
+    "no-import-assign": "error",
+    "no-inner-declarations": "error",
+    "no-invalid-regexp": "error",
+    "no-invalid-this": "error",
+    "no-irregular-whitespace": "error",
+    "no-iterator": "error",
+    "no-label-var": "error",
+    "no-labels": "error",
+    "no-lone-blocks": "error",
+    "no-lonely-if": "error",
+    "no-loop-func": "error",
+    "no-loss-of-precision": "error",
+    "no-misleading-character-class": "error",
+    "no-mixed-requires": "error",
+    "no-multi-assign": "error",
+    "no-multi-str": "error",
+    "no-native-reassign": "error",
+    "no-negated-in-lhs": "error",
+    "no-new": "error",
+    "no-new-func": "error",
+    "no-new-native-nonconstructor": "error",
+    "no-new-object": "error",
+    "no-new-require": "error",
+    "no-new-symbol": "error",
+    "no-new-wrappers": "error",
+    "no-nonoctal-decimal-escape": "error",
+    "no-obj-calls": "error",
+    "no-object-constructor": "error",
+    "no-octal": "error",
+    "no-octal-escape": "error",
+    "no-param-reassign": "error",
+    "no-path-concat": "error",
+    "no-proto": "error",
+    "no-prototype-builtins": "error",
+    "no-redeclare": "error",
+    "no-regex-spaces": "error",
+    "no-restricted-exports": "error",
+    "no-restricted-globals": "error",
+    "no-restricted-imports": "error",
+    "no-restricted-modules": "error",
+    "no-restricted-properties": "error",
+    "no-return-assign": "error",
+    "no-return-await": "error",
+    "no-self-assign": "error",
+    "no-self-compare": "error",
+    "no-sequences": "error",
+    "no-setter-return": "error",
+    "no-shadow-restricted-names": "error",
+    "no-sparse-arrays": "error",
+    "no-this-before-super": "error",
+    "no-throw-literal": "error",
+    "no-unassigned-vars": "error",
+    "no-undef-init": "error",
+    "no-unexpected-multiline": "error",
+    "no-unmodified-loop-condition": "error",
+    "no-unneeded-ternary": "error",
+    "no-unreachable": "error",
+    "no-unreachable-loop": "error",
+    "no-unsafe-finally": "error",
+    "no-unsafe-negation": "error",
+    "no-unsafe-optional-chaining": "error",
+    "no-unused-expressions": "error",
+    "no-unused-labels": "error",
+    "no-unused-private-class-members": "error",
+    "no-unused-vars": "error",
+    "no-useless-assignment": "error",
+    "no-useless-backreference": "error",
+    "no-useless-call": "error",
+    "no-useless-catch": "error",
+    "no-useless-computed-key": "error",
+    "no-useless-concat": "error",
+    "no-useless-constructor": "error",
+    "no-useless-escape": "error",
+    "no-useless-rename": "error",
+    "no-useless-return": "error",
+    "no-var": "error",
+    "no-warning-comments": "error",
+    "no-with": "error",
+    "node/exports-style": "error",
+    "node/global-require": "error",
+    "node/handle-callback-err": "error",
+    "node/no-exports-assign": "error",
+    "node/no-mixed-requires": "error",
+    "node/no-new-require": "error",
+    "node/no-path-concat": "error",
+    "node/no-unsupported-features/es-builtins": "error",
+    "object-shorthand": "error",
+    "operator-assignment": "error",
+    "oxc/approx-constant": "error",
+    "oxc/bad-array-method-on-arguments": "error",
+    "oxc/bad-bitwise-operator": "error",
+    "oxc/bad-char-at-comparison": "error",
+    "oxc/bad-comparison-sequence": "error",
+    "oxc/bad-match-all-arg": "error",
+    "oxc/bad-min-max-func": "error",
+    "oxc/bad-object-literal-comparison": "error",
+    "oxc/bad-replace-all-arg": "error",
+    "oxc/branches-sharing-code": "error",
+    "oxc/const-comparisons": "error",
+    "oxc/double-comparisons": "error",
+    "oxc/erasing-op": "error",
+    "oxc/misrefactored-assign-op": "error",
+    "oxc/missing-throw": "error",
+    "oxc/no-accumulating-spread": "error",
+    "oxc/no-async-endpoint-handlers": "error",
+    "oxc/no-const-enum": "error",
+    "oxc/no-this-in-exported-function": "error",
+    "oxc/number-arg-out-of-range": "error",
+    "oxc/only-used-in-recursion": "error",
+    "oxc/uninvoked-array-callback": "error",
+    "prefer-const": "error",
+    "prefer-numeric-literals": "error",
+    "prefer-object-has-own": "error",
+    "prefer-object-spread": "error",
+    "prefer-promise-reject-errors": "error",
+    "prefer-regex-literals": "error",
+    "prefer-rest-params": "error",
+    "prefer-spread": "error",
+    "preserve-caught-error": "error",
+    "promise/no-multiple-resolved": "error",
+    "promise/no-new-statics": "error",
+    "promise/no-promise-in-callback": "error",
+    "promise/no-return-in-finally": "error",
+    "promise/no-return-wrap": "error",
+    "promise/spec-only": "error",
+    "promise/valid-params": "error",
+    "radix": "error",
+    "react/boolean-prop-naming": "error",
+    "react/capitalized-calls": "error",
+    "react/checked-requires-onchange-or-readonly": "error",
+    "react/component-hook-factories": "error",
+    "react/default-props-match-prop-types": "error",
+    "react/display-name": "error",
+    "react/fbt": "error",
+    "react/forbid-dom-props": "error",
+    "react/forbid-elements": "error",
+    "react/forbid-foreign-prop-types": "error",
+    "react/forbid-prop-types": "error",
+    "react/forward-ref-uses-ref": "error",
+    "react/hooks": "error",
+    "react/iframe-missing-sandbox": "error",
+    "react/invariant": "error",
+    "react/jsx-boolean-value": "error",
+    "react/jsx-closing-tag-location": "error",
+    "react/jsx-curly-brace-presence": "error",
+    "react/jsx-curly-spacing": "error",
+    "react/jsx-equals-spacing": "error",
+    "react/jsx-first-prop-new-line": "error",
+    "react/jsx-fragments": "error",
+    "react/jsx-key": "error",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/jsx-no-constructed-context-values": "error",
+    "react/jsx-no-duplicate-props": "error",
+    "react/jsx-no-script-url": "error",
+    "react/jsx-no-target-blank": "error",
+    "react/jsx-no-undef": "error",
+    "react/jsx-pascal-case": "error",
+    "react/jsx-props-no-multi-spaces": "error",
+    "react/jsx-props-no-spread-multi": "error",
+    "react/jsx-sort-default-props": "error",
+    "react/jsx-tag-spacing": "error",
+    "react/jsx-uses-react": "error",
+    "react/jsx-uses-vars": "error",
+    "react/jsx-wrap-multilines": "error",
+    "react/memoized-effect-dependencies": "error",
+    "react/no-access-state-in-setstate": "error",
+    "react/no-adjacent-inline-elements": "error",
+    "react/no-arrow-function-lifecycle": "error",
+    "react/no-children-prop": "error",
+    "react/no-clone-element": "error",
+    "react/no-danger": "error",
+    "react/no-danger-with-children": "error",
+    "react/no-deriving-state-in-effects": "error",
+    "react/no-did-mount-set-state": "error",
+    "react/no-did-update-set-state": "error",
+    "react/no-direct-mutation-state": "error",
+    "react/no-find-dom-node": "error",
+    "react/no-invalid-html-attribute": "error",
+    "react/no-is-mounted": "error",
+    "react/no-react-children": "error",
+    "react/no-redundant-should-component-update": "error",
+    "react/no-render-return-value": "error",
+    "react/no-set-state": "error",
+    "react/no-string-refs": "error",
+    "react/no-this-in-sfc": "error",
+    "react/no-typos": "error",
+    "react/no-unknown-property": "error",
+    "react/no-unsafe": "error",
+    "react/no-unstable-nested-components": "error",
+    "react/no-unused-class-component-methods": "error",
+    "react/no-unused-prop-types": "error",
+    "react/no-unused-state": "error",
+    "react/no-will-update-set-state": "error",
+    "react/prefer-es6-class": "error",
+    "react/prefer-exact-props": "error",
+    "react/prefer-function-component": "error",
+    "react/prefer-stateless-function": "error",
+    "react/prop-types": "error",
+    "react/require-optimization": "error",
+    "react/require-render-return": "error",
+    "react/rule-suppression": "error",
+    "react/self-closing-comp": "error",
+    "react/sort-comp": "error",
+    "react/sort-default-props": "error",
+    "react/sort-prop-types": "error",
+    "react/state-in-constructor": "error",
+    "react/static-property-placement": "error",
+    "react/style-prop-object": "error",
+    "react/syntax": "error",
+    "react/void-dom-elements-no-children": "error",
+    "react/void-use-memo": "error",
+    "require-yield": "error",
+    "sort-vars": "error",
+    "strict": "error",
+    "symbol-description": "error",
+    "typescript/adjacent-overload-signatures": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/ban-tslint-comment": "error",
+    "typescript/ban-types": "error",
+    "typescript/class-literal-property-style": "error",
+    "typescript/consistent-generic-constructors": "error",
+    "typescript/consistent-indexed-object-style": "error",
+    "typescript/consistent-type-assertions": "error",
+    "typescript/consistent-type-exports": "error",
+    "typescript/default-param-last": "error",
+    "typescript/dot-notation": "error",
+    "typescript/no-array-constructor": "error",
+    "typescript/no-array-delete": "error",
+    "typescript/no-confusing-non-null-assertion": "error",
+    "typescript/no-dupe-class-members": "error",
+    "typescript/no-duplicate-enum-values": "error",
+    "typescript/no-duplicate-type-constituents": "error",
+    "typescript/no-empty-interface": "error",
+    "typescript/no-empty-object-type": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-extra-non-null-assertion": "error",
+    "typescript/no-extraneous-class": "error",
+    "typescript/no-for-in-array": "error",
+    "typescript/no-generated-empty-object-type": "error",
+    "typescript/no-implied-eval": "error",
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/no-inferrable-types": "error",
+    "typescript/no-invalid-this": "error",
+    "typescript/no-loop-func": "error",
+    "typescript/no-loss-of-precision": "error",
+    "typescript/no-meaningless-void-operator": "error",
+    "typescript/no-misused-new": "error",
+    "typescript/no-mixed-enums": "error",
+    "typescript/no-namespace": "error",
+    "typescript/no-non-null-asserted-nullish-coalescing": "error",
+    "typescript/no-non-null-asserted-optional-chain": "error",
+    "typescript/no-redeclare": "error",
+    "typescript/no-redundant-type-constituents": "error",
+    "typescript/no-require-imports": "error",
+    "typescript/no-restricted-types": "error",
+    "typescript/no-this-alias": "error",
+    "typescript/no-unnecessary-parameter-property-assignment": "error",
+    "typescript/no-unnecessary-qualifier": "error",
+    "typescript/no-unnecessary-template-expression": "error",
+    "typescript/no-unnecessary-type-arguments": "error",
+    "typescript/no-unnecessary-type-constraint": "error",
+    "typescript/no-unnecessary-type-conversion": "error",
+    "typescript/no-unnecessary-type-parameters": "error",
+    "typescript/no-unsafe-declaration-merging": "error",
+    "typescript/no-unsafe-enum-assignment": "error",
+    "typescript/no-unsafe-enum-comparison": "error",
+    "typescript/no-unsafe-function-type": "error",
+    "typescript/no-unsafe-unary-minus": "error",
+    "typescript/no-unused-expressions": "error",
+    "typescript/no-unused-private-class-members": "error",
+    "typescript/no-unused-vars": [
+      "error",
+      {
+        "vars": "all",
+        "args": "after-used",
+        "caughtErrors": "all",
+        "ignoreRestSiblings": false,
+        "varsIgnorePattern": "^$",
+        "argsIgnorePattern": "^$",
+        "caughtErrorsIgnorePattern": "^$",
+        "destructuredArrayIgnorePattern": "^$"
+      }
+    ],
+    "typescript/no-useless-constructor": "error",
+    "typescript/no-useless-default-assignment": "error",
+    "typescript/no-useless-empty-export": "error",
+    "typescript/no-var-requires": "error",
+    "typescript/no-wrapper-object-types": "error",
+    "typescript/only-throw-error": "error",
+    "typescript/parameter-properties": "error",
+    "typescript/prefer-as-const": "error",
+    "typescript/prefer-enum-initializers": "error",
+    "typescript/prefer-find": "error",
+    "typescript/prefer-for-of": "error",
+    "typescript/prefer-function-type": "error",
+    "typescript/prefer-includes": "error",
+    "typescript/prefer-literal-enum-member": "error",
+    "typescript/prefer-namespace-keyword": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/prefer-readonly": "error",
+    "typescript/prefer-reduce-type-parameter": "error",
+    "typescript/prefer-return-this-type": "error",
+    "typescript/prefer-string-starts-ends-with": "error",
+    "typescript/prefer-ts-expect-error": "error",
+    "typescript/related-getter-setter-pairs": "error",
+    "typescript/restrict-plus-operands": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/return-await": "error",
+    "typescript/triple-slash-reference": "error",
+    "typescript/typedef": "error",
+    "typescript/unified-signatures": "error",
+    "unicode-bom": "error",
+    "unicorn/consistent-assert": "error",
+    "unicorn/consistent-date-clone": "error",
+    "unicorn/consistent-empty-array-spread": "error",
+    "unicorn/consistent-template-literal-escape": "error",
+    "unicorn/custom-error-definition": "error",
+    "unicorn/empty-brace-spaces": "error",
+    "unicorn/error-message": "error",
+    "unicorn/explicit-length-check": "error",
+    "unicorn/explicit-timer-delay": "error",
+    "unicorn/new-for-builtins": "error",
+    "unicorn/no-accessor-recursion": "error",
+    "unicorn/no-array-fill-with-reference-type": "error",
+    "unicorn/no-array-method-this-argument": "error",
+    "unicorn/no-await-in-promise-methods": "error",
+    "unicorn/no-confusing-array-with": "error",
+    "unicorn/no-console-spaces": "error",
+    "unicorn/no-document-cookie": "error",
+    "unicorn/no-empty-file": "error",
+    "unicorn/no-hex-escape": "error",
+    "unicorn/no-immediate-mutation": "error",
+    "unicorn/no-instanceof-array": "error",
+    "unicorn/no-instanceof-builtins": "error",
+    "unicorn/no-invalid-fetch-options": "error",
+    "unicorn/no-invalid-remove-event-listener": "error",
+    "unicorn/no-length-as-slice-end": "error",
+    "unicorn/no-lonely-if": "error",
+    "unicorn/no-magic-array-flat-depth": "error",
+    "unicorn/no-new-array": "error",
+    "unicorn/no-new-buffer": "error",
+    "unicorn/no-single-promise-in-promise-methods": "error",
+    "unicorn/no-static-only-class": "error",
+    "unicorn/no-thenable": "error",
+    "unicorn/no-this-assignment": "error",
+    "unicorn/no-typeof-undefined": "error",
+    "unicorn/no-unnecessary-array-flat-depth": "error",
+    "unicorn/no-unnecessary-array-splice-count": "error",
+    "unicorn/no-unnecessary-await": "error",
+    "unicorn/no-unnecessary-slice-end": "error",
+    "unicorn/no-unreadable-iife": "error",
+    "unicorn/no-useless-error-capture-stack-trace": "error",
+    "unicorn/no-useless-fallback-in-spread": "error",
+    "unicorn/no-useless-iterator-to-array": "error",
+    "unicorn/no-useless-length-check": "error",
+    "unicorn/no-useless-spread": "error",
+    "unicorn/no-useless-switch-case": "error",
+    "unicorn/prefer-array-find": "error",
+    "unicorn/prefer-array-flat": "error",
+    "unicorn/prefer-array-flat-map": "error",
+    "unicorn/prefer-array-index-of": "error",
+    "unicorn/prefer-array-some": "error",
+    "unicorn/prefer-bigint-literals": "error",
+    "unicorn/prefer-class-fields": "error",
+    "unicorn/prefer-classlist-toggle": "error",
+    "unicorn/prefer-date-now": "error",
+    "unicorn/prefer-default-parameters": "error",
+    "unicorn/prefer-dom-node-remove": "error",
+    "unicorn/prefer-dom-node-text-content": "error",
+    "unicorn/prefer-event-target": "error",
+    "unicorn/prefer-includes": "error",
+    "unicorn/prefer-keyboard-event-key": "error",
+    "unicorn/prefer-logical-operator-over-ternary": "error",
+    "unicorn/prefer-math-min-max": "error",
+    "unicorn/prefer-math-trunc": "error",
+    "unicorn/prefer-modern-dom-apis": "error",
+    "unicorn/prefer-modern-math-apis": "error",
+    "unicorn/prefer-module": "error",
+    "unicorn/prefer-native-coercion-functions": "error",
+    "unicorn/prefer-negative-index": "error",
+    "unicorn/prefer-node-protocol": "error",
+    "unicorn/prefer-number-coercion": "error",
+    "unicorn/prefer-number-properties": "error",
+    "unicorn/prefer-object-from-entries": "error",
+    "unicorn/prefer-optional-catch-binding": "error",
+    "unicorn/prefer-prototype-methods": "error",
+    "unicorn/prefer-reflect-apply": "error",
+    "unicorn/prefer-regexp-test": "error",
+    "unicorn/prefer-set-size": "error",
+    "unicorn/prefer-single-call": "error",
+    "unicorn/prefer-string-slice": "error",
+    "unicorn/prefer-string-starts-ends-with": "error",
+    "unicorn/prefer-string-trim-start-end": "error",
+    "unicorn/require-array-join-separator": "error",
+    "unicorn/require-module-attributes": "error",
+    "unicorn/require-module-specifiers": "error",
+    "unicorn/require-number-to-fixed-digits-argument": "error",
+    "unicorn/require-post-message-target-origin": "error",
+    "unicorn/switch-case-break-position": "error",
+    "unicorn/text-encoding-identifier-case": "error",
+    "unicorn/throw-new-error": "error",
+    "use-isnan": "error",
+    "valid-typeof": "error",
+    "vars-on-top": "error",
+    "vitest/consistent-each-for": "error",
+    "vitest/consistent-vitest-vi": "error",
+    "vitest/hoisted-apis-on-top": "error",
+    "vitest/max-nested-describe": "error",
+    "vitest/no-alias-methods": "error",
+    "vitest/no-commented-out-tests": "error",
+    "vitest/no-conditional-tests": "error",
+    "vitest/no-disabled-tests": "error",
+    "vitest/no-duplicate-hooks": "error",
+    "vitest/no-focused-tests": "error",
+    "vitest/no-identical-title": "error",
+    "vitest/no-import-node-test": "error",
+    "vitest/no-interpolation-in-snapshots": "error",
+    "vitest/no-large-snapshots": "error",
+    "vitest/no-mocks-import": "error",
+    "vitest/no-restricted-matchers": "error",
+    "vitest/no-restricted-vi-methods": "error",
+    "vitest/no-standalone-expect": "error",
+    "vitest/no-test-prefixes": "error",
+    "vitest/no-test-return-statement": "error",
+    "vitest/no-unneeded-async-expect-function": "error",
+    "vitest/prefer-called-exactly-once-with": "error",
+    "vitest/prefer-each": "error",
+    "vitest/prefer-hooks-in-order": "error",
+    "vitest/prefer-hooks-on-top": "error",
+    "vitest/prefer-importing-vitest-globals": "error",
+    "vitest/prefer-snapshot-hint": "error",
+    "vitest/prefer-spy-on": "error",
+    "vitest/prefer-to-be": "error",
+    "vitest/prefer-to-be-object": "error",
+    "vitest/prefer-to-have-been-called-times": "error",
+    "vitest/prefer-todo": "error",
+    "vitest/require-awaited-expect-poll": "error",
+    "vitest/require-local-test-context-for-concurrent-snapshots": "error",
+    "vitest/valid-expect-in-promise": "error",
+    "vitest/valid-title": "error",
+    "vitest/warn-todo": "error",
+    "yoda": "error"
+  },
+  "overrides": [
+    {
+      "files": [
+        "backend/**",
+        "packages/cli/**",
+        "packages/integrations/**",
+        "packages/server/**"
+      ],
+      "env": {
+        "node": true
+      },
+      "rules": {
+        "typescript/no-unused-vars": [
+          "error",
+          {
+            "vars": "all",
+            "args": "after-used",
+            "caughtErrors": "all",
+            "ignoreRestSiblings": false,
+            "varsIgnorePattern": "^_",
+            "argsIgnorePattern": "^_",
+            "caughtErrorsIgnorePattern": "^$",
+            "destructuredArrayIgnorePattern": "^$"
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "dashboard/**",
+        "widget/**",
+        "packages/core/**",
+        "packages/react/**",
+        "packages/web/**",
+        "packages/replay/**"
+      ],
+      "env": {
+        "browser": true
+      }
+    },
+    {
+      "files": [
+        "backend/**",
+        "dashboard/**",
+        "widget/**",
+        "packages/**"
+      ],
+      "rules": {
+        "typescript/no-non-null-assertion": "error"
+      }
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "backend/test/**"
+      ],
+      "rules": {
+        "typescript/no-non-null-assertion": "off"
+      }
+    },
+    {
+      "files": [
+        "dashboard/**",
+        "widget/**",
+        "packages/react/**",
+        "packages/web/**",
+        "packages/replay/**"
+      ],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        "react/exhaustive-deps": "warn",
+        "react/static-components": "error",
+        "react/use-memo": "error",
+        "react/preserve-manual-memoization": "error",
+        "react/incompatible-library": "warn",
+        "react/immutability": "error",
+        "react/globals": "error",
+        "react/refs": "error",
+        "react/set-state-in-effect": "error",
+        "react/error-boundaries": "error",
+        "react/purity": "error",
+        "react/set-state-in-render": "error",
+        "react/unsupported-syntax": "warn",
+        "react/config": "error",
+        "react/gating": "error"
+      }
+    },
+    {
+      "files": [
+        "dashboard/**",
+        "widget/**"
+      ],
+      "rules": {
+        "react/only-export-components": [
+          "error",
+          {
+            "allowConstantExport": true
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "dashboard/**"
+      ],
+      "rules": {
+        "no-restricted-syntax": [
+          "error",
+          {
+            "selector": "JSXOpeningElement[name.name='select']",
+            "message": "Use <Select> from components/ui/select, so every picker opens the app's own menu."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "(^|/)(env|from-env|app|convex-client)\\.ts$|(^|/)(store|storage|email)/index\\.ts$|^\\.?/index\\.ts$|(^|/)db/client\\.ts$",
+                "allowTypeImports": true,
+                "message": "This reads the environment or a process-wide singleton. Take it from the app's deps (c.get(\"deps\")) instead."
+              },
+              {
+                "group": [
+                  "drizzle-orm",
+                  "drizzle-orm/*",
+                  "postgres",
+                  "**/db/schema",
+                  "**/db/schema/*",
+                  "**/db/schema.ts"
+                ],
+                "message": "Only the Postgres store (src/store/postgres.ts, src/db/) talks to Drizzle. Add a Store method and implement it in every store."
+              }
+            ]
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "process",
+            "property": "env",
+            "message": "Read settings through src/env.ts and pass them in deps (from-env.ts)."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/**/*.test.ts",
+        "backend/src/env.ts",
+        "backend/src/from-env.ts",
+        "backend/src/app.ts",
+        "backend/src/index.ts",
+        "backend/src/azure.ts",
+        "backend/src/worker.ts",
+        "backend/src/storage/index.ts",
+        "backend/src/email/index.ts",
+        "backend/src/convex-client.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "drizzle-orm",
+                  "drizzle-orm/*",
+                  "postgres",
+                  "**/db/schema",
+                  "**/db/schema/*",
+                  "**/db/schema.ts"
+                ],
+                "message": "Only the Postgres store (src/store/postgres.ts, src/db/) talks to Drizzle. Add a Store method and implement it in every store."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/db/**",
+        "backend/src/store/postgres.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "(^|/)(env|from-env|app|convex-client)\\.ts$|(^|/)(store|storage|email)/index\\.ts$|^\\.?/index\\.ts$|(^|/)db/client\\.ts$",
+                "allowTypeImports": true,
+                "message": "This reads the environment or a process-wide singleton. Take it from the app's deps (c.get(\"deps\")) instead."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/src/store/index.ts",
+        "backend/src/db/client.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "backend/src/env.ts"
+      ],
+      "rules": {
+        "no-restricted-properties": "off"
+      }
+    },
+    {
+      "files": [
+        "backend/test/*.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "drizzle-orm",
+                  "drizzle-orm/*",
+                  "postgres",
+                  "convex/browser",
+                  "**/db/client.ts",
+                  "**/convex-client.ts"
+                ],
+                "message": "Seed with test/helpers.ts and read back with `stored` from test/harness.ts, so every store is tested."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/test/convex.int.test.ts",
+        "backend/test/postgres.int.test.ts",
+        "backend/test/test-db.int.test.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "backend/convex/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/_generated/server"
+                ],
+                "importNames": [
+                  "query",
+                  "mutation",
+                  "action",
+                  "internalQuery",
+                  "internalMutation",
+                  "internalAction",
+                  "httpAction"
+                ],
+                "message": "Build Convex functions with serverQuery/serverMutation (convex/lib/server.ts): a bare one is callable by anyone with the URL."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "backend/convex/lib/server.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/cli/src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@tellfix/shared",
+                "allowTypeImports": true,
+                "message": "Shared is types only here: the browser tests run the CLI from source without shared built. Use `import type`."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "node:fs",
+                  "node:fs/*",
+                  "node:child_process",
+                  "fs",
+                  "fs/*",
+                  "child_process"
+                ],
+                "message": "Go through Io (src/io.ts) so the command runs in a test with fakeIo()."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "Go through Io (src/io.ts); only bin.ts, standalone.ts and node-io.ts touch process."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/cli/src/bin.ts",
+        "packages/cli/src/standalone.ts",
+        "packages/cli/src/node-io.ts",
+        "packages/cli/src/**/*.test.ts",
+        "packages/cli/src/**/*.test.tsx",
+        "packages/cli/src/**/test/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@tellfix/shared",
+                "allowTypeImports": true,
+                "message": "Shared is types only here. Use `import type`."
+              }
+            ],
+            "patterns": []
+          }
+        ],
+        "no-restricted-globals": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/core/src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "rrweb",
+                  "rrweb/*",
+                  "rrweb-*",
+                  "@rrweb/*",
+                  "modern-screenshot",
+                  "modern-screenshot/*"
+                ],
+                "allowTypeImports": true,
+                "message": "Reach rrweb and modern-screenshot through a CaptureLoader (loader.ts): importing core must load nothing."
+              },
+              {
+                "group": [
+                  "react",
+                  "react/*",
+                  "react-dom",
+                  "react-dom/*"
+                ],
+                "message": "Core has no React; UI lives in packages/react and widget/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/core/src/loader.ts",
+        "packages/core/src/**/*.test.ts",
+        "packages/core/src/**/*.test.tsx",
+        "packages/core/src/**/test/**"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "packages/integrations/src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "node:*"
+                ],
+                "message": "Web platform APIs only (fetch, crypto.subtle): hosts include Workers."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/server/src/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "node:*",
+                  "hono",
+                  "hono/*",
+                  "drizzle-orm",
+                  "drizzle-orm/*"
+                ],
+                "message": "No framework and no I/O here: that belongs in backend/."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/integrations/src/**/*.test.ts",
+        "packages/integrations/src/**/*.test.tsx",
+        "packages/integrations/src/**/test/**",
+        "packages/server/src/**/*.test.ts",
+        "packages/server/src/**/*.test.tsx",
+        "packages/server/src/**/test/**"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "widget/src/components/**/*.tsx",
+        "widget/src/components/**/*.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/lib/widget-store",
+                  "**/lib/widget-store.ts",
+                  "@tellfix/react"
+                ],
+                "message": "Screens are controlled: take props and call callbacks. Wire the store or a Draft in App.tsx (or DraftMarkup)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "widget/src/components/DraftMarkup.tsx",
+        "widget/src/components/**/*.test.ts",
+        "widget/src/components/**/*.test.tsx",
+        "widget/src/components/**/test/**"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "widget/src/index.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "./components/*",
+                  "./ui.ts",
+                  "./markup.ts",
+                  "./App.tsx",
+                  "./widget-ui.tsx",
+                  "./slots.ts"
+                ],
+                "allowTypeImports": true,
+                "message": "index.ts may only `export type` from the screens: a runtime import pulls the whole UI into every host's first load."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/web/src/**/*.ts",
+        "packages/web/src/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "@tellfix/widget/ui",
+                  "@tellfix/widget/markup",
+                  "**/ui.ts",
+                  "**/markup.ts"
+                ],
+                "allowTypeImports": true,
+                "message": "Only ui.ts and markup.ts carry the screens: from any other entry a runtime import pulls the whole UI into every host's first load."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "packages/web/src/ui.ts",
+        "packages/web/src/markup.ts",
+        "packages/web/src/**/*.test.ts",
+        "packages/web/src/**/*.test.tsx"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
+    {
+      "files": [
+        "dashboard/src/**/*.ts",
+        "dashboard/src/**/*.tsx"
+      ],
+      "rules": {
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "fetch",
+            "message": "Call the backend through src/lib/api.ts: it handles the 401 redirect and error unwrapping."
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "fetch",
+            "message": "Call the backend through src/lib/api.ts: it handles the 401 redirect and error unwrapping."
+          },
+          {
+            "object": "globalThis",
+            "property": "fetch",
+            "message": "Call the backend through src/lib/api.ts: it handles the 401 redirect and error unwrapping."
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "dashboard/src/lib/**",
+        "dashboard/src/**/*.test.ts",
+        "dashboard/src/**/*.test.tsx"
+      ],
+      "rules": {
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@tellfix/e2e",
+  "private": true,
+  "version": "0.0.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "Browser tests over the real backend and dashboard, and (e2e:frameworks) an app per framework that installs the web SDK from npm. Not part of verify: needs Postgres and a Playwright browser.",
+  "scripts": {
+    "typecheck": "bun check -p tsconfig.json",
+    "e2e": "playwright test",
+    "e2e:frameworks": "playwright test -c playwright.frameworks.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.63.0",
+    "@types/node": "catalog:",
+    "typescript": "catalog:"
+  }
+}

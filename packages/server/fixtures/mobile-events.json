@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "events": [
+    { "at": 94000, "type": "launch" },
+    { "at": 93500, "type": "screen", "name": "Home", "class": "HomeViewController" },
+    { "at": 88200, "type": "tap", "label": "Cart", "id": "tab.cart", "element": "tab", "x": 236, "y": 812 },
+    { "at": 87900, "type": "screen", "name": "Cart", "class": "CartViewController" },
+    { "at": 80100, "type": "scroll", "target": "Cart items", "direction": "down" },
+    { "at": 79600, "type": "scroll", "target": "Cart items", "direction": "down" },
+    { "at": 72000, "type": "tap", "label": "Checkout", "id": "cart.checkout", "element": "button", "x": 196, "y": 760 },
+    { "at": 71700, "type": "screen", "name": "Checkout", "class": "CheckoutViewController" },
+    { "at": 60300, "type": "input", "field": "Card number" },
+    { "at": 41000, "type": "app", "state": "background" },
+    { "at": 35000, "type": "app", "state": "foreground" },
+    { "at": 34800, "type": "network", "status": "cellular" },
+    { "at": 12400, "type": "tap", "label": "Pay now", "id": "checkout.pay", "element": "button", "x": 195, "y": 668 },
+    { "at": 12100, "type": "log", "level": "error", "message": "PaymentService: card token request failed (HTTP 502)" },
+    { "at": 9800, "type": "tap", "label": "Pay now", "id": "checkout.pay", "element": "button", "x": 195, "y": 668 }
+  ]
+}

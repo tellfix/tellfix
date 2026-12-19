@@ -1,0 +1,123 @@
+{%- comment -%}
+  The Tellfix app embed: the widget's script tag, printed before </body>.
+
+  The project key is the app's own metafield, written by the Tellfix app's
+  page in the Shopify admin once a project is chosen. Until then, and
+  whenever the visibility setting rules this visitor out, nothing is printed.
+
+  widget.js loads from Tellfix, not from this extension's assets, so the
+  merchant always gets the current widget. Every value from the store goes
+  into an attribute through `escape`; the small script after the tag reads
+  them back and hands them to window.Tellfix once the widget has loaded.
+{%- endcomment -%}
+{%- liquid
+  assign tellfix_key = app.metafields.tellfix.project_key.value
+  assign tellfix_show = false
+  case block.settings.visibility
+    when 'customers'
+      if customer
+        assign tellfix_show = true
+      endif
+    when 'editor'
+      if request.design_mode or request.visual_preview_mode
+        assign tellfix_show = true
+      endif
+    else
+      assign tellfix_show = true
+  endcase
+-%}
+{%- if tellfix_key != blank and tellfix_show -%}
+<script
+  src="https://app.tellfix.app/widget.js"
+  defer
+  data-project="{{ tellfix_key | escape }}"
+  data-endpoint="https://app.tellfix.app/ingest"
+  data-position="{{ block.settings.position | escape }}"
+  data-theme="{{ block.settings.theme | escape }}"
+  data-feature-requests="{% if block.settings.feature_requests %}on{% else %}off{% endif %}"
+></script>
+<script
+  data-tellfix-shopify
+  data-shop="{{ shop.permanent_domain | escape }}"
+  data-template="{{ template.name | escape }}{% if template.suffix != blank %}.{{ template.suffix | escape }}{% endif %}"
+  {%- if request.design_mode %} data-editor="true"{% endif %}
+  {%- if block.settings.identify and customer %}
+  data-customer-id="{{ customer.id | escape }}"
+  data-customer-name="{{ customer.name | escape }}"
+  data-customer-email="{{ customer.email | escape }}"
+  {%- endif %}
+>
+  (function (tag) {
+    var d = tag.dataset;
+    var fields = [
+      { label: "Shop", value: d.shop },
+      { label: "Template", value: d.template },
+    ];
+    if (d.editor) fields.push({ label: "Theme editor", value: "Yes" });
+    var who = d.customerId ? { id: d.customerId, name: d.customerName || undefined, email: d.customerEmail || undefined } : null;
+    document.addEventListener("DOMContentLoaded", function () {
+      var tellfix = window.Tellfix;
+      if (!tellfix) return;
+      tellfix.setFields(fields);
+      if (who) tellfix.identify(who);
+    });
+  })(document.currentScript);
+</script>
+{%- endif -%}
+
+{% schema %}
+{
+  "name": "Tellfix feedback",
+  "target": "body",
+  "settings": [
+    {
+      "type": "select",
+      "id": "visibility",
+      "label": "Who sees the button",
+      "options": [
+        { "value": "everyone", "label": "Everyone" },
+        { "value": "customers", "label": "Signed-in customers only" },
+        { "value": "editor", "label": "Only in the theme editor" }
+      ],
+      "default": "everyone",
+      "info": "Only in the theme editor shows it to you and your staff while you work on the store, and to no shoppers."
+    },
+    {
+      "type": "select",
+      "id": "position",
+      "label": "Button position",
+      "options": [
+        { "value": "bottom-right", "label": "Bottom right" },
+        { "value": "bottom-left", "label": "Bottom left" },
+        { "value": "top-right", "label": "Top right" },
+        { "value": "top-left", "label": "Top left" }
+      ],
+      "default": "bottom-right"
+    },
+    {
+      "type": "select",
+      "id": "theme",
+      "label": "Colours",
+      "options": [
+        { "value": "system", "label": "Match the visitor's device" },
+        { "value": "light", "label": "Light" },
+        { "value": "dark", "label": "Dark" }
+      ],
+      "default": "system"
+    },
+    {
+      "type": "checkbox",
+      "id": "feature_requests",
+      "label": "Let visitors suggest features",
+      "default": true
+    },
+    {
+      "type": "checkbox",
+      "id": "identify",
+      "label": "Send the customer's name and email with reports",
+      "default": false,
+      "info": "Off by default. When on, reports from signed-in customers say who sent them. You decide what customer data leaves your store: say so in your privacy policy, and answer customers' data requests."
+    }
+  ]
+}
+{% endschema %}

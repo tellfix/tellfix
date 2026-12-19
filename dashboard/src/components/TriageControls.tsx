@@ -1,0 +1,203 @@
+import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronDown, Minus, OctagonAlert, SignalHigh, SignalLow, SignalMedium } from "lucide-react";
+import type { IssueCloseReason, IssuePriority, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
+
+import { menuDigit, useShortcut } from "../lib/keys";
+import { CLOSE_REASONS, PRIORITIES, STATUSES, priorityLabel, statusLabel } from "../lib/triage";
+import { cn } from "../lib/utils";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
+import { Kbd, Tip } from "./ui/tooltip";
+
+export function StatusDot({ status, className }: { status: IssueStatus; className?: string }) {
+  const dot = STATUSES.find((s) => s.value === status)?.dot;
+  return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full bg-current", dot, className)} />;
+}
+
+const PRIORITY_ICON = {
+  urgent: OctagonAlert,
+  high: SignalHigh,
+  medium: SignalMedium,
+  low: SignalLow,
+  none: Minus,
+} as const;
+
+export function PriorityIcon({ priority, className }: { priority: IssuePriority; className?: string }) {
+  const Icon = PRIORITY_ICON[priority];
+  return (
+    <Icon
+      aria-hidden
+      className={cn("size-3.5 shrink-0", priority === "urgent" ? "text-error" : "text-muted", className)}
+    />
+  );
+}
+
+const trigger =
+  "flex h-7 items-center gap-1.5 rounded-md border border-interactive px-2 text-xs text-emphasis hover:bg-interactive-hover data-[state=open]:bg-interactive-hover disabled:opacity-50";
+
+/**
+ * A triage picker: a trigger that says what it does and its key on hover, the
+ * key itself (S, P) to open it, and inside, a number for each item, so a
+ * change is two key presses.
+ */
+function TriageMenu({
+  tip,
+  shortcut,
+  disabled,
+  triggerContent,
+  className,
+  children,
+}: {
+  tip: string;
+  shortcut?: string;
+  disabled?: boolean;
+  triggerContent: ReactNode;
+  className: string;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const show = useCallback(() => setOpen(true), []);
+  useShortcut(shortcut, show, !disabled);
+
+  // Closing hands focus back to the trigger, and focus opens a tooltip: not
+  // for the moment the menu was just used.
+  const [tipOpen, setTipOpen] = useState(false);
+  const closedAt = useRef(0);
+
+  function pickByNumber(e: KeyboardEvent<HTMLDivElement>) {
+    const items = e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    const index = menuDigit(e.key, items.length);
+    if (index === null) return;
+    e.preventDefault();
+    items[index]?.click();
+  }
+
+  return (
+    <DropdownMenu
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) closedAt.current = performance.now();
+      }}
+    >
+      <Tip
+        label={tip}
+        keys={shortcut?.toUpperCase()}
+        open={tipOpen && !open}
+        onOpenChange={(next) => setTipOpen(next && performance.now() - closedAt.current > 300)}
+      >
+        <DropdownMenuTrigger className={trigger} disabled={disabled}>
+          {triggerContent}
+          <ChevronDown className="size-3 text-muted" />
+        </DropdownMenuTrigger>
+      </Tip>
+      <DropdownMenuContent align="start" className={className} onKeyDown={pickByNumber}>
+        {children}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The end of a menu item: a check on the current one, then its number key. */
+function ItemEnd({ current, n }: { current: boolean; n: number }) {
+  return (
+    <span className="ml-auto flex items-center gap-2 pl-3">
+      {current && <Check aria-label="Current" className="size-3.5 text-emphasis" />}
+      <Kbd className="w-2 text-center">{n}</Kbd>
+    </span>
+  );
+}
+
+/** Status picker. Closing goes through a reason, so "closed" is never bare. */
+export function StatusMenu({
+  status,
+  closeReason,
+  onChange,
+  disabled,
+  label,
+  shortcut,
+}: {
+  status?: IssueStatus;
+  closeReason?: IssueCloseReason;
+  onChange: (patch: IssueTriagePatch) => void;
+  disabled?: boolean;
+  /** Trigger text when there is no single current status (bulk edit). */
+  label?: string;
+  /** The key that opens it, while it's on screen. */
+  shortcut?: string;
+}) {
+  const open = STATUSES.filter((s) => s.value !== "closed");
+  return (
+    <TriageMenu
+      tip={status ? "Change status" : (label ?? "Set status")}
+      shortcut={shortcut}
+      disabled={disabled}
+      className="min-w-52"
+      triggerContent={
+        <>
+          {status && <StatusDot status={status} />}
+          {status ? statusLabel(status) : label}
+        </>
+      }
+    >
+      {open.map((s, i) => (
+        <DropdownMenuItem key={s.value} onSelect={() => onChange({ status: s.value })}>
+          <StatusDot status={s.value} />
+          {s.label}
+          <ItemEnd current={status === s.value} n={i + 1} />
+        </DropdownMenuItem>
+      ))}
+      <DropdownMenuLabel className="mt-2 text-xs text-muted">Close as</DropdownMenuLabel>
+      {CLOSE_REASONS.map((r, i) => (
+        <DropdownMenuItem key={r.value} onSelect={() => onChange({ status: "closed", closeReason: r.value })}>
+          <StatusDot status="closed" />
+          {r.label}
+          <ItemEnd current={status === "closed" && closeReason === r.value} n={open.length + i + 1} />
+        </DropdownMenuItem>
+      ))}
+    </TriageMenu>
+  );
+}
+
+export function PriorityMenu({
+  priority,
+  onChange,
+  disabled,
+  label,
+  shortcut,
+}: {
+  priority?: IssuePriority;
+  onChange: (patch: IssueTriagePatch) => void;
+  disabled?: boolean;
+  label?: string;
+  /** The key that opens it, while it's on screen. */
+  shortcut?: string;
+}) {
+  return (
+    <TriageMenu
+      tip={priority ? "Change priority" : (label ?? "Set priority")}
+      shortcut={shortcut}
+      disabled={disabled}
+      className="min-w-48"
+      triggerContent={
+        <>
+          {priority && <PriorityIcon priority={priority} />}
+          {priority ? priorityLabel(priority) : label}
+        </>
+      }
+    >
+      {PRIORITIES.map((p, i) => (
+        <DropdownMenuItem key={p.value} onSelect={() => onChange({ priority: p.value })}>
+          <PriorityIcon priority={p.value} />
+          {p.label}
+          <ItemEnd current={priority === p.value} n={i + 1} />
+        </DropdownMenuItem>
+      ))}
+    </TriageMenu>
+  );
+}

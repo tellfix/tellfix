@@ -1,0 +1,392 @@
+import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { cors } from "hono/cors";
+import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
+import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
+import { z } from "zod";
+
+import { deliverIssue } from "../integrations/dispatch.ts";
+import { embedIssue } from "../lib/embeddings.ts";
+import { cropRegion } from "../lib/crop.ts";
+import { isOriginAllowed } from "../lib/origins.ts";
+import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
+import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
+import { runInBackground } from "../runtime/background.ts";
+import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type ProjectRecord, type Store } from "../store/types.ts";
+import type { Transcriber } from "../transcription/index.ts";
+import type { AppEnv } from "../types.ts";
+
+const AUDIO_EXT: Record<string, string> = {
+  "audio/webm": "webm",
+  "audio/mp4": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/ogg": "ogg",
+  "audio/wav": "wav",
+};
+
+const VIDEO_EXT: Record<string, string> = {
+  "video/webm": "webm",
+  "video/mp4": "mp4",
+};
+
+/** The longest Idempotency-Key taken: a UUID is 36. */
+const IDEMPOTENCY_KEY_MAX = 255;
+
+/** The header's key, null without one, or the 400 for one that isn't
+ *  printable ASCII of a sane length. */
+function idempotencyKey(header: string | undefined): string | null | Response {
+  if (header === undefined) return null;
+  const key = header.trim();
+  if (key.length === 0 || key.length > IDEMPOTENCY_KEY_MAX || !/^[!-~]+$/.test(key)) {
+    return Response.json(
+      { error: `Idempotency-Key must be 1-${IDEMPOTENCY_KEY_MAX} printable ASCII characters` },
+      { status: 400 },
+    );
+  }
+  return key;
+}
+
+export const ingest = new Hono<AppEnv>();
+
+// Public: called cross-origin from arbitrary customer sites, no cookies. The
+// per-project origin allowlist is enforced in the handler (not via CORS).
+// Retry-After is exposed so the widget can say when to try again after a 429.
+ingest.use(
+  "*",
+  cors({ origin: (origin) => origin ?? "*", credentials: false, exposeHeaders: ["Retry-After"] }),
+);
+
+const accessSchema = z.object({
+  projectKey: z.string().max(200),
+  reviewToken: z.string().max(200).optional(),
+});
+
+/** Whether `origin` may send to the project: any, when the project lists none;
+ *  a request with no Origin (curl) too. */
+function originAllowed(project: ProjectRecord, origin: string | undefined): boolean {
+  return !origin || project.allowedOrigins.length === 0 || isOriginAllowed(origin, project.allowedOrigins);
+}
+
+/** Whether the host app said who is reporting. */
+function hasIdentity(identity: CapturedMetadata["identity"]): boolean {
+  return !!identity && Object.values(identity).some((value) => typeof value === "string" && value.trim() !== "");
+}
+
+// Asked by the widget as it loads: should it show on this page view, and does
+// the review link it came with still work. The body is JSON sent as
+// text/plain, so the browser sends it without a preflight. Never cached: a
+// revoked link, or a project turned link-only, shows on the next page load.
+ingest.post(
+  "/access",
+  // The question is a project key and a token: a few hundred bytes.
+  bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+  async (c) => {
+  c.header("Cache-Control", "no-store");
+  const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
+  const parsed = accessSchema.safeParse(raw);
+  if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+  const { store } = c.get("deps");
+  const project = parsed.data.projectKey.startsWith("pk_")
+    ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
+    : null;
+  if (!project) return c.json({ error: "Unknown project key" }, 401);
+  if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+
+  const now = new Date();
+  const review = await checkReview(store, project, parsed.data.reviewToken, now);
+  if (review.link) await touchLink(store, review.link, now);
+  return c.json<WidgetAccess>(widgetAccess(review));
+  },
+);
+
+ingest.post("/", async (c) => {
+  // The wire format itself (parts, schema, types, sizes) is @tellfix/server's
+  // job; from here on it is ours: which project, where files go, what we store.
+  const deps = c.get("deps");
+  const { perIp, perProject } = deps.options.ingestRateLimit;
+
+  // --- per-IP limit, before the upload is read, so a flood costs little ---
+  // No known IP (no proxy header) is everyone at once: counting it would let
+  // one sender lock out all the rest, so it skips this limit.
+  const ip = clientIp(c);
+  if (perIp && ip !== "unknown") {
+    const check = await checkRateLimit(deps.hitCounter, `ingest:ip:${ip}`, perIp, new Date());
+    if (check.limited) return tooMany(c, check);
+  }
+
+  const parsed = await parseIngest(c.req.raw, deps.options.limits);
+  if (!parsed.ok) return c.json(parsed.body, parsed.status);
+
+  // --- project key ---
+  const { store } = deps;
+  const feedback = parsed.payload;
+  const project = await store.projects.getByKey(feedback.projectKey);
+  if (!project) return c.json({ error: "Unknown project key" }, 401);
+
+  if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+
+  // --- review link: looked up again for every report, so a revoked one ends
+  // here at once ---
+  const review = await checkReview(store, project, feedback.reviewToken, new Date());
+  if (review.required && !review.link) {
+    return c.json(
+      { error: "This project takes reports only through a review link", code: "review_link_required" },
+      403,
+    );
+  }
+  // A review link's token left in the page address (a widget that didn't
+  // take it off) would hand a working link to everyone who reads the report
+  // or its tickets: it never gets stored.
+  const page: CapturedMetadata = { ...feedback.metadata, url: stripReviewToken(feedback.metadata.url) };
+  // The schema already drops a `reviewLink` the widget sent; only a link that
+  // works here puts one on the report. A reviewer the host app hasn't
+  // identified is named by their link.
+  const metadata = review.link
+    ? {
+        ...page,
+        reviewLink: reportReviewLink(review.link),
+        identity: hasIdentity(page.identity)
+          ? page.identity
+          : { name: review.link.name, ...(review.link.email && { email: review.link.email }) },
+      }
+    : page;
+
+  // --- per-project limit: what a leaked or scraped key can store ---
+  if (perProject) {
+    const check = await checkRateLimit(deps.hitCounter, `ingest:project:${project.id}`, perProject, new Date());
+    if (check.limited) return tooMany(c, check);
+  }
+
+  // --- app allowlist (empty = any app) ---
+  // Not authentication: an app's ID is a string in the report, and anyone
+  // with the key can send any value. It keeps a debug build, or an app the
+  // key was copied into, out of the project.
+  const { platform, app } = feedback.metadata;
+  if (
+    (platform === "ios" || platform === "android") &&
+    project.allowedApps.length > 0 &&
+    !(app && project.allowedApps.includes(app.id))
+  ) {
+    return c.json({ error: "App not allowed" }, 403);
+  }
+
+  // --- a retry of an upload already stored (Idempotency-Key) ---
+  const idempotency = idempotencyKey(c.req.header("idempotency-key"));
+  if (idempotency instanceof Response) return idempotency;
+  const once =
+    idempotency === null ? undefined : { key: idempotency, since: new Date(Date.now() - IDEMPOTENCY_WINDOW_MS) };
+  if (once) {
+    const earlier = await store.issues.findByIdempotencyKey(project.id, once);
+    if (earlier) return c.json({ id: earlier }, 200);
+  }
+
+  const accepted = await acceptReport(c, project, parsed, { metadata, once });
+  // Another upload with the same key got there first, between the check
+  // above and the write: answer with its report.
+  return c.json({ id: accepted.id }, accepted.created ? 201 : 200);
+});
+
+/** An upload that has been read and checked. */
+type Accepted = Extract<IngestResult, { ok: true }>;
+
+/**
+ * Keep a report: its files in storage, the issue in the store, then its
+ * transcripts, embedding and delivery in the background. Every way a report
+ * arrives ends here (the widget's /ingest, the browser extension's
+ * routes/extension.ts), so they are stored, counted and delivered alike.
+ * `metadata` is what to store (default: the report's own); with `once`, an
+ * upload with the same Idempotency-Key that got there first wins, and this
+ * one's files stay orphaned. Returns the issue's id, and whether this call
+ * stored it.
+ */
+export async function acceptReport(
+  c: Context<AppEnv>,
+  project: ProjectRecord,
+  parsed: Accepted,
+  opts: { metadata?: CapturedMetadata; once?: IdempotencyKey } = {},
+): Promise<{ id: string; created: boolean }> {
+  const deps = c.get("deps");
+  const { store, storage, transcriber } = deps;
+  const feedback = parsed.payload;
+  const { screenshot, video, session, audio } = parsed.files;
+  const { crash } = parsed;
+  const { metadata = feedback.metadata, once } = opts;
+
+  // --- store + persist ---
+  const issueId = crypto.randomUUID();
+
+  let screenshotKey: string | null = null;
+  let cropKey: string | null = null;
+  if (screenshot) {
+    const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
+    screenshotKey = `${project.id}/${issueId}/screenshot.png`;
+    await storage.put(screenshotKey, screenshotBytes, screenshot.type);
+
+    // Auto-crop the highlighted region into a second image (best-effort).
+    if (feedback.region) {
+      try {
+        const cropBytes = await cropRegion(
+          screenshotBytes,
+          feedback.region,
+          feedback.metadata.viewport.width,
+        );
+        if (cropBytes) {
+          cropKey = `${project.id}/${issueId}/crop.png`;
+          await storage.put(cropKey, cropBytes, "image/png");
+        }
+      } catch (err) {
+        console.error("[ingest] region crop failed:", err);
+      }
+    }
+  }
+
+  let videoKey: string | null = null;
+  let videoMime: string | null = null;
+  let videoBytes: Uint8Array | null = null;
+  if (video) {
+    const ext = VIDEO_EXT[video.type] ?? "webm";
+    videoKey = `${project.id}/${issueId}/recording.${ext}`;
+    videoMime = video.type;
+    videoBytes = new Uint8Array(await video.arrayBuffer());
+    await storage.put(videoKey, videoBytes, video.type);
+  }
+
+  let sessionKey: string | null = null;
+  if (session) {
+    const gz = session.type.includes("gzip");
+    sessionKey = `${project.id}/${issueId}/session.json${gz ? ".gz" : ""}`;
+    await storage.put(sessionKey, new Uint8Array(await session.arrayBuffer()), session.type);
+  }
+
+  // A native app's steps, as sent; and its crash, whole, with a short copy
+  // on the issue for the readers that show it without the file.
+  let eventsKey: string | null = null;
+  if (parsed.events) {
+    // The checked log, not the raw part: an input event's typed text, if an
+    // SDK sent one, is gone from it.
+    eventsKey = `${project.id}/${issueId}/events.json`;
+    await storage.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json");
+  }
+
+  let crashKey: string | null = null;
+  if (crash) {
+    crashKey = `${project.id}/${issueId}/crash.json`;
+    await storage.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json");
+  }
+
+  let audioKey: string | null = null;
+  let audioMime: string | null = null;
+  let audioBytes: Uint8Array | null = null;
+  if (audio) {
+    const ext = AUDIO_EXT[audio.type] ?? "bin";
+    audioKey = `${project.id}/${issueId}/audio.${ext}`;
+    audioMime = audio.type;
+    audioBytes = new Uint8Array(await audio.arrayBuffer());
+    await storage.put(audioKey, audioBytes, audio.type);
+  }
+
+  const willTranscribeAudio = audioBytes !== null && transcriber !== null;
+  // The video's mic audio track; whisper takes the webm/mp4 container as-is.
+  const willTranscribeVideo = videoBytes !== null && transcriber !== null;
+
+  const record: NewIssue = {
+    id: issueId,
+    projectId: project.id,
+    kind: feedback.kind ?? "bug",
+    importance: feedback.kind === "feature" ? (feedback.importance ?? null) : null,
+    text: feedback.text ?? null,
+    screenshotKey,
+    cropKey,
+    videoKey,
+    videoMime,
+    sessionKey,
+    eventsKey,
+    crashKey,
+    crash: crash ? crashSummary(crash) : null,
+    audioKey,
+    audioMime,
+    audioTranscriptStatus: willTranscribeAudio ? "pending" : null,
+    videoTranscriptStatus: willTranscribeVideo ? "pending" : null,
+    region: feedback.region ?? null,
+    metadata,
+  };
+  const storedId = await store.issues.create(record, once);
+  // Another upload with the same key got there first, between the check
+  // in /ingest and now: its report stands.
+  if (storedId !== issueId) return { id: storedId, created: false };
+
+  // In the background: transcription must never delay or fail the submission.
+  // Delivery waits for it so the ticket carries the transcript.
+  const transcriptions: Promise<void>[] = [];
+  const timeoutMs = deps.options.transcriptionTimeoutMs;
+  if (transcriber && audioBytes && willTranscribeAudio) {
+    transcriptions.push(transcribeAndStore(store, transcriber, issueId, audioBytes, "audio", timeoutMs));
+  }
+  if (transcriber && videoBytes && willTranscribeVideo) {
+    transcriptions.push(transcribeAndStore(store, transcriber, issueId, videoBytes, "video", timeoutMs));
+  }
+  // With the project's own AI key, what the report says (transcripts
+  // included) is embedded for duplicate detection, beside its delivery.
+  const { ai } = deps;
+  const embedding = ai && project.aiKey ? () => embedIssue(ai, store, project, issueId) : null;
+  // Without the integrations module there is nowhere to deliver to.
+  if (transcriptions.length > 0 || store.integrations || embedding) {
+    runInBackground(
+      c,
+      Promise.allSettled(transcriptions).then(() =>
+        Promise.all([
+          embedding?.(),
+          deliverIssue(deps, issueId).catch((err: unknown) =>
+            console.error(`[ingest] delivery failed for ${issueId}:`, err),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  return { id: issueId, created: true };
+}
+
+/** 429, with when to try again in `Retry-After` and in the body. */
+function tooMany(c: Context<AppEnv>, check: RateCheck & { limited: true }): Response {
+  c.header("Retry-After", String(check.retryAfterSeconds));
+  return c.json(
+    { error: "Too many reports. Try again later.", retryAfter: check.retryAfterSeconds },
+    429,
+  );
+}
+
+/** Transcribes one recording and records the outcome. Never throws, and gives
+ *  up after `timeoutMs` (the transcript is then marked failed), so a provider
+ *  that hangs can't hold the ticket's delivery back for good. */
+async function transcribeAndStore(
+  store: Store,
+  transcriber: Transcriber,
+  issueId: string,
+  media: Uint8Array,
+  kind: "audio" | "video",
+  timeoutMs: number,
+): Promise<void> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    // Raced as well as passed on: a transcriber may not listen to the signal.
+    const text = await Promise.race([transcriber.transcribe(media, { signal }), aborted(signal)]);
+    await store.issues.setTranscript(issueId, kind, { status: "done", text });
+  } catch (err) {
+    console.error(`[ingest] ${kind} transcription failed for issue ${issueId}:`, err);
+    await store.issues
+      .setTranscript(issueId, kind, { status: "failed" })
+      .catch((dbErr: unknown) => {
+        console.error(`[ingest] failed to mark transcription failed for ${issueId}:`, dbErr);
+      });
+  }
+}
+
+/** Rejects once `signal` aborts, with its reason. */
+function aborted(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    const fail = () => reject(signal.reason instanceof Error ? signal.reason : new Error("aborted"));
+    if (signal.aborted) fail();
+    else signal.addEventListener("abort", fail, { once: true });
+  });
+}

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tellfix widget - hostile host CSS (dev harness)</title>
+    <!--
+      A host page whose global CSS does its worst to the widget: element and
+      universal selectors that match the widget's host <div>, some of them
+      !important, and loud inherited properties on <body>. The widget should
+      look and work exactly as it does on index.html. The browser test
+      e2e/tests/widget-isolation.spec.ts opens this page.
+    -->
+    <style>
+      body {
+        margin: 0;
+        background: #fff7e6;
+        /* inherited: would flow into the shadow tree through the host */
+        color: #d00 !important;
+        font: italic 900 30px/4 Georgia, serif;
+        letter-spacing: 0.4em;
+        word-spacing: 2em;
+        text-transform: uppercase;
+        text-align: right;
+        text-shadow: 2px 2px 0 #0f0;
+        white-space: nowrap;
+        direction: rtl;
+        cursor: crosshair;
+        pointer-events: none;
+      }
+      /* the page itself stays readable; the widget inherits from body */
+      main { pointer-events: auto; padding: 24px; white-space: normal; }
+
+      /* element selectors: the widget's host and mount anchor are divs */
+      div {
+        display: flex !important;
+        flex-direction: column-reverse;
+        position: static !important;
+        box-sizing: content-box;
+        width: 50%;
+        height: 0;
+        min-height: 120px;
+        padding: 40px;
+        margin: 20px;
+        border: 6px dashed #0a0;
+        background: hotpink;
+        overflow: hidden;
+        opacity: 0.4;
+        /* each makes the host the containing block of the widget's fixed
+           panels, which then sit in its box: an empty card */
+        transform: translateX(10px);
+        filter: grayscale(1);
+        contain: strict;
+        clip-path: inset(0 0 100% 0);
+        z-index: 0 !important;
+      }
+      div:empty { display: none !important; }
+      body > * { visibility: hidden !important; }
+      body > main { visibility: visible !important; }
+      [data-tellfix-host], [id] { mix-blend-mode: difference; rotate: 3deg; }
+      * { transition: all 2s; }
+      div { animation: spin 1s infinite; }
+      @keyframes spin { to { rotate: 360deg; } }
+      /* Left out on purpose: a transform on <html> or <body> makes the page
+         itself the containing block of every fixed element, ours included,
+         and nothing inside the page can undo that. */
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Hostile host page</h1>
+      <p>Global CSS here targets div, *, body &gt; * and [id], with loud inherited text styles.</p>
+    </main>
+    <script
+      type="module"
+      src="/src/embed.ts"
+      data-project="pk_dev0000000000000000000000"
+      data-endpoint="http://localhost:8787/ingest"
+    ></script>
+  </body>
+</html>

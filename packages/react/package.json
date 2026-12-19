@@ -1,0 +1,43 @@
+{
+  "name": "@tellfix/react",
+  "version": "0.5.0",
+  "private": true,
+  "description": "React bindings for @tellfix/core: a provider that owns one Tellfix instance and hooks that read it. No UI.",
+  "license": "MIT",
+  "homepage": "https://tellfix.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/react"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../../scripts/test-reset.ts --preload ./src/test-setup.ts src"
+  },
+  "dependencies": {
+    "@tellfix/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.16",
+    "@types/react-dom": "^19.2.3",
+    "bun-types": "catalog:",
+    "jsdom": "catalog:",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "typescript": "catalog:"
+  }
+}

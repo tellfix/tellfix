@@ -1,0 +1,8 @@
+Local Task ID,Description,Status,Priority,Tags,Requester,Requester Email,Assigned To,Site,URL,Created At,Screenshot,Attachments,Browser,OS,Resolution,BugHerd URL
+101,"Logo is blurry on retina screens",todo,critical,"design, header",Ada Lovelace,ada@shop.test,Grace,Acme Shop,https://shop.test/,2025-03-04 05:06:07 UTC,https://files.bugherd.test/101.png,,Chrome 120,macOS 14,2560x1440,https://www.bugherd.test/projects/1/tasks/101
+102,"Checkout total is wrong
+after applying a coupon, ""SAVE10"" shows 0",doing,normal,,Alan,alan@shop.test,,Acme Shop,https://shop.test/checkout,2025-03-05,,"https://files.bugherd.test/102-a.png, https://files.bugherd.test/102-b.log",Firefox 121,Windows 11,1920x1080,https://www.bugherd.test/projects/1/tasks/102
+103,Footer link goes nowhere,done,minor,,,,,Acme Shop,/about,05/03/2025,,,,,,
+104,Add dark mode,backlog,,feature request,Ada Lovelace,ada@shop.test,,Acme Shop,https://shop.test/,2025-03-06T09:00:00+01:00,,,,,,
+,Row without an id,todo,,,,,,,,,,,,,,
+105,,todo,,,,,,,,,,,,,,

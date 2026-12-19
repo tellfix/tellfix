@@ -1,0 +1,114 @@
+import { Camera, Lightbulb, MessageSquarePlus, Video, X } from "./icons.tsx";
+import { panelClass, type Position } from "../lib/position.ts";
+
+/** The first panel after opening: what kind of report this is. */
+export interface ChooserProps {
+  /** The viewport corner it sits in. */
+  position: Position;
+  /** Whether this browser can record a session (`canSessionRecord()` from
+   *  core). The built-in chooser hides Record when it can't. */
+  canRecord: boolean;
+  /** Freeze the page and mark it up. */
+  onScreenshot: () => void;
+  /** Start a session recording. */
+  onRecord: () => void;
+  /** Open the feature-request form. Unset when the host turned feature
+   *  requests off, and the option should not be offered. */
+  onFeature?: () => void;
+  /** Comment on the live page: pick an element or select text, then write
+   *  about it. Unset, the option is not offered. */
+  onComment?: () => void;
+  /** Close the widget. */
+  onCancel: () => void;
+  /** A line under the panel's title, such as which project reports go to.
+   *  The browser extension sets it; a page's own widget has none. */
+  caption?: string;
+}
+
+export function Chooser({
+  position,
+  canRecord,
+  onScreenshot,
+  onRecord,
+  onFeature,
+  onComment,
+  onCancel,
+  caption,
+}: ChooserProps) {
+  return (
+    <div
+      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <span className="text-sm font-bold text-emphasis">Send feedback</span>
+        <button
+          onClick={onCancel}
+          aria-label="Close"
+          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+
+      <button
+        onClick={onScreenshot}
+        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+      >
+        <Camera className="h-5 w-5 shrink-0 text-emphasis" />
+        <span>
+          <span className="block text-sm font-bold text-emphasis">Screenshot</span>
+          <span className="block text-sm text-default">Mark up the page, then talk it through</span>
+        </span>
+      </button>
+
+      {canRecord && (
+        <button
+          onClick={onRecord}
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          <Video className="h-5 w-5 shrink-0 text-emphasis" />
+          <span>
+            <span className="block text-sm font-bold text-emphasis">Record</span>
+            <span className="block text-sm text-default">Capture your actions · voice optional</span>
+          </span>
+        </button>
+      )}
+
+      {onComment && (
+        <button
+          onClick={onComment}
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          <MessageSquarePlus className="h-5 w-5 shrink-0 text-emphasis" />
+          <span>
+            <span className="block text-sm font-bold text-emphasis">Comment</span>
+            <span className="block text-sm text-default">Point at something on the page</span>
+          </span>
+        </button>
+      )}
+
+      {onFeature && (
+        <button
+          onClick={onFeature}
+          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          <Lightbulb className="h-5 w-5 shrink-0 text-emphasis" />
+          <span>
+            <span className="block text-sm font-bold text-emphasis">Suggest a feature</span>
+            <span className="block text-sm text-default">Tell us what you wish it did</span>
+          </span>
+        </button>
+      )}
+
+      <a
+        href="https://tellfix.app?ref=widget"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-3 block rounded-md text-center text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+      >
+        Powered by Tellfix
+      </a>
+    </div>
+  );
+}

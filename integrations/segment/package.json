@@ -1,0 +1,19 @@
+{
+  "name": "@tellfix/segment-destination",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Tellfix Web (Actions): a Segment browser destination that loads the widget, ready to copy into Segment's action-destinations repository. Checked here against stand-ins for Segment's packages.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../../scripts/test-reset.ts test"
+  },
+  "devDependencies": {
+    "@tellfix/widget": "workspace:*",
+    "@types/node": "catalog:",
+    "bun-types": "catalog:",
+    "jsdom": "catalog:",
+    "typescript": "catalog:"
+  }
+}

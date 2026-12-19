@@ -1,0 +1,537 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { app } from "../src/app.ts";
+import { createApp } from "../src/create-app.ts";
+import { fromEnv } from "../src/from-env.ts";
+import { stored } from "./harness.ts";
+import { getStorage } from "../src/storage/index.ts";
+import { LocalStorage } from "../src/storage/local.ts";
+import { getStore } from "../src/store/index.ts";
+import { authCookie, makeProject, makeUser } from "./helpers.ts";
+
+const transcribeMock = vi.fn<(media: Uint8Array) => Promise<string>>();
+// The env-built app has no transcriber in tests; this one has a fake.
+const transcribing = createApp({ ...fromEnv(), transcriber: { transcribe: (media) => transcribeMock(media) } });
+
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
+
+function pngFile() {
+  return new File([PNG], "s.png", { type: "image/png" });
+}
+
+function payload(projectKey: string) {
+  return {
+    projectKey,
+    region: { x: 1, y: 2, width: 3, height: 4 },
+    text: "broken",
+    metadata: {
+      url: "http://host/app",
+      title: "App",
+      viewport: { width: 800, height: 600 },
+      devicePixelRatio: 1,
+      userAgent: "UA",
+      language: "en",
+      timezone: "UTC",
+      consoleErrors: ["e1"],
+    },
+  };
+}
+
+/** The same report from the iOS SDK: no page, an app and a device. */
+function appPayload(projectKey: string, app: Partial<{ id: string; version: string }> = {}) {
+  const web = payload(projectKey);
+  return {
+    ...web,
+    metadata: {
+      ...web.metadata,
+      url: "",
+      title: "CheckoutViewController",
+      userAgent: "Tellfix-iOS/0.1.0 (iPhone16,2; iOS 18.1) com.acme.app/2.3.0 (45)",
+      platform: "ios",
+      app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45", ...app },
+      device: { model: "iPhone16,2", osName: "iOS", osVersion: "18.1", orientation: "portrait", network: "wifi" },
+      sdk: { name: "tellfix-ios", version: "0.1.0" },
+    },
+  };
+}
+
+function post(fd: FormData, headers: Record<string, string> = {}, target = app) {
+  return target.request("/ingest", { method: "POST", body: fd, headers });
+}
+
+function form(json: object, screenshot: File | null = pngFile()) {
+  const fd = new FormData();
+  fd.append("json", JSON.stringify(json));
+  if (screenshot) fd.append("screenshot", screenshot);
+  return fd;
+}
+
+describe("POST /ingest", () => {
+  it("stores a screenshot and persists an issue (201)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const res = await post(form(payload(project.key)));
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { id: string };
+    expect(body.id).toBeTruthy();
+
+    const row = (await stored.issues(body.id))[0]!;
+    expect(row.projectId).toBe(project.id);
+    expect(row.text).toBe("broken");
+    expect(row.region).toEqual({ x: 1, y: 2, width: 3, height: 4 });
+
+    const storage = getStorage();
+    expect(storage).toBeInstanceOf(LocalStorage);
+    const bytes = await (storage as LocalStorage).read(row.screenshotKey ?? "");
+    expect(Array.from(bytes.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
+
+  it("keeps the reporter and the app's own fields exactly as sent", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const identity = { id: "u1", email: "priya@acme.vet", name: "Priya Shah", phone: "+1 555 0100" };
+    const fields = [
+      { label: "Clinic", value: "Acme Vet", highlight: true },
+      { label: "Tenant ID", value: "t-1", type: "id" },
+    ];
+    const json = payload(project.key);
+
+    const res = await post(form({ ...json, metadata: { ...json.metadata, identity, fields } }));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    const row = (await stored.issues(id))[0]!;
+    expect(row.metadata.identity).toEqual(identity);
+    expect(row.metadata.fields).toEqual(fields);
+  });
+
+  it("stores a feature request with no capture, its kind and its importance", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { region: _region, ...rest } = payload(project.key);
+    const feature = { ...rest, text: "Export invoices to CSV", kind: "feature", importance: "important" };
+
+    const res = await post(form(feature, null));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    const row = (await stored.issues(id))[0]!;
+    expect(row).toMatchObject({ kind: "feature", importance: "important", screenshotKey: null, region: null });
+
+    const cookie = await authCookie(user.id);
+    const issue = await (await app.request(`/api/issues/${id}`, { headers: { cookie } })).json();
+    expect(issue).toMatchObject({ kind: "feature", importance: "important", text: "Export invoices to CSV" });
+  });
+
+  it("files a report with no kind as a bug, and drops importance on a bug", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const res = await post(form({ ...payload(project.key), importance: "critical" }));
+    const { id } = (await res.json()) as { id: string };
+    expect((await stored.issues(id))[0]).toMatchObject({ kind: "bug", importance: null });
+  });
+
+  it("stores a text-only bug report with no capture (201)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { region: _region, ...rest } = payload(project.key);
+
+    const res = await post(form({ ...rest, kind: "bug", text: "Checkout button freezes" }, null));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    const row = (await stored.issues(id))[0]!;
+    expect(row).toMatchObject({
+      kind: "bug",
+      text: "Checkout button freezes",
+      screenshotKey: null,
+      videoKey: null,
+      sessionKey: null,
+      audioKey: null,
+    });
+  });
+
+  it("stores an audio-only bug report with no capture or text (201)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { region: _region, text: _text, ...rest } = payload(project.key);
+
+    const fd = form({ ...rest, kind: "bug" }, null);
+    fd.append("audio", new File([new Uint8Array([9, 8, 7])], "a.webm", { type: "audio/webm" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    const row = (await stored.issues(id))[0]!;
+    expect(row).toMatchObject({
+      kind: "bug",
+      text: null,
+      screenshotKey: null,
+      videoKey: null,
+      sessionKey: null,
+    });
+    expect(row.audioKey).toContain("audio.webm");
+  });
+
+  it("rejects a bug report with no capture, text or audio (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const res = await post(form({ ...payload(project.key), text: "   ", kind: "bug" }, null));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Missing screenshot, video, session, text or audio" });
+  });
+
+  it("rejects a feature request with nothing said (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const res = await post(form({ ...payload(project.key), text: "", kind: "feature" }, null));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Missing text or audio" });
+  });
+
+  it("rejects an unknown project key (401)", async () => {
+    const res = await post(form(payload("pk_does_not_exist")));
+    expect(res.status).toBe(401);
+  });
+
+  it("enforces the origin allowlist (403 mismatch, 201 match)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id, ["https://allowed.example"]);
+
+    const bad = await post(form(payload(project.key)), { origin: "https://evil.example" });
+    expect(bad.status).toBe(403);
+
+    const good = await post(form(payload(project.key)), { origin: "https://allowed.example" });
+    expect(good.status).toBe(201);
+  });
+
+  it("enforces wildcard subdomains and rejects spoofing or bare apex", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id, ["https://*.example.com"]);
+
+    expect((await post(form(payload(project.key)), { origin: "https://app.example.com" })).status).toBe(201);
+    expect((await post(form(payload(project.key)), { origin: "https://pr-1.staging.example.com" })).status).toBe(201);
+    expect((await post(form(payload(project.key)), { origin: "https://evil-example.com" })).status).toBe(403);
+    expect((await post(form(payload(project.key)), { origin: "https://example.com" })).status).toBe(403);
+  });
+
+  it("allows localhost and 127.0.0.1 on any port when http://localhost:* is configured", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id, ["https://app.example.com", "http://localhost:*"]);
+
+    expect((await post(form(payload(project.key)), { origin: "http://localhost:5173" })).status).toBe(201);
+    expect((await post(form(payload(project.key)), { origin: "http://127.0.0.1:3000" })).status).toBe(201);
+    expect((await post(form(payload(project.key)), { origin: "http://localhost.evil.com:3000" })).status).toBe(403);
+  });
+
+  it("stores a report from an app with its app and device, and serves them back", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const json = appPayload(project.key);
+
+    const res = await post(form(json));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect((await stored.issues(id))[0]!.metadata).toEqual(json.metadata);
+
+    const cookie = await authCookie(user.id);
+    const served = (await (await app.request(`/api/issues/${id}`, { headers: { cookie } })).json()) as {
+      metadata: unknown;
+    };
+    expect(served.metadata).toEqual(json.metadata);
+  });
+
+  it("stores a web report without the new keys exactly as before", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const json = payload(project.key);
+    const res = await post(form(json));
+    const row = (await stored.issues(((await res.json()) as { id: string }).id))[0]!;
+    expect(row.metadata).toEqual(json.metadata);
+    expect(row.metadata).not.toHaveProperty("platform");
+  });
+
+  it("stores an app's steps as sent, but never typed text, and serves a link to them", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const events = {
+      v: 1,
+      events: [
+        { at: 5000, type: "input", field: "Card number" },
+        { at: 4000, type: "tap", label: "Pay now", element: "button", x: 1, y: 2 },
+      ],
+    };
+    const fd = form(appPayload(project.key));
+    const typed = { ...events, events: [{ ...events.events[0], text: "4242 4242 4242 4242" }, events.events[1]] };
+    fd.append("events", new File([JSON.stringify(typed)], "events.json", { type: "application/json" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0]!;
+    expect(row.eventsKey).toBe(`${project.id}/${id}/events.json`);
+    const bytes = await (getStorage() as LocalStorage).read(row.eventsKey ?? "");
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual(events);
+
+    const cookie = await authCookie(user.id);
+    const served = (await (await app.request(`/api/issues/${id}`, { headers: { cookie } })).json()) as {
+      events?: { key: string; url?: string };
+      crash?: unknown;
+    };
+    expect(served.events?.key).toBe(row.eventsKey);
+    expect(served.events?.url).toBeTruthy();
+    expect(served.crash).toBeUndefined();
+  });
+
+  it("takes a crash as a bug's capture, with no screenshot, and keeps its stack's head on the issue", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const stack = Array.from({ length: 50 }, (_, i) => `frame ${i}`).join("\n");
+    const crash = { kind: "crash", at: 5000, reason: "REASON_CRASH", signal: "SIGABRT", stack, appVersion: "2.3.0", build: "44" };
+    const fd = form({ ...appPayload(project.key), text: undefined }, null);
+    fd.append("crash", new File([JSON.stringify(crash)], "crash.json", { type: "application/json" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0]!;
+    expect(row.screenshotKey).toBeNull();
+    expect(row.crashKey).toBe(`${project.id}/${id}/crash.json`);
+    expect(row.crash).toMatchObject({ kind: "crash", at: 5000, reason: "REASON_CRASH", signal: "SIGABRT", stackLines: 50 });
+    expect(row.crash?.stackHead.split("\n")).toHaveLength(30);
+    // the whole of it, stack and all, in the file
+    const bytes = await (getStorage() as LocalStorage).read(row.crashKey ?? "");
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual(crash);
+
+    const cookie = await authCookie(user.id);
+    const served = (await (await app.request(`/api/issues/${id}`, { headers: { cookie } })).json()) as {
+      crash?: { key: string; url?: string; reason: string; stackLines: number };
+    };
+    expect(served.crash).toMatchObject({ key: row.crashKey, reason: "REASON_CRASH", stackLines: 50 });
+    expect(served.crash?.url).toBeTruthy();
+  });
+
+  it("rejects steps or a crash that aren't the format (400), and stores nothing", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const bad = form(appPayload(project.key));
+    bad.append("events", new File([JSON.stringify({ v: 1, events: [{ type: "tap" }] })], "e.json", { type: "application/json" }));
+    expect((await post(bad)).status).toBe(400);
+    const badCrash = form(appPayload(project.key), null);
+    badCrash.append("crash", new File([JSON.stringify({ kind: "crash" })], "c.json", { type: "application/json" }));
+    expect((await post(badCrash)).status).toBe(400);
+    expect(await getStore().issues.countForProject(project.id)).toBe(0);
+  });
+
+  it("takes reports only from the project's apps, when it lists any (403 otherwise)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    await getStore().projects.update(project.id, { allowedApps: ["com.acme.app"] });
+
+    expect((await post(form(appPayload(project.key)))).status).toBe(201);
+    const debug = appPayload(project.key, { id: "com.acme.app.debug" });
+    const refused = await post(form(debug));
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "App not allowed" });
+    // an app report that doesn't say which app is refused too
+    const { app: _app, ...noApp } = appPayload(project.key).metadata;
+    expect((await post(form({ ...payload(project.key), metadata: noApp }))).status).toBe(403);
+    // the web widget is not an app, and still reaches it
+    expect((await post(form(payload(project.key)))).status).toBe(201);
+  });
+
+  it("returns the first report for a retried upload with the same Idempotency-Key (200), storing nothing", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const headers = { "idempotency-key": "6f1c2a52-4d1b-4c8e-9a1e-0d2b3c4d5e6f" };
+
+    const first = await post(form(appPayload(project.key)), headers);
+    expect(first.status).toBe(201);
+    const { id } = (await first.json()) as { id: string };
+
+    const retry = await post(form(appPayload(project.key)), headers);
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toEqual({ id });
+    expect(await getStore().issues.countForProject(project.id)).toBe(1);
+
+    // a key of its own is a report of its own, and so is one with no key
+    expect((await post(form(appPayload(project.key)), { "idempotency-key": "other" })).status).toBe(201);
+    expect((await post(form(appPayload(project.key)))).status).toBe(201);
+    expect(await getStore().issues.countForProject(project.id)).toBe(3);
+  });
+
+  it("stores one report for two uploads with one key at once", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const headers = { "idempotency-key": "same-time" };
+    const [a, b] = await Promise.all([
+      post(form(appPayload(project.key)), headers),
+      post(form(appPayload(project.key)), headers),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    const [idA, idB] = [((await a.json()) as { id: string }).id, ((await b.json()) as { id: string }).id];
+    expect(idA).toBe(idB);
+    expect(await getStore().issues.countForProject(project.id)).toBe(1);
+  });
+
+  it("rejects an Idempotency-Key that is blank, too long or not ASCII (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    for (const key of [" ", "k".repeat(256), "clé"]) {
+      expect((await post(form(payload(project.key)), { "idempotency-key": key })).status).toBe(400);
+    }
+    expect(await getStore().issues.countForProject(project.id)).toBe(0);
+  });
+
+  it("rejects a non-image screenshot (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key), null);
+    fd.append("screenshot", new File(["x"], "s.txt", { type: "text/plain" }));
+    expect((await post(fd)).status).toBe(400);
+  });
+
+  it("rejects a missing json part (400)", async () => {
+    const fd = new FormData();
+    fd.append("screenshot", pngFile());
+    expect((await post(fd)).status).toBe(400);
+  });
+});
+
+describe("POST /ingest — voice note transcription", () => {
+  beforeEach(() => {
+    transcribeMock.mockReset();
+  });
+
+  function audioForm(projectKey: string) {
+    const fd = form(payload(projectKey));
+    fd.append("audio", new File([new Uint8Array([9, 8, 7])], "a.webm", { type: "audio/webm" }));
+    return fd;
+  }
+
+  async function issueRow(id: string) {
+    return (await stored.issues(id))[0]!;
+  }
+
+  it("leaves transcript status null when transcription is disabled", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const res = await post(audioForm(project.key));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    const row = await issueRow(id);
+    expect(row.audioKey).toContain("audio.webm");
+    expect(row.audioTranscriptStatus).toBeNull();
+    expect(transcribeMock).not.toHaveBeenCalled();
+  });
+
+  it("transcribes the audio in the background and stores the text", async () => {
+    transcribeMock.mockResolvedValue("the checkout page crashes");
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const res = await post(audioForm(project.key), {}, transcribing);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await vi.waitFor(async () => {
+      const row = await issueRow(id);
+      expect(row.audioTranscriptStatus).toBe("done");
+      expect(row.audioTranscript).toBe("the checkout page crashes");
+    });
+    expect(transcribeMock).toHaveBeenCalledWith(new Uint8Array([9, 8, 7]));
+  });
+
+  it("marks the transcription failed when the provider errors", async () => {
+    transcribeMock.mockRejectedValue(new Error("provider down"));
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const res = await post(audioForm(project.key), {}, transcribing);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await vi.waitFor(async () => {
+      const row = await issueRow(id);
+      expect(row.audioTranscriptStatus).toBe("failed");
+      expect(row.audioTranscript).toBeNull();
+    });
+  });
+
+  it("transcribes a screen recording's audio track and stores it on video", async () => {
+    transcribeMock.mockResolvedValue("so I click save and nothing happens");
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const fd = form(payload(project.key), null);
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.webm", { type: "video/webm" }));
+    const res = await post(fd, {}, transcribing);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await vi.waitFor(async () => {
+      const row = await issueRow(id);
+      expect(row.videoTranscriptStatus).toBe("done");
+      expect(row.videoTranscript).toBe("so I click save and nothing happens");
+    });
+    expect(transcribeMock).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
+    const row = await issueRow(id);
+    expect(row.audioTranscriptStatus).toBeNull();
+  });
+
+  it("marks a failed recording transcription on the video fields", async () => {
+    transcribeMock.mockRejectedValue(new Error("provider down"));
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const fd = form(payload(project.key), null);
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.webm", { type: "video/webm" }));
+    const res = await post(fd, {}, transcribing);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await vi.waitFor(async () => {
+      const row = await issueRow(id);
+      expect(row.videoTranscriptStatus).toBe("failed");
+      expect(row.videoTranscript).toBeNull();
+    });
+  });
+
+  it("transcribes an audio-only bug report in the background", async () => {
+    transcribeMock.mockResolvedValue("screenshot failed but save button is broken");
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const { region: _region, text: _text, ...rest } = payload(project.key);
+
+    const fd = form({ ...rest, kind: "bug" }, null);
+    fd.append("audio", new File([new Uint8Array([4, 5, 6])], "a.webm", { type: "audio/webm" }));
+    const res = await post(fd, {}, transcribing);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await vi.waitFor(async () => {
+      const row = await issueRow(id);
+      expect(row.screenshotKey).toBeNull();
+      expect(row.audioTranscriptStatus).toBe("done");
+      expect(row.audioTranscript).toBe("screenshot failed but save button is broken");
+    });
+    expect(transcribeMock).toHaveBeenCalledWith(new Uint8Array([4, 5, 6]));
+  });
+
+  it("does not transcribe issues without audio even when enabled", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    const res = await post(form(payload(project.key)), {}, transcribing);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    const row = await issueRow(id);
+    expect(row.audioTranscriptStatus).toBeNull();
+    expect(transcribeMock).not.toHaveBeenCalled();
+  });
+});

@@ -1,0 +1,719 @@
+export type IntegrationProvider =
+  | "github"
+  | "azure-devops"
+  | "slack"
+  | "linear"
+  | "webhook"
+  | "teams"
+  | "discord"
+  | "shortcut"
+  | "gitlab"
+  | "jira"
+  | "clickup"
+  | "trello";
+
+/** How Tellfix signs in to the tool: as our GitHub App, with an access
+ *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
+ *  their own), with a token the tool handed over when the Customer approved
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello), or, for a webhook,
+ *  by signing each request with a secret Tellfix made for that endpoint.
+ *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
+export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
+
+/** `needs_reauth`: the tool rejected the stored credentials. Deliveries stop
+ *  until someone connects again. */
+export type ConnectionStatus = "active" | "needs_reauth";
+
+/** Team-level link to an external tool: for GitHub, one App installation; for
+ *  Azure DevOps, one organization and the token that reaches it; for Slack,
+ *  one workspace and our app's token in it; for Linear, one workspace and our
+ *  app's tokens there; for Jira, one Atlassian site and the tokens of the
+ *  person who approved our app there. Credentials never leave the backend. */
+export interface IntegrationConnection {
+  id: string;
+  provider: IntegrationProvider;
+  externalId: string;
+  label: string;
+  auth: ConnectionAuth;
+  status: ConnectionStatus;
+  createdAt: string;
+  /** Projects in the team that currently have a destination using this connection. */
+  usedByProjects?: Array<{ id: string; name: string }>;
+}
+
+export interface GithubDestinationConfig {
+  owner: string;
+  repo: string;
+  labels: string[];
+  /** Labels for feature requests, in place of `labels`. Absent on
+   *  destinations saved before feature requests; those get `enhancement`. */
+  featureLabels?: string[];
+  /** Whether closing or reopening the issue on one side does the same on the
+   *  other. Absent (saved before two-way sync) means on. */
+  syncStatus?: boolean;
+}
+
+/** Where a work item's sprint comes from. `current` is looked up at send time,
+ *  so it follows the team's sprints. */
+export type AzureDevopsIterationConfig =
+  | { kind: "backlog"; path: string }
+  | { kind: "current" }
+  | { kind: "fixed"; path: string };
+
+/** How one kind of report (bug or feature request) is filed. */
+export interface AzureDevopsWorkItemConfig {
+  /** "Bug", "User Story", ... as the project's process names it. */
+  type: string;
+  iteration: AzureDevopsIterationConfig;
+  tags: string[];
+  /** 1 (highest) to 4. Absent when the type has no Priority field. A feature
+   *  request's importance overrides it. */
+  priority?: number;
+  /** Defaults for the type's required fields Tellfix doesn't fill. */
+  fields: Array<{ referenceName: string; value: string }>;
+  /** Where the report goes (Repro Steps for a Bug). Set by the backend on save. */
+  bodyField: string;
+  /** Where browser details go, for types that have System Info. Set by the backend. */
+  systemInfoField?: string;
+}
+
+export interface AzureDevopsDestinationConfig {
+  organization: string;
+  project: { id: string; name: string };
+  team: { id: string; name: string };
+  /** Puts items on the team's board. */
+  areaPath: string;
+  /** Email of the person every item is assigned to. */
+  assignedTo?: string;
+  bug: AzureDevopsWorkItemConfig;
+  feature: AzureDevopsWorkItemConfig;
+}
+
+/** A Slack channel as a destination keeps it: Slack is called with the id;
+ *  the name is what it was called when picked, for showing. */
+export interface SlackChannelRef {
+  id: string;
+  name: string;
+}
+
+export interface SlackDestinationConfig {
+  channel: SlackChannelRef;
+  /** Where feature requests post instead. Absent: the same channel. */
+  featureChannel?: SlackChannelRef;
+}
+
+/** Something in Linear a destination keeps: Linear is called with the id; the
+ *  name is what it was called when picked, for showing. */
+export interface LinearRef {
+  id: string;
+  name: string;
+}
+
+/** How one kind of report (bug or feature request) is filed in Linear. */
+export interface LinearIssueConfig {
+  /** Absent: none. */
+  labels: LinearRef[];
+  /** The workflow state a new issue starts in. Absent: the team's default
+   *  (Triage when the team uses it, else its first Backlog state). */
+  state?: LinearRef;
+}
+
+export interface LinearDestinationConfig {
+  team: LinearTeamSummary;
+  /** Absent: no project. */
+  project?: LinearRef;
+  bug: LinearIssueConfig;
+  feature: LinearIssueConfig;
+  /** Whether an issue reaching a completed or canceled state on one side
+   *  does the same on the other. Absent means on. */
+  syncStatus?: boolean;
+}
+
+/** What a webhook can be sent: a new report, a report's status changing,
+ *  and a feature on the board changing status. */
+export type WebhookEventType = "issue.created" | "issue.status_changed" | "feature.status_changed";
+
+/** A project's webhook: its connection is the endpoint (URL and signing
+ *  secret); a project can send to several. `events` is what it is sent;
+ *  absent (every webhook saved before there was a choice) means
+ *  `["issue.created"]`, so an automation built on new reports never starts
+ *  receiving shapes it wasn't made for. */
+export interface WebhookDestinationConfig {
+  events?: WebhookEventType[];
+}
+
+/** Microsoft Teams (a Workflows webhook) and Discord (a channel webhook)
+ *  have nothing to set per project either: their connection holds the URL a
+ *  channel posts at, and the one feature requests post at, if another. */
+export type ChatWebhookDestinationConfig = Record<string, never>;
+
+/** A Shortcut workflow state as a destination keeps it: Shortcut is called
+ *  with the id; the name is what it was called when picked, for showing. */
+export interface ShortcutStateRef {
+  id: number;
+  name: string;
+}
+
+export interface ShortcutDestinationConfig {
+  workflow: { id: number; name: string };
+  /** Where a new story starts, and where a reopened report's story goes back to. */
+  state: ShortcutStateRef;
+  /** Where a resolved or closed report's story goes: a state of type done. */
+  doneState: ShortcutStateRef;
+  /** The team (Shortcut calls them groups) every story is given. */
+  group?: { id: string; name: string };
+  /** Label names; Shortcut makes one that doesn't exist yet. */
+  labels: string[];
+  /** Whether a story moving in or out of a done state does the same to the
+   *  report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+}
+
+/** A GitLab project a destination files into. */
+export interface GitlabProjectRef {
+  id: number;
+  /** `group/sub/project`, as it was when picked, for showing. */
+  pathWithNamespace: string;
+}
+
+export interface GitlabDestinationConfig {
+  project: GitlabProjectRef;
+  /** Labels for bugs. GitLab makes any that don't exist yet. */
+  labels: string[];
+  /** Labels for feature requests, in place of `labels`. */
+  featureLabels: string[];
+  /** Files every issue as confidential. Absent means off. */
+  confidential?: boolean;
+  /** Whether closing or reopening the issue on one side does the same on the
+   *  other. Absent means on. Saved off when the connecting user isn't a
+   *  Maintainer of the project, who alone can add the webhook it needs. */
+  syncStatus?: boolean;
+  /** The project webhook Tellfix made for sync. Set by the backend. */
+  hook?: { id: number };
+}
+
+/** One of a Jira site's things (a priority, an option of a field) as a
+ *  destination keeps it: Jira is called with the id; the name is what it was
+ *  called when picked, for showing. */
+export interface JiraRef {
+  id: string;
+  name: string;
+}
+
+/** Something in ClickUp a destination names: ClickUp is called with the id;
+ *  the name is what it was called when picked, for showing. */
+export interface ClickupRef {
+  id: string;
+  name: string;
+}
+
+/** What kind of value a Jira field takes, as far as Tellfix can fill it:
+ *  text, a number, one option, or a list of options (by id). */
+export type JiraFieldKind = "text" | "number" | "option" | "options";
+
+/** A value for one of an issue type's required fields Tellfix doesn't fill
+ *  itself. `value` is the text, the number, or the option's id. */
+export interface JiraFieldValue {
+  id: string;
+  name: string;
+  kind: JiraFieldKind;
+  value: string;
+}
+
+/** How one kind of report (bug or feature request) is filed in Jira. */
+export interface JiraIssueConfig {
+  issueType: JiraRef;
+  /** Jira labels: no spaces. */
+  labels: string[];
+  /** Absent: the project's default priority (or none, when the type has no
+   *  Priority field). */
+  priority?: JiraRef;
+  /** Defaults for the type's required fields Tellfix doesn't fill. */
+  fields: JiraFieldValue[];
+  /** Whether the type has the Environment field, which then gets page,
+   *  browser, viewport and locale. Set by the backend on save. */
+  environment: boolean;
+}
+
+export interface JiraDestinationConfig {
+  /** The site's address (`https://acme.atlassian.net`), for issue links.
+   *  Set by the backend on save, from the connection. */
+  siteUrl: string;
+  project: { id: string; key: string; name: string };
+  bug: JiraIssueConfig;
+  feature: JiraIssueConfig;
+  /** Whether done in Jira resolves the report, and resolving, closing or
+   *  reopening it in Tellfix moves the Jira issue. Absent means on. */
+  syncStatus?: boolean;
+}
+
+/** The webhook ClickUp tells Tellfix about the list's tasks through. The
+ *  backend keeps its signing secret, sealed, beside the id; the dashboard is
+ *  only ever sent the id. */
+export interface ClickupWebhookRef {
+  id: string;
+  secret?: string;
+}
+
+export interface ClickupDestinationConfig {
+  /** The Workspace (the API calls them teams). */
+  workspace: ClickupRef;
+  space: ClickupRef;
+  /** Absent for a list that is in no folder. */
+  folder?: ClickupRef;
+  list: ClickupRef;
+  /** The status new tasks start in, and a reopened report's task goes back
+   *  to. Absent: the list's first status. */
+  status?: string;
+  /** Where a resolved or closed report's task goes: one of the list's
+   *  statuses, of type closed or done. */
+  doneStatus: string;
+  /** Tag names, put on every task. */
+  tags: string[];
+  /** Whether a task moving in or out of a done status does the same to the
+   *  report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when ClickUp wouldn't add it. */
+  webhook?: ClickupWebhookRef;
+}
+
+/** Something in Trello a destination names: Trello is called with the id;
+ *  the name is what it was called when picked, for showing. */
+export interface TrelloRef {
+  id: string;
+  name: string;
+}
+
+/** A board's label. Trello labels may have no name, only a colour. */
+export interface TrelloLabel {
+  id: string;
+  name: string;
+  color?: string;
+}
+
+export interface TrelloDestinationConfig {
+  board: TrelloRef;
+  /** Where new cards go, and a reopened report's card goes back to. */
+  list: TrelloRef;
+  /** Where a resolved or closed report's card goes; a card moved there
+   *  resolves its report. Absent: status sync is off until one is picked. */
+  doneList?: TrelloRef;
+  /** Put on every card. */
+  labels: TrelloLabel[];
+  /** Whether a card moving in or out of the done list (or being archived)
+   *  does the same to the report, and the other way round. Absent means on,
+   *  once there is a done list. */
+  syncStatus?: boolean;
+}
+
+/** Each provider's destination settings. */
+export interface DestinationConfigs {
+  github: GithubDestinationConfig;
+  "azure-devops": AzureDevopsDestinationConfig;
+  slack: SlackDestinationConfig;
+  linear: LinearDestinationConfig;
+  webhook: WebhookDestinationConfig;
+  teams: ChatWebhookDestinationConfig;
+  discord: ChatWebhookDestinationConfig;
+  shortcut: ShortcutDestinationConfig;
+  gitlab: GitlabDestinationConfig;
+  jira: JiraDestinationConfig;
+  clickup: ClickupDestinationConfig;
+  trello: TrelloDestinationConfig;
+}
+
+export type DestinationConfig = DestinationConfigs[IntegrationProvider];
+
+/** What the dashboard sends to save a destination: the config minus what the
+ *  backend works out itself (the connection's organization, and where each
+ *  type puts the report). */
+export interface DestinationInputs {
+  github: GithubDestinationConfig;
+  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "bug" | "feature"> & {
+    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
+    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
+  };
+  /** Channel ids only: the backend reads each one's name from Slack. */
+  slack: { channelId: string; featureChannelId?: string };
+  /** Ids only: the backend checks each against Linear and keeps its name. */
+  linear: {
+    teamId: string;
+    projectId?: string;
+    bug: { labelIds: string[]; stateId?: string };
+    feature: { labelIds: string[]; stateId?: string };
+    syncStatus?: boolean;
+  };
+  webhook: WebhookDestinationConfig;
+  teams: ChatWebhookDestinationConfig;
+  discord: ChatWebhookDestinationConfig;
+  /** Ids only: the backend reads each one's name from Shortcut, and checks
+   *  the states belong to the workflow and the done state is a done one. */
+  shortcut: {
+    workflowId: number;
+    stateId: number;
+    doneStateId: number;
+    groupId?: string;
+    labels: string[];
+    syncStatus?: boolean;
+  };
+  /** The project by id: the backend checks it and keeps its path. */
+  gitlab: Omit<GitlabDestinationConfig, "project" | "hook"> & { projectId: number };
+  /** The site comes from the connection, and whether each type has an
+   *  Environment field from Jira. */
+  jira: Omit<JiraDestinationConfig, "siteUrl" | "bug" | "feature"> & {
+    bug: Omit<JiraIssueConfig, "environment">;
+    feature: Omit<JiraIssueConfig, "environment">;
+  };
+  /** Ids only: the backend reads each one's name from ClickUp, and checks
+   *  the list is in the space and both statuses are the list's. */
+  clickup: {
+    workspaceId: string;
+    spaceId: string;
+    folderId?: string;
+    listId: string;
+    status?: string;
+    /** Absent: the list's first closed (or done) status. */
+    doneStatus?: string;
+    tags: string[];
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Trello, and checks
+   *  both lists and the labels are the board's. */
+  trello: {
+    boardId: string;
+    listId: string;
+    doneListId?: string;
+    labelIds: string[];
+    syncStatus?: boolean;
+  };
+}
+
+/** Where one project's reports go. One per provider per project, except
+ *  webhooks, which can be several (one per endpoint); `config` narrows on
+ *  `provider`. `label` is its connection's, so a list of them can be told
+ *  apart; absent from a backend older than it. */
+export type ProjectDestination = {
+  [P in IntegrationProvider]: {
+    id: string;
+    projectId: string;
+    connectionId: string;
+    provider: P;
+    config: DestinationConfigs[P];
+    enabled: boolean;
+    label?: string;
+    /** Set while a webhook is paused because its reports kept failing:
+     *  when, after how many in a row, and the last one's error. Resume
+     *  (saving it `enabled`) clears it. */
+    autoPaused?: WebhookAutoPause;
+    createdAt: string;
+  };
+}[IntegrationProvider];
+
+/** Why Tellfix paused a webhook. */
+export interface WebhookAutoPause {
+  at: string;
+  failures: number;
+  lastError: string;
+}
+
+/** What the dashboard's integrations section needs in one call. */
+export interface IntegrationsState {
+  github: { available: boolean };
+  /** False when the deployment has no INTEGRATIONS_ENCRYPTION_KEY to keep tokens with. */
+  azureDevops: { available: boolean };
+  /** False without a Slack app's settings, or that key. Absent from a
+   *  backend older than Slack. */
+  slack?: { available: boolean };
+  /** False without a Linear app's settings, or that key. Absent from a
+   *  backend older than Linear. */
+  linear?: { available: boolean };
+  /** False without INTEGRATIONS_ENCRYPTION_KEY, which seals each endpoint's
+   *  URL and signing secret. Absent from a backend older than webhooks. */
+  webhook?: { available: boolean };
+  /** Microsoft Teams and Discord: pasted URLs, sealed with the same key as a
+   *  webhook's. Absent from a backend older than them. */
+  teams?: { available: boolean };
+  discord?: { available: boolean };
+  /** False without INTEGRATIONS_ENCRYPTION_KEY, which seals each
+   *  workspace's API token. Absent from a backend older than Shortcut. */
+  shortcut?: { available: boolean };
+  /** `available`: false without INTEGRATIONS_ENCRYPTION_KEY, which seals the
+   *  tokens; a GitLab server of the Team's own connects with a pasted token
+   *  then. `oauth`: whether this deployment has a GitLab OAuth app to sign in
+   *  to `url` (gitlab.com) with. Absent from a backend older than GitLab. */
+  gitlab?: { available: boolean; oauth: boolean; url: string };
+  /** False without a Jira (Atlassian OAuth 2.0) app's settings, or that key.
+   *  Absent from a backend older than Jira. */
+  jira?: { available: boolean };
+  /** False without our ClickUp OAuth app (CLICKUP_CLIENT_ID and
+   *  CLICKUP_CLIENT_SECRET). Absent from a backend older than ClickUp. */
+  clickup?: { available: boolean };
+  /** False without our Trello OAuth 2.0 client (TRELLO_CLIENT_ID and
+   *  TRELLO_CLIENT_SECRET). Absent from a backend older than Trello. */
+  trello?: { available: boolean };
+  connections: IntegrationConnection[];
+}
+
+/** A webhook endpoint as its Team's admins see it: where reports are sent,
+ *  and the secret each request is signed with (Standard Webhooks). */
+export interface WebhookEndpoint {
+  url: string;
+  /** `whsec_` and the key, base64: what Standard Webhooks libraries take. */
+  secret: string;
+  /** After "Roll secret", the secret it replaced: every request is signed
+   *  with both until `previousSecretUntil` (ISO 8601), so a receiver can
+   *  move to the new one without missing a request. Absent otherwise. */
+  previousSecret?: string;
+  previousSecretUntil?: string;
+}
+
+/** A repo a GitHub connection can file into. */
+export interface IntegrationRepo {
+  owner: string;
+  name: string;
+  fullName: string;
+  private: boolean;
+}
+
+// What an Azure DevOps connection offers the setup pickers. The catalog in
+// @tellfix/integrations returns these; the backend passes them on.
+
+export interface AzureDevopsProject {
+  id: string;
+  name: string;
+}
+
+export interface AzureDevopsTeam {
+  id: string;
+  name: string;
+}
+
+/** Whether a team's board shows Bugs: beside stories on the backlog
+ *  (`asRequirements`), on the sprint taskboard only (`asTasks`), or nowhere. */
+export type AzureDevopsBugsBehavior = "asRequirements" | "asTasks" | "off";
+
+export interface AzureDevopsIterationInfo {
+  name: string;
+  path: string;
+  timeFrame?: "past" | "current" | "future";
+}
+
+/** What a team's board is made of: the areas it shows, and its sprints. */
+export interface AzureDevopsTeamSettings {
+  defaultAreaPath: string;
+  areaPaths: string[];
+  bugsBehavior: AzureDevopsBugsBehavior;
+  backlogIteration: string;
+  iterations: AzureDevopsIterationInfo[];
+}
+
+export interface AzureDevopsWorkItemType {
+  name: string;
+  color?: string;
+}
+
+export interface AzureDevopsField {
+  referenceName: string;
+  name: string;
+  allowedValues: string[];
+}
+
+/** How a work item type is filled: where the report goes, and what else it demands. */
+export interface AzureDevopsWorkItemTypeInfo {
+  bodyField: string;
+  systemInfoField?: string;
+  hasPriority: boolean;
+  /** Always-required fields with no default that Tellfix doesn't fill. */
+  required: AzureDevopsField[];
+}
+
+// What a Slack connection offers the channel picker.
+
+export interface SlackChannel {
+  /** What Slack is called with. A channel can be renamed; its id stays. */
+  id: string;
+  name: string;
+  private: boolean;
+  /** Whether the Tellfix app is in it. It can post to a public channel either
+   *  way; a private one is only listed once it has been invited. */
+  member: boolean;
+}
+
+// What a Linear connection offers the destination pickers.
+
+/** A workflow state's category, as Linear names it. */
+export type LinearStateType = "triage" | "backlog" | "unstarted" | "started" | "completed" | "canceled";
+
+export interface LinearWorkflowState {
+  id: string;
+  name: string;
+  type: LinearStateType;
+}
+
+export interface LinearLabel {
+  id: string;
+  name: string;
+  /** Set for a label of one team; absent for a workspace label. */
+  teamId?: string;
+}
+
+/** A team as the team picker lists it. `key` prefixes its issues (ENG-123). */
+export interface LinearTeamSummary {
+  id: string;
+  name: string;
+  key: string;
+}
+
+/** A team, with what an issue filed in it can be given. */
+export interface LinearTeam extends LinearTeamSummary {
+  states: LinearWorkflowState[];
+  /** The team's own labels and the workspace's. */
+  labels: LinearLabel[];
+  /** Projects the team is part of, that aren't finished. */
+  projects: LinearRef[];
+}
+
+// What a Shortcut connection offers the destination pickers.
+
+/** `unstarted`, `started` or `done`: what the state means, whatever it is called. */
+export type ShortcutStateType = "unstarted" | "started" | "done";
+
+export interface ShortcutWorkflowState {
+  id: number;
+  name: string;
+  type: ShortcutStateType;
+}
+
+export interface ShortcutWorkflow {
+  id: number;
+  name: string;
+  /** Where Shortcut starts a story that names no state. */
+  defaultStateId: number;
+  /** In the workflow's order. */
+  states: ShortcutWorkflowState[];
+}
+
+/** A Shortcut team. The API calls them groups. */
+export interface ShortcutGroup {
+  id: string;
+  name: string;
+  /** The workflows its stories can use. */
+  workflowIds: number[];
+}
+
+export interface ShortcutLabel {
+  id: number;
+  name: string;
+}
+
+/** How a Shortcut workspace tells Tellfix a story moved: an outgoing webhook
+ *  to `url`, signed with `secret`. `registered`: Tellfix added it with the
+ *  token; otherwise a workspace admin adds it in Shortcut's settings. */
+export interface ShortcutWebhookSetup {
+  url: string;
+  secret: string;
+  registered: boolean;
+}
+
+// What a GitLab connection offers the project picker.
+
+/** A project the connection's user can file issues in. */
+export interface GitlabProject {
+  id: number;
+  /** `Group / Sub / Project`. */
+  name: string;
+  pathWithNamespace: string;
+  webUrl: string;
+  /** The user's role in it, as GitLab numbers them: 30 Developer, 40
+   *  Maintainer, 50 Owner. 0 when GitLab didn't say. Sync needs 40 or more. */
+  accessLevel: number;
+}
+
+// What a Jira connection offers the setup pickers.
+
+export interface JiraProject {
+  id: string;
+  key: string;
+  name: string;
+}
+
+export interface JiraIssueType {
+  id: string;
+  name: string;
+}
+
+/** A required field Tellfix doesn't fill. `allowedValues` for an option
+ *  field; empty for text and numbers. */
+export interface JiraField {
+  id: string;
+  name: string;
+  kind: JiraFieldKind;
+  allowedValues: JiraRef[];
+}
+
+/** How an issue type is filled: what it has, and what else it demands. */
+export interface JiraIssueTypeInfo {
+  environment: boolean;
+  labels: boolean;
+  /** The priorities it takes. Absent: the type has no Priority field. */
+  priorities?: JiraRef[];
+  /** Required fields with no default that Tellfix can fill with a value
+   *  picked here. */
+  required: JiraField[];
+  /** Required fields with no default that Tellfix can't fill (a user, a
+   *  date...): the type can't be used until Jira gives them a default. */
+  unsupported: Array<{ id: string; name: string }>;
+}
+
+// What a ClickUp connection offers the destination pickers. Workspaces,
+// spaces, folders and lists are each a `ClickupRef`.
+
+/** A list, with the folder it is in (none for a folderless list). */
+export interface ClickupList extends ClickupRef {
+  folder?: ClickupRef;
+}
+
+/** What a status means, whatever it is called. ClickUp's own types: a list
+ *  starts in an open one and finishes in a closed one; custom ones sit
+ *  between; done ones count as finished too. */
+export type ClickupStatusType = "open" | "custom" | "done" | "closed";
+
+export interface ClickupStatus {
+  name: string;
+  type: ClickupStatusType;
+  color?: string;
+}
+
+/** One list, with its statuses in ClickUp's order. */
+export interface ClickupListDetail extends ClickupList {
+  space: ClickupRef;
+  statuses: ClickupStatus[];
+}
+
+export interface ClickupTag {
+  name: string;
+}
+
+// What a Trello connection offers the destination pickers: its boards,
+// a board's lists (each a `TrelloRef`) and labels (`TrelloLabel`).
+
+export type DeliveryStatus = "pending" | "sent" | "failed";
+
+export interface Delivery {
+  id: string;
+  issueId: string;
+  /** The destination it went to; absent once that is removed. A project can
+   *  have several webhooks, and this tells their deliveries apart. */
+  destinationId?: string;
+  provider: IntegrationProvider;
+  status: DeliveryStatus;
+  externalId?: string;
+  url?: string;
+  error?: string;
+  attempts: number;
+  /** A failed delivery that will be tried again on its own, at this time.
+   *  Absent on a failed one: it has failed for good and waits for Retry. */
+  nextAttemptAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}

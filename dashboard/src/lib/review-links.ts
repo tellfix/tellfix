@@ -1,0 +1,75 @@
+import type { ReviewLink } from "@tellfix/shared";
+
+import { timeAgo } from "./utils";
+
+/** The query parameter the widget takes a review link's token from
+ *  (`REVIEW_LINK_PARAM` in @tellfix/core). */
+export const REVIEW_LINK_PARAM = "tellfix_review";
+
+/** How long a new review link lasts. The value is what the picker holds. */
+export const REVIEW_EXPIRY_OPTIONS = [
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+  { value: "never", label: "No expiry" },
+] as const;
+
+export const DEFAULT_REVIEW_EXPIRY = "30";
+
+export type ReviewLinkStatus = "active" | "expired" | "revoked";
+
+export function reviewLinkStatus(link: Pick<ReviewLink, "revokedAt" | "expiresAt">, now = Date.now()): ReviewLinkStatus {
+  if (link.revokedAt !== undefined) return "revoked";
+  if (link.expiresAt !== undefined && new Date(link.expiresAt).getTime() <= now) return "expired";
+  return "active";
+}
+
+export const REVIEW_STATUS_LABELS: Record<ReviewLinkStatus, string> = {
+  active: "Active",
+  expired: "Expired",
+  revoked: "Revoked",
+};
+
+/**
+ * The link to send: the page the reviewer should land on, with the token
+ * added to its address. Null when the page isn't an http(s) address. The
+ * widget takes the token off the address as the page loads.
+ */
+export function reviewLinkUrl(page: string, token: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(page.trim());
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  url.searchParams.set(REVIEW_LINK_PARAM, token);
+  return url.href;
+}
+
+/** The page a new link opens on unless someone picks another: the project's
+ *  first allowed site, or nothing for the admin to fill in. */
+export function defaultReviewPage(allowedOrigins: readonly string[]): string {
+  const first = allowedOrigins[0];
+  return first ? `${first}/` : "";
+}
+
+function day(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/** The line under a link's name: who it's for, and where it stands. */
+export function reviewLinkDetail(link: ReviewLink, now = Date.now()): string {
+  const status = reviewLinkStatus(link, now);
+  const parts = [
+    link.email,
+    `made ${timeAgo(link.createdAt)}`,
+    link.lastUsedAt === undefined ? "never opened" : `opened ${timeAgo(link.lastUsedAt)}`,
+    status === "revoked" && link.revokedAt
+      ? `revoked ${timeAgo(link.revokedAt)}`
+      : link.expiresAt === undefined
+        ? "no expiry"
+        : `${status === "expired" ? "expired" : "expires"} ${day(link.expiresAt)}`,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}

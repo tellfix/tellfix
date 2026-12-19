@@ -1,0 +1,35 @@
+# The Slack app Tellfix posts reports as. Create it at
+# https://api.slack.com/apps → Create New App → From a manifest, after
+# replacing both URLs with your backend's PUBLIC_API_URL. The steps around it
+# are in docs/self-hosting.md ("Slack").
+display_information:
+  name: Tellfix
+  description: Posts every feedback report from your app in a channel.
+  background_color: "#111111"
+features:
+  bot_user:
+    display_name: Tellfix
+    always_online: false
+oauth_config:
+  redirect_urls:
+    - https://app.tellfix.app/api/integrations/slack/callback
+  scopes:
+    bot:
+      # Post as the app, and in public channels without being invited to each.
+      - chat:write
+      - chat:write.public
+      # List channels for the picker; private ones only once the app is in them.
+      - channels:read
+      - groups:read
+settings:
+  event_subscriptions:
+    request_url: https://app.tellfix.app/webhooks/slack
+    bot_events:
+      # The two ways a workspace takes the app away. Neither needs a scope.
+      - app_uninstalled
+      - tokens_revoked
+  # Tellfix refuses both: an org-wide install names no workspace, and a
+  # rotating token expires in 12 hours. Rotation can't be turned off once on.
+  org_deploy_enabled: false
+  token_rotation_enabled: false
+  socket_mode_enabled: false

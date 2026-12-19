@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Script tag</title>
+  </head>
+  <body>
+    <!-- The page a server renders, whatever renders it: Rails, Laravel, Django,
+         WordPress or a file. The tag, who is signed in, and a button of the page's own. -->
+    <main>
+      <h1>Script tag</h1>
+      <button data-tellfix="open">Report a bug</button>
+    </main>
+    <script
+      src="https://app.tellfix.app/widget.js"
+      data-project="pk_your_project_key"
+      data-endpoint="https://app.tellfix.app/ingest"
+    ></script>
+    <script>
+      window.Tellfix.identify({"id":"u-1","email":"ana@script-tag.example","name":"Ana Lima"})
+    </script>
+  </body>
+</html>

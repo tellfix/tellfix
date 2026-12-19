@@ -1,0 +1,318 @@
+import type { Ticket, TicketFile, TicketStep } from "@tellfix/integrations";
+import type {
+  ApiToken,
+  Delivery,
+  DeviceGrant,
+  Feature,
+  IntegrationConnection,
+  Issue,
+  IssueEvent,
+  Project,
+  ProjectDestination,
+  ProjectTeam,
+  ReviewLink,
+  Team,
+  TeamInvite,
+  TeamMember,
+  TeamRole,
+} from "@tellfix/shared";
+
+import { issueSentry } from "@tellfix/cli/src/sentry.ts";
+
+import { formatUserCode } from "../auth/tokens.ts";
+import type { Storage } from "../storage/types.ts";
+import { mimeForKey } from "../storage/mime.ts";
+import type {
+  ApiTokenRecord as ApiTokenRow,
+  ConnectionRecord as ConnectionRow,
+  DeliveryRecord as DeliveryRow,
+  DestinationRecord as DestinationRow,
+  DeviceGrantRecord as DeviceGrantRow,
+  IssueEventRecord as IssueEventRow,
+  FeatureRecord as FeatureRow,
+  IssueRecord as IssueRow,
+  ProjectRecord as ProjectRow,
+  ReviewLinkRecord as ReviewLinkRow,
+  TeamInviteRecord as TeamInviteRow,
+  TeamMemberProfile,
+  TeamRecord as TeamRow,
+} from "../store/types.ts";
+import { inviteUrl } from "./teams.ts";
+
+/** Map a DB issue row → the shared Issue, minting file URLs via storage.
+ *  `sentryOrg` is the project's Sentry organization, for links to the
+ *  report's Sentry ids. */
+export async function toIssue(
+  row: IssueRow,
+  storage: Storage,
+  deliveryRows?: DeliveryRow[],
+  sentryOrg?: string | null,
+): Promise<Issue> {
+  const sentry = issueSentry(row.metadata, sentryOrg);
+  const screenshot = row.screenshotKey
+    ? { key: row.screenshotKey, url: await storage.presignGet(row.screenshotKey) }
+    : undefined;
+  const crop = row.cropKey
+    ? { key: row.cropKey, url: await storage.presignGet(row.cropKey) }
+    : undefined;
+  const video = row.videoKey
+    ? {
+        key: row.videoKey,
+        url: await storage.presignGet(row.videoKey),
+        mime: row.videoMime ?? "video/webm",
+        transcript: row.videoTranscript ?? undefined,
+        transcriptStatus: row.videoTranscriptStatus ?? undefined,
+      }
+    : undefined;
+  const session = row.sessionKey
+    ? { key: row.sessionKey, url: await storage.presignGet(row.sessionKey) }
+    : undefined;
+  const events = row.eventsKey
+    ? { key: row.eventsKey, url: await storage.presignGet(row.eventsKey) }
+    : undefined;
+  const crash =
+    row.crash && row.crashKey
+      ? { ...row.crash, key: row.crashKey, url: await storage.presignGet(row.crashKey) }
+      : undefined;
+  const audio = row.audioKey
+    ? {
+        key: row.audioKey,
+        url: await storage.presignGet(row.audioKey),
+        mime: row.audioMime ?? "application/octet-stream",
+        transcript: row.audioTranscript ?? undefined,
+        transcriptStatus: row.audioTranscriptStatus ?? undefined,
+      }
+    : undefined;
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    createdAt: row.createdAt.toISOString(),
+    status: row.status,
+    priority: row.priority,
+    closeReason: row.closeReason ?? undefined,
+    duplicateOf: row.duplicateOf ?? undefined,
+    statusChangedAt: row.statusChangedAt?.toISOString(),
+    kind: row.kind,
+    importance: row.importance ?? undefined,
+    featureId: row.featureId ?? undefined,
+    text: row.text ?? undefined,
+    screenshot,
+    crop,
+    video,
+    session,
+    events,
+    crash,
+    audio,
+    region: row.region ?? undefined,
+    metadata: row.metadata,
+    ...(sentry && { sentry }),
+    ...(row.importSource !== null &&
+      row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
+    ...(deliveryRows && { deliveries: deliveryRows.map(toDelivery) }),
+  };
+}
+
+/** `names` maps actor ids to display names; an actor missing from it shows
+ *  by id alone. */
+export function toIssueEvent(row: IssueEventRow, names: ReadonlyMap<string, string>): IssueEvent {
+  const name = row.actorId ? names.get(row.actorId) : undefined;
+  return {
+    id: row.id,
+    issueId: row.issueId,
+    kind: row.kind,
+    from: row.from,
+    to: row.to,
+    ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toFeature(row: FeatureRow, requestCount: number): Feature {
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    title: row.title,
+    description: row.description ?? undefined,
+    status: row.status,
+    requestCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/** `team` is the project's Team as the caller sees it. Whether it has an AI
+ *  key, never the key. */
+export function toProject(row: ProjectRow, team: ProjectTeam): Project {
+  return {
+    id: row.id,
+    name: row.name,
+    key: row.key,
+    allowedOrigins: row.allowedOrigins,
+    allowedApps: row.allowedApps,
+    ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
+    aiKey: row.aiKey !== null,
+    team,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toTeam(row: TeamRow, role: TeamRole): Team {
+  return { id: row.id, name: row.name, role, createdAt: row.createdAt.toISOString() };
+}
+
+export function toTeamMember(row: TeamMemberProfile): TeamMember {
+  return {
+    userId: row.userId,
+    email: row.email,
+    name: row.name,
+    image: row.image,
+    role: row.role,
+    joinedAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toTeamInvite(row: TeamInviteRow, dashboardOrigin: string): TeamInvite {
+  return {
+    id: row.id,
+    email: row.email,
+    role: row.role,
+    url: inviteUrl(dashboardOrigin, row.id),
+    expiresAt: row.expiresAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export function toDelivery(row: DeliveryRow): Delivery {
+  return {
+    id: row.id,
+    issueId: row.issueId,
+    destinationId: row.destinationId ?? undefined,
+    provider: row.provider,
+    status: row.status,
+    externalId: row.externalId ?? undefined,
+    url: row.externalUrl ?? undefined,
+    error: row.error ?? undefined,
+    attempts: row.attempts,
+    ...(row.status === "failed" && row.nextAttemptAt && { nextAttemptAt: row.nextAttemptAt.toISOString() }),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export function toDestination(row: DestinationRow): ProjectDestination {
+  const { updatedAt, failureStreak, failureAlertAt, autoPaused, ...destination } = row;
+  void updatedAt;
+  void failureStreak;
+  void failureAlertAt;
+  const out = {
+    ...destination,
+    ...(autoPaused && { autoPaused: { ...autoPaused, at: autoPaused.at.toISOString() } }),
+    createdAt: row.createdAt.toISOString(),
+  } as ProjectDestination;
+  // A ClickUp webhook's secret, sealed or not, stays in the backend.
+  if (out.provider === "clickup" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  return out;
+}
+
+/** Never the credentials: they stay in the backend. */
+export function toConnection(
+  row: ConnectionRow & { usedByProjects?: Array<{ id: string; name: string }> },
+): IntegrationConnection {
+  return {
+    id: row.id,
+    provider: row.provider,
+    externalId: row.externalId,
+    label: row.label,
+    auth: row.auth,
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.usedByProjects !== undefined && { usedByProjects: row.usedByProjects }),
+  };
+}
+
+interface TicketLinkOptions {
+  dashboardOrigin: string;
+  fileUrl: (key: string) => string;
+  /** Reads a stored file, for trackers that keep their own copy. Without it
+   *  the ticket carries links only. */
+  loadFile?: (key: string) => Promise<Uint8Array>;
+  /** The steps the user took, read from the app's `events.json`. */
+  steps?: TicketStep[];
+}
+
+export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
+  const sentry = issueSentry(row.metadata, sentryOrg);
+  const { loadFile } = links;
+  // Named as stored: screenshot.png, crop.png, recording.webm, audio.webm.
+  const file = (key: string | null, contentType: string | null): TicketFile | undefined =>
+    key && loadFile
+      ? { name: key.split("/").pop() ?? key, contentType: contentType ?? mimeForKey(key), load: () => loadFile(key) }
+      : undefined;
+  return {
+    id: row.id,
+    createdAt: row.createdAt.toISOString(),
+    kind: row.kind,
+    importance: row.importance ?? undefined,
+    text: row.text ?? undefined,
+    transcript: row.audioTranscript ?? row.videoTranscript ?? undefined,
+    metadata: row.metadata,
+    region: row.region ?? undefined,
+    ...(links.steps && links.steps.length > 0 && { steps: links.steps }),
+    ...(row.crash && { crash: row.crash }),
+    ...(sentry && { sentry }),
+    links: {
+      dashboard: `${links.dashboardOrigin}/projects/${row.projectId}/issues/${row.id}`,
+      screenshot: row.screenshotKey ? links.fileUrl(row.screenshotKey) : undefined,
+      crop: row.cropKey ? links.fileUrl(row.cropKey) : undefined,
+      audio: row.audioKey ? links.fileUrl(row.audioKey) : undefined,
+      video: row.videoKey ? links.fileUrl(row.videoKey) : undefined,
+    },
+    files: {
+      screenshot: file(row.screenshotKey, "image/png"),
+      crop: file(row.cropKey, "image/png"),
+      audio: file(row.audioKey, row.audioMime),
+      video: file(row.videoKey, row.videoMime),
+    },
+  };
+}
+
+/** A token as its owner sees it listed: never its hash. */
+export function toApiToken(row: ApiTokenRow): ApiToken {
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.lastUsedAt && { lastUsedAt: row.lastUsedAt.toISOString() }),
+    ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
+  };
+}
+
+/** A CLI login as the person answering it sees it: never the device code's
+ *  hash, nor who else answered. */
+export function toDeviceGrant(row: DeviceGrantRow): DeviceGrant {
+  return {
+    userCode: formatUserCode(row.userCode),
+    clientName: row.clientName,
+    ...(row.ip && { ip: row.ip }),
+    status: row.status,
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+  };
+}
+
+/** A review link as its project's team sees it listed: never the token's
+ *  hash, nor who made it. */
+export function toReviewLink(row: ReviewLinkRow): ReviewLink {
+  return {
+    id: row.id,
+    name: row.name,
+    ...(row.email && { email: row.email }),
+    createdAt: row.createdAt.toISOString(),
+    ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
+    ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
+    ...(row.lastUsedAt && { lastUsedAt: row.lastUsedAt.toISOString() }),
+  };
+}

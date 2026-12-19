@@ -1,0 +1,177 @@
+import { z } from "zod";
+import type { CapturedMetadata, FeedbackPayload, Region } from "@tellfix/shared";
+
+/** Caps on the React component of the marked element. The widget keeps 6
+ *  names of up to 100 characters and a file of up to 300. */
+export const COMPONENT_LIMITS = { names: 20, name: 200, file: 500 } as const;
+
+export const componentSchema = z.object({
+  stack: z.array(z.string().max(COMPONENT_LIMITS.name)).max(COMPONENT_LIMITS.names),
+  source: z
+    .object({
+      file: z.string().max(COMPONENT_LIMITS.file),
+      line: z.number().int().nonnegative(),
+      column: z.number().int().nonnegative().optional(),
+    })
+    .optional(),
+});
+
+export const regionSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number(),
+  height: z.number(),
+  selector: z.string().optional(),
+  component: componentSchema.optional(),
+});
+
+/** Caps on the host app's `fields`, so one report cannot carry an unbounded
+ *  amount of host data. */
+export const REPORT_FIELD_LIMITS = { count: 30, label: 60, value: 500 } as const;
+
+// Host-supplied text is trimmed on the way in, so a value of only spaces is
+// stored as empty and every display treats it as absent.
+export const reportFieldSchema = z.object({
+  label: z.string().trim().min(1).max(REPORT_FIELD_LIMITS.label),
+  value: z.string().trim().max(REPORT_FIELD_LIMITS.value),
+  type: z.enum(["text", "email", "phone", "url", "id"]).optional(),
+  highlight: z.boolean().optional(),
+});
+
+/** Caps on the page's trail. The widget keeps 50 of each and cuts text at
+ *  2,000 characters and addresses at 500; these leave room above that, and
+ *  stop a report from carrying more. */
+export const TRAIL_LIMITS = { entries: 100, text: 4_000, url: 2_000, method: 20 } as const;
+
+export const consoleEntrySchema = z.object({
+  at: z.number(),
+  level: z.enum(["error", "warn", "info", "log", "debug"]),
+  text: z.string().max(TRAIL_LIMITS.text),
+  repeats: z.number().int().positive().optional(),
+});
+
+export const requestEntrySchema = z.object({
+  at: z.number(),
+  method: z.string().max(TRAIL_LIMITS.method),
+  url: z.string().max(TRAIL_LIMITS.url),
+  status: z.number().int().min(0).max(999).optional(),
+  ms: z.number().min(0).optional(),
+  failed: z.enum(["network", "aborted", "timeout"]).optional(),
+});
+
+/** Caps on what a native SDK says about the app, device and SDK. */
+export const APP_LIMITS = { id: 255, name: 100, version: 50, model: 100, osName: 30, sdkName: 50 } as const;
+
+// Required text is non-blank once trimmed, so every display can show it.
+const named = (max: number) => z.string().trim().min(1).max(max);
+
+export const appInfoSchema = z.object({
+  id: named(APP_LIMITS.id),
+  name: named(APP_LIMITS.name).optional(),
+  version: named(APP_LIMITS.version),
+  build: named(APP_LIMITS.version),
+});
+
+export const deviceInfoSchema = z.object({
+  model: named(APP_LIMITS.model),
+  manufacturer: named(APP_LIMITS.model).optional(),
+  osName: named(APP_LIMITS.osName),
+  osVersion: named(APP_LIMITS.version),
+  orientation: z.enum(["portrait", "landscape"]).optional(),
+  network: z.enum(["wifi", "cellular", "ethernet", "offline", "unknown"]).optional(),
+});
+
+export const sdkInfoSchema = z.object({
+  name: named(APP_LIMITS.sdkName),
+  version: named(APP_LIMITS.version),
+});
+
+/** A comment on the live page. The widget cuts its quote at 500 characters. */
+export const pageCommentSchema = z.object({
+  quote: z.string().max(2_000).optional(),
+  element: z.string().max(200).optional(),
+});
+
+/** A Sentry id: 32 lower-case hex characters, as the widget sends them. */
+const sentryId = z.string().regex(/^[0-9a-f]{32}$/);
+const numericId = z.string().regex(/^\d{1,20}$/);
+
+export const sentryContextSchema = z.object({
+  eventId: sentryId.optional(),
+  replayId: sentryId.optional(),
+  traceId: sentryId.optional(),
+  orgId: numericId.optional(),
+  projectId: numericId.optional(),
+  host: z
+    .string()
+    .max(253)
+    .regex(/^[a-z0-9.-]+$/)
+    .optional(),
+});
+
+export const metadataSchema = z.object({
+  url: z.string(),
+  title: z.string(),
+  viewport: z.object({ width: z.number(), height: z.number() }),
+  devicePixelRatio: z.number(),
+  userAgent: z.string(),
+  language: z.string(),
+  timezone: z.string(),
+  selector: z.string().optional(),
+  component: componentSchema.optional(),
+  consoleErrors: z.array(z.string()),
+  console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
+  requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
+  identity: z
+    .object({
+      id: z.string().trim().optional(),
+      email: z.string().trim().optional(),
+      name: z.string().trim().max(200).optional(),
+      phone: z.string().trim().max(50).optional(),
+    })
+    .optional(),
+  fields: z.array(reportFieldSchema).max(REPORT_FIELD_LIMITS.count).optional(),
+  // From a native SDK. Absent means a web report.
+  platform: z.enum(["web", "ios", "android"]).optional(),
+  app: appInfoSchema.optional(),
+  device: deviceInfoSchema.optional(),
+  sdk: sdkInfoSchema.optional(),
+  comment: pageCommentSchema.optional(),
+  forAgent: z.boolean().optional(),
+  sentry: sentryContextSchema.optional(),
+});
+
+export const feedbackSchema = z.object({
+  projectKey: z.custom<`pk_${string}`>(
+    (v) => typeof v === "string" && v.startsWith("pk_"),
+  ),
+  // Absent from clients older than feature requests; absent means "bug".
+  kind: z.enum(["bug", "feature"]).optional(),
+  importance: z.enum(["nice", "important", "critical"]).optional(),
+  // Only present when the end-user drew marks (on a screenshot, or still in
+  // view when a recording stopped).
+  region: regionSchema.optional(),
+  text: z.string().max(10_000).optional(),
+  metadata: metadataSchema,
+  // A review link's secret, from a browser session that came through one.
+  // Whether it still works is the backend's to decide, on every report.
+  reviewToken: z.string().max(200).optional(),
+});
+
+// Compile-time drift guards (no runtime cost): if a shared type gains a field
+// the zod schema doesn't cover, these assignments stop type-checking.
+type _Region = (x: z.infer<typeof regionSchema>) => Region;
+type _Metadata = (x: z.infer<typeof metadataSchema>) => CapturedMetadata;
+// An optional field the schema leaves out passes the guard above, and zod
+// would drop it from every report: so the keys are compared too. Except
+// `reviewLink` and `source`, which only the backend sets: a client's are dropped.
+type _MetadataKeys = Exclude<keyof CapturedMetadata, keyof z.infer<typeof metadataSchema> | "reviewLink" | "source">;
+const _noMissingKeys: [_MetadataKeys] extends [never] ? true : _MetadataKeys = true;
+void _noMissingKeys;
+type _Feedback = (x: z.infer<typeof feedbackSchema>) => FeedbackPayload;
+const _guards: [_Region, _Metadata, _Feedback] = [
+  (x) => x,
+  (x) => x,
+  (x) => x,
+];
+void _guards;

@@ -1,0 +1,27 @@
+packages:
+  - "widget"
+  - "extension"
+  - "dashboard"
+  - "backend"
+  - "packages/*"
+  # the Segment destination, checked here before it goes to Segment
+  - "integrations/segment"
+  - "e2e"
+
+# Shared versions so internal packages can't drift.
+catalog:
+  typescript: ^7.0.2
+  "@types/node": ^24.13.0
+  vitest: ^3.2.4
+  # bun test's types for the "vitest" module, from the same day's canary as
+  # the pinned bun in package.json: stable bun-types has no vitest.d.ts yet.
+  bun-types: 1.4.5-canary.20261130T141318
+  jsdom: ^26.1.0
+
+# The pinned bun toolchain is a canary (bun test's jsdom environment and
+# --isolate=modules exist in no stable release yet), so it is younger than any
+# minimum release age. Only bun's own packages are let through.
+minimumReleaseAgeExclude:
+  - bun
+  - bun-types
+  - "@oven/*"

@@ -1,0 +1,88 @@
+// Cloudflare Workers deployment of Tellfix's app and API (src/worker.ts):
+// the dashboard and widget.js as static assets, the API on the same origin,
+// Postgres through Hyperdrive, files in R2. `pnpm deploy:worker` builds and
+// deploys it. Settings beyond the ones below are Worker secrets
+// (`wrangler secret put` / `wrangler secret bulk`); see docs/self-hosting.md.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The Worker, bucket and Hyperdrive keep their Brainbox-era names: renaming
+  // them would make new resources (new secrets, new bucket), not rename these.
+  "name": "brainbox",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+
+  "assets": {
+    "directory": "./.worker-assets",
+    "not_found_handling": "single-page-application",
+    // The API's paths, as deploy/Caddyfile routes them; everything else is
+    // the dashboard (or widget.js) straight from the assets.
+    "run_worker_first": [
+      "/api/*",
+      "/ingest",
+      "/ingest/*",
+      "/health",
+      "/health/*",
+      "/waitlist",
+      "/waitlist/*",
+      "/webhooks/*",
+      "/f/*",
+      "/auth-error",
+      // The MCP server and the OAuth metadata MCP clients discover it by.
+      "/mcp",
+      "/mcp/*",
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/*",
+      "/.well-known/oauth-authorization-server",
+      // The Shopify app: its app URL and OAuth pages, webhooks and admin API.
+      "/shopify/*",
+    ],
+  },
+
+  // Run the Worker beside the database, not at the visitor's nearest edge.
+  // One API request makes several queries in a row; from an edge across the
+  // world each one crosses the ocean (Singapore to Ohio is about 250 ms), so
+  // a page took seconds. Placed here, only the request itself travels.
+  // Static assets above are still served from every edge. Must match the
+  // region of the Postgres behind HYPERDRIVE (Neon, us-east-2).
+  "placement": { "mode": "targeted", "region": "aws:us-east-2" },
+
+  "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "072c9e7d28bf42aeadd6f802cff37505" }],
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "brainbox-files" }],
+  // Cloudflare Email Sending, for EMAIL_DRIVER=cloudflare: any recipient, from
+  // an address on a domain onboarded to it (tellfix.app).
+  "send_email": [{ "name": "EMAIL" }],
+
+  "routes": [
+    { "pattern": "app.tellfix.app", "custom_domain": true },
+    { "pattern": "api.tellfix.app", "custom_domain": true },
+  ],
+
+  "vars": {
+    // src/worker.ts builds the store (Hyperdrive) and the storage (R2) itself.
+    "DATABASE_DRIVER": "custom",
+    "STORAGE_DRIVER": "custom",
+    "PUBLIC_API_URL": "https://app.tellfix.app",
+    "AUTH_URL": "https://app.tellfix.app/api/auth",
+    "DASHBOARD_ORIGIN": "https://app.tellfix.app",
+    // Speech to text for voice notes and screen-recording audio, through Groq's
+    // hosted Whisper. Its key, GROQ_API_KEY, is a Worker secret. The privacy
+    // policy at tellfix.app/legal/privacy names Groq as a provider.
+    "TRANSCRIPTION_PROVIDER": "groq",
+    // Reports are kept 12 months, the history the Pro plan promises; a cron
+    // run (below) deletes older ones. It only logs what it would delete until
+    // RETENTION_DRY_RUN is "false": read the first runs' logs before that.
+    "RETENTION_DAYS": "365",
+    "RETENTION_DRY_RUN": "true",
+  },
+
+  // Two Cron Triggers, both handled by src/worker.ts's `scheduled`, which
+  // tells them apart by cron string (RETRY_CRON, RETENTION_CRON there):
+  // every minute it tries failed report deliveries again on their retry
+  // schedule (src/integrations/retry.ts); daily at 03:30 UTC, integration
+  // upkeep (src/jobs.ts: Jira drops a webhook not refreshed in 30 days) and
+  // the retention run.
+  "triggers": { "crons": ["* * * * *", "30 3 * * *"] },
+
+  "observability": { "enabled": true },
+}

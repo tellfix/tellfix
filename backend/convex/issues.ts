@@ -1,0 +1,448 @@
+import { v, type ObjectType } from "convex/values";
+
+import { issueFilter } from "../src/lib/issue-search.ts";
+import { planTriageWrite } from "../src/store/issue-triage.ts";
+import type { Doc } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import { clearDuplicatesOf, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { issueCloseReason, issueFields, issueKind, issuePriority, issueStatus, nullable } from "./validators.ts";
+
+// Store.issues. See src/store/types.ts for the contract.
+
+// Optional on the args as on Store.issues.listForProject: see IssueFilter.
+const issueFilterArgs = {
+  projectId: v.string(),
+  status: v.optional(v.array(issueStatus)),
+  kind: v.optional(issueKind),
+  forAgent: v.optional(v.boolean()),
+  q: v.optional(v.string()),
+  duplicateOf: v.optional(v.string()),
+  featureId: v.optional(v.string()),
+};
+
+/** The project's issues, newest first, that match the filter, as the
+ *  backend reads them (a missing status is "open", a missing kind "bug"). */
+async function* matching(
+  ctx: QueryCtx,
+  { projectId, ...filter }: ObjectType<typeof issueFilterArgs>,
+  after?: { createdAt: number; id: string },
+) {
+  const matches = issueFilter(filter);
+  const matchesRow = (row: Doc<"issues">) =>
+    matches({
+      ...row,
+      status: row.status ?? "open",
+      kind: row.kind ?? "bug",
+      duplicateOf: row.duplicateOf ?? null,
+      featureId: row.featureId ?? null,
+    });
+
+  if (filter.featureId !== undefined) {
+    const rows = (
+      await ctx.db
+        .query("issues")
+        .withIndex("by_feature", (q) => q.eq("featureId", filter.featureId))
+        .collect()
+    )
+      .filter((row) => row.projectId === projectId)
+      .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+    for (const row of rows) {
+      if (after && (row.createdAt > after.createdAt || (row.createdAt === after.createdAt && row.id >= after.id))) {
+        continue;
+      }
+      if (matchesRow(row)) yield row;
+    }
+    return;
+  }
+
+  const rows = ctx.db
+    .query("issues")
+    .withIndex("by_project_created", (q) =>
+      after ? q.eq("projectId", projectId).lte("createdAt", after.createdAt) : q.eq("projectId", projectId),
+    )
+    .order("desc");
+  for await (const row of rows) {
+    // of the issues as old as `after`, only those with a lower id come after it
+    if (after && row.createdAt === after.createdAt && row.id >= after.id) continue;
+    if (matchesRow(row)) yield row;
+  }
+}
+
+export const listForProject = serverQuery({
+  args: {
+    ...issueFilterArgs,
+    limit: v.optional(v.number()),
+    after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
+  },
+  handler: async (ctx, { limit, after, ...filter }) => {
+    const rows = [];
+    if (limit === undefined || limit > 0) {
+      // stops reading at the limit
+      for await (const row of matching(ctx, filter, after)) {
+        rows.push(strip(row));
+        if (rows.length === limit) break;
+      }
+    }
+    return rows;
+  },
+});
+
+export const countForProject = serverQuery({
+  args: issueFilterArgs,
+  handler: async (ctx, filter) => {
+    let n = 0;
+    for await (const _ of matching(ctx, filter)) n++;
+    return n;
+  },
+});
+
+export const get = serverQuery({
+  args: { id: v.string() },
+  handler: async (ctx, { id }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    return row && strip(row);
+  },
+});
+
+export const getMany = serverQuery({
+  args: { ids: v.array(v.string()) },
+  handler: async (ctx, { ids }) => {
+    const rows = await Promise.all(
+      [...new Set(ids)].map((id) =>
+        ctx.db
+          .query("issues")
+          .withIndex("with_id", (q) => q.eq("id", id))
+          .unique(),
+      ),
+    );
+    return rows.filter((row) => row !== null).map(strip);
+  },
+});
+
+export const findImported = serverQuery({
+  args: { projectId: v.string(), source: v.string(), importId: v.string() },
+  handler: async (ctx, { projectId, source, importId }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("by_project_import", (q) =>
+        q.eq("projectId", projectId).eq("importSource", source).eq("importId", importId),
+      )
+      .first();
+    return row && strip(row);
+  },
+});
+
+const {
+  createdAt: _createdAt,
+  audioTranscript: _audio,
+  videoTranscript: _video,
+  status: _status,
+  priority: _priority,
+  closeReason: _closeReason,
+  statusChangedAt: _statusChangedAt,
+  featureId: _feature,
+  duplicateOf: _duplicateOf,
+  embedding: _embedding,
+  importSource: _importSource,
+  importId: _importId,
+  ...newIssueFields
+} = issueFields;
+
+const idempotencyKey = v.object({ key: v.string(), since: v.number() });
+
+/** The issue this project's upload with the key made since `since`. */
+async function keyUse(ctx: QueryCtx, projectId: string, { key, since }: { key: string; since: number }) {
+  const row = await ctx.db
+    .query("ingestKeys")
+    .withIndex("by_project_key", (q) => q.eq("projectId", projectId).eq("key", key))
+    .unique();
+  return { row, issueId: row && row.createdAt >= since ? row.issueId : null };
+}
+
+export const findByIdempotencyKey = serverQuery({
+  args: { projectId: v.string(), once: idempotencyKey },
+  handler: async (ctx, { projectId, once }) => (await keyUse(ctx, projectId, once)).issueId,
+});
+
+/** Inserts the issue and counts it on its project, and returns its id.
+ *  `createdAt` defaults to now; an imported issue may bring its triage, and
+ *  is refused when the project already has one imported from the same
+ *  (source, id). With `once`, a key the project used since `once.since`
+ *  returns that issue's id instead and stores nothing. One mutation, so two
+ *  uploads with one key store one issue. */
+export const create = serverMutation({
+  args: {
+    ...newIssueFields,
+    createdAt: v.optional(v.number()),
+    status: v.optional(issueStatus),
+    priority: v.optional(issuePriority),
+    closeReason: v.optional(nullable(issueCloseReason)),
+    importSource: v.optional(nullable(v.string())),
+    importId: v.optional(nullable(v.string())),
+    once: v.optional(idempotencyKey),
+  },
+  handler: async (ctx, { createdAt, status, priority, closeReason, importSource, importId, once, ...input }) => {
+    const project = await ctx.db
+      .query("projects")
+      .withIndex("with_id", (q) => q.eq("id", input.projectId))
+      .unique();
+    if (!project) throw new Error(`no project ${input.projectId}`);
+    if (importSource != null) {
+      const taken = await ctx.db
+        .query("issues")
+        .withIndex("by_project_import", (q) =>
+          q.eq("projectId", input.projectId).eq("importSource", importSource).eq("importId", importId ?? null),
+        )
+        .first();
+      if (taken) throw new Error(`issue ${importSource}:${importId} already imported`);
+    }
+    if (once) {
+      const used = await keyUse(ctx, input.projectId, once);
+      if (used.issueId) return used.issueId;
+      const now = Date.now();
+      if (used.row) await ctx.db.patch(used.row._id, { issueId: input.id, createdAt: now });
+      else await ctx.db.insert("ingestKeys", { projectId: input.projectId, key: once.key, issueId: input.id, createdAt: now });
+    }
+    await ctx.db.insert("issues", {
+      ...input,
+      createdAt: createdAt ?? Date.now(),
+      status: status ?? "new",
+      priority: priority ?? "none",
+      closeReason: closeReason ?? null,
+      importSource: importSource ?? null,
+      importId: importId ?? null,
+      statusChangedAt: null,
+      audioTranscript: null,
+      videoTranscript: null,
+      featureId: null,
+      duplicateOf: null,
+      embedding: null,
+    });
+    await ctx.db.patch(project._id, {
+      issueCount: project.issueCount + 1,
+      ...(input.kind === "feature" && { featureRequestCount: (project.featureRequestCount ?? 0) + 1 }),
+    });
+    return input.id;
+  },
+});
+
+export const setTranscript = serverMutation({
+  args: {
+    id: v.string(),
+    kind: v.union(v.literal("audio"), v.literal("video")),
+    status: v.union(v.literal("done"), v.literal("failed")),
+    text: v.optional(v.string()),
+  },
+  handler: async (ctx, { id, kind, status, text }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(
+      row._id,
+      kind === "audio"
+        ? { audioTranscriptStatus: status, ...(text !== undefined && { audioTranscript: text }) }
+        : { videoTranscriptStatus: status, ...(text !== undefined && { videoTranscript: text }) },
+    );
+  },
+});
+
+/** Applies one triage patch to every listed issue as planTriageWrite decides.
+ *  One mutation, so all of it commits or (if the patch is rejected for any
+ *  issue) none of it does. Returns the issues that exist, after the change. */
+export const triage = serverMutation({
+  args: {
+    ids: v.array(v.string()),
+    patch: v.object({
+      status: v.optional(issueStatus),
+      priority: v.optional(issuePriority),
+      closeReason: v.optional(nullable(issueCloseReason)),
+      duplicateOf: v.optional(nullable(v.string())),
+    }),
+    actorId: nullable(v.string()),
+  },
+  handler: async (ctx, { ids, patch, actorId }) => {
+    const now = Date.now();
+    const nowDate = new Date(now);
+    const fetched = await Promise.all(
+      [...new Set(ids)].map((id) =>
+        ctx.db
+          .query("issues")
+          .withIndex("with_id", (q) => q.eq("id", id))
+          .unique(),
+      ),
+    );
+    const planned = [];
+    const out = [];
+    for (const row of fetched) {
+      if (!row) continue;
+      const current = {
+        id: row.id,
+        status: row.status ?? "open",
+        priority: row.priority ?? "none",
+        closeReason: row.closeReason ?? null,
+        duplicateOf: row.duplicateOf ?? null,
+      };
+      const write = planTriageWrite(current, patch, nowDate);
+      if (!write) {
+        out.push(strip(row));
+        continue;
+      }
+      const { statusChangedAt, ...values } = write.values;
+      const patchValues = {
+        ...values,
+        ...(statusChangedAt && { statusChangedAt: statusChangedAt.getTime() }),
+      };
+      planned.push({ row, patchValues, events: write.events });
+      out.push(strip({ ...row, ...patchValues }));
+    }
+    await Promise.all([
+      ...planned.map(({ row, patchValues }) => ctx.db.patch(row._id, patchValues)),
+      ...planned.flatMap(({ row, events }) =>
+        events.map((event) =>
+          ctx.db.insert("issueEvents", {
+            id: crypto.randomUUID(),
+            issueId: row.id,
+            actorId,
+            ...event,
+            createdAt: now,
+          }),
+        ),
+      ),
+    ]);
+    return out;
+  },
+});
+
+/** Stores what the issue says as a vector; no event. */
+export const setEmbedding = serverMutation({
+  args: { id: v.string(), embedding: v.array(v.float64()) },
+  handler: async (ctx, { id, embedding }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (row) await ctx.db.patch(row._id, { embedding });
+  },
+});
+
+/** Oldest first. */
+export const listEvents = serverQuery({
+  args: { issueId: v.string() },
+  handler: async (ctx, { issueId }) => {
+    const rows = await ctx.db
+      .query("issueEvents")
+      .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+      .collect();
+    return rows.map(strip);
+  },
+});
+
+/** Attach a feature request to a Feature, or with null send it back to
+ *  waiting. A Feature that is gone (deleted since the caller checked) is
+ *  refused, as Postgres' foreign key refuses it. */
+export const setFeature = serverMutation({
+  args: { id: v.string(), featureId: v.union(v.string(), v.null()) },
+  handler: async (ctx, { id, featureId }) => {
+    if (featureId !== null) {
+      const feature = await ctx.db
+        .query("features")
+        .withIndex("with_id", (q) => q.eq("id", featureId))
+        .unique();
+      if (!feature) throw new Error(`feature ${featureId} does not exist`);
+    }
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (row) await ctx.db.patch(row._id, { featureId });
+  },
+});
+
+// Store.retention: deleting reports past the deployment's retention period.
+// Each read goes project by project through by_project_created, so it touches
+// only old issues, and in pages, so no call reads more than Convex allows.
+
+/** Every project's id, for walking them one at a time. */
+export const projectIds = serverQuery({
+  args: {},
+  handler: async (ctx) => (await ctx.db.query("projects").collect()).map((p) => p.id),
+});
+
+/** One page of the count of a project's issues created before `before`.
+ *  `cursor` is null at the end. */
+export const countExpired = serverQuery({
+  args: { projectId: v.string(), before: v.number(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { projectId, before, cursor }) => {
+    const page = await ctx.db
+      .query("issues")
+      .withIndex("by_project_created", (q) => q.eq("projectId", projectId).lt("createdAt", before))
+      .paginate({ numItems: 100, cursor });
+    return { count: page.page.length, cursor: page.isDone ? null : page.continueCursor };
+  },
+});
+
+/** Up to `limit` issues created before `before`, oldest of each project first. */
+export const listExpired = serverQuery({
+  args: { before: v.number(), limit: v.number() },
+  handler: async (ctx, { before, limit }) => {
+    const rows = [];
+    for await (const project of ctx.db.query("projects")) {
+      if (rows.length >= limit) break;
+      const old = await ctx.db
+        .query("issues")
+        .withIndex("by_project_created", (q) => q.eq("projectId", project.id).lt("createdAt", before))
+        .take(limit - rows.length);
+      rows.push(...old.map(strip));
+    }
+    return rows;
+  },
+});
+
+/** Deletes the issues with their deliveries and events, and uncounts each on
+ *  its project, as projects.remove does for a whole project. Returns how many
+ *  there were to delete. */
+export const removeMany = serverMutation({
+  args: { ids: v.array(v.string()) },
+  handler: async (ctx, { ids }) => {
+    let removed = 0;
+    for (const id of ids) {
+      const issue = await ctx.db
+        .query("issues")
+        .withIndex("with_id", (q) => q.eq("id", id))
+        .unique();
+      if (!issue) continue;
+      const deliveries = await ctx.db
+        .query("deliveries")
+        .withIndex("by_issue_destination", (q) => q.eq("issueId", id))
+        .collect();
+      for (const delivery of deliveries) await ctx.db.delete(delivery._id);
+      const events = await ctx.db
+        .query("issueEvents")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const event of events) await ctx.db.delete(event._id);
+      await clearDuplicatesOf(ctx.db, id);
+      await ctx.db.delete(issue._id);
+      removed++;
+
+      const project = await ctx.db
+        .query("projects")
+        .withIndex("with_id", (q) => q.eq("id", issue.projectId))
+        .unique();
+      if (project) {
+        await ctx.db.patch(project._id, {
+          issueCount: Math.max(0, project.issueCount - 1),
+          ...(issue.kind === "feature" && {
+            featureRequestCount: Math.max(0, (project.featureRequestCount ?? 0) - 1),
+          }),
+        });
+      }
+    }
+    return removed;
+  },
+});

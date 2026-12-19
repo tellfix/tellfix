@@ -1,0 +1,1383 @@
+import { DrizzleAdapter } from "@auth/drizzle-adapter";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
+
+import type { DB } from "../db/connect.ts";
+import {
+  accounts,
+  apiTokens,
+  deliveries,
+  deviceGrants,
+  features,
+  ingestKeys,
+  integrationConnections,
+  issueEvents,
+  issues,
+  projectDestinations,
+  projects,
+  reviewLinks,
+  sessions,
+  shopifyShops,
+  signInAttempts,
+  subscriptions,
+  teamInvites,
+  teamMembers,
+  teams,
+  users,
+  verificationTokens,
+  waitlistSignups,
+  webhookEvents,
+  rateLimits,
+} from "../db/schema/index.ts";
+import { searchTerms } from "../lib/issue-search.ts";
+import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
+import { planTriageWrite } from "./issue-triage.ts";
+import { planSubscriptionWrite } from "./subscription-write.ts";
+import { leavesNoOwner, mayManage } from "./team-rules.ts";
+import {
+  nextWebhookHealth,
+  savedWebhookHealth,
+  WEBHOOK_FAILURE_ALERT_INTERVAL_MS,
+  type WebhookAutoPause,
+} from "./webhook-health.ts";
+import type {
+  DestinationRecord,
+  FullStore,
+  InviteAcceptance,
+  IssueFilter,
+  MembershipChange,
+  ShopifyCustomerRef,
+} from "./types.ts";
+
+// What a search reads of an issue, as `issueMatches` reads it
+// (lib/issue-search.ts), lowercased by Postgres (see IssueFilter.q). Words hold no spaces, so a space between the parts
+// keeps a word from matching across two of them.
+const issueHaystack = sql`lower(concat_ws(' ',
+  ${issues.text}, ${issues.audioTranscript}, ${issues.videoTranscript},
+  ${issues.metadata}->>'url', ${issues.metadata}->>'title',
+  (select string_agg(e, ' ') from jsonb_array_elements_text(${issues.metadata}->'consoleErrors') as e),
+  ${issues.metadata}->'identity'->>'email', ${issues.metadata}->'identity'->>'name',
+  ${issues.metadata}->'app'->>'id', ${issues.metadata}->'app'->>'version', ${issues.metadata}->'app'->>'build',
+  ${issues.metadata}->'device'->>'manufacturer', ${issues.metadata}->'device'->>'model',
+  ${issues.metadata}->'device'->>'osVersion'))`;
+
+/** The project's issues that match the filter (Store.issues). */
+function issuesWhere(
+  projectId: string,
+  { status, kind, forAgent, q, duplicateOf, featureId }: IssueFilter = {},
+): SQL | undefined {
+  const words = [...new Set(q === undefined ? [] : searchTerms(q))];
+  // Postgres text can't hold a NUL, so no issue has such a word (and the
+  // query would fail on it).
+  if (words.some((word) => word.includes("\0"))) return sql`false`;
+  return and(
+    eq(issues.projectId, projectId),
+    status?.length ? inArray(issues.status, [...status]) : undefined,
+    kind ? eq(issues.kind, kind) : undefined,
+    forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
+    duplicateOf !== undefined ? eq(issues.duplicateOf, duplicateOf) : undefined,
+    featureId !== undefined ? eq(issues.featureId, featureId) : undefined,
+    // The haystack is built once per row, however many words there are.
+    // Postgres lowers the words too, so both sides fold case the same way.
+    // strpos, not LIKE: a word's % or _ is only itself.
+    words.length > 0
+      ? sql`(select bool_and(strpos(h.text, lower(w)) > 0)
+          from (select ${issueHaystack} as text) as h,
+          unnest(array[${sql.join(
+            words.map((word) => sql`${word}`),
+            sql`, `,
+          )}]::text[]) as w)`
+      : undefined,
+  );
+}
+
+/** The project's reports whose identity names this customer: by id, or by
+ *  email in any case (ShopifyStore.listCustomer). */
+function customerIssuesWhere(projectId: string, customer: ShopifyCustomerRef): SQL | undefined {
+  return and(
+    eq(issues.projectId, projectId),
+    or(
+      sql`${issues.metadata}->'identity'->>'id' = ${customer.id}`,
+      customer.email ? sql`lower(${issues.metadata}->'identity'->>'email') = lower(${customer.email})` : undefined,
+    ),
+  );
+}
+
+type Tx = Parameters<Parameters<DB["transaction"]>[0]>[0];
+
+/** Thrown inside a transaction to roll back an upload whose idempotency key
+ *  another one holds. */
+class KeyInUseError extends Error {
+  constructor() {
+    super("idempotency key in use");
+    this.name = "KeyInUseError";
+  }
+}
+
+/** A destination row as the record it is. The columns can't tie `config` to
+ *  `provider`; `saveDestination`, the only writer, is typed so they match. */
+function toDestination(row: typeof projectDestinations.$inferSelect): DestinationRecord {
+  const { autoPausedAt, autoPausedFailures, autoPausedError, ...rest } = row;
+  const autoPaused =
+    autoPausedAt === null
+      ? null
+      : { at: autoPausedAt, failures: autoPausedFailures ?? 0, lastError: autoPausedError ?? "" };
+  return { ...rest, autoPaused } as DestinationRecord;
+}
+
+/** The columns `autoPaused` is kept in. */
+function autoPausedColumns(autoPaused: WebhookAutoPause | null) {
+  return {
+    autoPausedAt: autoPaused?.at ?? null,
+    autoPausedFailures: autoPaused?.failures ?? null,
+    autoPausedError: autoPaused?.lastError ?? null,
+  };
+}
+
+/** Record converters, also used by the test harness to read whole tables. */
+export const fromPostgres = { destination: toDestination };
+
+/** The Postgres store: Drizzle over postgres.js. Foreign keys do the cascades
+ *  the `Store` contract describes. */
+/** How often a rate-limit hit also deletes the windows that have ended:
+ *  about one in this many. Keeps `rate_limits` to the keys seen lately
+ *  without a scheduled job. */
+const PRUNE_RATE_LIMITS_EVERY = 100;
+
+export function createPostgresStore(db: DB): FullStore {
+  // Locks this email's sign-in row for the rest of the transaction, creating
+  // it first. Code requests and attempts for one email take turns on it.
+  async function lockSignIn(tx: Tx, identifier: string): Promise<Date[]> {
+    await tx.insert(signInAttempts).values({ identifier, attemptedAt: [] }).onConflictDoNothing();
+    const [row] = await tx
+      .select({ attemptedAt: signInAttempts.attemptedAt })
+      .from(signInAttempts)
+      .where(eq(signInAttempts.identifier, identifier))
+      .for("update");
+    return row?.attemptedAt ?? [];
+  }
+
+  // Records the event id; false when it was already recorded.
+  async function claimEvent(tx: Tx, id: string, type: string): Promise<boolean> {
+    const claimed = await tx
+      .insert(webhookEvents)
+      .values({ id, type })
+      .onConflictDoNothing()
+      .returning({ id: webhookEvents.id });
+    return claimed.length > 0;
+  }
+
+  // Locks the Team's row for the rest of the transaction, so changes to its
+  // members take turns, and returns the member being changed, the member
+  // making the change ("gone" when no longer in the Team; null when none was
+  // named) and how many Owners there are.
+  async function lockMembership(tx: Tx, teamId: string, userId: string, actorId: string | undefined) {
+    await tx.select({ id: teams.id }).from(teams).where(eq(teams.id, teamId)).for("update");
+    const rows = await tx.select().from(teamMembers).where(eq(teamMembers.teamId, teamId));
+    return {
+      member: rows.find((r) => r.userId === userId) ?? null,
+      actor: actorId === undefined ? null : (rows.find((r) => r.userId === actorId) ?? ("gone" as const)),
+      owners: rows.filter((r) => r.role === "owner").length,
+    };
+  }
+
+  return {
+    teams: {
+      async create({ name, ownerId }) {
+        return db.transaction(async (tx) => {
+          const [team] = await tx.insert(teams).values({ name }).returning();
+          if (!team) throw new Error("team insert returned no row");
+          await tx.insert(teamMembers).values({ teamId: team.id, userId: ownerId, role: "owner" });
+          return team;
+        });
+      },
+      async get(id) {
+        const [row] = await db.select().from(teams).where(eq(teams.id, id)).limit(1);
+        return row ?? null;
+      },
+      async rename(id, name) {
+        const [row] = await db.update(teams).set({ name }).where(eq(teams.id, id)).returning();
+        return row ?? null;
+      },
+      async listForUser(userId) {
+        const rows = await db
+          .select({ team: teams, role: teamMembers.role })
+          .from(teamMembers)
+          .innerJoin(teams, eq(teams.id, teamMembers.teamId))
+          .where(eq(teamMembers.userId, userId))
+          .orderBy(asc(teams.createdAt));
+        return rows.map((r) => ({ ...r.team, role: r.role }));
+      },
+      async membership(teamId, userId) {
+        const [row] = await db
+          .select()
+          .from(teamMembers)
+          .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)))
+          .limit(1);
+        return row ?? null;
+      },
+      async members(teamId) {
+        const rows = await db
+          .select({ member: teamMembers, email: users.email, name: users.name, image: users.image })
+          .from(teamMembers)
+          .innerJoin(users, eq(users.id, teamMembers.userId))
+          .where(eq(teamMembers.teamId, teamId))
+          .orderBy(asc(teamMembers.createdAt));
+        return rows.map((r) => ({ ...r.member, email: r.email, name: r.name, image: r.image }));
+      },
+      async setRole(teamId, userId, role, actorId) {
+        return db.transaction(async (tx): Promise<MembershipChange> => {
+          const { member, actor, owners } = await lockMembership(tx, teamId, userId, actorId);
+          if (!member) return "not_found";
+          if (actor === "gone" || (actor && !mayManage(actor.role, member.role, role))) return "forbidden";
+          if (leavesNoOwner(owners, member.role, role)) return "last_owner";
+          await tx
+            .update(teamMembers)
+            .set({ role })
+            .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          return "done";
+        });
+      },
+      async removeMember(teamId, userId, actorId) {
+        return db.transaction(async (tx): Promise<MembershipChange> => {
+          const { member, actor, owners } = await lockMembership(tx, teamId, userId, actorId);
+          if (!member) return "not_found";
+          if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
+          if (leavesNoOwner(owners, member.role, null)) return "last_owner";
+          await tx
+            .delete(teamMembers)
+            .where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          return "done";
+        });
+      },
+
+      async createInvite(input) {
+        // A fresh id on replace, so a link sent before stops working.
+        const [row] = await db
+          .insert(teamInvites)
+          .values(input)
+          .onConflictDoUpdate({
+            target: [teamInvites.teamId, teamInvites.email],
+            set: {
+              id: crypto.randomUUID(),
+              role: input.role,
+              invitedBy: input.invitedBy,
+              expiresAt: input.expiresAt,
+              createdAt: new Date(),
+            },
+          })
+          .returning();
+        if (!row) throw new Error("invite upsert returned no row");
+        return row;
+      },
+      async getInvite(id) {
+        const [row] = await db.select().from(teamInvites).where(eq(teamInvites.id, id)).limit(1);
+        return row ?? null;
+      },
+      async listInvites(teamId) {
+        return db
+          .select()
+          .from(teamInvites)
+          .where(eq(teamInvites.teamId, teamId))
+          .orderBy(desc(teamInvites.createdAt));
+      },
+      async invitesForEmail(email) {
+        return db
+          .select()
+          .from(teamInvites)
+          .where(eq(teamInvites.email, email))
+          .orderBy(desc(teamInvites.createdAt));
+      },
+      async revokeInvite(teamId, id) {
+        await db.delete(teamInvites).where(and(eq(teamInvites.teamId, teamId), eq(teamInvites.id, id)));
+      },
+      async acceptInvite(id, userId, now) {
+        return db.transaction(async (tx): Promise<InviteAcceptance> => {
+          // Of two accepts at once, the second waits here and then finds the
+          // invite gone.
+          const [invite] = await tx
+            .select()
+            .from(teamInvites)
+            .where(eq(teamInvites.id, id))
+            .for("update");
+          if (!invite) return { status: "not_found" };
+          if (invite.expiresAt <= now) return { status: "expired" };
+          await tx.delete(teamInvites).where(eq(teamInvites.id, id));
+          await tx
+            .insert(teamMembers)
+            .values({ teamId: invite.teamId, userId, role: invite.role })
+            .onConflictDoNothing();
+          return { status: "accepted", teamId: invite.teamId };
+        });
+      },
+    },
+
+    projects: {
+      async listForTeams(teamIds) {
+        if (teamIds.length === 0) return [];
+        const rows = await db
+          .select({
+            project: projects,
+            issueCount: count(issues.id),
+            featureRequestCount: sql<number>`count(*) filter (where ${issues.kind} = 'feature')`.mapWith(Number),
+          })
+          .from(projects)
+          .leftJoin(issues, eq(issues.projectId, projects.id))
+          .where(inArray(projects.teamId, teamIds))
+          .groupBy(projects.id)
+          .orderBy(desc(projects.createdAt));
+        return rows.map((r) => ({
+          ...r.project,
+          issueCount: r.issueCount,
+          featureRequestCount: r.featureRequestCount,
+        }));
+      },
+      async create(input) {
+        const [row] = await db.insert(projects).values(input).returning();
+        if (!row) throw new Error("project insert returned no row");
+        return row;
+      },
+      async get(id) {
+        const [row] = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
+        return row ?? null;
+      },
+      async getByKey(key) {
+        const [row] = await db.select().from(projects).where(eq(projects.key, key)).limit(1);
+        return row ?? null;
+      },
+      async update(id, patch) {
+        const [row] = await db
+          .update(projects)
+          .set({
+            ...(patch.name !== undefined && { name: patch.name }),
+            ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
+            ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
+            ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
+            ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
+          })
+          .where(eq(projects.id, id))
+          .returning();
+        return row ?? null;
+      },
+      async delete(id) {
+        await db.delete(projects).where(eq(projects.id, id));
+      },
+    },
+
+    issues: {
+      async listForProject(projectId, { limit, after, ...filter } = {}) {
+        // Postgres keeps microseconds and a Date only milliseconds, so the
+        // page starts at the issue's own time while it is still there.
+        const start =
+          after &&
+          sql`(${issues.createdAt}, ${issues.id}) < (coalesce((select i.created_at from ${issues} as i
+            where i.id = ${after.id} and i.project_id = ${projectId}), ${after.createdAt.toISOString()}::timestamptz),
+            ${after.id})`;
+        const rows = db
+          .select()
+          .from(issues)
+          .where(and(issuesWhere(projectId, filter), start))
+          // the id settles a tie, so a page is the same on every read
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        return limit === undefined ? rows : rows.limit(limit);
+      },
+      async countForProject(projectId, filter) {
+        const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
+        return row?.n ?? 0;
+      },
+      async get(id) {
+        const [row] = await db.select().from(issues).where(eq(issues.id, id)).limit(1);
+        return row ?? null;
+      },
+      async getMany(ids) {
+        if (ids.length === 0) return [];
+        return db
+          .select()
+          .from(issues)
+          .where(inArray(issues.id, [...new Set(ids)]));
+      },
+      async findImported(projectId, source, importId) {
+        const [row] = await db
+          .select()
+          .from(issues)
+          .where(and(eq(issues.projectId, projectId), eq(issues.importSource, source), eq(issues.importId, importId)))
+          .limit(1);
+        return row ?? null;
+      },
+      async findByIdempotencyKey(projectId, once) {
+        const [row] = await db
+          .select({ issueId: ingestKeys.issueId })
+          .from(ingestKeys)
+          .where(
+            and(
+              eq(ingestKeys.projectId, projectId),
+              eq(ingestKeys.key, once.key),
+              gte(ingestKeys.createdAt, once.since),
+            ),
+          )
+          .limit(1);
+        return row?.issueId ?? null;
+      },
+      async create(input, once) {
+        // A second import of the same (source, id) breaks the unique index.
+        if (!once) {
+          await db.insert(issues).values(input);
+          return input.id;
+        }
+        const { key, since } = once;
+        try {
+          return await db.transaction(async (tx) => {
+            await tx.insert(issues).values(input);
+            // Claims the key, or takes it over from a use older than `since`.
+            // A second upload with the key waits here on the first one's row
+            // until it commits, then finds the key in use.
+            const [claimed] = await tx
+              .insert(ingestKeys)
+              .values({ projectId: input.projectId, key, issueId: input.id })
+              .onConflictDoUpdate({
+                target: [ingestKeys.projectId, ingestKeys.key],
+                set: { issueId: input.id, createdAt: sql`now()` },
+                setWhere: lt(ingestKeys.createdAt, since),
+              })
+              .returning({ issueId: ingestKeys.issueId });
+            // In use: undo this issue, and answer with the first.
+            if (!claimed) throw new KeyInUseError();
+            return input.id;
+          });
+        } catch (err) {
+          if (!(err instanceof KeyInUseError)) throw err;
+          const [used] = await db
+            .select({ issueId: ingestKeys.issueId })
+            .from(ingestKeys)
+            .where(and(eq(ingestKeys.projectId, input.projectId), eq(ingestKeys.key, key)));
+          if (!used) throw new Error("idempotency key in use, then gone", { cause: err });
+          return used.issueId;
+        }
+      },
+      async setTranscript(id, kind, outcome) {
+        const text = outcome.status === "done" ? outcome.text : undefined;
+        await db
+          .update(issues)
+          .set(
+            kind === "audio"
+              ? { audioTranscriptStatus: outcome.status, ...(text !== undefined && { audioTranscript: text }) }
+              : { videoTranscriptStatus: outcome.status, ...(text !== undefined && { videoTranscript: text }) },
+          )
+          .where(eq(issues.id, id));
+      },
+    },
+
+    triage: {
+      async apply(ids, patch, actorId) {
+        if (ids.length === 0) return [];
+        return db.transaction(async (tx) => {
+          // Locked, in id order so two bulk edits can't deadlock, and so two
+          // people triaging at once log a true from → to.
+          const rows = await tx
+            .select()
+            .from(issues)
+            .where(inArray(issues.id, [...new Set(ids)]))
+            .orderBy(asc(issues.id))
+            .for("update");
+          const now = new Date();
+          const writes: Array<{
+            current: (typeof rows)[number];
+            write: NonNullable<ReturnType<typeof planTriageWrite>>;
+          }> = [];
+          const out: typeof rows = [];
+          for (const current of rows) {
+            const write = planTriageWrite(current, patch, now);
+            if (!write) {
+              out.push(current);
+              continue;
+            }
+            writes.push({ current, write });
+            out.push({
+              ...current,
+              status: write.values.status,
+              priority: write.values.priority,
+              closeReason: write.values.closeReason,
+              duplicateOf: write.values.duplicateOf,
+              statusChangedAt: write.values.statusChangedAt ?? current.statusChangedAt,
+            });
+          }
+          if (writes.length === 0) return out;
+          const updatedRows = await tx.execute<{ id: string }>(sql`
+            update ${issues} as i
+            set
+              status = v.status,
+              priority = v.priority,
+              close_reason = v.close_reason,
+              duplicate_of = v.duplicate_of,
+              status_changed_at = v.status_changed_at
+            from unnest(
+              array[${sql.join(writes.map(({ current }) => sql`${current.id}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.status}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.priority}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.closeReason}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.duplicateOf}`), sql`, `)}]::text[],
+              array[${sql.join(
+                writes.map(({ current, write }) => {
+                  const at = write.values.statusChangedAt ?? current.statusChangedAt;
+                  return sql`${at ? at.toISOString() : null}`;
+                }),
+                sql`, `,
+              )}]::timestamptz[]
+            ) as v(id, status, priority, close_reason, duplicate_of, status_changed_at)
+            where i.id = v.id
+            returning i.id
+          `);
+          const updatedIds = new Set(updatedRows.map((r) => r.id));
+          for (const { current } of writes) {
+            if (!updatedIds.has(current.id)) throw new Error(`issue ${current.id} vanished mid-triage`);
+          }
+          const allEvents = writes.flatMap(({ current, write }) =>
+            write.events.map((e) => ({ ...e, issueId: current.id, actorId })),
+          );
+          if (allEvents.length > 0) {
+            await tx.insert(issueEvents).values(allEvents);
+          }
+          return out;
+        });
+      },
+      async listEvents(issueId) {
+        return db
+          .select()
+          .from(issueEvents)
+          .where(eq(issueEvents.issueId, issueId))
+          .orderBy(asc(issueEvents.createdAt));
+      },
+      async setEmbedding(issueId, embedding) {
+        await db.update(issues).set({ embedding: [...embedding] }).where(eq(issues.id, issueId));
+      },
+    },
+
+    features: {
+      async listForProject(projectId) {
+        const rows = await db
+          .select({ feature: features, requestCount: count(issues.id) })
+          .from(features)
+          .leftJoin(issues, eq(issues.featureId, features.id))
+          .where(eq(features.projectId, projectId))
+          .groupBy(features.id)
+          .orderBy(desc(features.createdAt));
+        return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount }));
+      },
+      async get(id) {
+        const [row] = await db.select().from(features).where(eq(features.id, id)).limit(1);
+        return row ?? null;
+      },
+      async create(input) {
+        const [row] = await db.insert(features).values(input).returning();
+        if (!row) throw new Error("feature insert returned no row");
+        return row;
+      },
+      async update(id, patch) {
+        const [row] = await db
+          .update(features)
+          .set({ ...patch, updatedAt: new Date() })
+          .where(eq(features.id, id))
+          .returning();
+        return row ?? null;
+      },
+      async delete(id) {
+        // The foreign key sends its requests back to waiting.
+        await db.delete(features).where(eq(features.id, id));
+      },
+      async merge(fromId, intoId) {
+        await db.transaction(async (tx) => {
+          await tx.update(issues).set({ featureId: intoId }).where(eq(issues.featureId, fromId));
+          await tx.delete(features).where(eq(features.id, fromId));
+          await tx.update(features).set({ updatedAt: new Date() }).where(eq(features.id, intoId));
+        });
+      },
+      async attach(issueId, featureId) {
+        await db.update(issues).set({ featureId }).where(eq(issues.id, issueId));
+      },
+    },
+
+    integrations: {
+      async listConnections(teamId) {
+        const rows = await db
+          .select()
+          .from(integrationConnections)
+          .where(eq(integrationConnections.teamId, teamId))
+          .orderBy(desc(integrationConnections.createdAt));
+        if (rows.length === 0) return [];
+        const usage = await db
+          .select({
+            connectionId: projectDestinations.connectionId,
+            projectId: projects.id,
+            projectName: projects.name,
+          })
+          .from(projectDestinations)
+          .innerJoin(projects, eq(projects.id, projectDestinations.projectId))
+          .where(
+            inArray(
+              projectDestinations.connectionId,
+              rows.map((r) => r.id),
+            ),
+          )
+          .orderBy(asc(projects.name), asc(projects.id));
+        const byConnection = new Map<string, Array<{ id: string; name: string }>>();
+        for (const row of usage) {
+          const list = byConnection.get(row.connectionId) ?? [];
+          if (!list.some((p) => p.id === row.projectId)) {
+            list.push({ id: row.projectId, name: row.projectName });
+          }
+          byConnection.set(row.connectionId, list);
+        }
+        return rows.map((row) => ({ ...row, usedByProjects: byConnection.get(row.id) ?? [] }));
+      },
+      async getConnection(id) {
+        const [row] = await db
+          .select()
+          .from(integrationConnections)
+          .where(eq(integrationConnections.id, id))
+          .limit(1);
+        return row ?? null;
+      },
+      async saveConnection(input) {
+        const [row] = await db
+          .insert(integrationConnections)
+          .values({ ...input, status: "active" })
+          .onConflictDoUpdate({
+            target: [
+              integrationConnections.teamId,
+              integrationConnections.provider,
+              integrationConnections.externalId,
+            ],
+            set: { label: input.label, auth: input.auth, credentials: input.credentials, status: "active" },
+          })
+          .returning();
+        if (!row) throw new Error("connection upsert returned no row");
+        return row;
+      },
+      async setConnectionStatus(id, status, expected) {
+        const holds =
+          expected === undefined
+            ? undefined
+            : expected.credentials === null
+              ? isNull(integrationConnections.credentials)
+              : eq(integrationConnections.credentials, expected.credentials);
+        const rows = await db
+          .update(integrationConnections)
+          .set({ status })
+          .where(and(eq(integrationConnections.id, id), holds))
+          .returning({ id: integrationConnections.id });
+        return rows.length > 0;
+      },
+      async replaceCredentials(id, expected, next) {
+        const holds =
+          expected === null
+            ? isNull(integrationConnections.credentials)
+            : eq(integrationConnections.credentials, expected);
+        const rows = await db
+          .update(integrationConnections)
+          .set({ credentials: next })
+          .where(and(eq(integrationConnections.id, id), holds))
+          .returning({ id: integrationConnections.id });
+        return rows.length > 0;
+      },
+      async listConnectionsByProvider(provider) {
+        return db
+          .select()
+          .from(integrationConnections)
+          .where(eq(integrationConnections.provider, provider))
+          .orderBy(asc(integrationConnections.createdAt));
+      },
+      async deleteConnection(id) {
+        await db.delete(integrationConnections).where(eq(integrationConnections.id, id));
+      },
+
+      async listDestinations(projectId) {
+        const rows = await db
+          .select()
+          .from(projectDestinations)
+          .where(eq(projectDestinations.projectId, projectId));
+        return rows.map(toDestination);
+      },
+      async listDestinationsByConnection(connectionId) {
+        const rows = await db
+          .select()
+          .from(projectDestinations)
+          .where(eq(projectDestinations.connectionId, connectionId));
+        return rows.map(toDestination);
+      },
+      async saveDestination(input) {
+        // Each matches one of the table's two partial unique indexes: a
+        // webhook is one per (project, endpoint), the rest one per provider.
+        const webhook = input.provider === "webhook";
+        const conflict = webhook
+          ? {
+              target: [projectDestinations.projectId, projectDestinations.connectionId],
+              targetWhere: sql`${projectDestinations.provider} = 'webhook'`,
+            }
+          : {
+              target: [projectDestinations.projectId, projectDestinations.provider],
+              targetWhere: sql`${projectDestinations.provider} <> 'webhook'`,
+            };
+        return db.transaction(async (tx) => {
+          // Locked, so a failure counted meanwhile isn't lost or undone.
+          const [before] = await tx
+            .select()
+            .from(projectDestinations)
+            .where(
+              and(
+                eq(projectDestinations.projectId, input.projectId),
+                webhook
+                  ? and(eq(projectDestinations.provider, "webhook"), eq(projectDestinations.connectionId, input.connectionId))
+                  : eq(projectDestinations.provider, input.provider),
+              ),
+            )
+            .for("update");
+          const health = savedWebhookHealth(before ? toDestination(before) : null, input.enabled);
+          const values = {
+            connectionId: input.connectionId,
+            config: input.config,
+            enabled: input.enabled,
+            failureStreak: health.failureStreak,
+            ...autoPausedColumns(health.autoPaused),
+            updatedAt: new Date(),
+          };
+          const [row] = await tx
+            .insert(projectDestinations)
+            .values({ projectId: input.projectId, provider: input.provider, ...values })
+            .onConflictDoUpdate({ ...conflict, set: values })
+            .returning();
+          if (!row) throw new Error("destination upsert returned no row");
+          return toDestination(row);
+        });
+      },
+      async deleteDestination(projectId, provider, destinationId) {
+        await db
+          .delete(projectDestinations)
+          .where(
+            and(
+              eq(projectDestinations.projectId, projectId),
+              eq(projectDestinations.provider, provider),
+              destinationId === undefined ? undefined : eq(projectDestinations.id, destinationId),
+            ),
+          );
+      },
+      async deliveryTargets(projectId, { includePaused }) {
+        const rows = await db
+          .select({ destination: projectDestinations, connection: integrationConnections })
+          .from(projectDestinations)
+          .innerJoin(
+            integrationConnections,
+            eq(integrationConnections.id, projectDestinations.connectionId),
+          )
+          .where(
+            includePaused
+              ? eq(projectDestinations.projectId, projectId)
+              : and(eq(projectDestinations.projectId, projectId), eq(projectDestinations.enabled, true)),
+          );
+        return rows.map(({ destination, connection }) => ({ destination: toDestination(destination), connection }));
+      },
+
+      async listDeliveries(issueId) {
+        return db.select().from(deliveries).where(eq(deliveries.issueId, issueId));
+      },
+      async findSentDelivery(provider, externalUrl) {
+        const [row] = await db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              eq(deliveries.externalUrl, externalUrl),
+              eq(deliveries.status, "sent"),
+            ),
+          )
+          .limit(1);
+        return row ?? null;
+      },
+      async findSentDeliveryByExternalId(provider, externalId) {
+        const [row] = await db
+          .select()
+          .from(deliveries)
+          .where(
+            and(
+              eq(deliveries.provider, provider),
+              eq(deliveries.externalId, externalId),
+              eq(deliveries.status, "sent"),
+            ),
+          )
+          .limit(1);
+        return row ?? null;
+      },
+      async claimDelivery({ issueId, destinationId, provider, retry, scheduled, now }) {
+        // The WHERE of both is mayReclaimDelivery (store/delivery-rules.ts),
+        // checked against the row as it is when the claim takes it.
+        const stale = and(eq(deliveries.status, "pending"), lte(deliveries.updatedAt, leaseCutoff(now)));
+        if (scheduled) {
+          // Never inserts: the job only retries a delivery that was started.
+          const [row] = await db
+            .update(deliveries)
+            .set({
+              status: "pending",
+              error: null,
+              attempts: sql`${deliveries.attempts} + 1`,
+              autoAttempts: sql`${deliveries.autoAttempts} + 1`,
+              nextAttemptAt: null,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(deliveries.issueId, issueId),
+                eq(deliveries.destinationId, destinationId),
+                or(and(eq(deliveries.status, "failed"), lte(deliveries.nextAttemptAt, now)), stale),
+              ),
+            )
+            .returning();
+          return row ?? null;
+        }
+        const claim = db
+          .insert(deliveries)
+          .values({ issueId, destinationId, provider, status: "pending", attempts: 1, updatedAt: now });
+        const [row] = retry
+          ? await claim
+              .onConflictDoUpdate({
+                target: [deliveries.issueId, deliveries.destinationId],
+                set: {
+                  status: "pending",
+                  error: null,
+                  attempts: sql`${deliveries.attempts} + 1`,
+                  autoAttempts: 0,
+                  nextAttemptAt: null,
+                  updatedAt: now,
+                },
+                setWhere: or(eq(deliveries.status, "failed"), stale),
+              })
+              .returning()
+          : await claim.onConflictDoNothing().returning();
+        return row ?? null;
+      },
+      async dueDeliveries(now, limit) {
+        const rows = await db
+          .select({ issueId: deliveries.issueId, destinationId: projectDestinations.id })
+          .from(deliveries)
+          .innerJoin(projectDestinations, eq(projectDestinations.id, deliveries.destinationId))
+          .where(
+            and(
+              eq(projectDestinations.enabled, true),
+              or(
+                and(eq(deliveries.status, "failed"), lte(deliveries.nextAttemptAt, now)),
+                and(
+                  eq(deliveries.status, "pending"),
+                  lte(deliveries.updatedAt, leaseCutoff(now)),
+                  lt(deliveries.autoAttempts, SCHEDULED_RETRIES),
+                ),
+              ),
+            ),
+          )
+          .orderBy(asc(sql`coalesce(${deliveries.nextAttemptAt}, ${deliveries.updatedAt})`))
+          .limit(limit);
+        return rows;
+      },
+      async finishDelivery(claim, outcome) {
+        const [row] = await db
+          .update(deliveries)
+          .set({
+            status: outcome.ok ? "sent" : "failed",
+            ...(outcome.ok && { externalId: outcome.externalId, externalUrl: outcome.url ?? null }),
+            error: outcome.ok ? null : outcome.error,
+            nextAttemptAt: outcome.ok ? null : (outcome.retryAt ?? null),
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(deliveries.id, claim.id),
+              eq(deliveries.status, "pending"),
+              eq(deliveries.attempts, claim.attempts),
+            ),
+          )
+          .returning();
+        return row ?? null;
+      },
+
+      async recordWebhookOutcome(destinationId, outcome, { pauseAfter, now }) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(projectDestinations)
+            .where(eq(projectDestinations.id, destinationId))
+            .for("update");
+          if (!row) return null;
+          const before = toDestination(row);
+          const { paused, ...health } = nextWebhookHealth(before, outcome, { pauseAfter, now });
+          // Only a pause changes more than the count: most sends change nothing.
+          if (!paused && health.failureStreak === before.failureStreak) return { ...before, paused };
+          const [updated] = await tx
+            .update(projectDestinations)
+            .set({
+              enabled: health.enabled,
+              failureStreak: health.failureStreak,
+              ...autoPausedColumns(health.autoPaused),
+              // Pausing is a change a person sees; a count is not.
+              ...(paused && { updatedAt: now }),
+            })
+            .where(eq(projectDestinations.id, destinationId))
+            .returning();
+          return updated ? { ...toDestination(updated), paused } : null;
+        });
+      },
+      async claimFailureAlert(destinationId, now) {
+        const since = new Date(now.getTime() - WEBHOOK_FAILURE_ALERT_INTERVAL_MS);
+        const rows = await db
+          .update(projectDestinations)
+          .set({ failureAlertAt: now })
+          .where(
+            and(
+              eq(projectDestinations.id, destinationId),
+              or(isNull(projectDestinations.failureAlertAt), lte(projectDestinations.failureAlertAt, since)),
+            ),
+          )
+          .returning({ id: projectDestinations.id });
+        return rows.length > 0;
+      },
+
+      async applyConnectionEvent({ eventId, eventType, provider, removedExternalId }) {
+        const applied = await db.transaction(async (tx) => {
+          if (!(await claimEvent(tx, eventId, eventType))) return false;
+          if (removedExternalId !== null) {
+            await tx
+              .delete(integrationConnections)
+              .where(
+                and(
+                  eq(integrationConnections.provider, provider),
+                  eq(integrationConnections.externalId, removedExternalId),
+                ),
+              );
+          }
+          return true;
+        });
+        return applied ? "applied" : "duplicate";
+      },
+    },
+
+    billing: {
+      async subscriptionFor(userId) {
+        const [row] = await db
+          .select()
+          .from(subscriptions)
+          .where(eq(subscriptions.userId, userId))
+          .limit(1);
+        return row ?? null;
+      },
+      async countUsageForUser(userId, since, until) {
+        const conditions = [
+          eq(teamMembers.userId, userId),
+          eq(teamMembers.role, "owner"),
+          isNull(issues.importSource),
+          gte(issues.createdAt, since),
+        ];
+        if (until) conditions.push(lt(issues.createdAt, until));
+        const [row] = await db
+          .select({ count: count() })
+          .from(issues)
+          .innerJoin(projects, eq(issues.projectId, projects.id))
+          .innerJoin(teamMembers, eq(projects.teamId, teamMembers.teamId))
+          .where(and(...conditions));
+        return row?.count ?? 0;
+      },
+      async applySubscriptionEvent({ eventId, eventType, change }) {
+        const applied = await db.transaction(async (tx) => {
+          if (!(await claimEvent(tx, eventId, eventType))) return false;
+          if (!change) return true;
+
+          // Events for one Account take turns, even before it has a row for
+          // FOR UPDATE to lock: two first events would otherwise both insert.
+          const userId = "userId" in change.create ? change.create.userId : null;
+          if (userId !== null) {
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`subscription:${userId}`}, 0))`);
+          }
+          // The row this subscription has, else the Account's row (one per
+          // Account), locked so two events for it take turns.
+          const [bySubscription] = await tx
+            .select()
+            .from(subscriptions)
+            .where(eq(subscriptions.dodoSubscriptionId, change.dodoSubscriptionId))
+            .for("update");
+          const [byUser] =
+            bySubscription || userId === null
+              ? []
+              : await tx.select().from(subscriptions).where(eq(subscriptions.userId, userId)).for("update");
+          const existing = bySubscription ?? byUser ?? null;
+          const write = planSubscriptionWrite(existing, change);
+
+          if (write.kind === "update" && existing) {
+            await tx
+              .update(subscriptions)
+              .set({ ...write.values, updatedAt: new Date() })
+              .where(eq(subscriptions.id, existing.id));
+          } else if (write.kind === "create") {
+            const v = write.values;
+            const incoming = sql`excluded.status`;
+            const sameSubscription = sql`${subscriptions.dodoSubscriptionId} = excluded.dodo_subscription_id`;
+            const notOlder = or(
+              isNull(subscriptions.lastEventAt),
+              sql`${subscriptions.lastEventAt} <= excluded.last_event_at`,
+            );
+            const replaceable = or(
+              // A payment takes the place of an unpaid other subscription.
+              and(sql`${incoming} = 'active'`, ne(subscriptions.status, "active"), sql`not ${sameSubscription}`),
+              and(
+                notOlder,
+                or(
+                  sameSubscription,
+                  and(
+                    sql`${incoming} not in ('cancelled', 'expired')`,
+                    or(ne(subscriptions.status, "active"), sql`${incoming} = 'active'`),
+                  ),
+                ),
+              ),
+            );
+            await tx
+              .insert(subscriptions)
+              .values(v)
+              // The Account's row, which the rule said this subscription takes
+              // the place of. Only an event with a userId gets here, so the
+              // Account's lock is held and the row is the one the rule saw.
+              // The rule is restated in the statement anyway, against the row
+              // as the statement finds it, so the write stays safe without the
+              // lock: nothing older than it, no ending of a subscription that
+              // isn't its own, no unpaid subscription in place of an active
+              // one (planSubscriptionWrite).
+              .onConflictDoUpdate({
+                target: subscriptions.userId,
+                setWhere: replaceable,
+                set: {
+                  dodoSubscriptionId: v.dodoSubscriptionId,
+                  dodoCustomerId: v.dodoCustomerId,
+                  dodoProductId: v.dodoProductId,
+                  plan: v.plan,
+                  period: v.period,
+                  status: v.status,
+                  currentPeriodEnd: v.currentPeriodEnd,
+                  lastEventAt: v.lastEventAt,
+                  updatedAt: new Date(),
+                },
+              });
+          }
+          return true;
+        });
+        return applied ? "applied" : "duplicate";
+      },
+    },
+
+    waitlist: {
+      async add(email, source) {
+        const [row] = await db
+          .insert(waitlistSignups)
+          .values({ email, source })
+          .onConflictDoNothing({ target: waitlistSignups.email })
+          .returning();
+        return row ?? null;
+      },
+      async setEmailStatus(id, outcome) {
+        await db
+          .update(waitlistSignups)
+          .set(
+            outcome.status === "sent"
+              ? { emailStatus: "sent" }
+              : { emailStatus: "failed", emailError: outcome.error },
+          )
+          .where(eq(waitlistSignups.id, id));
+      },
+    },
+
+    retention: {
+      async countExpired(before) {
+        const [row] = await db.select({ n: count() }).from(issues).where(lt(issues.createdAt, before));
+        return row?.n ?? 0;
+      },
+      async listExpired(before, limit) {
+        // Each project's oldest issues through its (project, created) index,
+        // rather than a scan of every issue for the few that are old.
+        const found = await db.execute<{ id: string }>(sql`
+          select old.id from ${projects} as p
+          cross join lateral (
+            select i.id from ${issues} as i
+            where i.project_id = p.id and i.created_at < ${before.toISOString()}::timestamptz
+            order by i.created_at
+            limit ${limit}
+          ) as old
+          limit ${limit}`);
+        const ids = Array.from(found, (r) => r.id);
+        if (ids.length === 0) return [];
+        return db.select().from(issues).where(inArray(issues.id, ids));
+      },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        // Activity and deliveries go with them (foreign keys cascade).
+        const gone = await db
+          .delete(issues)
+          .where(inArray(issues.id, [...ids]))
+          .returning({ id: issues.id });
+        return gone.length;
+      },
+      async countWebhookEvents(before) {
+        const [row] = await db
+          .select({ n: count() })
+          .from(webhookEvents)
+          .where(lt(webhookEvents.receivedAt, before));
+        return row?.n ?? 0;
+      },
+      async deleteWebhookEvents(before, limit) {
+        const batch = db
+          .select({ id: webhookEvents.id })
+          .from(webhookEvents)
+          .where(lt(webhookEvents.receivedAt, before))
+          .limit(limit);
+        const gone = await db
+          .delete(webhookEvents)
+          .where(inArray(webhookEvents.id, batch))
+          .returning({ id: webhookEvents.id });
+        return gone.length;
+      },
+    },
+
+    tokens: {
+      async create(input) {
+        const [row] = await db.insert(apiTokens).values(input).returning();
+        if (!row) throw new Error("token insert returned no row");
+        return row;
+      },
+      async find(tokenHash) {
+        const [row] = await db
+          .select({ token: apiTokens, email: users.email, userName: users.name })
+          .from(apiTokens)
+          .innerJoin(users, eq(users.id, apiTokens.userId))
+          .where(eq(apiTokens.tokenHash, tokenHash))
+          .limit(1);
+        return row ? { ...row.token, email: row.email, userName: row.userName } : null;
+      },
+      async touch(id, use) {
+        await db.update(apiTokens).set(use).where(eq(apiTokens.id, id));
+      },
+      async listForUser(userId) {
+        return db.select().from(apiTokens).where(eq(apiTokens.userId, userId)).orderBy(desc(apiTokens.createdAt));
+      },
+      async revoke(userId, id) {
+        const gone = await db
+          .delete(apiTokens)
+          .where(and(eq(apiTokens.id, id), eq(apiTokens.userId, userId)))
+          .returning({ id: apiTokens.id });
+        return gone.length > 0;
+      },
+      async revokeByHash(tokenHash) {
+        const gone = await db
+          .delete(apiTokens)
+          .where(eq(apiTokens.tokenHash, tokenHash))
+          .returning({ id: apiTokens.id });
+        return gone.length > 0;
+      },
+
+      async createGrant(input, now) {
+        return db.transaction(async (tx) => {
+          await tx.delete(deviceGrants).where(lte(deviceGrants.expiresAt, now));
+          const [row] = await tx.insert(deviceGrants).values(input).onConflictDoNothing().returning();
+          return row ?? null;
+        });
+      },
+      async grantByUserCode(userCode) {
+        const [row] = await db.select().from(deviceGrants).where(eq(deviceGrants.userCode, userCode)).limit(1);
+        return row ?? null;
+      },
+      async decideGrant(userCode, decision, now) {
+        const [row] = await db
+          .update(deviceGrants)
+          .set(
+            decision.status === "approved"
+              ? { status: "approved", userId: decision.userId }
+              : { status: "denied" },
+          )
+          .where(
+            and(
+              eq(deviceGrants.userCode, userCode),
+              eq(deviceGrants.status, "pending"),
+              gt(deviceGrants.expiresAt, now),
+            ),
+          )
+          .returning();
+        return row ?? null;
+      },
+      async pollGrant(deviceCodeHash, now) {
+        return db.transaction(async (tx) => {
+          // Polls arriving together wait here for one another.
+          const [before] = await tx
+            .select()
+            .from(deviceGrants)
+            .where(eq(deviceGrants.deviceCodeHash, deviceCodeHash))
+            .for("update");
+          if (!before) return null;
+          await tx.update(deviceGrants).set({ lastPolledAt: now }).where(eq(deviceGrants.id, before.id));
+          return before;
+        });
+      },
+      async redeemGrant(deviceCodeHash, token) {
+        return db.transaction(async (tx) => {
+          const [grant] = await tx
+            .delete(deviceGrants)
+            .where(and(eq(deviceGrants.deviceCodeHash, deviceCodeHash), eq(deviceGrants.status, "approved")))
+            .returning();
+          if (!grant?.userId) return null;
+          const [row] = await tx
+            .insert(apiTokens)
+            .values({ ...token, kind: "cli", userId: grant.userId })
+            .returning();
+          if (!row) throw new Error("token insert returned no row");
+          return row;
+        });
+      },
+    },
+
+    reviewLinks: {
+      async create(input) {
+        const [row] = await db.insert(reviewLinks).values(input).returning();
+        if (!row) throw new Error("review link insert returned no row");
+        return row;
+      },
+      async find(tokenHash) {
+        const [row] = await db.select().from(reviewLinks).where(eq(reviewLinks.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async listForProject(projectId) {
+        return db
+          .select()
+          .from(reviewLinks)
+          .where(eq(reviewLinks.projectId, projectId))
+          .orderBy(desc(reviewLinks.createdAt), desc(reviewLinks.id));
+      },
+      async revoke(projectId, id, at) {
+        const mine = and(eq(reviewLinks.id, id), eq(reviewLinks.projectId, projectId));
+        const [revoked] = await db
+          .update(reviewLinks)
+          .set({ revokedAt: at })
+          .where(and(mine, isNull(reviewLinks.revokedAt)))
+          .returning();
+        if (revoked) return revoked;
+        // Already revoked, or not this project's.
+        const [row] = await db.select().from(reviewLinks).where(mine).limit(1);
+        return row ?? null;
+      },
+      async touch(id, at) {
+        await db.update(reviewLinks).set({ lastUsedAt: at }).where(eq(reviewLinks.id, id));
+      },
+      async required(projectId) {
+        const [row] = await db
+          .select({ only: projects.reviewLinksOnly })
+          .from(projects)
+          .where(eq(projects.id, projectId))
+          .limit(1);
+        return row?.only ?? false;
+      },
+      async setRequired(projectId, required) {
+        await db.update(projects).set({ reviewLinksOnly: required }).where(eq(projects.id, projectId));
+      },
+    },
+
+    auth: {
+      adapter() {
+        return DrizzleAdapter(db, {
+          usersTable: users,
+          accountsTable: accounts,
+          sessionsTable: sessions,
+          verificationTokensTable: verificationTokens,
+        });
+      },
+      async recordAttempt(identifier, { at, since, keep }) {
+        return db.transaction(async (tx) => {
+          const [pending] = await tx
+            .select({ identifier: verificationTokens.identifier })
+            .from(verificationTokens)
+            .where(and(eq(verificationTokens.identifier, identifier), gt(verificationTokens.expires, at)))
+            .limit(1);
+          if (!pending) return 0;
+          // Attempts arriving together wait here for one another, so each
+          // counts the ones before it.
+          const recent = (await lockSignIn(tx, identifier)).filter((time) => time >= since);
+          await tx
+            .update(signInAttempts)
+            .set({ attemptedAt: [...recent, at].slice(-keep) })
+            .where(eq(signInAttempts.identifier, identifier));
+          return recent.length + 1;
+        });
+      },
+      async replaceCode({ identifier, token, expires }) {
+        await db.transaction(async (tx) => {
+          await lockSignIn(tx, identifier);
+          await tx.delete(verificationTokens).where(eq(verificationTokens.identifier, identifier));
+          await tx.insert(verificationTokens).values({ identifier, token, expires });
+        });
+      },
+      async revokeCodes(identifier) {
+        await db.delete(verificationTokens).where(eq(verificationTokens.identifier, identifier));
+      },
+      async forgetAttempts(identifier) {
+        await db.delete(signInAttempts).where(eq(signInAttempts.identifier, identifier));
+      },
+    },
+
+    shopify: {
+      async get(shop) {
+        const [row] = await db.select().from(shopifyShops).where(eq(shopifyShops.shop, shop)).limit(1);
+        return row ?? null;
+      },
+      async install({ shop, credentials, scopes, installedAt }) {
+        const [row] = await db
+          .insert(shopifyShops)
+          .values({ shop, credentials, scopes, installedAt })
+          .onConflictDoUpdate({
+            target: shopifyShops.shop,
+            set: { credentials, scopes, installedAt, uninstalledAt: null },
+          })
+          .returning();
+        if (!row) throw new Error("shop upsert returned no row");
+        return row;
+      },
+      async update(shop, patch) {
+        const [row] =
+          Object.keys(patch).length === 0
+            ? await db.select().from(shopifyShops).where(eq(shopifyShops.shop, shop)).limit(1)
+            : await db.update(shopifyShops).set(patch).where(eq(shopifyShops.shop, shop)).returning();
+        return row ?? null;
+      },
+      async delete(shop) {
+        await db.delete(shopifyShops).where(eq(shopifyShops.shop, shop));
+      },
+      async listCustomer(projectId, customer) {
+        return db.select().from(issues).where(customerIssuesWhere(projectId, customer));
+      },
+      async countCustomer(projectId, customer) {
+        const [row] = await db.select({ n: count() }).from(issues).where(customerIssuesWhere(projectId, customer));
+        return row?.n ?? 0;
+      },
+    },
+
+    rateLimits: {
+      // One upsert: the row is created, bumped, or restarted when its window
+      // has ended, atomically, so hits arriving together are each counted.
+      async hit(key, windowMs, now) {
+        const ended = sql`${rateLimits.resetAt} <= ${now.toISOString()}::timestamptz`;
+        const [row] = await db
+          .insert(rateLimits)
+          .values({ key, count: 1, resetAt: new Date(now.getTime() + windowMs) })
+          .onConflictDoUpdate({
+            target: rateLimits.key,
+            set: {
+              count: sql`case when ${ended} then 1 else ${rateLimits.count} + 1 end`,
+              resetAt: sql`case when ${ended} then excluded.reset_at else ${rateLimits.resetAt} end`,
+            },
+          })
+          .returning({ count: rateLimits.count, resetAt: rateLimits.resetAt });
+        if (Math.random() * PRUNE_RATE_LIMITS_EVERY < 1) {
+          await db.delete(rateLimits).where(lt(rateLimits.resetAt, now));
+        }
+        if (!row) throw new Error(`rate_limits: the upsert for ${key} returned no row`);
+        return { count: row.count, resetAt: row.resetAt };
+      },
+    },
+  };
+}

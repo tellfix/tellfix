@@ -1,0 +1,128 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import type { BackendModule, Project } from "@tellfix/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+let enabledModules = new Set<BackendModule>();
+const listProjectsMock = vi.fn<() => Promise<Project[]>>();
+
+vi.mock("@hono/auth-js/react", () => ({
+  useSession: () => ({ data: { user: { email: "alex@team.dev", name: "Alex" } } }),
+}));
+
+vi.mock("../lib/modules", () => ({
+  useModules: () => ({
+    has: (m: BackendModule) => enabledModules.has(m),
+    loaded: true,
+    modules: enabledModules,
+  }),
+}));
+
+vi.mock("../lib/logout", () => ({
+  logout: vi.fn(),
+}));
+
+vi.mock("../lib/api", () => ({
+  api: {
+    listProjects: () => listProjectsMock(),
+  },
+  isAuthRedirect: () => false,
+}));
+
+import { ProjectLayout } from "./ProjectLayout";
+import { UserMenu } from "./UserMenu";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeEach(() => {
+  enabledModules = new Set();
+  listProjectsMock.mockReset();
+  listProjectsMock.mockResolvedValue([
+    {
+      id: "proj_1",
+      name: "Tellfix",
+      key: "pk_live_1",
+      allowedOrigins: [],
+      allowedApps: [],
+      team: { id: "team_1", name: "Core", role: "owner" },
+      createdAt: "2026-01-01T00:00:00Z",
+      aiKey: false,
+      issueCount: 0,
+      featureRequestCount: 0,
+    },
+  ]);
+});
+
+const roots: Root[] = [];
+afterEach(() => {
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  document.body.innerHTML = "";
+});
+
+describe("Billing navigation links", () => {
+  it("shows Billing in UserMenu when billing module is enabled and hides it when disabled", async () => {
+    const openMenu = async () => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(createElement(MemoryRouter, null, createElement(UserMenu)));
+      });
+      const trigger = host.querySelector('button[aria-label="Account menu"]') as HTMLButtonElement | null;
+      await act(async () => {
+        trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+    };
+
+    enabledModules = new Set(["billing", "tokens"]);
+    await openMenu();
+    expect(document.body.querySelector('a[href="/billing"]')?.textContent).toContain("Billing");
+
+    act(() => roots.splice(0).forEach((r) => r.unmount()));
+    document.body.innerHTML = "";
+
+    enabledModules = new Set(["tokens"]);
+    await openMenu();
+    expect(document.body.querySelector('a[href="/billing"]')).toBeNull();
+  });
+
+  it("shows Billing in ProjectLayout mobile header when billing module is enabled and hides it when disabled", async () => {
+    const mountLayout = async () => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(host);
+      roots.push(root);
+      await act(async () => {
+        root.render(
+          createElement(
+            MemoryRouter,
+            { initialEntries: ["/projects/proj_1"] },
+            createElement(
+              Routes,
+              null,
+              createElement(
+                Route,
+                { path: "/projects/:projectId", element: createElement(ProjectLayout) },
+                createElement(Route, { index: true, element: createElement("div", null, "Reports") }),
+              ),
+            ),
+          ),
+        );
+      });
+      return host;
+    };
+
+    enabledModules = new Set(["billing"]);
+    const hostWithBilling = await mountLayout();
+    const mobileHeaderWith = hostWithBilling.querySelector("header");
+    expect(mobileHeaderWith?.querySelector('a[href="/billing"]')?.textContent).toBe("Billing");
+
+    act(() => roots.splice(0).forEach((r) => r.unmount()));
+    document.body.innerHTML = "";
+
+    enabledModules = new Set(["teams"]);
+    const hostWithoutBilling = await mountLayout();
+    const mobileHeaderWithout = hostWithoutBilling.querySelector("header");
+    expect(mobileHeaderWithout?.querySelector('a[href="/billing"]')).toBeNull();
+  });
+});

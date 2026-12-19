@@ -1,0 +1,41 @@
+# The Tellfix app's configuration for Shopify CLI (`shopify app deploy`).
+# client_id is the app's client id from the Partner Dashboard: the same value
+# as SHOPIFY_API_KEY on the backend. It is filled in when the app is created;
+# see README.md.
+client_id = ""
+name = "Tellfix"
+handle = "tellfix"
+# The admin page, served by the backend (backend/src/routes/shopify.ts).
+application_url = "https://app.tellfix.app/shopify/app"
+embedded = true
+
+[build]
+automatically_update_urls_on_dev = false
+include_config_on_deploy = true
+
+[access_scopes]
+# None: the app writes only its own metafield (the project key, on its own
+# installation) and reads the shop's name and domains.
+scopes = ""
+# The backend runs OAuth itself, so the app authenticates before anything
+# else (App Store requirement 2.3.2) and gets an expiring offline token.
+use_legacy_install_flow = true
+
+[auth]
+redirect_urls = ["https://app.tellfix.app/shopify/auth/callback"]
+
+[webhooks]
+api_version = "2026-10"
+
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled"]
+uri = "https://app.tellfix.app/shopify/webhooks"
+
+# Required of every App Store app. Each delivery is signed with the app's
+# secret; the backend answers 401 to any it can't verify.
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://app.tellfix.app/shopify/webhooks"
+
+[pos]
+embedded = false

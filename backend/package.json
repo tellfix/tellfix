@@ -1,0 +1,79 @@
+{
+  "name": "@tellfix/backend",
+  "version": "0.0.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/parts.ts",
+      "default": "./src/parts.ts"
+    },
+    "./testing": {
+      "types": "./src/testing/store-conformance.ts",
+      "default": "./src/testing/store-conformance.ts"
+    }
+  },
+  "main": "dist/azure.js",
+  "scripts": {
+    "dev": "tsx watch --env-file=.env src/index.ts",
+    "build": "tsup",
+    "start": "node dist/index.js",
+    "dev:worker": "tsx scripts/worker-assets.ts && wrangler dev",
+    "deploy:worker": "node ../scripts/guards.mjs deploy && pnpm -F \"@tellfix/dashboard...\" -F \"@tellfix/widget...\" build && tsx scripts/worker-assets.ts && wrangler deploy",
+    "typecheck": "status=0; bun check -p tsconfig.json || status=1; bun check -p convex/tsconfig.json || status=1; exit $status",
+    "typecheck:convex": "bun check -p convex/tsconfig.json",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "deploy:migrate": "node ../scripts/guards.mjs migrate && drizzle-kit migrate",
+    "db:push": "drizzle-kit push",
+    "db:seed": "tsx --env-file=.env scripts/seed.ts",
+    "retention": "tsx --env-file=.env scripts/retention.ts",
+    "fake:ado": "tsx scripts/fake-azure-devops.ts",
+    "fake:slack": "tsx scripts/fake-slack.ts",
+    "fake:linear": "tsx scripts/fake-linear.ts",
+    "fake:shortcut": "tsx scripts/fake-shortcut.ts",
+    "fake:gitlab": "tsx scripts/fake-gitlab.ts",
+    "fake:jira": "tsx scripts/fake-jira.ts",
+    "fake:clickup": "tsx scripts/fake-clickup.ts",
+    "fake:trello": "tsx scripts/fake-trello.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/groq": "^4.0.5",
+    "@ai-sdk/openai": "^4.0.7",
+    "@auth/core": "0.41.2",
+    "@auth/drizzle-adapter": "^1.11.2",
+    "@aws-sdk/client-s3": "^3.1075.0",
+    "@aws-sdk/s3-request-presigner": "^3.1075.0",
+    "@azure/functions": "^4.16.5",
+    "@hono/auth-js": "^1.1.1",
+    "@hono/node-server": "^2.0.6",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "@tellfix/cli": "workspace:*",
+    "@tellfix/integrations": "workspace:*",
+    "@tellfix/server": "workspace:*",
+    "@tellfix/shared": "workspace:*",
+    "ai": "^7.0.15",
+    "convex": "^1.46.0",
+    "convex-helpers": "^0.1.128",
+    "drizzle-orm": "^0.45.2",
+    "fast-png": "8.0.0",
+    "hono": "^4.12.27",
+    "postgres": "^3.4.9",
+    "resend": "^6.17.2",
+    "standardwebhooks": "^1.0.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@types/node": "catalog:",
+    "convex-test": "^0.0.76",
+    "drizzle-kit": "^0.31.10",
+    "tsup": "^8.5.1",
+    "tsx": "^4.22.4",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "wrangler": "4.158.0"
+  }
+}

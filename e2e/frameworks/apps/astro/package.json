@@ -1,0 +1,12 @@
+{
+  "name": "tellfix-e2e-astro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "astro build",
+    "start": "astro preview"
+  },
+  "dependencies": {
+    "astro": "7.4.14"
+  }
+}

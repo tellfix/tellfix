@@ -1,0 +1,71 @@
+// @tellfix/core - the capture engine, with no UI and no React.
+//
+// Importing this module does nothing: only a call has effects, and rrweb and
+// modern-screenshot load on the first capture, not with this file.
+//
+// `createTellfix()` is the assembled pipeline; `destroy()` undoes everything
+// it sets up. The building blocks below it are exported too, for a host that
+// assembles its own.
+
+export { createTellfix, type Tellfix, type TellfixOptions } from "./tellfix.ts";
+export type { BeforeSend, Draft, DraftOptions, DraftState, Recording, SubmitInput } from "./draft.ts";
+export type { PrivacyOptions } from "./privacy.ts";
+export { RateLimitedError, SHOW_WIDGET, tellfixTransport, type Report, type SubmitResult, type Transport } from "./transport.ts";
+export { REVIEW_LINK_PARAM } from "./review.ts";
+export { createAnnotations, type Annotations } from "./annotate.ts";
+export {
+  canSessionRecord,
+  startSessionRecording,
+  type RecordingOptions,
+  type RrwebRecordOptions,
+  type SessionCapture,
+  type SessionRecording,
+  type SessionRecordingOptions,
+} from "./session.ts";
+export {
+  bakeMarks,
+  captureViewport,
+  type BakeOptions,
+  type CaptureViewportOptions,
+  type ScreenshotOptions,
+  type ScreenshotSource,
+  type ScreenshotSourceContext,
+} from "./capture.ts";
+export { captureErrors, captureMetadata, type ErrorLog, type MetadataInput } from "./metadata.ts";
+export { EARLY_SNIPPET, EARLY_SNIPPET_HASH } from "./early.ts";
+export { redactUrl } from "./redact.ts";
+export { captureTrail, type Trail, type TrailOptions, type TrailSnapshot } from "./trail.ts";
+export { componentPath, cssPath, elementAt } from "./selector.ts";
+export { elementName, pointAt, textHidden, QUOTE_MAX, type CommentTarget, type Pointed } from "./comment.ts";
+export {
+  parseDsn,
+  readSentry,
+  sentryId,
+  type SentryFeedback,
+  type SentryIds,
+  type SentrySdk,
+  type SentrySource,
+} from "./sentry.ts";
+export { defaultCaptureLoader, preloadCapture, type CaptureLoader } from "./loader.ts";
+export { startAudioRecording, type AudioRecorder } from "./audio.ts";
+export {
+  OPT_IN_CHANGE_EVENT,
+  OPT_IN_PARAM,
+  optInChoice,
+  takeOptInLink,
+  type OptInChoice,
+} from "./opt-in.ts";
+export * from "./marks.ts";
+export type {
+  CapturedMetadata,
+  Identity,
+  Importance,
+  IssueKind,
+  PageComment,
+  ProjectKey,
+  Region,
+  ReportField,
+  ReportFieldType,
+  SentryContext,
+  WidgetAccess,
+} from "@tellfix/shared";

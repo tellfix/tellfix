@@ -1,0 +1,140 @@
+# Releases the WordPress plugin (integrations/wordpress) to the WordPress.org
+# directory's SVN repository when a tag `wordpress-v<version>` is pushed on a
+# commit that is on main:
+#
+#   git tag wordpress-v1.0.1 && git push origin wordpress-v1.0.1
+#
+# The tag's version must match the plugin's `Version:` header and the
+# readme's `Stable tag:`. The job runs the plugin's tests, copies the plugin
+# into SVN's trunk (less what .distignore lists), copies trunk to
+# tags/<version>, and commits both in one go. Directory art (banners, icon,
+# screenshots) goes in integrations/wordpress/.wordpress-org/ and is synced
+# to SVN's assets/ when that folder exists.
+#
+# Credentials come from the `wordpress` environment: the WordPress.org
+# username in the SVN_USERNAME variable and its SVN password (Account &
+# Security > Subversion password, not the login password) in the
+# SVN_PASSWORD secret. Until both exist, the job checks the release and
+# stops before SVN. Add them only once WordPress.org has approved the plugin,
+# since its SVN repository does not exist before that.
+name: WordPress plugin release
+
+on:
+  push:
+    tags: ["wordpress-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wordpress-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: wordpress
+      url: https://wordpress.org/plugins/tellfix/
+    env:
+      SLUG: tellfix
+      PLUGIN_DIR: integrations/wordpress
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag is on main and names the plugin's version
+        id: version
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main; tag a commit that is"
+            exit 1
+          fi
+          version="${GITHUB_REF_NAME#wordpress-v}"
+          header="$(sed -n 's/^ \* Version:[[:space:]]*//p' "$PLUGIN_DIR/tellfix.php")"
+          stable="$(sed -n 's/^Stable tag:[[:space:]]*//p' "$PLUGIN_DIR/readme.txt")"
+          if [ "$version" != "$header" ] || [ "$version" != "$stable" ]; then
+            echo "::error::tag says $version, the plugin header $header, the readme's Stable tag $stable"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: "8.4"
+          tools: composer:v2
+          coverage: none
+      - name: Test
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: |
+          composer install --no-interaction --no-progress
+          vendor/bin/phpunit
+          # what ships must not need composer
+          rm -rf vendor
+
+      - name: Check the credentials exist
+        id: ready
+        env:
+          SVN_USERNAME: ${{ vars.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+        run: |
+          if [ -z "$SVN_USERNAME" ] || [ -z "$SVN_PASSWORD" ]; then
+            echo "::notice::No SVN_USERNAME variable or SVN_PASSWORD secret in the wordpress environment yet: checked the release, sent nothing to WordPress.org."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check out the plugin's SVN repository
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          sudo apt-get install -y -q subversion rsync
+          svn checkout --depth immediates "https://plugins.svn.wordpress.org/$SLUG" "$RUNNER_TEMP/svn"
+          cd "$RUNNER_TEMP/svn"
+          svn update --set-depth infinity trunk assets
+          if svn info "tags/$VERSION" > /dev/null 2>&1; then
+            echo "::error::tags/$VERSION is already in WordPress.org's SVN; bump the version"
+            exit 1
+          fi
+
+      - name: Copy the release into trunk, assets and tags
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          svn_dir="$RUNNER_TEMP/svn"
+          rsync -a --delete --exclude=.svn --exclude-from="$PLUGIN_DIR/.distignore" "$PLUGIN_DIR/" "$svn_dir/trunk/"
+          if [ -d "$PLUGIN_DIR/.wordpress-org" ]; then
+            rsync -a --delete --exclude=.svn "$PLUGIN_DIR/.wordpress-org/" "$svn_dir/assets/"
+          fi
+          cd "$svn_dir"
+          # new files in, removed files out
+          svn status | awk '/^\?/ { print substr($0, 9) }' | while IFS= read -r path; do svn add --parents "$path"; done
+          svn status | awk '/^!/ { print substr($0, 9) }' | while IFS= read -r path; do svn rm "$path"; done
+          # Without these, the directory serves PNG and JPEG art as downloads.
+          for image in assets/*.png assets/*.jpg; do
+            [ -e "$image" ] || continue
+            case "$image" in
+              *.png) svn propset svn:mime-type image/png "$image" ;;
+              *.jpg) svn propset svn:mime-type image/jpeg "$image" ;;
+            esac
+          done
+          svn copy trunk "tags/$VERSION"
+          svn status
+
+      - name: Commit to WordPress.org
+        if: steps.ready.outputs.ready == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          SVN_USERNAME: ${{ vars.SVN_USERNAME }}
+          SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
+        working-directory: ${{ runner.temp }}/svn
+        run: |
+          svn commit -m "Release $VERSION" \
+            --username "$SVN_USERNAME" --password "$SVN_PASSWORD" \
+            --non-interactive --no-auth-cache

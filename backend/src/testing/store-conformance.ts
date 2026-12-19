@@ -1,0 +1,2293 @@
+import type { IssueStatus } from "@tellfix/shared";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { generateProjectKey } from "../lib/projectKey.ts";
+import { asSealedCredentials } from "../store/credentials.ts";
+import { DELIVERY_LEASE_MS } from "../store/delivery-rules.ts";
+import type { NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
+
+// What every Store must do, checked against the store itself rather than
+// through HTTP: the core, and each optional module the store has. Postgres,
+// Convex and the in-memory store all run it; so can yours:
+//
+//   import { describeStoreConformance } from "@tellfix/backend/testing";
+//   describeStoreConformance("Mongo", { store: () => mongo, reset: () => mongo.drop() });
+//
+// The backend's integration tests (test/*.int.test.ts) remain the full
+// contract for this repo's stores; this is the part a store of your own can
+// run without them.
+
+export interface ConformanceOptions {
+  /** The store under test. Called while the suite is collected, to see which
+   *  modules it has, and again in every test. */
+  store: () => Store;
+  /** Empties the store; runs before every test when given. Without it, the
+   *  suite only ever reads back what each test wrote. */
+  reset?: () => Promise<void>;
+}
+
+/** Registers the conformance tests for one store (vitest). */
+export function describeStoreConformance(name: string, options: ConformanceOptions): void {
+  const has = (...modules: StoreModule[]) => modules.every((m) => options.store()[m] !== undefined);
+  const { reset } = options;
+
+  describe(`${name} store conformance`, () => {
+    if (reset) beforeEach(reset);
+
+    describe("projects", () => projectTests(options.store));
+    describe("issues", () => issueTests(options.store));
+    describe.skipIf(!has("auth"))("auth", () => authTests(options.store as () => StoreWith<"auth">));
+    describe.skipIf(!has("auth", "teams"))("teams", () =>
+      teamTests(options.store as () => StoreWith<"auth" | "teams">),
+    );
+    describe.skipIf(!has("triage"))("triage", () => triageTests(options.store as () => StoreWith<"triage">));
+    describe.skipIf(!has("features"))("features", () =>
+      featureTests(options.store as () => StoreWith<"features">),
+    );
+    describe.skipIf(!has("integrations"))("integrations", () =>
+      integrationTests(options.store as () => StoreWith<"integrations">),
+    );
+    describe.skipIf(!has("auth", "billing"))("billing", () =>
+      billingTests(options.store as () => StoreWith<"auth" | "billing">),
+    );
+    describe.skipIf(!has("waitlist"))("waitlist", () => waitlistTests(options.store as () => StoreWith<"waitlist">));
+    describe.skipIf(!has("auth", "tokens"))("tokens", () =>
+      tokenTests(options.store as () => StoreWith<"auth" | "tokens">),
+    );
+    describe.skipIf(!has("reviewLinks"))("review links", () =>
+      reviewLinkTests(options.store as () => StoreWith<"reviewLinks">),
+    );
+    describe.skipIf(!has("rateLimits"))("rateLimits", () =>
+      rateLimitTests(options.store as () => StoreWith<"rateLimits">),
+    );
+    describe.skipIf(!has("retention"))("retention", () =>
+      retentionTests(options.store as () => StoreWith<"retention">),
+    );
+  });
+}
+
+// --- seeds ---
+
+const unique = () => crypto.randomUUID().slice(0, 8);
+
+/** The value, which a step before has to have produced. */
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error("expected a value");
+  return value;
+}
+
+/** Stores stamp rows with their own clock; a pause keeps "newest first" from
+ *  hanging on a tie. */
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+async function newUser(store: StoreWith<"auth">, email = `u-${unique()}@conformance.test`) {
+  const adapter = store.auth.adapter();
+  if (!adapter.createUser) throw new Error("the auth adapter cannot create users");
+  return adapter.createUser({ id: crypto.randomUUID(), email, emailVerified: null, name: "Conformance" });
+}
+
+/** A Team id a project can belong to: a real Team when the store keeps them
+ *  (a database may insist), any id otherwise. */
+async function newTeamId(store: Store): Promise<string> {
+  if (!store.auth || !store.teams) return `team-${unique()}`;
+  const owner = await newUser({ ...store, auth: store.auth });
+  return (await store.teams.create({ name: "Conformance", ownerId: owner.id })).id;
+}
+
+async function newProject(store: Store, teamId?: string) {
+  return store.projects.create({
+    teamId: teamId ?? (await newTeamId(store)),
+    name: "Conformance",
+    key: generateProjectKey(),
+    allowedOrigins: [],
+  });
+}
+
+function issueInput(projectId: string, over: Partial<NewIssue> = {}): NewIssue {
+  return {
+    id: crypto.randomUUID(),
+    projectId,
+    kind: "bug",
+    importance: null,
+    text: "broken",
+    screenshotKey: `${projectId}/i/screenshot.png`,
+    cropKey: null,
+    videoKey: null,
+    videoMime: null,
+    videoTranscriptStatus: null,
+    sessionKey: null,
+    eventsKey: null,
+    crashKey: null,
+    crash: null,
+    audioKey: null,
+    audioMime: null,
+    audioTranscriptStatus: null,
+    region: { x: 1, y: 2, width: 3, height: 4 },
+    metadata: {
+      url: "https://app.example.com/billing",
+      title: "Billing",
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "Conformance",
+      language: "en",
+      timezone: "UTC",
+      consoleErrors: ["TypeError: x is undefined"],
+      identity: { id: "u1", email: "ada@example.com" },
+    },
+    ...over,
+  };
+}
+
+/** Every field present, all the way down: optional ones, and null ones too.
+ *  A field added to the shared report types (Region, CapturedMetadata, ...)
+ *  stops this file type-checking until `everyField` below has it, and then
+ *  the round trip that stores it fails on a store that drops or refuses it. */
+type Complete<T> = T extends Date | string | number | boolean
+  ? T
+  : T extends readonly (infer U)[]
+    ? Complete<U>[]
+    : T extends object
+      ? { [K in keyof T]-?: Complete<NonNullable<T[K]>> }
+      : T;
+
+function everyField(projectId: string): Complete<NewIssue> {
+  return {
+    id: crypto.randomUUID(),
+    projectId,
+    createdAt: new Date("2026-03-04T05:06:07.000Z"),
+    status: "closed",
+    priority: "high",
+    closeReason: "duplicate",
+    kind: "feature",
+    importance: "important",
+    text: "every field",
+    screenshotKey: `${projectId}/i/screenshot.png`,
+    cropKey: `${projectId}/i/crop.png`,
+    videoKey: `${projectId}/i/video.webm`,
+    videoMime: "video/webm",
+    videoTranscriptStatus: "pending",
+    sessionKey: `${projectId}/i/session.json.gz`,
+    eventsKey: `${projectId}/i/events.json`,
+    crashKey: `${projectId}/i/crash.json`,
+    crash: {
+      kind: "anr",
+      at: 1_500,
+      reason: "Input dispatching timed out",
+      exception: "ANR",
+      signal: "SIGQUIT",
+      appVersion: "2.1.0",
+      build: "421",
+      stackHead: "main\n\tat Pay.pay",
+      stackLines: 40,
+    },
+    audioKey: `${projectId}/i/audio.webm`,
+    audioMime: "audio/webm",
+    audioTranscriptStatus: "failed",
+    region: {
+      x: 1,
+      y: 2,
+      width: 3,
+      height: 4,
+      selector: "main > button",
+      component: { stack: ["App", "Billing", "SaveButton"], source: { file: "src/Save.tsx", line: 12, column: 5 } },
+    },
+    metadata: {
+      url: "https://app.example.com/billing",
+      title: "Billing",
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "Conformance",
+      language: "en",
+      timezone: "UTC",
+      selector: "main > button",
+      component: { stack: ["App", "SaveButton"], source: { file: "src/Save.tsx", line: 12, column: 5 } },
+      consoleErrors: ["TypeError: x is undefined"],
+      console: [{ at: 1_700_000_000_000, level: "warn", text: "slow", repeats: 3 }],
+      requests: [
+        { at: 1_700_000_000_100, method: "POST", url: "https://api.example.com/save", status: 0, ms: 12.5, failed: "network" },
+      ],
+      identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
+      fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],
+      source: "extension",
+      platform: "ios",
+      app: { id: "com.example.app", name: "Example", version: "2.1.0", build: "421" },
+      device: {
+        model: "iPhone16,2",
+        manufacturer: "Apple",
+        osName: "iOS",
+        osVersion: "19.1",
+        orientation: "portrait",
+        network: "wifi",
+      },
+      sdk: { name: "tellfix-ios", version: "0.3.0" },
+      reviewLink: { id: "link-1", name: "Ada" },
+      comment: { quote: "Save", element: 'button "Save"' },
+      forAgent: true,
+      sentry: {
+        eventId: "0123456789abcdef0123456789abcdef",
+        replayId: "fedcba9876543210fedcba9876543210",
+        traceId: "00112233445566778899aabbccddeeff",
+        orgId: "12",
+        projectId: "34",
+        host: "acme.sentry.io",
+      },
+    },
+    importSource: "markerio",
+    importId: "m-1",
+  };
+}
+
+async function newIssue(store: Store, projectId: string, over: Partial<NewIssue> = {}) {
+  const input = issueInput(projectId, over);
+  await store.issues.create(input);
+  const row = await store.issues.get(input.id);
+  if (!row) throw new Error("a created issue could not be read back");
+  return row;
+}
+
+// --- core ---
+
+function projectTests(get: () => Store) {
+  it("creates a project and finds it by id and by key", async () => {
+    const store = get();
+    const teamId = await newTeamId(store);
+    const key = generateProjectKey();
+    const created = await store.projects.create({ teamId, name: "Shop", key, allowedOrigins: ["https://a.test"] });
+    expect(created).toMatchObject({ teamId, name: "Shop", key, allowedOrigins: ["https://a.test"], aiKey: null });
+    expect(typeof created.id).toBe("string");
+    expect(created.createdAt).toBeInstanceOf(Date);
+    expect(await store.projects.get(created.id)).toEqual(created);
+    expect(await store.projects.getByKey(key)).toEqual(created);
+  });
+
+  it("refuses a second project with the same key", async () => {
+    const store = get();
+    const project = await newProject(store);
+    await expect(
+      store.projects.create({ teamId: project.teamId, name: "Copy", key: project.key, allowedOrigins: [] }),
+    ).rejects.toThrow();
+    expect((await store.projects.getByKey(project.key))?.id).toBe(project.id);
+  });
+
+  it("keeps its own copy of what it is given", async () => {
+    const store = get();
+    const origins = ["https://a.test"];
+    const project = await store.projects.create({
+      teamId: await newTeamId(store),
+      name: "Shop",
+      key: generateProjectKey(),
+      allowedOrigins: origins,
+    });
+    origins.push("https://evil.test");
+    expect((await store.projects.get(project.id))?.allowedOrigins).toEqual(["https://a.test"]);
+  });
+
+  it("has nothing for an unknown id or key", async () => {
+    const store = get();
+    expect(await store.projects.get(crypto.randomUUID())).toBeNull();
+    expect(await store.projects.getByKey(generateProjectKey())).toBeNull();
+  });
+
+  it("updates the name and origins it is given, and nothing else", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const renamed = await store.projects.update(project.id, { name: "Renamed" });
+    expect(renamed).toEqual({ ...project, name: "Renamed" });
+    const locked = await store.projects.update(project.id, { allowedOrigins: ["https://b.test"] });
+    expect(locked).toEqual({ ...project, name: "Renamed", allowedOrigins: ["https://b.test"] });
+    expect(await store.projects.get(project.id)).toEqual(locked);
+    expect(await store.projects.update(crypto.randomUUID(), { name: "x" })).toBeNull();
+  });
+
+  it("keeps a project's apps, none unless given, and updates them alone", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project.allowedApps).toEqual([]);
+    const apps = ["com.acme.app", "com.acme.app.debug"];
+    const withApps = await store.projects.update(project.id, { allowedApps: apps });
+    expect(withApps).toEqual({ ...project, allowedApps: apps });
+    expect(await store.projects.getByKey(project.key)).toEqual(withApps);
+
+    const given = await store.projects.create({
+      teamId: project.teamId,
+      name: "App",
+      key: generateProjectKey(),
+      allowedOrigins: [],
+      allowedApps: ["com.acme.app"],
+    });
+    expect((await store.projects.get(given.id))?.allowedApps).toEqual(["com.acme.app"]);
+  });
+
+  it("keeps a sealed AI key, and forgets it on null", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const sealed = asSealedCredentials("v1.iv.sealed-ai-key");
+    expect(await store.projects.update(project.id, { aiKey: sealed })).toEqual({ ...project, aiKey: sealed });
+    expect(await store.projects.update(project.id, { name: "Renamed" })).toMatchObject({ aiKey: sealed });
+    expect((await store.projects.getByKey(project.key))?.aiKey).toBe(sealed);
+    expect(await store.projects.update(project.id, { aiKey: null })).toMatchObject({ name: "Renamed", aiKey: null });
+  });
+
+  it("lists a set of Teams' projects newest first, with their counts", async () => {
+    const store = get();
+    const [teamA, teamB, teamC] = [await newTeamId(store), await newTeamId(store), await newTeamId(store)];
+    const older = await newProject(store, teamA);
+    await tick();
+    const newer = await newProject(store, teamB);
+    await newProject(store, teamC);
+    await newIssue(store, newer.id);
+    await newIssue(store, newer.id, { kind: "feature", importance: "important", screenshotKey: null });
+
+    const rows = await store.projects.listForTeams([teamA, teamB]);
+    expect(rows.map((r) => r.id)).toEqual([newer.id, older.id]);
+    expect(rows[0]).toMatchObject({ ...newer, issueCount: 2, featureRequestCount: 1 });
+    expect(rows[1]).toMatchObject({ issueCount: 0, featureRequestCount: 0 });
+    expect(await store.projects.listForTeams([])).toEqual([]);
+  });
+
+  it("deletes a project with its issues", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    await store.projects.delete(project.id);
+    expect(await store.projects.get(project.id)).toBeNull();
+    expect(await store.projects.getByKey(project.key)).toBeNull();
+    expect(await store.issues.get(issue.id)).toBeNull();
+  });
+}
+
+function issueTests(get: () => Store) {
+  it("stores an issue under the id the caller picks, exactly as given", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const input = issueInput(project.id, { audioKey: "a.webm", audioMime: "audio/webm", audioTranscriptStatus: "pending" });
+    await store.issues.create(input);
+    const row = await store.issues.get(input.id);
+    const { createdAt: _createdAt, ...given } = input;
+    expect(row).toMatchObject(given);
+    expect(row?.createdAt).toBeInstanceOf(Date);
+  });
+
+  it("starts every issue untriaged, unsorted and untranscribed", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const row = await newIssue(store, project.id);
+    expect(row).toMatchObject({
+      status: "new",
+      priority: "none",
+      closeReason: null,
+      statusChangedAt: null,
+      duplicateOf: null,
+      embedding: null,
+      featureId: null,
+      audioTranscript: null,
+      videoTranscript: null,
+    });
+  });
+
+  it("keeps an app's steps and crash, and reads an issue given neither as having none", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const crash = {
+      kind: "anr" as const,
+      at: 60_000,
+      reason: "REASON_ANR",
+      appVersion: "2.3.0",
+      build: "45",
+      stackHead: '"main" prio=5 tid=1 Blocked',
+      stackLines: 400,
+    };
+    const row = await newIssue(store, project.id, {
+      screenshotKey: null,
+      eventsKey: `${project.id}/i/events.json`,
+      crashKey: `${project.id}/i/crash.json`,
+      crash,
+    });
+    expect(row).toMatchObject({ eventsKey: `${project.id}/i/events.json`, crashKey: `${project.id}/i/crash.json`, crash });
+
+    const { eventsKey: _e, crashKey: _c, crash: _crash, ...older } = issueInput(project.id);
+    await store.issues.create(older);
+    expect(await store.issues.get(older.id)).toMatchObject({ eventsKey: null, crashKey: null, crash: null });
+  });
+
+  it("keeps a feature request's importance", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const row = await newIssue(store, project.id, { kind: "feature", importance: "critical", screenshotKey: null });
+    expect(row).toMatchObject({ kind: "feature", importance: "critical", screenshotKey: null });
+  });
+
+  it("keeps every field of a report, optional ones included, and gives them back as given", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const input = everyField(project.id);
+    await store.issues.create(input);
+    const row = must(await store.issues.get(input.id));
+    const { createdAt, ...given } = input;
+    expect(row).toMatchObject(given);
+    expect(row.createdAt.toISOString()).toBe(createdAt.toISOString());
+    // whole, so nothing extra comes back either
+    expect(row.region).toEqual(input.region);
+    expect(row.metadata).toEqual(input.metadata);
+    expect((await store.issues.listForProject(project.id))[0]).toEqual(row);
+  });
+
+  it("keeps an imported issue's createdAt", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const at = new Date("2026-01-02T03:04:05.000Z");
+    expect((await newIssue(store, project.id, { createdAt: at })).createdAt.toISOString()).toBe(at.toISOString());
+  });
+
+  it("lists a project's issues newest first, and only its own", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const old = await newIssue(store, project.id, { createdAt: new Date("2026-01-01T00:00:00Z") });
+    const recent = await newIssue(store, project.id, { createdAt: new Date("2026-03-01T00:00:00Z") });
+    const middle = await newIssue(store, project.id, { createdAt: new Date("2026-02-01T00:00:00Z") });
+    await newIssue(store, other.id);
+    const rows = await store.issues.listForProject(project.id);
+    expect(rows.map((r) => r.id)).toEqual([recent.id, middle.id, old.id]);
+    expect(rows[0]).toEqual(recent);
+  });
+
+  it("lists and counts only a project's issues that match a filter, newest first", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const at = (day: number) => new Date(Date.UTC(2026, 0, day));
+    const bug = await newIssue(store, project.id, { createdAt: at(1), text: "Checkout button broken" });
+    const feature = await newIssue(store, project.id, {
+      createdAt: at(2),
+      kind: "feature",
+      importance: "nice",
+      text: "Dark mode please",
+    });
+    const spoken = await newIssue(store, project.id, { createdAt: at(3), text: null, audioTranscriptStatus: "pending" });
+    await store.issues.setTranscript(spoken.id, "audio", { status: "done", text: "the CHECKOUT page froze" });
+    const byPage = await newIssue(store, project.id, {
+      createdAt: at(4),
+      text: "it froze",
+      metadata: { ...issueInput(project.id).metadata, url: "https://shop.test/checkout", consoleErrors: [] },
+    });
+    await newIssue(store, other.id, { text: "Checkout button broken" });
+    const ids = async (filter: Parameters<Store["issues"]["listForProject"]>[1]) =>
+      (await store.issues.listForProject(project.id, filter)).map((r) => r.id);
+    const count = (filter: Parameters<Store["issues"]["countForProject"]>[1]) =>
+      store.issues.countForProject(project.id, filter);
+
+    expect(await ids({})).toEqual([byPage.id, spoken.id, feature.id, bug.id]);
+    expect(await count({})).toBe(4);
+    expect(await ids({ kind: "feature" })).toEqual([feature.id]);
+    expect(await count({ kind: "bug" })).toBe(3);
+    expect(await ids({ status: ["new"] })).toHaveLength(4);
+    expect(await ids({ status: [] })).toHaveLength(4);
+    expect(await count({ status: ["closed", "resolved"] })).toBe(0);
+    // every word, in any case, in what was typed or said or the page
+    expect(await ids({ q: "checkout" })).toEqual([byPage.id, spoken.id, bug.id]);
+    expect(await count({ q: "  Checkout   BROKEN " })).toBe(1);
+    expect(await ids({ q: "froze checkout" })).toEqual([byPage.id, spoken.id]);
+    expect(await ids({ q: "ada@example.com typeerror" })).toEqual([spoken.id, feature.id, bug.id]);
+    expect(await ids({ q: "checkout dark" })).toEqual([]);
+    // a word's % or _ is only itself
+    expect(await ids({ q: "%" })).toEqual([]);
+    expect(await ids({ q: "check\0out" })).toEqual([]);
+    expect(await ids({ q: "   " })).toHaveLength(4);
+    expect(await ids({ q: "checkout", kind: "bug", limit: 2 })).toEqual([byPage.id, spoken.id]);
+    expect(await count({ q: "checkout", kind: "bug" })).toBe(3);
+  });
+
+  it("lists only the issues sent to an agent, with forAgent", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const base = issueInput(project.id).metadata;
+    const at = (day: number) => new Date(`2026-04-0${day}T00:00:00Z`);
+    const comment = { quote: "Buy nwo", element: 'button "Buy nwo"' };
+    const sent = await newIssue(store, project.id, {
+      createdAt: at(1),
+      metadata: { ...base, selector: "button#buy", comment, forAgent: true },
+    });
+    const kept = await newIssue(store, project.id, { createdAt: at(2), metadata: { ...base, comment } });
+    const plain = await newIssue(store, project.id, { createdAt: at(3) });
+    const ids = async (forAgent?: boolean) =>
+      (await store.issues.listForProject(project.id, { forAgent })).map((r) => r.id);
+
+    expect(await ids(true)).toEqual([sent.id]);
+    expect(await store.issues.countForProject(project.id, { forAgent: true, kind: "bug" })).toBe(1);
+    expect(await ids(false)).toEqual([plain.id, kept.id, sent.id]);
+    expect(await ids()).toEqual([plain.id, kept.id, sent.id]);
+    // the comment is kept as sent
+    expect((await store.issues.get(sent.id))?.metadata).toMatchObject({ comment, forAgent: true });
+  });
+
+  it("finds words in any case outside ASCII too", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const screen = await newIssue(store, project.id, { text: "ÉCRAN NOIR à İstanbul" });
+    await newIssue(store, project.id, { text: "écrit" });
+    const ids = async (q: string) => (await store.issues.listForProject(project.id, { q })).map((r) => r.id);
+    expect(await ids("écran")).toEqual([screen.id]);
+    expect(await ids("Écran noir")).toEqual([screen.id]);
+    // folded the same way on both sides, though İ lowers to two characters in JS
+    expect(await ids("İstanbul")).toEqual([screen.id]);
+    expect(await store.issues.countForProject(project.id, { q: "ÉCR" })).toBe(2);
+  });
+
+  it("matches a search of many words, repeated or not", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id, { text: "a b c checkout" });
+    const many = Array.from({ length: 200 }, (_, i) => "abc"[i % 3]).join(" ");
+    expect((await store.issues.listForProject(project.id, { q: `${many} checkout` })).map((r) => r.id)).toEqual([
+      issue.id,
+    ]);
+    expect(await store.issues.countForProject(project.id, { q: `${many} nowhere-found` })).toBe(0);
+  });
+
+  it("orders issues created at once by id, the higher first", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const createdAt = new Date("2026-01-01T00:00:00Z");
+    const created = [];
+    for (let i = 0; i < 5; i++) created.push(await newIssue(store, project.id, { createdAt }));
+    const byId = created.map((r) => r.id).sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
+    expect((await store.issues.listForProject(project.id)).map((r) => r.id)).toEqual(byId);
+    expect((await store.issues.listForProject(project.id, { limit: 2 })).map((r) => r.id)).toEqual(byId.slice(0, 2));
+  });
+
+  it("stops a project's list at the limit", async () => {
+    const store = get();
+    const project = await newProject(store);
+    await newIssue(store, project.id, { createdAt: new Date("2026-01-01T00:00:00Z") });
+    const recent = await newIssue(store, project.id, { createdAt: new Date("2026-03-01T00:00:00Z") });
+    const middle = await newIssue(store, project.id, { createdAt: new Date("2026-02-01T00:00:00Z") });
+    const list = (limit: number) => store.issues.listForProject(project.id, { limit });
+    expect((await list(2)).map((r) => r.id)).toEqual([recent.id, middle.id]);
+    expect(await list(1)).toEqual([recent]);
+    expect(await list(5)).toHaveLength(3);
+    expect(await store.issues.countForProject(crypto.randomUUID())).toBe(0);
+  });
+
+  it("pages a project's list after a given issue, filtered or not", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const at = (day: number) => new Date(Date.UTC(2026, 0, day));
+    const old = await newIssue(store, project.id, { createdAt: at(1) });
+    const feature = await newIssue(store, project.id, { createdAt: at(2), kind: "feature", importance: "nice" });
+    const middle = await newIssue(store, project.id, { createdAt: at(3) });
+    const recent = await newIssue(store, project.id, { createdAt: at(4) });
+    await newIssue(store, other.id, { createdAt: at(2) });
+    const ids = async (page: Parameters<Store["issues"]["listForProject"]>[1]) =>
+      (await store.issues.listForProject(project.id, page)).map((r) => r.id);
+
+    expect(await ids({ after: recent, limit: 2 })).toEqual([middle.id, feature.id]);
+    expect(await ids({ after: feature })).toEqual([old.id]);
+    expect(await ids({ after: old })).toEqual([]);
+    expect(await ids({ after: recent, kind: "bug" })).toEqual([middle.id, old.id]);
+    // an issue that is gone still places the page, by its time
+    expect(await ids({ after: { createdAt: new Date(Date.UTC(2026, 0, 2, 12)), id: crypto.randomUUID() } })).toEqual([
+      feature.id,
+      old.id,
+    ]);
+  });
+
+  it("pages through issues created at once, or at times the store keeps finer than a Date", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const createdAt = new Date("2026-01-01T00:00:00Z");
+    const created = [];
+    for (let i = 0; i < 3; i++) created.push((await newIssue(store, project.id, { createdAt })).id);
+    // created now, as reports are: Postgres keeps their microseconds
+    for (let i = 0; i < 3; i++) created.push((await newIssue(store, project.id)).id);
+    const seen: string[] = [];
+    let page = await store.issues.listForProject(project.id, { limit: 1 });
+    while (page.length > 0) {
+      seen.push(...page.map((r) => r.id));
+      page = await store.issues.listForProject(project.id, { limit: 1, after: page.at(-1) });
+    }
+    expect(seen).toEqual((await store.issues.listForProject(project.id)).map((r) => r.id));
+    expect([...seen].sort()).toEqual([...created].sort());
+  });
+
+  it("has nothing for an unknown id", async () => {
+    expect(await get().issues.get(crypto.randomUUID())).toBeNull();
+  });
+
+  it("gets many issues by id, ignoring missing and duplicate ids", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const first = await newIssue(store, project.id, { text: "First" });
+    const second = await newIssue(store, other.id, { text: "Second" });
+
+    expect(await store.issues.getMany([])).toEqual([]);
+    expect(await store.issues.getMany([crypto.randomUUID()])).toEqual([]);
+
+    const rows = await store.issues.getMany([first.id, crypto.randomUUID(), first.id, second.id]);
+    expect(rows).toHaveLength(2);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get(first.id)).toEqual(first);
+    expect(byId.get(second.id)).toEqual(second);
+
+    // Mutating returned records must not leak into store state
+    const fetchedFirst = byId.get(first.id);
+    if (fetchedFirst) fetchedFirst.text = "mutated";
+    expect((await store.issues.get(first.id))?.text).toBe("First");
+  });
+
+  it("stores a report from an app with its app, device and sdk, and finds it by them", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const metadata = {
+      ...issueInput(project.id).metadata,
+      url: "",
+      title: "CheckoutViewController",
+      platform: "android" as const,
+      app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" },
+      device: {
+        model: "Pixel 8",
+        manufacturer: "Google",
+        osName: "Android",
+        osVersion: "15",
+        orientation: "portrait" as const,
+        network: "cellular" as const,
+      },
+      sdk: { name: "tellfix-android", version: "0.1.0" },
+    };
+    const issue = await newIssue(store, project.id, { text: "pay fails", metadata });
+    expect(issue.metadata).toEqual(metadata);
+    const ids = async (q: string) => (await store.issues.listForProject(project.id, { q })).map((r) => r.id);
+    expect(await ids("2.3.0 pixel")).toEqual([issue.id]);
+    expect(await ids("Google 45 com.acme.app")).toEqual([issue.id]);
+    expect(await ids("2.4.0")).toEqual([]);
+  });
+
+  it("stores one issue per idempotency key, and starts a key afresh after its window", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const since = new Date(Date.now() - 60_000);
+    const once = { key: "retry-1", since };
+
+    const first = issueInput(project.id);
+    expect(await store.issues.findByIdempotencyKey(project.id, once)).toBeNull();
+    expect(await store.issues.create(first, once)).toBe(first.id);
+    expect(await store.issues.findByIdempotencyKey(project.id, once)).toBe(first.id);
+
+    // a retry: nothing stored, the first issue's id back
+    const retry = issueInput(project.id);
+    expect(await store.issues.create(retry, once)).toBe(first.id);
+    expect(await store.issues.get(retry.id)).toBeNull();
+    expect(await store.issues.countForProject(project.id)).toBe(1);
+
+    // two at once store one
+    const [a, b] = [issueInput(project.id), issueInput(project.id)];
+    const both = await Promise.all([
+      store.issues.create(a, { key: "race", since }),
+      store.issues.create(b, { key: "race", since }),
+    ]);
+    expect(both[0]).toBe(both[1]);
+    expect(await store.issues.countForProject(project.id)).toBe(2);
+
+    // another project's key of the same name is its own
+    const elsewhere = issueInput(other.id);
+    expect(await store.issues.create(elsewhere, once)).toBe(elsewhere.id);
+
+    // a use from before `since` no longer counts, and the key moves on
+    await tick();
+    const later = { key: "retry-1", since: new Date(Date.now() + 1) };
+    expect(await store.issues.findByIdempotencyKey(project.id, later)).toBeNull();
+    const fresh = issueInput(project.id);
+    expect(await store.issues.create(fresh, later)).toBe(fresh.id);
+    expect(await store.issues.findByIdempotencyKey(project.id, { key: "retry-1", since })).toBe(fresh.id);
+
+    // without a key, every create stores
+    const plain = issueInput(project.id);
+    expect(await store.issues.create(plain)).toBe(plain.id);
+  });
+
+  it("keeps an imported issue's origin and triage, and finds it by them", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const row = await newIssue(store, project.id, {
+      importSource: "bugherd",
+      importId: "123",
+      status: "closed",
+      priority: "high",
+      closeReason: "duplicate",
+    });
+    expect(row).toMatchObject({
+      importSource: "bugherd",
+      importId: "123",
+      status: "closed",
+      priority: "high",
+      closeReason: "duplicate",
+    });
+    expect((await store.issues.findImported(project.id, "bugherd", "123"))?.id).toBe(row.id);
+    expect(await store.issues.findImported(project.id, "bugherd", "124")).toBeNull();
+    expect(await store.issues.findImported(project.id, "markerio", "123")).toBeNull();
+    // one the widget sent is not imported
+    expect(await newIssue(store, project.id)).toMatchObject({ importSource: null, importId: null });
+  });
+
+  it("imports an issue once per project, and the same one into another project", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const origin = { importSource: "markerio", importId: "MK-1" };
+    await newIssue(store, project.id, origin);
+    const again = issueInput(project.id, origin);
+    await expect(store.issues.create(again)).rejects.toThrow();
+    expect(await store.issues.get(again.id)).toBeNull();
+    expect(await store.issues.countForProject(project.id)).toBe(1);
+    expect((await newIssue(store, other.id, origin)).importId).toBe("MK-1");
+    // the same id from another tool is another issue
+    expect((await newIssue(store, project.id, { ...origin, importSource: "bugherd" })).importSource).toBe("bugherd");
+  });
+
+  it("refuses an issue for a project it doesn't have", async () => {
+    const store = get();
+    const input = issueInput(crypto.randomUUID());
+    await expect(store.issues.create(input)).rejects.toThrow();
+    expect(await store.issues.get(input.id)).toBeNull();
+  });
+
+  it("records a transcript, or that it failed, on the audio or the video", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id, {
+      audioKey: "a.webm",
+      audioMime: "audio/webm",
+      audioTranscriptStatus: "pending",
+      videoKey: "r.webm",
+      videoMime: "video/webm",
+      videoTranscriptStatus: "pending",
+    });
+    await store.issues.setTranscript(issue.id, "audio", { status: "done", text: "it crashes" });
+    await store.issues.setTranscript(issue.id, "video", { status: "failed" });
+    expect(await store.issues.get(issue.id)).toMatchObject({
+      audioTranscriptStatus: "done",
+      audioTranscript: "it crashes",
+      videoTranscriptStatus: "failed",
+      videoTranscript: null,
+    });
+  });
+}
+
+// --- modules ---
+
+function authTests(get: () => StoreWith<"auth">) {
+  it("keeps users for Auth.js", async () => {
+    const store = get();
+    const email = `ada-${unique()}@conformance.test`;
+    const user = await newUser(store, email);
+    const adapter = store.auth.adapter();
+    expect(await adapter.getUser?.(user.id)).toMatchObject({ id: user.id, email });
+    expect(await adapter.getUserByEmail?.(email)).toMatchObject({ id: user.id });
+  });
+
+  it("counts attempts at a pending code, and nothing without one", async () => {
+    const { auth } = get();
+    const email = `code-${unique()}@conformance.test`;
+    const now = Date.now();
+    const at = (s: number) => ({ at: new Date(now + s * 1000), since: new Date(now - 60_000), keep: 3 });
+
+    expect(await auth.recordAttempt(email, at(0))).toBe(0);
+    await auth.replaceCode({ identifier: email, token: "hash-1", expires: new Date(now + 600_000) });
+    expect(await auth.recordAttempt(email, at(1))).toBe(1);
+    expect(await auth.recordAttempt(email, at(2))).toBe(2);
+    // A new code replaces the old one but buys no fresh attempts.
+    await auth.replaceCode({ identifier: email, token: "hash-2", expires: new Date(now + 600_000) });
+    expect(await auth.recordAttempt(email, at(3))).toBe(3);
+    await auth.forgetAttempts(email);
+    expect(await auth.recordAttempt(email, at(4))).toBe(1);
+    await auth.revokeCodes(email);
+    expect(await auth.recordAttempt(email, at(5))).toBe(0);
+  });
+
+  it("only counts attempts since the window opened", async () => {
+    const { auth } = get();
+    const email = `window-${unique()}@conformance.test`;
+    const now = Date.now();
+    await auth.replaceCode({ identifier: email, token: "hash", expires: new Date(now + 600_000) });
+    await auth.recordAttempt(email, { at: new Date(now - 120_000), since: new Date(now - 600_000), keep: 5 });
+    expect(await auth.recordAttempt(email, { at: new Date(now), since: new Date(now - 60_000), keep: 5 })).toBe(1);
+  });
+}
+
+function teamTests(get: () => StoreWith<"auth" | "teams">) {
+  it("creates a Team with its Owner, and lists it for them", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    expect(team).toMatchObject({ name: "Acme" });
+    expect(await store.teams.get(team.id)).toEqual(team);
+    expect(await store.teams.listForUser(owner.id)).toEqual([{ ...team, role: "owner" }]);
+    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ teamId: team.id, userId: owner.id, role: "owner" });
+    const [member] = await store.teams.members(team.id);
+    expect(member).toMatchObject({ userId: owner.id, role: "owner", email: owner.email });
+    expect((await store.teams.rename(team.id, "Acme Inc"))?.name).toBe("Acme Inc");
+  });
+
+  it("never leaves a Team without an Owner", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    expect(await store.teams.setRole(team.id, owner.id, "admin")).toBe("last_owner");
+    expect(await store.teams.removeMember(team.id, owner.id)).toBe("last_owner");
+    expect(await store.teams.setRole(team.id, crypto.randomUUID(), "admin")).toBe("not_found");
+    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ role: "owner" });
+  });
+
+  it("replaces an open invite to the same address, and accepts it once", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const email = `new-${unique()}@conformance.test`;
+    const expiresAt = new Date(Date.now() + 60_000);
+    const first = await store.teams.createInvite({ teamId: team.id, email, role: "member", invitedBy: owner.id, expiresAt });
+    const second = await store.teams.createInvite({ teamId: team.id, email, role: "admin", invitedBy: owner.id, expiresAt });
+    expect(second.id).not.toBe(first.id);
+    expect(await store.teams.getInvite(first.id)).toBeNull();
+    expect((await store.teams.listInvites(team.id)).map((i) => i.id)).toEqual([second.id]);
+    expect((await store.teams.invitesForEmail(email)).map((i) => i.id)).toEqual([second.id]);
+
+    const joiner = await newUser(store, email);
+    expect(await store.teams.acceptInvite(second.id, joiner.id, new Date())).toEqual({ status: "accepted", teamId: team.id });
+    expect(await store.teams.membership(team.id, joiner.id)).toMatchObject({ role: "admin" });
+    expect(await store.teams.acceptInvite(second.id, joiner.id, new Date())).toEqual({ status: "not_found" });
+  });
+
+  it("refuses an expired invite, and revokes one", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const late = await store.teams.createInvite({
+      teamId: team.id,
+      email: `late-${unique()}@conformance.test`,
+      role: "member",
+      invitedBy: null,
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    const joiner = await newUser(store);
+    expect(await store.teams.acceptInvite(late.id, joiner.id, new Date())).toEqual({ status: "expired" });
+    await store.teams.revokeInvite(team.id, late.id);
+    expect(await store.teams.getInvite(late.id)).toBeNull();
+  });
+
+  it("lets a member leave, and keeps an existing member's role on a new invite", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const admin = await newUser(store);
+    const invite = await store.teams.createInvite({
+      teamId: team.id,
+      email: admin.email,
+      role: "admin",
+      invitedBy: owner.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await store.teams.acceptInvite(invite.id, admin.id, new Date());
+    const again = await store.teams.createInvite({
+      teamId: team.id,
+      email: admin.email,
+      role: "member",
+      invitedBy: owner.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await store.teams.acceptInvite(again.id, admin.id, new Date());
+    expect(await store.teams.membership(team.id, admin.id)).toMatchObject({ role: "admin" });
+    expect(await store.teams.removeMember(team.id, admin.id)).toBe("done");
+    expect(await store.teams.listForUser(admin.id)).toEqual([]);
+  });
+
+  it("checks who may change whom with their roles as they are at the change", async () => {
+    const store = get();
+    const owner = await newUser(store);
+    const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
+    const join = async (role: "admin" | "member") => {
+      const user = await newUser(store);
+      const invite = await store.teams.createInvite({
+        teamId: team.id,
+        email: user.email,
+        role,
+        invitedBy: owner.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await store.teams.acceptInvite(invite.id, user.id, new Date());
+      return user;
+    };
+    const admin = await join("admin");
+    const member = await join("member");
+
+    // An Admin manages Members, but neither touches Owners nor makes them,
+    // themselves included.
+    expect(await store.teams.setRole(team.id, member.id, "admin", admin.id)).toBe("done");
+    expect(await store.teams.setRole(team.id, member.id, "member", admin.id)).toBe("done");
+    expect(await store.teams.setRole(team.id, owner.id, "member", admin.id)).toBe("forbidden");
+    expect(await store.teams.setRole(team.id, admin.id, "owner", admin.id)).toBe("forbidden");
+    expect(await store.teams.removeMember(team.id, owner.id, admin.id)).toBe("forbidden");
+
+    // Demoted a moment ago: a request that passed its role check before
+    // then is refused now.
+    expect(await store.teams.setRole(team.id, admin.id, "member", owner.id)).toBe("done");
+    expect(await store.teams.setRole(team.id, member.id, "admin", admin.id)).toBe("forbidden");
+    expect(await store.teams.removeMember(team.id, member.id, admin.id)).toBe("forbidden");
+    // Nor can someone no longer in the Team.
+    expect(await store.teams.removeMember(team.id, admin.id, owner.id)).toBe("done");
+    expect(await store.teams.setRole(team.id, member.id, "admin", admin.id)).toBe("forbidden");
+    expect(await store.teams.membership(team.id, member.id)).toMatchObject({ role: "member" });
+    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ role: "owner" });
+  });
+}
+
+function triageTests(get: () => StoreWith<"triage">) {
+  it("changes status and priority, and logs each change", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const [row] = await store.triage.apply([issue.id], { status: "in_progress", priority: "high" }, null);
+    expect(row).toMatchObject({ id: issue.id, status: "in_progress", priority: "high", closeReason: null });
+    expect(row?.statusChangedAt).toBeInstanceOf(Date);
+    expect(await store.issues.get(issue.id)).toMatchObject({ status: "in_progress", priority: "high" });
+    const events = await store.triage.listEvents(issue.id);
+    expect(events.map((e) => [e.kind, e.from, e.to])).toEqual([
+      ["status", "new", "in_progress"],
+      ["priority", "none", "high"],
+    ]);
+    expect(events[0]).toMatchObject({ issueId: issue.id, actorId: null });
+  });
+
+  it("lists and counts a project's issues by status", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const fresh = await newIssue(store, project.id, { createdAt: new Date("2026-01-01T00:00:00Z") });
+    const working = await newIssue(store, project.id, { createdAt: new Date("2026-01-02T00:00:00Z") });
+    const done = await newIssue(store, project.id, { createdAt: new Date("2026-01-03T00:00:00Z") });
+    await store.triage.apply([working.id], { status: "in_progress" }, null);
+    await store.triage.apply([done.id], { status: "resolved" }, null);
+    const ids = async (status: IssueStatus[]) =>
+      (await store.issues.listForProject(project.id, { status })).map((r) => r.id);
+    expect(await ids(["new"])).toEqual([fresh.id]);
+    expect(await ids(["in_progress", "resolved"])).toEqual([done.id, working.id]);
+    expect(await store.issues.countForProject(project.id, { status: ["new", "resolved"] })).toBe(2);
+    expect(await store.issues.countForProject(project.id, { status: ["closed"] })).toBe(0);
+  });
+
+  it("writes no event for a change to what it already is", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    await store.triage.apply([issue.id], { priority: "none" }, null);
+    expect(await store.triage.listEvents(issue.id)).toEqual([]);
+  });
+
+  it("preserves statusChangedAt on rows whose status did not change in a batch", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const alreadyOpen = await newIssue(store, project.id);
+    const fresh = await newIssue(store, project.id);
+    const [opened] = await store.triage.apply([alreadyOpen.id], { status: "open" }, null);
+    const originalChangedAt = opened?.statusChangedAt;
+    expect(originalChangedAt).toBeInstanceOf(Date);
+    if (!originalChangedAt) throw new Error("expected statusChangedAt");
+
+    // Wait briefly so any overwritten timestamp would differ from originalChangedAt.
+    await new Promise((r) => setTimeout(r, 15));
+    const rows = await store.triage.apply([alreadyOpen.id, fresh.id], { status: "open", priority: "high" }, null);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get(alreadyOpen.id)?.statusChangedAt?.getTime()).toBe(originalChangedAt.getTime());
+    expect(byId.get(alreadyOpen.id)?.priority).toBe("high");
+    expect(byId.get(fresh.id)?.status).toBe("open");
+    expect(byId.get(fresh.id)?.priority).toBe("high");
+    expect(byId.get(fresh.id)?.statusChangedAt?.getTime()).toBeGreaterThan(originalChangedAt.getTime());
+
+    // Confirm persisted values match returned values
+    expect((await store.issues.get(alreadyOpen.id))?.statusChangedAt?.getTime()).toBe(originalChangedAt.getTime());
+    expect((await store.triage.listEvents(alreadyOpen.id)).map((e) => e.kind)).toEqual(["status", "priority"]);
+    expect((await store.triage.listEvents(fresh.id)).map((e) => e.kind)).toEqual(["status", "priority"]);
+  });
+
+  it("writes all of a bulk change or none of it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const closed = await newIssue(store, project.id);
+    const open = await newIssue(store, project.id);
+    await store.triage.apply([closed.id], { status: "closed", closeReason: "duplicate" }, null);
+    // A close reason is only for closed issues: `open` refuses it, so neither changes.
+    await expect(store.triage.apply([closed.id, open.id], { closeReason: "spam" }, null)).rejects.toThrow();
+    expect(await store.issues.get(closed.id)).toMatchObject({ closeReason: "duplicate" });
+    expect(await store.triage.listEvents(open.id)).toEqual([]);
+  });
+
+  it("clears the close reason when an issue is reopened", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    await store.triage.apply([issue.id], { status: "closed", closeReason: "wont_fix" }, null);
+    const [row] = await store.triage.apply([issue.id], { status: "open" }, null);
+    expect(row).toMatchObject({ status: "open", closeReason: null });
+  });
+
+  it("changes nothing for no ids", async () => {
+    expect(await get().triage.apply([], { status: "open" }, null)).toEqual([]);
+  });
+
+  it("merges issues into another as duplicates, lists them, and forgets the merge on reopening", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const kept = await newIssue(store, project.id);
+    const [a, b] = [await newIssue(store, project.id), await newIssue(store, project.id)];
+    const merged = await store.triage.apply([a.id, b.id], { duplicateOf: kept.id }, null);
+    expect(merged.map((r) => [r.status, r.closeReason, r.duplicateOf])).toEqual([
+      ["closed", "duplicate", kept.id],
+      ["closed", "duplicate", kept.id],
+    ]);
+    expect((await store.triage.listEvents(a.id)).map((e) => [e.kind, e.from, e.to])).toEqual([
+      ["status", "new", "closed"],
+      ["close_reason", null, "duplicate"],
+      ["duplicate_of", null, kept.id],
+    ]);
+    const into = async () =>
+      (await store.issues.listForProject(project.id, { duplicateOf: kept.id })).map((r) => r.id).sort();
+    expect(await into()).toEqual([a.id, b.id].sort());
+    expect(await store.issues.countForProject(project.id, { duplicateOf: kept.id })).toBe(2);
+
+    const [reopened] = await store.triage.apply([a.id], { status: "open" }, null);
+    expect(reopened).toMatchObject({ status: "open", closeReason: null, duplicateOf: null });
+    expect(await into()).toEqual([b.id]);
+  });
+
+  it("refuses to merge an issue into itself, changing nothing", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const [a, b] = [await newIssue(store, project.id), await newIssue(store, project.id)];
+    await expect(store.triage.apply([a.id, b.id], { duplicateOf: b.id }, null)).rejects.toThrow();
+    expect(await store.issues.get(a.id)).toMatchObject({ status: "new", duplicateOf: null });
+  });
+
+  it("keeps an issue's embedding, writing no event", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    await store.triage.setEmbedding(issue.id, [0.25, -0.5, 1]);
+    expect((await store.issues.get(issue.id))?.embedding).toEqual([0.25, -0.5, 1]);
+    expect((await store.issues.listForProject(project.id))[0]?.embedding).toEqual([0.25, -0.5, 1]);
+    expect(await store.triage.listEvents(issue.id)).toEqual([]);
+    await store.triage.setEmbedding(crypto.randomUUID(), [1]);
+  });
+}
+
+function featureTests(get: () => StoreWith<"features">) {
+  it("creates a feature under review, and counts the requests attached", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    expect(feature).toMatchObject({ projectId: project.id, title: "Dark mode", description: null, status: "under_review" });
+    expect(await store.features.get(feature.id)).toEqual(feature);
+    const request = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.attach(request.id, feature.id);
+    expect((await store.issues.get(request.id))?.featureId).toBe(feature.id);
+    const [listed] = await store.features.listForProject(project.id);
+    expect(listed).toMatchObject({ id: feature.id, requestCount: 1 });
+    await store.features.attach(request.id, null);
+    expect((await store.issues.get(request.id))?.featureId).toBeNull();
+  });
+
+  it("updates what it is given", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "A", description: "x", status: "planned" });
+    const updated = await store.features.update(feature.id, { status: "shipped", description: null });
+    expect(updated).toMatchObject({ title: "A", description: null, status: "shipped" });
+    expect(await store.features.update(crypto.randomUUID(), { title: "x" })).toBeNull();
+  });
+
+  it("merges one feature into another, requests and all", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const from = await store.features.create({ projectId: project.id, title: "Dark", description: null });
+    const into = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    const request = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.attach(request.id, from.id);
+    await store.features.merge(from.id, into.id);
+    expect(await store.features.get(from.id)).toBeNull();
+    expect((await store.issues.get(request.id))?.featureId).toBe(into.id);
+  });
+
+  it("refuses to attach a request to a feature that is gone", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    const request = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.delete(feature.id);
+    await expect(store.features.attach(request.id, feature.id)).rejects.toThrow();
+    expect((await store.issues.get(request.id))?.featureId).toBeNull();
+  });
+
+  it("sends a deleted feature's requests back to waiting", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    const request = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.attach(request.id, feature.id);
+    await store.features.delete(feature.id);
+    expect(await store.features.get(feature.id)).toBeNull();
+    expect((await store.issues.get(request.id))?.featureId).toBeNull();
+  });
+
+  it("filters and counts a project's issues by featureId", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const first = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
+    const second = await store.features.create({ projectId: project.id, title: "CSV export", description: null });
+    const older = await newIssue(store, project.id, {
+      kind: "feature",
+      screenshotKey: null,
+      createdAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
+    const newer = await newIssue(store, project.id, {
+      kind: "feature",
+      screenshotKey: null,
+      createdAt: new Date("2026-01-02T00:00:00.000Z"),
+    });
+    const elsewhere = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id);
+
+    await store.features.attach(older.id, first.id);
+    await store.features.attach(newer.id, first.id);
+    await store.features.attach(elsewhere.id, second.id);
+
+    const listed = await store.issues.listForProject(project.id, { featureId: first.id });
+    expect(listed.map((r) => r.id)).toEqual([newer.id, older.id]);
+    expect(await store.issues.countForProject(project.id, { featureId: first.id })).toBe(2);
+
+    const page1 = await store.issues.listForProject(project.id, { featureId: first.id, limit: 1 });
+    expect(page1.map((r) => r.id)).toEqual([newer.id]);
+    const page2 = await store.issues.listForProject(project.id, {
+      featureId: first.id,
+      limit: 1,
+      after: page1[0],
+    });
+    expect(page2.map((r) => r.id)).toEqual([older.id]);
+
+    expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
+    expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
+  });
+}
+
+function integrationTests(get: () => StoreWith<"integrations">) {
+  async function connected(store: StoreWith<"integrations">) {
+    const teamId = await newTeamId(store);
+    const conn = await store.integrations.saveConnection({
+      teamId,
+      provider: "github",
+      externalId: `inst-${unique()}`,
+      label: "acme",
+      auth: "app",
+      credentials: null,
+    });
+    const project = await newProject(store, teamId);
+    return { teamId, conn, project };
+  }
+
+  it("saves a connection active, and saving again reconnects it", async () => {
+    const store = get();
+    const { teamId, conn } = await connected(store);
+    expect(conn).toMatchObject({ teamId, provider: "github", status: "active", credentials: null });
+    await store.integrations.setConnectionStatus(conn.id, "needs_reauth");
+    expect((await store.integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+    const { teamId: team, provider, externalId, auth, credentials } = conn;
+    const again = await store.integrations.saveConnection({ teamId: team, provider, externalId, auth, credentials, label: "acme-inc" });
+    expect(again).toMatchObject({ id: conn.id, label: "acme-inc", status: "active" });
+    expect((await store.integrations.listConnections(teamId)).map((c) => c.id)).toEqual([conn.id]);
+  });
+
+  it("keeps one destination per project and provider, paused ones only on request", async () => {
+    const store = get();
+    const { conn, project } = await connected(store);
+    const config = { owner: "acme", repo: "web", labels: [] };
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
+    const paused = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "github",
+      config: { ...config, repo: "app" },
+      enabled: false,
+    });
+    expect(await store.integrations.listDestinations(project.id)).toEqual([paused]);
+    expect(await store.integrations.deliveryTargets(project.id, { includePaused: false })).toEqual([]);
+    const [target] = await store.integrations.deliveryTargets(project.id, { includePaused: true });
+    expect(target?.destination).toEqual(paused);
+    expect(target?.connection.id).toBe(conn.id);
+    await store.integrations.deleteDestination(project.id, "github");
+    expect(await store.integrations.listDestinations(project.id)).toEqual([]);
+  });
+
+  it("lists which projects use each connection in listConnections", async () => {
+    const store = get();
+    const { teamId, conn, project } = await connected(store);
+    const second = await store.projects.create({
+      teamId,
+      name: "Alpha App",
+      key: `pk_${crypto.randomUUID().slice(0, 8)}` as never,
+      allowedOrigins: [],
+    });
+
+    expect((await store.integrations.listConnections(teamId))[0]?.usedByProjects).toEqual([]);
+
+    const config = { owner: "acme", repo: "web", labels: [] };
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
+    await store.integrations.saveDestination({ projectId: second.id, connectionId: conn.id, provider: "github", config, enabled: false });
+
+    const expected = [
+      { id: project.id, name: project.name },
+      { id: second.id, name: second.name },
+    ].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    expect((await store.integrations.listConnections(teamId))[0]?.usedByProjects).toEqual(expected);
+
+    await store.integrations.deleteDestination(second.id, "github");
+    expect((await store.integrations.listConnections(teamId))[0]?.usedByProjects).toEqual([
+      { id: project.id, name: project.name },
+    ]);
+  });
+
+  it("keeps a webhook per endpoint, several to a project, each replaced and removed on its own", async () => {
+    const store = get();
+    const { teamId, project } = await connected(store);
+    const endpoint = (n: number) =>
+      store.integrations.saveConnection({
+        teamId,
+        provider: "webhook",
+        externalId: `wh_${n}`,
+        label: `hooks.example.com/…000${n}`,
+        auth: "secret",
+        credentials: null,
+      });
+    const [a, b] = [await endpoint(1), await endpoint(2)];
+    const save = (connectionId: string, config: { events?: Array<"issue.created" | "issue.status_changed"> }) =>
+      store.integrations.saveDestination({ projectId: project.id, connectionId, provider: "webhook", config, enabled: true });
+
+    const first = await save(a.id, {});
+    const second = await save(b.id, { events: ["issue.status_changed"] });
+    expect(first.id).not.toBe(second.id);
+    // Saving one again replaces it, not the other.
+    const again = await save(a.id, { events: ["issue.created", "issue.status_changed"] });
+    expect(again.id).toBe(first.id);
+    const listed = await store.integrations.listDestinations(project.id);
+    expect(listed.map((d) => d.connectionId).sort()).toEqual([a.id, b.id].sort());
+    expect(listed.find((d) => d.id === first.id)?.config).toEqual({ events: ["issue.created", "issue.status_changed"] });
+    expect(listed.find((d) => d.id === second.id)?.config).toEqual({ events: ["issue.status_changed"] });
+
+    await store.integrations.deleteDestination(project.id, "webhook", second.id);
+    expect((await store.integrations.listDestinations(project.id)).map((d) => d.id)).toEqual([first.id]);
+    await save(b.id, {});
+    await store.integrations.deleteDestination(project.id, "webhook");
+    expect(await store.integrations.listDestinations(project.id)).toEqual([]);
+  });
+
+  it("still keeps one tracker per project beside several webhooks", async () => {
+    const store = get();
+    const { teamId, conn, project } = await connected(store);
+    const hook = await store.integrations.saveConnection({
+      teamId,
+      provider: "webhook",
+      externalId: "wh_1",
+      label: "hooks.example.com",
+      auth: "secret",
+      credentials: null,
+    });
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: hook.id, provider: "webhook", config: {}, enabled: true });
+    const config = { owner: "acme", repo: "web", labels: [] };
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
+    const replaced = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "github",
+      config: { ...config, repo: "app" },
+      enabled: true,
+    });
+    const listed = await store.integrations.listDestinations(project.id);
+    expect(listed.filter((d) => d.provider === "github")).toEqual([replaced]);
+    expect(listed.filter((d) => d.provider === "webhook")).toHaveLength(1);
+  });
+
+  it("counts a webhook's reports that failed for good, pauses it at the limit, and Resume starts over", async () => {
+    const store = get();
+    const { teamId, project } = await connected(store);
+    const hook = await store.integrations.saveConnection({
+      teamId,
+      provider: "webhook",
+      externalId: "wh_health",
+      label: "hooks.example.com",
+      auth: "secret",
+      credentials: null,
+    });
+    const save = (enabled: boolean) =>
+      store.integrations.saveDestination({ projectId: project.id, connectionId: hook.id, provider: "webhook", config: {}, enabled });
+    const dest = await save(true);
+    expect(dest).toMatchObject({ failureStreak: 0, autoPaused: null, failureAlertAt: null });
+
+    const now = new Date("2026-12-16T10:00:00.000Z");
+    const fail = (error: string) =>
+      store.integrations.recordWebhookOutcome(dest.id, { ok: false, error }, { pauseAfter: 3, now });
+    expect(await fail("HTTP 500")).toMatchObject({ enabled: true, failureStreak: 1, paused: false });
+    // Any report sent starts the count over.
+    expect(
+      await store.integrations.recordWebhookOutcome(dest.id, { ok: true }, { pauseAfter: 3, now }),
+    ).toMatchObject({ failureStreak: 0, paused: false });
+    await fail("HTTP 500");
+    await fail("HTTP 502");
+    const paused = await fail("HTTP 503");
+    expect(paused).toMatchObject({
+      enabled: false,
+      failureStreak: 3,
+      autoPaused: { at: now, failures: 3, lastError: "HTTP 503" },
+      paused: true,
+    });
+    expect(await store.integrations.deliveryTargets(project.id, { includePaused: false })).toEqual([]);
+    // Paused already: counted, not paused again.
+    expect(await fail("HTTP 504")).toMatchObject({ failureStreak: 4, paused: false, autoPaused: { failures: 3 } });
+
+    // Saved still paused (a change of events), the reason stays; Resume clears it.
+    expect(await save(false)).toMatchObject({ enabled: false, failureStreak: 4, autoPaused: { lastError: "HTTP 503" } });
+    expect(await save(true)).toMatchObject({ enabled: true, failureStreak: 0, autoPaused: null });
+    expect(await store.integrations.recordWebhookOutcome("missing", { ok: true }, { pauseAfter: 3, now })).toBeNull();
+  });
+
+  it("lets one failure email a day through per webhook", async () => {
+    const store = get();
+    const { teamId, project } = await connected(store);
+    const endpoint = (n: number) =>
+      store.integrations.saveConnection({
+        teamId,
+        provider: "webhook",
+        externalId: `wh_alert_${n}`,
+        label: "hooks.example.com",
+        auth: "secret",
+        credentials: null,
+      });
+    const save = async (n: number) =>
+      store.integrations.saveDestination({
+        projectId: project.id,
+        connectionId: (await endpoint(n)).id,
+        provider: "webhook",
+        config: {},
+        enabled: true,
+      });
+    const [a, b] = [await save(1), await save(2)];
+    const t0 = new Date("2026-12-16T10:00:00.000Z");
+    const later = (hours: number) => new Date(t0.getTime() + hours * 3_600_000);
+    expect(await store.integrations.claimFailureAlert(a.id, t0)).toBe(true);
+    expect(await store.integrations.claimFailureAlert(a.id, later(1))).toBe(false);
+    expect(await store.integrations.claimFailureAlert(a.id, later(23.9))).toBe(false);
+    // Each endpoint has its own day.
+    expect(await store.integrations.claimFailureAlert(b.id, later(1))).toBe(true);
+    expect(await store.integrations.claimFailureAlert(a.id, later(24))).toBe(true);
+    expect((await store.integrations.listDestinations(project.id)).find((d) => d.id === a.id)?.failureAlertAt).toEqual(
+      later(24),
+    );
+    expect(await store.integrations.claimFailureAlert("missing", t0)).toBe(false);
+  });
+
+  async function delivering(store: StoreWith<"integrations">) {
+    const { conn, project } = await connected(store);
+    const dest = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+    });
+    const issue = await newIssue(store, project.id);
+    return { issue, claim: { issueId: issue.id, destinationId: dest.id, provider: "github" as const } };
+  }
+
+  it("claims a delivery once, unless retrying one that failed, and records its outcome", async () => {
+    const store = get();
+    const { issue, claim } = await delivering(store);
+    const now = new Date();
+    const row = must(await store.integrations.claimDelivery({ ...claim, retry: false, now }));
+    expect(row).toMatchObject({ status: "pending", attempts: 1 });
+    expect(await store.integrations.claimDelivery({ ...claim, retry: false, now })).toBeNull();
+
+    const failed = await store.integrations.finishDelivery(row, { ok: false, error: "down" });
+    expect(failed).toMatchObject({ status: "failed", error: "down", attempts: 1 });
+    // Without retry a failure stays failed: only a retry sends again.
+    expect(await store.integrations.claimDelivery({ ...claim, retry: false, now })).toBeNull();
+
+    const again = must(await store.integrations.claimDelivery({ ...claim, retry: true, now }));
+    expect(again).toMatchObject({ id: row.id, status: "pending", error: null, attempts: 2 });
+    const sent = await store.integrations.finishDelivery(again, { ok: true, externalId: "42", url: "https://gh/42" });
+    expect(sent).toMatchObject({ status: "sent", externalId: "42", externalUrl: "https://gh/42", attempts: 2 });
+    expect(await store.integrations.listDeliveries(issue.id)).toEqual([sent]);
+    // A retry never files the same report twice.
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, now })).toBeNull();
+  });
+
+  it("refuses a retry while the delivery is in flight, until its lease runs out", async () => {
+    const store = get();
+    const { claim } = await delivering(store);
+    const t0 = new Date();
+    const first = must(await store.integrations.claimDelivery({ ...claim, retry: true, now: t0 }));
+    // Two retries at once (a double click, two people): only one sends.
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, now: t0 })).toBeNull();
+    const soon = new Date(t0.getTime() + DELIVERY_LEASE_MS - 1000);
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, now: soon })).toBeNull();
+
+    // The attempt that claimed it never finished (a crash): past the lease, a
+    // retry may claim it again.
+    const late = new Date(t0.getTime() + DELIVERY_LEASE_MS + 1000);
+    const second = must(await store.integrations.claimDelivery({ ...claim, retry: true, now: late }));
+    expect(second).toMatchObject({ id: first.id, status: "pending", attempts: 2 });
+    // The first attempt, should it finish after all, no longer owns it.
+    expect(await store.integrations.finishDelivery(first, { ok: false, error: "slow" })).toBeNull();
+    expect(await store.integrations.finishDelivery(second, { ok: true, externalId: "7", url: "https://gh/7" })).toMatchObject({
+      status: "sent",
+      externalId: "7",
+    });
+  });
+
+  it("puts a failed delivery on the retry schedule, which only the retry job follows", async () => {
+    const store = get();
+    const { issue, claim } = await delivering(store);
+    const t0 = new Date(Date.now() - 60 * 60_000);
+    const at = (ms: number) => new Date(t0.getTime() + ms);
+    const mine = async (now: Date) =>
+      (await store.integrations.dueDeliveries(now, 100)).filter((d) => d.issueId === issue.id);
+
+    // The job never starts a delivery: one that doesn't exist stays so.
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: t0 })).toBeNull();
+    expect(await store.integrations.listDeliveries(issue.id)).toEqual([]);
+
+    const first = must(await store.integrations.claimDelivery({ ...claim, retry: false, now: t0 }));
+    expect(first).toMatchObject({ nextAttemptAt: null, autoAttempts: 0 });
+    const failed = must(await store.integrations.finishDelivery(first, { ok: false, error: "502", retryAt: at(60_000) }));
+    expect(failed).toMatchObject({ status: "failed", nextAttemptAt: at(60_000), autoAttempts: 0 });
+
+    // Not due yet.
+    expect(await mine(at(59_000))).toEqual([]);
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(59_000) })).toBeNull();
+    // Due.
+    expect(await mine(at(60_000))).toEqual([{ issueId: issue.id, destinationId: claim.destinationId }]);
+    const second = must(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(61_000) }));
+    expect(second).toMatchObject({ status: "pending", attempts: 2, autoAttempts: 1, nextAttemptAt: null });
+    expect(await mine(at(62_000))).toEqual([]);
+
+    // Failed for good: no retryAt. The job leaves it; a Retry by hand takes it
+    // and starts the schedule over.
+    const final = must(await store.integrations.finishDelivery(second, { ok: false, error: "404" }));
+    expect(final).toMatchObject({ status: "failed", nextAttemptAt: null, autoAttempts: 1 });
+    expect(await mine(at(365 * 24 * 3_600_000))).toEqual([]);
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(120_000) })).toBeNull();
+    const manual = must(await store.integrations.claimDelivery({ ...claim, retry: true, now: at(120_000) }));
+    expect(manual).toMatchObject({ attempts: 3, autoAttempts: 0 });
+    const sent = must(await store.integrations.finishDelivery(manual, { ok: true, externalId: "9", url: "https://gh/9" }));
+    expect(sent).toMatchObject({ status: "sent", nextAttemptAt: null });
+    expect(await mine(at(365 * 24 * 3_600_000))).toEqual([]);
+  });
+
+  it("has the retry job pick up a delivery whose attempt died, but nothing for a paused destination", async () => {
+    const store = get();
+    const { issue, claim } = await delivering(store);
+    const t0 = new Date(Date.now() - 2 * DELIVERY_LEASE_MS);
+    const mine = async (now: Date) =>
+      (await store.integrations.dueDeliveries(now, 100)).filter((d) => d.issueId === issue.id);
+    must(await store.integrations.claimDelivery({ ...claim, retry: false, now: t0 }));
+
+    // Still in flight.
+    expect(await mine(new Date(t0.getTime() + DELIVERY_LEASE_MS - 1000))).toEqual([]);
+    const late = new Date(t0.getTime() + DELIVERY_LEASE_MS + 1000);
+    expect(await mine(late)).toEqual([{ issueId: issue.id, destinationId: claim.destinationId }]);
+
+    const [target] = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
+    // what saveDestination takes: the Convex store's validators refuse the rest
+    const { id: _id, createdAt: _createdAt, updatedAt: _updatedAt, ...dest } = must(target).destination;
+    await store.integrations.saveDestination({ ...dest, enabled: false });
+    expect(await mine(late)).toEqual([]);
+  });
+
+  it("never lets a late outcome overwrite a sent delivery", async () => {
+    const store = get();
+    const { issue, claim } = await delivering(store);
+    const row = must(await store.integrations.claimDelivery({ ...claim, retry: false, now: new Date() }));
+    const sent = await store.integrations.finishDelivery(row, { ok: true, externalId: "42", url: "https://gh/42" });
+    expect(sent).toMatchObject({ status: "sent", attempts: 1 });
+    // The same attempt reporting twice, or reporting a failure late.
+    expect(await store.integrations.finishDelivery(row, { ok: false, error: "timeout" })).toBeNull();
+    expect(await store.integrations.finishDelivery({ id: crypto.randomUUID(), attempts: 1 }, { ok: false, error: "x" })).toBeNull();
+    expect(await store.integrations.listDeliveries(issue.id)).toEqual([sent]);
+  });
+
+  it("finds a sent delivery by where its ticket lives", async () => {
+    const store = get();
+    const { issue, claim } = await delivering(store);
+    const url = `https://github.com/acme/web/issues/${unique()}`;
+    const row = must(await store.integrations.claimDelivery({ ...claim, retry: false, now: new Date() }));
+    // Not until it is sent.
+    expect(await store.integrations.findSentDelivery("github", url)).toBeNull();
+    const sent = must(await store.integrations.finishDelivery(row, { ok: true, externalId: "1", url }));
+    expect(await store.integrations.findSentDelivery("github", url)).toEqual(sent);
+    expect(sent.issueId).toBe(issue.id);
+    expect(await store.integrations.findSentDelivery("azure-devops", url)).toBeNull();
+    expect(await store.integrations.findSentDelivery("github", `${url}0`)).toBeNull();
+  });
+
+  it("finds a sent delivery by the id the tool gave its ticket", async () => {
+    const store = get();
+    const { issue, claim } = await delivering(store);
+    const externalId = `linear-issue-${unique()}`;
+    const row = must(await store.integrations.claimDelivery({ ...claim, retry: false, now: new Date() }));
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId)).toBeNull();
+    const sent = must(await store.integrations.finishDelivery(row, { ok: true, externalId, url: "https://linear.app/a/issue/A-1/x" }));
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId)).toEqual(sent);
+    expect(sent.issueId).toBe(issue.id);
+    expect(await store.integrations.findSentDeliveryByExternalId("azure-devops", externalId)).toBeNull();
+    expect(await store.integrations.findSentDeliveryByExternalId("github", `${externalId}0`)).toBeNull();
+  });
+
+  it("swaps refreshed credentials in only over the ones they replace", async () => {
+    const store = get();
+    const teamId = await newTeamId(store);
+    const identity = { teamId, provider: "linear" as const, externalId: `org-${unique()}`, label: "Acme", auth: "oauth" as const };
+    const first = asSealedCredentials("v1.first.pair");
+    const conn = await store.integrations.saveConnection({ ...identity, credentials: first });
+    await store.integrations.setConnectionStatus(conn.id, "needs_reauth");
+
+    const refreshed = asSealedCredentials("v1.refreshed.pair");
+    expect(await store.integrations.replaceCredentials(conn.id, first, refreshed)).toBe(true);
+    // Status stays as it was: a refresh isn't a reconnect.
+    expect(await store.integrations.getConnection(conn.id)).toMatchObject({ credentials: refreshed, status: "needs_reauth" });
+    // A second refresh of the same pair, landing after: the first one's stays.
+    expect(await store.integrations.replaceCredentials(conn.id, first, asSealedCredentials("v1.late.pair"))).toBe(false);
+    expect((await store.integrations.getConnection(conn.id))?.credentials).toBe(refreshed);
+    expect(await store.integrations.replaceCredentials(crypto.randomUUID(), null, refreshed)).toBe(false);
+  });
+
+  it("marks a connection only while it holds the credentials that were rejected", async () => {
+    const store = get();
+    const teamId = await newTeamId(store);
+    const identity = { teamId, provider: "azure-devops" as const, externalId: `pat:org-${unique()}`, label: "org", auth: "pat" as const };
+    const old = asSealedCredentials("v1.old.token");
+    const conn = await store.integrations.saveConnection({ ...identity, credentials: old });
+    // Someone connects again while a call with the old token is in flight...
+    await store.integrations.saveConnection({ ...identity, credentials: asSealedCredentials("v1.new.token") });
+    // ...and that call's 401 lands after: the new token stays active.
+    expect(await store.integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: old })).toBe(false);
+    expect((await store.integrations.getConnection(conn.id))?.status).toBe("active");
+
+    const fresh = must(await store.integrations.getConnection(conn.id));
+    expect(await store.integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: fresh.credentials })).toBe(true);
+    expect((await store.integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+    expect(await store.integrations.setConnectionStatus(crypto.randomUUID(), "active")).toBe(false);
+  });
+
+  it("swaps a connection's credentials only while it holds the ones expected", async () => {
+    const store = get();
+    const teamId = await newTeamId(store);
+    const old = asSealedCredentials("v1.old.pair");
+    const conn = await store.integrations.saveConnection({
+      teamId,
+      provider: "jira",
+      externalId: `cloud-${unique()}`,
+      label: "acme",
+      auth: "oauth",
+      credentials: old,
+    });
+    const first = asSealedCredentials("v1.first.pair");
+    expect(await store.integrations.replaceCredentials(conn.id, old, first)).toBe(true);
+    // A second refresh of the same old pair, landing after the first, is not kept.
+    expect(await store.integrations.replaceCredentials(conn.id, old, asSealedCredentials("v1.second.pair"))).toBe(false);
+    expect(await store.integrations.getConnection(conn.id)).toMatchObject({ credentials: first, status: "active" });
+    // The status is left as it is.
+    await store.integrations.setConnectionStatus(conn.id, "needs_reauth");
+    expect(await store.integrations.replaceCredentials(conn.id, first, asSealedCredentials("v1.third.pair"))).toBe(true);
+    expect((await store.integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+    expect(await store.integrations.replaceCredentials(crypto.randomUUID(), null, first)).toBe(false);
+  });
+
+  it("lists one tool's connections across Teams, and a connection's destinations across projects", async () => {
+    const store = get();
+    const { conn, project } = await connected(store);
+    const other = await connected(store);
+    const before = (await store.integrations.listConnectionsByProvider("github")).map((c) => c.id);
+    expect(before).toEqual(expect.arrayContaining([conn.id, other.conn.id]));
+    expect(before.indexOf(conn.id)).toBeLessThan(before.indexOf(other.conn.id));
+    expect((await store.integrations.listConnectionsByProvider("jira")).map((c) => c.id)).not.toContain(conn.id);
+
+    const second = await newProject(store, conn.teamId);
+    const config = { owner: "acme", repo: "web", labels: [] };
+    const a = await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
+    const b = await store.integrations.saveDestination({ projectId: second.id, connectionId: conn.id, provider: "github", config, enabled: false });
+    await store.integrations.saveDestination({ projectId: other.project.id, connectionId: other.conn.id, provider: "github", config, enabled: true });
+    const mine = await store.integrations.listDestinationsByConnection(conn.id);
+    expect(mine.map((d) => d.id).sort()).toEqual([a.id, b.id].sort());
+    expect(await store.integrations.listDestinationsByConnection(crypto.randomUUID())).toEqual([]);
+  });
+
+  it("removes a connection with its destinations, keeping their deliveries' links", async () => {
+    const store = get();
+    const { conn, project } = await connected(store);
+    const dest = await store.integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+    });
+    const issue = await newIssue(store, project.id);
+    const row = await store.integrations.claimDelivery({
+      issueId: issue.id,
+      destinationId: dest.id,
+      provider: "github",
+      retry: false,
+      now: new Date(),
+    });
+    await store.integrations.finishDelivery(must(row), { ok: true, externalId: "1", url: "https://gh/1" });
+    await store.integrations.deleteConnection(conn.id);
+    expect(await store.integrations.getConnection(conn.id)).toBeNull();
+    expect(await store.integrations.listDestinations(project.id)).toEqual([]);
+    expect(await store.integrations.listDeliveries(issue.id)).toMatchObject([{ destinationId: null, externalUrl: "https://gh/1" }]);
+  });
+
+  it("applies a GitHub uninstall once", async () => {
+    const store = get();
+    const { conn } = await connected(store);
+    const event = {
+      eventId: `gh-${unique()}`,
+      eventType: "installation.deleted",
+      provider: "github" as const,
+      removedExternalId: conn.externalId,
+    };
+    expect(await store.integrations.applyConnectionEvent(event)).toBe("applied");
+    expect(await store.integrations.getConnection(conn.id)).toBeNull();
+    expect(await store.integrations.applyConnectionEvent(event)).toBe("duplicate");
+  });
+
+  it("removes a tool's connection from every Team that had it, and no other tool's", async () => {
+    const store = get();
+    const workspace = `T${unique()}`;
+    const slack = { provider: "slack" as const, externalId: workspace, label: "Acme", auth: "oauth" as const, credentials: null };
+    const [one, two] = [await newTeamId(store), await newTeamId(store)];
+    const first = await store.integrations.saveConnection({ ...slack, teamId: one });
+    const second = await store.integrations.saveConnection({ ...slack, teamId: two });
+    const otherWorkspace = await store.integrations.saveConnection({ ...slack, teamId: one, externalId: `T${unique()}` });
+    // Another tool that happens to use the same id.
+    const github = await store.integrations.saveConnection({ ...slack, teamId: one, provider: "github", auth: "app" });
+
+    const event = { eventId: `slack:${unique()}`, eventType: "app_uninstalled", provider: "slack" as const, removedExternalId: workspace };
+    expect(await store.integrations.applyConnectionEvent(event)).toBe("applied");
+    expect(await store.integrations.getConnection(first.id)).toBeNull();
+    expect(await store.integrations.getConnection(second.id)).toBeNull();
+    expect(await store.integrations.getConnection(otherWorkspace.id)).not.toBeNull();
+    expect(await store.integrations.getConnection(github.id)).not.toBeNull();
+  });
+
+  it("records an event that removes nothing, so it isn't applied twice", async () => {
+    const store = get();
+    const event = { eventId: `slack:${unique()}`, eventType: "tokens_revoked", provider: "slack" as const, removedExternalId: null };
+    expect(await store.integrations.applyConnectionEvent(event)).toBe("applied");
+    expect(await store.integrations.applyConnectionEvent(event)).toBe("duplicate");
+  });
+}
+
+function billingTests(get: () => StoreWith<"auth" | "billing">) {
+  it("records a subscription from its first event, once", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const event = {
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.active",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "active" as const,
+        currentPeriodEnd: null,
+        sentAt: new Date(),
+        create: { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const },
+      },
+    };
+    expect(await store.billing.subscriptionFor(user.id)).toBeNull();
+    expect(await store.billing.applySubscriptionEvent(event)).toBe("applied");
+    expect(await store.billing.subscriptionFor(user.id)).toMatchObject({ userId: user.id, status: "active", plan: "pro" });
+    expect(await store.billing.applySubscriptionEvent(event)).toBe("duplicate");
+  });
+
+  it("ignores an event older than the state it has", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const dodoSubscriptionId = `sub-${unique()}`;
+    const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const };
+    const at = (s: number) => new Date(Date.now() + s * 1000);
+    const change = (status: "active" | "on_hold", sentAt: Date) => ({
+      eventId: `evt-${unique()}`,
+      eventType: `subscription.${status}`,
+      change: { dodoSubscriptionId, status, currentPeriodEnd: null, sentAt, create },
+    });
+    await store.billing.applySubscriptionEvent(change("active", at(10)));
+    await store.billing.applySubscriptionEvent(change("on_hold", at(0)));
+    expect((await store.billing.subscriptionFor(user.id))?.status).toBe("active");
+  });
+
+  it("keeps a re-subscribed Account's new subscription when the old one's ending arrives late", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const };
+    const at = (s: number) => new Date(Date.now() + s * 1000);
+    const event = (dodoSubscriptionId: string, status: "active" | "cancelled" | "expired", sentAt: Date) => ({
+      eventId: `evt-${unique()}`,
+      eventType: `subscription.${status}`,
+      change: { dodoSubscriptionId, status, currentPeriodEnd: null, sentAt, create },
+    });
+    const [a, b] = [`sub-a-${unique()}`, `sub-b-${unique()}`];
+    await store.billing.applySubscriptionEvent(event(a, "active", at(0)));
+    await store.billing.applySubscriptionEvent(event(a, "cancelled", at(10)));
+    await store.billing.applySubscriptionEvent(event(b, "active", at(20)));
+    // Subscription A's row is now B's. A retry of A's cancellation, and A's
+    // expiry sent after B started, must not lock the paying Account out.
+    await store.billing.applySubscriptionEvent(event(a, "cancelled", at(10)));
+    await store.billing.applySubscriptionEvent(event(a, "expired", at(30)));
+    expect(await store.billing.subscriptionFor(user.id)).toMatchObject({ dodoSubscriptionId: b, status: "active" });
+  });
+
+  it("orders a new subscription's first events however they race", async () => {
+    const store = get();
+    const at = (s: number) => new Date(Date.now() + s * 1000);
+    // Several at once: the race is where neither event finds a row yet.
+    const users = await Promise.all([1, 2, 3, 4, 5].map(() => newUser(store)));
+    await Promise.all(
+      users.flatMap((user) => {
+        const dodoSubscriptionId = `sub-${unique()}`;
+        const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const };
+        return (["on_hold", "active"] as const).map((status, i) =>
+          store.billing.applySubscriptionEvent({
+            eventId: `evt-${unique()}`,
+            eventType: `subscription.${status}`,
+            change: { dodoSubscriptionId, status, currentPeriodEnd: null, sentAt: at(i * 10), create },
+          }),
+        );
+      }),
+    );
+    for (const user of users) {
+      expect((await store.billing.subscriptionFor(user.id))?.status).toBe("active");
+    }
+  });
+
+  it("applies a plan change, and keeps the period end an event leaves out", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const dodoSubscriptionId = `sub-${unique()}`;
+    const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt_pro", plan: "pro" as const, period: "monthly" as const };
+    const periodEnd = new Date("2026-12-01T00:00:00Z");
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.active",
+      change: { dodoSubscriptionId, status: "active", currentPeriodEnd: periodEnd, sentAt: new Date(Date.now() - 1000), create },
+    });
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.plan_changed",
+      change: {
+        dodoSubscriptionId,
+        status: "active",
+        currentPeriodEnd: null,
+        sentAt: new Date(),
+        product: { dodoProductId: "pdt_business_annual", plan: "business", period: "annual" },
+        create,
+      },
+    });
+    expect(await store.billing.subscriptionFor(user.id)).toMatchObject({
+      dodoProductId: "pdt_business_annual",
+      plan: "business",
+      period: "annual",
+      currentPeriodEnd: periodEnd,
+    });
+  });
+
+  it("counts tickets in the active period across owned team projects only", async () => {
+    const store = get();
+    if (!store.teams) return;
+    const owner = await newUser(store);
+    const other = await newUser(store);
+    const ownedTeamA = await store.teams.create({ name: "Owned A", ownerId: owner.id });
+    const ownedTeamB = await store.teams.create({ name: "Owned B", ownerId: owner.id });
+    const otherTeam = await store.teams.create({ name: "Other", ownerId: other.id });
+    const invite = await store.teams.createInvite({
+      teamId: otherTeam.id,
+      email: owner.email,
+      role: "member",
+      invitedBy: other.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await store.teams.acceptInvite(invite.id, owner.id, new Date());
+
+    const projA = await store.projects.create({
+      teamId: ownedTeamA.id,
+      name: "Proj A",
+      key: `pk_${unique()}`,
+      allowedOrigins: [],
+    });
+    const projB = await store.projects.create({
+      teamId: ownedTeamB.id,
+      name: "Proj B",
+      key: `pk_${unique()}`,
+      allowedOrigins: [],
+    });
+    const projOther = await store.projects.create({
+      teamId: otherTeam.id,
+      name: "Proj Other",
+      key: `pk_${unique()}`,
+      allowedOrigins: [],
+    });
+
+    const since = new Date("2026-12-15T00:00:00.000Z");
+    const until = new Date("2027-01-15T00:00:00.000Z");
+    const metadata = {
+      url: "https://example.com",
+      title: "Example",
+      viewport: { width: 1280, height: 720 },
+      devicePixelRatio: 1,
+      userAgent: "test",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [],
+    };
+    const addIssue = (
+      projectId: string,
+      createdAt: Date,
+      extra: { importSource?: string; importId?: string } = {},
+    ) =>
+      store.issues.create({
+        id: crypto.randomUUID(),
+        projectId,
+        kind: "bug",
+        importance: null,
+        text: "bug",
+        screenshotKey: null,
+        cropKey: null,
+        videoKey: null,
+        videoMime: null,
+        videoTranscriptStatus: null,
+        sessionKey: null,
+        audioKey: null,
+        audioMime: null,
+        audioTranscriptStatus: null,
+        region: null,
+        metadata,
+        createdAt,
+        ...extra,
+      });
+
+    // Before period (excluded)
+    await addIssue(projA.id, new Date("2026-12-14T23:59:59.000Z"));
+    // Inside period across two owned teams (included)
+    await addIssue(projA.id, new Date("2026-12-15T00:00:00.000Z"));
+    await addIssue(projB.id, new Date("2027-01-01T12:00:00.000Z"));
+    // Imported issue inside period (excluded)
+    await addIssue(projA.id, new Date("2026-12-20T00:00:00.000Z"), {
+      importSource: "bugherd",
+      importId: "bh-1",
+    });
+    // At period end (excluded)
+    await addIssue(projA.id, new Date("2027-01-15T00:00:00.000Z"));
+    // Non-owned team where user is only a member (excluded)
+    await addIssue(projOther.id, new Date("2026-12-20T00:00:00.000Z"));
+
+    expect(await store.billing.countUsageForUser(owner.id, since, until)).toBe(2);
+    expect(await store.billing.countUsageForUser(owner.id, since)).toBe(3);
+  });
+}
+
+function waitlistTests(get: () => StoreWith<"waitlist">) {
+  it("adds an address once", async () => {
+    const store = get();
+    const email = `wait-${unique()}@conformance.test`;
+    const row = await store.waitlist.add(email, "conformance");
+    expect(row).toMatchObject({ email, source: "conformance", emailStatus: "pending", emailError: null });
+    expect(await store.waitlist.add(email, "conformance")).toBeNull();
+    await store.waitlist.setEmailStatus(must(row).id, { status: "failed", error: "bounced" });
+  });
+}
+
+function rateLimitTests(get: () => StoreWith<"rateLimits">) {
+  const at = (ms: number) => new Date(Date.UTC(2026, 11, 15) + ms);
+
+  it("counts hits per key within a window, and starts over when it ends", async () => {
+    const { rateLimits } = get();
+    const [a, b] = [`a-${unique()}`, `b-${unique()}`];
+    expect(await rateLimits.hit(a, 60_000, at(0))).toEqual({ count: 1, resetAt: at(60_000) });
+    expect(await rateLimits.hit(a, 60_000, at(10_000))).toEqual({ count: 2, resetAt: at(60_000) });
+    expect(await rateLimits.hit(b, 60_000, at(10_000))).toEqual({ count: 1, resetAt: at(70_000) });
+    // The window ends at resetAt exactly.
+    expect(await rateLimits.hit(a, 60_000, at(60_000))).toEqual({ count: 1, resetAt: at(120_000) });
+    expect(await rateLimits.hit(a, 60_000, at(61_000))).toEqual({ count: 2, resetAt: at(120_000) });
+  });
+
+  it("counts every one of many hits arriving together", async () => {
+    const { rateLimits } = get();
+    const key = `burst-${unique()}`;
+    const hits = await Promise.all(Array.from({ length: 10 }, () => rateLimits.hit(key, 60_000, at(0))));
+    expect(hits.map((h) => h.count).sort((x, y) => x - y)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+  });
+}
+
+function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
+  const grantInput = (over: { userCode?: string; expiresAt?: Date } = {}) => ({
+    deviceCodeHash: `device-${unique()}`,
+    userCode: over.userCode ?? `CODE${unique()}`,
+    clientName: "laptop",
+    ip: "203.0.113.7",
+    expiresAt: over.expiresAt ?? new Date(Date.now() + 600_000),
+  });
+
+  it("keeps a token and finds it, with its owner, by hash", async () => {
+    const store = get();
+    const email = `cli-${unique()}@conformance.test`;
+    const user = await newUser(store, email);
+    const tokenHash = `hash-${unique()}`;
+    const expiresAt = new Date(Date.now() + 86_400_000);
+    const made = await store.tokens.create({ userId: user.id, kind: "personal", name: "ci", tokenHash, expiresAt });
+    expect(made).toMatchObject({ userId: user.id, kind: "personal", name: "ci", tokenHash, lastUsedAt: null });
+    expect(made.expiresAt?.getTime()).toBe(expiresAt.getTime());
+
+    expect(await store.tokens.find(tokenHash)).toMatchObject({ id: made.id, email, userName: "Conformance" });
+    expect(await store.tokens.find(`hash-${unique()}`)).toBeNull();
+  });
+
+  it("records a use", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const tokenHash = `hash-${unique()}`;
+    const made = await store.tokens.create({ userId: user.id, kind: "cli", name: "laptop", tokenHash, expiresAt: null });
+    const lastUsedAt = new Date("2026-01-02T03:04:05Z");
+    const expiresAt = new Date("2026-04-02T03:04:05Z");
+    await store.tokens.touch(made.id, { lastUsedAt, expiresAt });
+    const found = must(await store.tokens.find(tokenHash));
+    expect(found.lastUsedAt?.getTime()).toBe(lastUsedAt.getTime());
+    expect(found.expiresAt?.getTime()).toBe(expiresAt.getTime());
+  });
+
+  it("lists a user's own tokens, newest first", async () => {
+    const store = get();
+    const [mine, theirs] = [await newUser(store), await newUser(store)];
+    const token = (userId: string, name: string) =>
+      store.tokens.create({ userId, kind: "personal", name, tokenHash: `hash-${unique()}`, expiresAt: null });
+    await token(mine.id, "first");
+    await tick();
+    await token(mine.id, "second");
+    await token(theirs.id, "other");
+    expect((await store.tokens.listForUser(mine.id)).map((t) => t.name)).toEqual(["second", "first"]);
+  });
+
+  it("revokes a token only for its owner, and by hash for whoever holds it", async () => {
+    const store = get();
+    const [mine, theirs] = [await newUser(store), await newUser(store)];
+    const tokenHash = `hash-${unique()}`;
+    const made = await store.tokens.create({ userId: mine.id, kind: "cli", name: "laptop", tokenHash, expiresAt: null });
+
+    expect(await store.tokens.revoke(theirs.id, made.id)).toBe(false);
+    expect(await store.tokens.find(tokenHash)).not.toBeNull();
+    expect(await store.tokens.revoke(mine.id, made.id)).toBe(true);
+    expect(await store.tokens.find(tokenHash)).toBeNull();
+    expect(await store.tokens.revoke(mine.id, made.id)).toBe(false);
+
+    const again = `hash-${unique()}`;
+    await store.tokens.create({ userId: mine.id, kind: "cli", name: "laptop", tokenHash: again, expiresAt: null });
+    expect(await store.tokens.revokeByHash(again)).toBe(true);
+    expect(await store.tokens.revokeByHash(again)).toBe(false);
+    expect(await store.tokens.find(again)).toBeNull();
+  });
+
+  it("starts a login as pending, and refuses a user code still in use", async () => {
+    const { tokens } = get();
+    const input = grantInput();
+    const grant = must(await tokens.createGrant(input, new Date()));
+    expect(grant).toMatchObject({ ...input, status: "pending", userId: null, lastPolledAt: null });
+    expect(await tokens.grantByUserCode(input.userCode)).toMatchObject({ id: grant.id });
+    expect(await tokens.createGrant(grantInput({ userCode: input.userCode }), new Date())).toBeNull();
+    expect(await tokens.grantByUserCode(`NONE${unique()}`)).toBeNull();
+  });
+
+  it("deletes expired logins when the next one starts", async () => {
+    const { tokens } = get();
+    const now = new Date();
+    const stale = grantInput({ expiresAt: new Date(now.getTime() - 1000) });
+    await tokens.createGrant(stale, new Date(now.getTime() - 60_000));
+    expect(await tokens.grantByUserCode(stale.userCode)).not.toBeNull();
+
+    // Its user code is free again, too.
+    expect(await tokens.createGrant(grantInput({ userCode: stale.userCode }), now)).toMatchObject({ status: "pending" });
+    expect((await tokens.grantByUserCode(stale.userCode))?.deviceCodeHash).not.toBe(stale.deviceCodeHash);
+  });
+
+  it("answers a pending login once, and not an expired one", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const now = new Date();
+    const input = grantInput();
+    await store.tokens.createGrant(input, now);
+
+    expect(await store.tokens.decideGrant(input.userCode, { status: "approved", userId: user.id }, now)).toMatchObject({
+      status: "approved",
+      userId: user.id,
+    });
+    expect(await store.tokens.decideGrant(input.userCode, { status: "denied" }, now)).toBeNull();
+    expect(await store.tokens.grantByUserCode(input.userCode)).toMatchObject({ status: "approved" });
+
+    const late = grantInput({ expiresAt: new Date(now.getTime() + 1000) });
+    await store.tokens.createGrant(late, now);
+    const afterExpiry = new Date(now.getTime() + 2000);
+    expect(await store.tokens.decideGrant(late.userCode, { status: "approved", userId: user.id }, afterExpiry)).toBeNull();
+    expect(await store.tokens.decideGrant(late.userCode, { status: "denied" }, now)).toMatchObject({ status: "denied" });
+  });
+
+  it("hands each poll the time of the one before", async () => {
+    const { tokens } = get();
+    const input = grantInput();
+    await tokens.createGrant(input, new Date());
+    const first = new Date("2026-01-01T00:00:00Z");
+    const second = new Date("2026-01-01T00:00:05Z");
+
+    expect(must(await tokens.pollGrant(input.deviceCodeHash, first)).lastPolledAt).toBeNull();
+    expect(must(await tokens.pollGrant(input.deviceCodeHash, second)).lastPolledAt?.getTime()).toBe(first.getTime());
+    expect(await tokens.pollGrant(`device-${unique()}`, second)).toBeNull();
+  });
+
+  it("trades an approved login for one token, and nothing else for any", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const now = new Date();
+    const input = grantInput();
+    await store.tokens.createGrant(input, now);
+    const token = () => ({ tokenHash: `hash-${unique()}`, name: "laptop", expiresAt: new Date(now.getTime() + 60_000) });
+
+    // Not while it is pending.
+    expect(await store.tokens.redeemGrant(input.deviceCodeHash, token())).toBeNull();
+    await store.tokens.decideGrant(input.userCode, { status: "approved", userId: user.id }, now);
+
+    const mine = token();
+    const [a, b] = await Promise.all([
+      store.tokens.redeemGrant(input.deviceCodeHash, mine),
+      store.tokens.redeemGrant(input.deviceCodeHash, token()),
+    ]);
+    const made = must(a ?? b);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+    expect(made).toMatchObject({ userId: user.id, kind: "cli", name: "laptop", lastUsedAt: null });
+    expect(await store.tokens.find(made.tokenHash)).toMatchObject({ id: made.id });
+    // The grant went with it.
+    expect(await store.tokens.grantByUserCode(input.userCode)).toBeNull();
+    expect(await store.tokens.listForUser(user.id)).toHaveLength(1);
+
+    // Nor one that was denied.
+    const denied = grantInput();
+    await store.tokens.createGrant(denied, now);
+    await store.tokens.decideGrant(denied.userCode, { status: "denied" }, now);
+    expect(await store.tokens.redeemGrant(denied.deviceCodeHash, token())).toBeNull();
+  });
+}
+
+// --- review links ---
+
+function reviewLinkTests(get: () => StoreWith<"reviewLinks">) {
+  const linkInput = (projectId: string, over: { name?: string; createdBy?: string | null } = {}) => ({
+    projectId,
+    name: over.name ?? "Dana",
+    email: "dana@client.test",
+    tokenHash: `hash-${unique()}`,
+    // A store with auth may insist on a real Account; none is always allowed.
+    createdBy: over.createdBy ?? null,
+    expiresAt: new Date(Date.now() + 86_400_000),
+  });
+
+  it("keeps a link and finds it by hash", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const input = linkInput(project.id);
+    const made = await store.reviewLinks.create(input);
+    expect(made).toMatchObject({ ...input, revokedAt: null, lastUsedAt: null });
+    expect(made.createdAt).toBeInstanceOf(Date);
+    expect(made.expiresAt?.getTime()).toBe(input.expiresAt.getTime());
+    expect(await store.reviewLinks.find(input.tokenHash)).toEqual(made);
+    expect(await store.reviewLinks.find(`hash-${unique()}`)).toBeNull();
+  });
+
+  it("keeps who made a link", async () => {
+    const store = get();
+    if (!store.auth) return;
+    const user = await newUser({ ...store, auth: store.auth });
+    const project = await newProject(store);
+    const made = await store.reviewLinks.create(linkInput(project.id, { createdBy: user.id }));
+    expect(made.createdBy).toBe(user.id);
+  });
+
+  it("lists a project's own links, newest first", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    await store.reviewLinks.create(linkInput(project.id, { name: "first" }));
+    await tick();
+    await store.reviewLinks.create(linkInput(project.id, { name: "second" }));
+    await store.reviewLinks.create(linkInput(other.id, { name: "theirs" }));
+    expect((await store.reviewLinks.listForProject(project.id)).map((l) => l.name)).toEqual(["second", "first"]);
+  });
+
+  it("revokes a project's own link once, and keeps it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    const made = await store.reviewLinks.create(linkInput(project.id));
+    const at = new Date(Date.now() - 60_000);
+
+    expect(await store.reviewLinks.revoke(other.id, made.id, at)).toBeNull();
+    expect(await store.reviewLinks.revoke(project.id, `link-${unique()}`, at)).toBeNull();
+    expect((await store.reviewLinks.find(made.tokenHash))?.revokedAt).toBeNull();
+
+    expect((await store.reviewLinks.revoke(project.id, made.id, at))?.revokedAt?.getTime()).toBe(at.getTime());
+    // A second revocation leaves the first one's time.
+    const again = await store.reviewLinks.revoke(project.id, made.id, new Date());
+    expect(again?.revokedAt?.getTime()).toBe(at.getTime());
+    expect((await store.reviewLinks.find(made.tokenHash))?.revokedAt?.getTime()).toBe(at.getTime());
+    expect(await store.reviewLinks.listForProject(project.id)).toHaveLength(1);
+  });
+
+  it("records a use", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const made = await store.reviewLinks.create(linkInput(project.id));
+    const at = new Date(Date.now() - 1000);
+    await store.reviewLinks.touch(made.id, at);
+    expect((await store.reviewLinks.find(made.tokenHash))?.lastUsedAt?.getTime()).toBe(at.getTime());
+  });
+
+  it("keeps whether a project is for review links only, off until set", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    expect(await store.reviewLinks.required(project.id)).toBe(false);
+    await store.reviewLinks.setRequired(project.id, true);
+    expect(await store.reviewLinks.required(project.id)).toBe(true);
+    expect(await store.reviewLinks.required(other.id)).toBe(false);
+    await store.reviewLinks.setRequired(project.id, false);
+    expect(await store.reviewLinks.required(project.id)).toBe(false);
+    expect(await store.reviewLinks.required(`project-${unique()}`)).toBe(false);
+  });
+
+  it("deletes a project's links with it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const made = await store.reviewLinks.create(linkInput(project.id));
+    await store.projects.delete(project.id);
+    expect(await store.reviewLinks.find(made.tokenHash)).toBeNull();
+  });
+}
+
+// --- retention ---
+
+function retentionTests(get: () => StoreWith<"retention">) {
+  // Older than anything another test writes, so counts are this test's own.
+  const before = new Date("2001-01-01T00:00:00Z");
+  const old = (day: number) => ({ createdAt: new Date(`2000-06-${String(day).padStart(2, "0")}T00:00:00Z`) });
+
+  it("counts and lists the issues created before a date, from every project", async () => {
+    const store = get();
+    const counted = await store.retention.countExpired(before);
+    const [a, b] = [await newProject(store), await newProject(store)];
+    const oldA = await newIssue(store, a.id, old(1));
+    const oldB = await newIssue(store, b.id, old(2));
+    const kept = await newIssue(store, a.id, { createdAt: before });
+
+    expect(await store.retention.countExpired(before)).toBe(counted + 2);
+    const listed = await store.retention.listExpired(before, 1000);
+    const ids = listed.map((i) => i.id);
+    expect(ids).toEqual(expect.arrayContaining([oldA.id, oldB.id]));
+    expect(ids).not.toContain(kept.id);
+    expect(listed.every((i) => i.createdAt < before)).toBe(true);
+    expect(listed.find((i) => i.id === oldA.id)).toEqual(oldA);
+    expect(await store.retention.listExpired(before, 1)).toHaveLength(1);
+  });
+
+  it("deletes issues with what is kept for them, and leaves the rest", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const doomed = await newIssue(store, project.id, old(3));
+    const request = await newIssue(store, project.id, { ...old(4), kind: "feature", importance: null });
+    const kept = await newIssue(store, project.id, old(5));
+    if (store.triage) await store.triage.apply([doomed.id], { status: "in_progress" }, null);
+
+    expect(await store.retention.deleteIssues([doomed.id, request.id, crypto.randomUUID()])).toBe(2);
+    expect(await store.retention.deleteIssues([])).toBe(0);
+    expect(await store.issues.get(doomed.id)).toBeNull();
+    expect(await store.issues.get(request.id)).toBeNull();
+    expect(await store.issues.get(kept.id)).toEqual(kept);
+    if (store.triage) expect(await store.triage.listEvents(doomed.id)).toEqual([]);
+    const [listed] = await store.projects.listForTeams([project.teamId]);
+    expect(listed).toMatchObject({ id: project.id, issueCount: 1, featureRequestCount: 0 });
+    expect(await store.projects.get(project.id)).toEqual(project);
+  });
+
+  it.skipIf(!get().triage)("leaves the reports merged into a deleted one, no longer pointing at it", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const kept = await newIssue(store, project.id, old(7));
+    const merged = await newIssue(store, project.id, { createdAt: before });
+    await must(store.triage).apply([merged.id], { duplicateOf: kept.id }, null);
+
+    expect(await store.retention.deleteIssues([kept.id])).toBe(1);
+    expect(await store.issues.get(merged.id)).toMatchObject({ status: "closed", closeReason: "duplicate", duplicateOf: null });
+  });
+
+  it.skipIf(!get().integrations)("deletes an issue's deliveries with it", async () => {
+    const store = get();
+    const integrations = must(store.integrations);
+    const teamId = await newTeamId(store);
+    const conn = await integrations.saveConnection({
+      teamId,
+      provider: "github",
+      externalId: `inst-${unique()}`,
+      label: "acme",
+      auth: "app",
+      credentials: null,
+    });
+    const project = await newProject(store, teamId);
+    const dest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+    });
+    const issue = await newIssue(store, project.id, old(6));
+    const claim = { issueId: issue.id, destinationId: dest.id, provider: "github" as const };
+    must(await integrations.claimDelivery({ ...claim, retry: false, now: new Date() }));
+
+    await store.retention.deleteIssues([issue.id]);
+    expect(await integrations.listDeliveries(issue.id)).toEqual([]);
+    expect(await integrations.listDestinations(project.id)).toEqual([dest]);
+  });
+
+  it.skipIf(!get().integrations)("deletes the webhook event ids received before a date, and keeps the newer ones", async () => {
+    const store = get();
+    const integrations = must(store.integrations);
+    const hour = 60 * 60 * 1000;
+    // Stores stamp ids with their own clock; an hour either side allows for skew.
+    const anHourAgo = new Date(Date.now() - hour);
+    const event = { eventId: `ret-${unique()}`, eventType: "tokens_revoked", provider: "slack" as const, removedExternalId: null };
+    const counted = await store.retention.countWebhookEvents(anHourAgo);
+    expect(await integrations.applyConnectionEvent(event)).toBe("applied");
+
+    // Recent: neither counted nor deleted, so a resend is still a duplicate.
+    expect(await store.retention.countWebhookEvents(anHourAgo)).toBe(counted);
+    while ((await store.retention.deleteWebhookEvents(anHourAgo, 100)) === 100);
+    expect(await integrations.applyConnectionEvent(event)).toBe("duplicate");
+
+    // Old enough: counted, then deleted in batches, so the id is free again.
+    const inAnHour = new Date(Date.now() + hour);
+    expect(await store.retention.countWebhookEvents(inAnHour)).toBeGreaterThanOrEqual(1);
+    expect(await store.retention.deleteWebhookEvents(inAnHour, 1)).toBe(1);
+    while ((await store.retention.deleteWebhookEvents(inAnHour, 100)) === 100);
+    expect(await store.retention.countWebhookEvents(inAnHour)).toBe(0);
+    expect(await integrations.applyConnectionEvent(event)).toBe("applied");
+  });
+}

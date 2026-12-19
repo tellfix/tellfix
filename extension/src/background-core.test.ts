@@ -1,0 +1,392 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, type Api, type PollResult, type ProjectSummary } from "./api.ts";
+import { CAPTURES_PER_MINUTE, createBackground, reportForm, SIGNED_OUT_MESSAGE } from "./background-core.ts";
+import type { ExtensionApi, InjectionTarget, MessageSender, StorageArea, Tab } from "./browser-api.ts";
+import type { Status, WireReport } from "./messages.ts";
+
+// The background against a stand-in browser and a stand-in Tellfix.
+
+function storage(): StorageArea & { data: Map<string, unknown> } {
+  const data = new Map<string, unknown>();
+  return {
+    data,
+    async get(keys) {
+      return Object.fromEntries([keys].flat().filter((k) => data.has(k)).map((k) => [k, structuredClone(data.get(k))]));
+    },
+    async set(items) {
+      for (const [k, v] of Object.entries(items)) data.set(k, structuredClone(v));
+    },
+    async remove(keys) {
+      for (const k of [keys].flat()) data.delete(k);
+    },
+  };
+}
+
+const SHOP: ProjectSummary = { id: "p-shop", name: "Shop", key: "pk_shop", allowedOrigins: ["https://shop.acme.test"] };
+const STAGING: ProjectSummary = { id: "p-staging", name: "Acme staging", key: "pk_staging", allowedOrigins: [] };
+
+interface Setup {
+  tabs?: Tab[];
+  /** What each MAIN-world function answers, by its name. */
+  page?: Record<string, unknown>;
+  polls?: PollResult[];
+  signedIn?: boolean;
+  now?: () => number;
+}
+
+function setup({ tabs = [], page = {}, polls = [], signedIn = true, now }: Setup = {}) {
+  const local = storage();
+  const session = storage();
+  const injected: InjectionTarget[] = [];
+  const created: string[] = [];
+  const captureVisibleTab = vi.fn(async () => "data:image/png;base64,iVBORw0KGgo=");
+  const ext: ExtensionApi = {
+    runtime: {
+      id: "ext-id",
+      getURL: (path) => `chrome-extension://ext-id/${path}`,
+      sendMessage: async () => undefined,
+      onMessage: { addListener: () => {} },
+    },
+    storage: { local, session },
+    tabs: {
+      get: async (id) => {
+        const tab = tabs.find((t) => t.id === id);
+        if (!tab) throw new Error(`No tab with id: ${id}`);
+        return tab;
+      },
+      query: async () => tabs.filter((t) => t.active),
+      create: async ({ url }) => {
+        created.push(url);
+        return { id: 99, url, windowId: 1, active: true };
+      },
+      captureVisibleTab,
+    },
+    scripting: {
+      async executeScript(injection) {
+        injected.push(injection);
+        if ("func" in injection) return [{ result: page[injection.func.name] }];
+        return [{ result: undefined }];
+      },
+    },
+  };
+  const answers = [...polls];
+  const api = {
+    startLogin: vi.fn(async () => ({
+      device_code: "dev-1",
+      user_code: "BCDF-GHJK",
+      verification_uri: "https://app.tellfix.test/cli",
+      verification_uri_complete: "https://app.tellfix.test/cli?code=BCDF-GHJK",
+      expires_in: 600,
+      interval: 5,
+    })),
+    pollLogin: vi.fn(async () => answers.shift() ?? { ok: false as const, error: "authorization_pending" as const }),
+    account: vi.fn(async () => ({ email: "ana@acme.test", name: "Ana" })),
+    projects: vi.fn(async () => [SHOP, STAGING]),
+    sendReport: vi.fn<(token: string, body: FormData) => Promise<{ id: string }>>(async () => ({ id: "issue-1" })),
+    revoke: vi.fn(async () => {}),
+  } satisfies Api;
+  if (signedIn) {
+    local.data.set("token", "tfx_secret");
+    local.data.set("account", { email: "ana@acme.test", name: "Ana" });
+    local.data.set("projects", [SHOP, STAGING]);
+  }
+  // A poll waits a turn of the event loop, not its seconds.
+  const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+  const background = createBackground({ ext, api, clientName: "Tellfix for Chrome", sleep, ...(now && { now }) });
+  const popup = (message: unknown) => background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
+  const fromTab = (tab: Tab, message: unknown) =>
+    background.handle(message, { id: "ext-id", tab, url: tab.url } satisfies MessageSender);
+  return { background, popup, fromTab, ext, api, local, session, injected, created, captureVisibleTab };
+}
+
+/** Let a sign-in that runs on its own get to its end. */
+async function settle(): Promise<void> {
+  for (let i = 0; i < 50; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+const tab = (id: number, url: string, active = true): Tab => ({ id, url, windowId: 7, active });
+
+describe("signing in", () => {
+  it("opens the approval page, then keeps the token, the account and its projects once approved", async () => {
+    const t = setup({ signedIn: false, tabs: [tab(1, "https://shop.acme.test/")], polls: [{ ok: false, error: "authorization_pending" }] });
+    await t.popup({ type: "sign-in" });
+    expect(t.api.startLogin).toHaveBeenCalledWith("Tellfix for Chrome");
+    expect(t.created).toEqual(["https://app.tellfix.test/cli?code=BCDF-GHJK"]);
+
+    // still waiting: the popup shows the code to check
+    const waiting = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(waiting.account).toBeNull();
+    expect(waiting.login).toEqual({ userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" });
+
+    t.api.pollLogin.mockResolvedValueOnce({ ok: true, token: "tfx_new" });
+    await settle();
+    expect(t.local.data.get("token")).toBe("tfx_new");
+    expect(t.api.projects).toHaveBeenCalledWith("tfx_new");
+    const done = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(done).toMatchObject({ account: { email: "ana@acme.test" }, login: null, projects: [SHOP, STAGING] });
+    // the site is listed on Shop, so Shop is picked
+    expect(done.projectId).toBe("p-shop");
+  });
+
+  it("says why when the sign-in is denied", async () => {
+    const t = setup({ signedIn: false, tabs: [tab(1, "https://a.test/")], polls: [{ ok: false, error: "access_denied" }] });
+    await t.popup({ type: "sign-in" });
+    await settle();
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status).toMatchObject({ account: null, login: null, loginError: "The sign-in was denied in Tellfix." });
+    expect(t.local.data.has("token")).toBe(false);
+  });
+
+  it("says why when the sign-in runs out", async () => {
+    const t = setup({ signedIn: false, tabs: [tab(1, "https://a.test/")], polls: [{ ok: false, error: "expired_token" }] });
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).loginError).toMatch(/wasn't approved in time/);
+  });
+
+  it("stops polling when the sign-in is cancelled", async () => {
+    const t = setup({ signedIn: false, tabs: [tab(1, "https://a.test/")] });
+    await t.popup({ type: "sign-in" });
+    await t.popup({ type: "cancel-sign-in" });
+    const polls = t.api.pollLogin.mock.calls.length;
+    await settle();
+    expect(t.api.pollLogin.mock.calls.length).toBeLessThanOrEqual(polls + 1);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).login).toBeNull();
+  });
+
+  it("picks a waiting sign-in up again when the background restarts", async () => {
+    const t = setup({ signedIn: false, polls: [{ ok: true, token: "tfx_resumed" }] });
+    await t.session.set({
+      login: { deviceCode: "dev-9", userCode: "WXYZ-BCDF", verificationUrl: "https://x", interval: 5, expiresAt: Date.now() + 60_000 },
+    });
+    await t.background.resume();
+    expect(t.api.pollLogin).toHaveBeenCalledWith("dev-9");
+    expect(t.local.data.get("token")).toBe("tfx_resumed");
+  });
+
+  it("signs out: forgets the token here and ends it in Tellfix", async () => {
+    const t = setup({ tabs: [tab(1, "https://a.test/")] });
+    await t.popup({ type: "sign-out" });
+    expect(t.api.revoke).toHaveBeenCalledWith("tfx_secret");
+    expect(t.local.data.has("token")).toBe(false);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).account).toBeNull();
+  });
+});
+
+describe("the project for a site", () => {
+  it("remembers the pick per site, and offers the last pick on a new one", async () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/cart"), tab(2, "https://preview.acme.dev/")] });
+    // nothing to go on for the preview site yet
+    expect(((await t.popup({ type: "status", tabId: 2 })) as Status).projectId).toBeNull();
+
+    await t.popup({ type: "choose-project", tabId: 1, projectId: "p-staging" });
+    expect(t.local.data.get("memory")).toEqual({ byOrigin: { "https://shop.acme.test": "p-staging" }, last: "p-staging" });
+    // the person's pick beats the project that lists the site
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).projectId).toBe("p-staging");
+    expect(((await t.popup({ type: "status", tabId: 2 })) as Status).projectId).toBe("p-staging");
+  });
+
+  it("refuses a project the account doesn't have", async () => {
+    const t = setup({ tabs: [tab(1, "https://a.test/")] });
+    await expect(t.popup({ type: "choose-project", tabId: 1, projectId: "p-other" })).rejects.toThrow(/isn't in your list/);
+  });
+
+  it("says when a page can't be reported on", async () => {
+    const t = setup({ tabs: [tab(1, "chrome://settings/")] });
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).page).toMatchObject({ ok: false });
+    await expect(t.popup({ type: "open", tabId: 1 })).rejects.toThrow(/their own pages/);
+    expect(t.injected).toEqual([]);
+  });
+
+  it("keeps the token when the account can't be read yet, and reads it later", async () => {
+    const t = setup({ signedIn: false, tabs: [tab(1, "https://shop.acme.test/")], polls: [{ ok: true, token: "tfx_new" }] });
+    t.api.account.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(t.local.data.get("token")).toBe("tfx_new");
+    expect(t.session.data.get("loginError")).toBe("Failed to fetch");
+
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status.account).toEqual({ email: "ana@acme.test", name: "Ana" });
+    expect(status.projectId).toBe("p-shop");
+    expect(status.loginError).toBeNull();
+  });
+
+  it("signs out here when Tellfix no longer takes the token", async () => {
+    const t = setup({ tabs: [tab(1, "https://a.test/")] });
+    t.api.projects.mockRejectedValueOnce(new ApiError("This token is not valid", 401));
+    await expect(t.popup({ type: "refresh-projects" })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+    expect(t.local.data.has("token")).toBe(false);
+  });
+});
+
+describe("opening the widget", () => {
+  it("injects the relay and the widget, then opens it for the project", async () => {
+    const shop = tab(1, "https://shop.acme.test/");
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: false } });
+    expect(await t.popup({ type: "open", tabId: 1 })).toEqual({ opened: "extension" });
+
+    expect(t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`))).toEqual([
+      "MAIN pageWidgetOpened",
+      "ISOLATED content.js",
+      "MAIN hasExtensionWidget",
+      "MAIN widget-ext.js",
+      "MAIN openExtensionWidget",
+    ]);
+    const last = t.injected.at(-1)!;
+    const { key } = (t.session.data.get("opened") as Record<string, { projectId: string; key: string }>)["1"]!;
+    expect(key).toMatch(/^[\w-]{36}$/);
+    expect("args" in last && last.args).toEqual(["tellfix.extension", { projectId: "p-shop", projectName: "Shop", key }]);
+    expect(t.session.data.get("opened")).toEqual({ "1": { projectId: "p-shop", key } });
+
+    // a second click hands the widget a new key, and the old one stops working
+    await t.popup({ type: "open", tabId: 1 });
+    await expect(t.fromTab(shop, { type: "capture", key })).rejects.toThrow(/Click the Tellfix button/);
+  });
+
+  it("doesn't inject the widget twice on a second click", async () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")], page: { pageWidgetOpened: false, hasExtensionWidget: true } });
+    await t.popup({ type: "open", tabId: 1 });
+    expect(t.injected.some((i) => "files" in i && i.files[0] === "widget-ext.js")).toBe(false);
+  });
+
+  it("opens the page's own Tellfix widget instead, signed in or not", async () => {
+    const t = setup({ signedIn: false, tabs: [tab(1, "https://has-widget.test/")], page: { pageWidgetOpened: true } });
+    expect(await t.popup({ type: "open", tabId: 1 })).toEqual({ opened: "page" });
+    expect(t.injected).toHaveLength(1);
+  });
+
+  it("needs a sign-in and a project", async () => {
+    const out = setup({ signedIn: false, tabs: [tab(1, "https://a.test/")], page: { pageWidgetOpened: false } });
+    await expect(out.popup({ type: "open", tabId: 1 })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+
+    const unsure = setup({ tabs: [tab(1, "https://a.test/")], page: { pageWidgetOpened: false } });
+    await expect(unsure.popup({ type: "open", tabId: 1 })).rejects.toThrow(/Choose a project/);
+  });
+
+  it("says so when the browser won't let it onto the page", async () => {
+    const t = setup({ tabs: [tab(1, "https://a.test/doc.pdf")] });
+    t.ext.scripting.executeScript = async () => {
+      throw new Error("Cannot access contents of the page");
+    };
+    await expect(t.popup({ type: "open", tabId: 1 })).rejects.toThrow(/can't run on this page/);
+  });
+});
+
+describe("requests from the widget on a page", () => {
+  const wire: WireReport = {
+    text: "The total is wrong",
+    metadata: {
+      url: "https://shop.acme.test/cart",
+      title: "Cart",
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "UA",
+      language: "en",
+      timezone: "UTC",
+      consoleErrors: [],
+    },
+    screenshot: "data:image/png;base64,iVBORw0KGgo=",
+  };
+
+  async function opened(over: Setup = {}) {
+    const shop = tab(1, "https://shop.acme.test/");
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: false }, ...over });
+    await t.popup({ type: "open", tabId: 1 });
+    const { key } = (t.session.data.get("opened") as Record<string, { key: string }>)["1"]!;
+    return { ...t, shop, key };
+  }
+
+  it("photographs the visible tab for the widget", async () => {
+    const t = await opened();
+    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toEqual({ dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(t.captureVisibleTab).toHaveBeenCalledWith(7, { format: "png" });
+  });
+
+  it("tries a photo again once, after the browser's two-a-second limit", async () => {
+    const t = await opened();
+    t.captureVisibleTab.mockRejectedValueOnce(new Error("MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND"));
+    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toEqual({ dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(t.captureVisibleTab).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes at most CAPTURES_PER_MINUTE screenshots of a tab a minute", async () => {
+    let clock = 0;
+    const t = await opened({ now: () => clock });
+    for (let i = 0; i < CAPTURES_PER_MINUTE; i++) await t.fromTab(t.shop, { type: "capture", key: t.key });
+    await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(/wait a minute/);
+    clock += 60_000;
+    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toMatchObject({ dataUrl: expect.any(String) });
+  });
+
+  it("won't photograph a tab in the background", async () => {
+    const t = await opened();
+    await expect(t.fromTab({ ...t.shop, active: false }, { type: "capture", key: t.key })).rejects.toThrow(/Switch back/);
+  });
+
+  it("serves only tabs the person opened the widget on", async () => {
+    const t = await opened();
+    const other = tab(2, "https://evil.test/");
+    await expect(t.fromTab(other, { type: "capture", key: t.key })).rejects.toThrow(/Click the Tellfix button/);
+    await expect(t.fromTab(other, { type: "report", key: t.key, report: wire })).rejects.toThrow(/Click the Tellfix button/);
+    expect(t.captureVisibleTab).not.toHaveBeenCalled();
+    // nor a script on the opened tab that doesn't have the widget's key
+    await expect(t.fromTab(t.shop, { type: "capture", key: "guess" })).rejects.toThrow(/Click the Tellfix button/);
+    await expect(t.fromTab(t.shop, { type: "report", key: "guess", report: wire })).rejects.toThrow(/Click the Tellfix button/);
+    expect(t.api.sendReport).not.toHaveBeenCalled();
+    // and a page can't send the popup's messages
+    await expect(t.fromTab(t.shop, { type: "sign-out" })).rejects.toThrow(/Not a message a page may send/);
+    // the popup open in a tab of its own is still the popup
+    const popupTab = tab(5, "chrome-extension://ext-id/popup.html?tab=1");
+    await expect(t.fromTab(popupTab, { type: "status", tabId: 1 })).resolves.toMatchObject({ projectId: "p-shop" });
+  });
+
+  it("uploads the report with the token, to the project picked in the popup", async () => {
+    const t = await opened();
+    expect(await t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).toEqual({ id: "issue-1" });
+    const [token, form] = t.api.sendReport.mock.calls[0]!;
+    expect(token).toBe("tfx_secret");
+    const json = JSON.parse(form.get("json") as string) as { projectKey: string; text: string };
+    expect(json).toMatchObject({ projectKey: "pk_shop", text: "The total is wrong" });
+    expect((form.get("screenshot") as File).type).toBe("image/png");
+  });
+
+  it("signs out and says so when the token was revoked", async () => {
+    const t = await opened();
+    t.api.sendReport.mockRejectedValueOnce(new ApiError("This token is not valid", 401));
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+    expect(t.local.data.has("token")).toBe(false);
+  });
+
+  it("says so when the person lost access to the project", async () => {
+    const t = await opened();
+    t.api.sendReport.mockRejectedValueOnce(new ApiError("Not found", 404));
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(/can no longer report to Shop/);
+  });
+});
+
+describe("reportForm", () => {
+  it("is the widget's /ingest upload, files and all", async () => {
+    const form = reportForm("pk_shop", {
+      kind: "feature",
+      importance: "important",
+      text: "Export as CSV",
+      metadata: {
+        url: "u",
+        title: "t",
+        viewport: { width: 1, height: 1 },
+        devicePixelRatio: 1,
+        userAgent: "UA",
+        language: "en",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+      session: "data:application/gzip;base64,H4sI",
+      audio: "data:audio/webm;base64,GkXf",
+    });
+    expect(JSON.parse(form.get("json") as string)).toMatchObject({ projectKey: "pk_shop", kind: "feature", importance: "important" });
+    expect((form.get("session") as File).name).toBe("session.json.gz");
+    expect((form.get("audio") as File).type).toBe("audio/webm");
+    expect(form.get("screenshot")).toBeNull();
+  });
+});

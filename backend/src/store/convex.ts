@@ -1,0 +1,750 @@
+import type { ProjectKey } from "@tellfix/shared";
+
+import { api } from "../../convex/_generated/api.js";
+import type { ConvexCaller } from "../convex-caller.ts";
+import { createConvexAuthAdapter } from "./convex-auth.ts";
+import { asSealedCredentials } from "./credentials.ts";
+import type {
+  ApiTokenRecord,
+  ConnectionRecord,
+  DeliveryRecord,
+  DestinationRecord,
+  DeviceGrantRecord,
+  IssueEventRecord,
+  FeatureRecord,
+  IssueFilter,
+  IssueRecord,
+  ProjectRecord,
+  ReviewLinkRecord,
+  FullStore,
+  ShopifyShopRecord,
+  SubscriptionRecord,
+  TeamInviteRecord,
+  TeamMemberRecord,
+  TeamRecord,
+  WaitlistSignupRecord,
+} from "./types.ts";
+
+/** The Convex store: each method is one Convex function (convex/*.ts), which
+ *  also does the cascades Postgres gets from foreign keys. Convex keeps epoch
+ *  milliseconds; records leave here with Dates like every other store. */
+export function createConvexStore(convex: ConvexCaller): FullStore {
+  return {
+    teams: {
+      async create(input) {
+        return toTeam(await convex.mutation(api.teams.create, input));
+      },
+      async get(id) {
+        return maybe(await convex.query(api.teams.get, { id }), toTeam);
+      },
+      async rename(id, name) {
+        return maybe(await convex.mutation(api.teams.rename, { id, name }), toTeam);
+      },
+      async listForUser(userId) {
+        const rows = await convex.query(api.teams.listForUser, { userId });
+        return rows.map((row) => ({ ...toTeam(row), role: row.role }));
+      },
+      async membership(teamId, userId) {
+        return maybe(await convex.query(api.teams.membership, { teamId, userId }), toTeamMember);
+      },
+      async members(teamId) {
+        const rows = await convex.query(api.teams.members, { teamId });
+        return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) }));
+      },
+      async setRole(teamId, userId, role, actorId) {
+        return convex.mutation(api.teams.setRole, { teamId, userId, role, ...(actorId !== undefined && { actorId }) });
+      },
+      async removeMember(teamId, userId, actorId) {
+        return convex.mutation(api.teams.removeMember, { teamId, userId, ...(actorId !== undefined && { actorId }) });
+      },
+      async createInvite({ expiresAt, ...input }) {
+        return toInvite(await convex.mutation(api.teams.createInvite, { ...input, expiresAt: expiresAt.getTime() }));
+      },
+      async getInvite(id) {
+        return maybe(await convex.query(api.teams.getInvite, { id }), toInvite);
+      },
+      async listInvites(teamId) {
+        return (await convex.query(api.teams.listInvites, { teamId })).map(toInvite);
+      },
+      async invitesForEmail(email) {
+        return (await convex.query(api.teams.invitesForEmail, { email })).map(toInvite);
+      },
+      async revokeInvite(teamId, id) {
+        await convex.mutation(api.teams.revokeInvite, { teamId, id });
+      },
+      async acceptInvite(id, userId, now) {
+        return convex.mutation(api.teams.acceptInvite, { id, userId, now: now.getTime() });
+      },
+    },
+
+    projects: {
+      async listForTeams(teamIds) {
+        const rows = await convex.query(api.projects.listForTeams, { teamIds });
+        return rows.map((row) => ({
+          ...toProject(row),
+          issueCount: row.issueCount,
+          featureRequestCount: row.featureRequestCount ?? 0,
+        }));
+      },
+      async create(input) {
+        return toProject(await convex.mutation(api.projects.create, input));
+      },
+      async get(id) {
+        return maybe(await convex.query(api.projects.get, { id }), toProject);
+      },
+      async getByKey(key) {
+        return maybe(await convex.query(api.projects.getByKey, { key }), toProject);
+      },
+      async update(id, patch) {
+        return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
+      },
+      async delete(id) {
+        await convex.mutation(api.projects.remove, { id });
+      },
+    },
+
+    issues: {
+      async listForProject(projectId, { limit, after, ...filter } = {}) {
+        const args = {
+          projectId,
+          ...issueFilterArgs(filter),
+          ...(limit !== undefined && { limit }),
+          ...(after && { after: { createdAt: after.createdAt.getTime(), id: after.id } }),
+        };
+        return (await convex.query(api.issues.listForProject, args)).map(toIssue);
+      },
+      async countForProject(projectId, filter) {
+        return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });
+      },
+      async get(id) {
+        return maybe(await convex.query(api.issues.get, { id }), toIssue);
+      },
+      async getMany(ids) {
+        if (ids.length === 0) return [];
+        return (await convex.query(api.issues.getMany, { ids: [...ids] })).map(toIssue);
+      },
+      async findImported(projectId, source, importId) {
+        return maybe(await convex.query(api.issues.findImported, { projectId, source, importId }), toIssue);
+      },
+      async create({ createdAt, ...input }, once) {
+        return convex.mutation(api.issues.create, {
+          ...input,
+          ...(createdAt && { createdAt: createdAt.getTime() }),
+          ...(once && { once: { key: once.key, since: once.since.getTime() } }),
+        });
+      },
+      async findByIdempotencyKey(projectId, { key, since }) {
+        return convex.query(api.issues.findByIdempotencyKey, { projectId, once: { key, since: since.getTime() } });
+      },
+      async setTranscript(id, kind, outcome) {
+        await convex.mutation(api.issues.setTranscript, {
+          id,
+          kind,
+          status: outcome.status,
+          ...(outcome.status === "done" && { text: outcome.text }),
+        });
+      },
+    },
+
+    retention: {
+      async countExpired(before) {
+        // A page at a time, so no one call reads more than Convex allows.
+        let n = 0;
+        for (const projectId of await convex.query(api.issues.projectIds, {})) {
+          let cursor: string | null = null;
+          do {
+            const page: { count: number; cursor: string | null } = await convex.query(api.issues.countExpired, {
+              projectId,
+              before: before.getTime(),
+              cursor,
+            });
+            n += page.count;
+            cursor = page.cursor;
+          } while (cursor !== null);
+        }
+        return n;
+      },
+      async listExpired(before, limit) {
+        return (await convex.query(api.issues.listExpired, { before: before.getTime(), limit })).map(toIssue);
+      },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        return convex.mutation(api.issues.removeMany, { ids: [...ids] });
+      },
+      async countWebhookEvents(before) {
+        // A page at a time, as countExpired does.
+        let n = 0;
+        let cursor: string | null = null;
+        do {
+          const page: { count: number; cursor: string | null } = await convex.query(api.webhooks.countOld, {
+            before: before.getTime(),
+            cursor,
+          });
+          n += page.count;
+          cursor = page.cursor;
+        } while (cursor !== null);
+        return n;
+      },
+      async deleteWebhookEvents(before, limit) {
+        return convex.mutation(api.webhooks.removeOld, { before: before.getTime(), limit });
+      },
+    },
+
+    triage: {
+      async apply(ids, patch, actorId) {
+        return (await convex.mutation(api.issues.triage, { ids: [...ids], patch, actorId })).map(toIssue);
+      },
+      async listEvents(issueId) {
+        return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
+      },
+      async setEmbedding(issueId, embedding) {
+        await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
+      },
+    },
+
+    features: {
+      async listForProject(projectId) {
+        return (await convex.query(api.features.listForProject, { projectId })).map((row) => ({
+          ...toFeature(row),
+          requestCount: row.requestCount,
+        }));
+      },
+      async get(id) {
+        return maybe(await convex.query(api.features.get, { id }), toFeature);
+      },
+      async create(input) {
+        return toFeature(await convex.mutation(api.features.create, input));
+      },
+      async update(id, patch) {
+        return maybe(await convex.mutation(api.features.update, { id, ...patch }), toFeature);
+      },
+      async delete(id) {
+        await convex.mutation(api.features.remove, { id });
+      },
+      async merge(fromId, intoId) {
+        await convex.mutation(api.features.merge, { fromId, intoId });
+      },
+      async attach(issueId, featureId) {
+        await convex.mutation(api.issues.setFeature, { id: issueId, featureId });
+      },
+    },
+
+    integrations: {
+      async listConnections(teamId) {
+        return (await convex.query(api.integrations.listConnections, { teamId })).map((row) => ({
+          ...toConnection(row),
+          usedByProjects: row.usedByProjects ?? [],
+        }));
+      },
+      async getConnection(id) {
+        return maybe(await convex.query(api.integrations.getConnection, { id }), toConnection);
+      },
+      async saveConnection(input) {
+        return toConnection(await convex.mutation(api.integrations.saveConnection, input));
+      },
+      async setConnectionStatus(id, status, expected) {
+        return convex.mutation(api.integrations.setConnectionStatus, {
+          id,
+          status,
+          ...(expected && { expectedCredentials: expected.credentials }),
+        });
+      },
+      async replaceCredentials(id, expected, next) {
+        return convex.mutation(api.integrations.replaceCredentials, { id, expected, next });
+      },
+      async listConnectionsByProvider(provider) {
+        return (await convex.query(api.integrations.listConnectionsByProvider, { provider })).map(toConnection);
+      },
+      async deleteConnection(id) {
+        await convex.mutation(api.integrations.deleteConnection, { id });
+      },
+      async listDestinations(projectId) {
+        return (await convex.query(api.integrations.listDestinations, { projectId })).map(toDestination);
+      },
+      async listDestinationsByConnection(connectionId) {
+        return (await convex.query(api.integrations.listDestinationsByConnection, { connectionId })).map(toDestination);
+      },
+      async saveDestination({ projectId, connectionId, provider, config, enabled }) {
+        // Only what is saved: a caller may pass a whole record.
+        const input = { projectId, connectionId, provider, config, enabled };
+        return toDestination(await convex.mutation(api.integrations.saveDestination, input));
+      },
+      async deleteDestination(projectId, provider, destinationId) {
+        await convex.mutation(api.integrations.deleteDestination, {
+          projectId,
+          provider,
+          ...(destinationId !== undefined && { destinationId }),
+        });
+      },
+      async deliveryTargets(projectId, { includePaused }) {
+        const rows = await convex.query(api.integrations.deliveryTargets, { projectId, includePaused });
+        return rows.map((row) => ({
+          destination: toDestination(row.destination),
+          connection: toConnection(row.connection),
+        }));
+      },
+      async listDeliveries(issueId) {
+        return (await convex.query(api.integrations.listDeliveries, { issueId })).map(toDelivery);
+      },
+      async findSentDelivery(provider, externalUrl) {
+        return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
+      },
+      async findSentDeliveryByExternalId(provider, externalId) {
+        return maybe(
+          await convex.query(api.integrations.findSentDeliveryByExternalId, { provider, externalId }),
+          toDelivery,
+        );
+      },
+      async claimDelivery({ now, ...input }) {
+        return maybe(
+          await convex.mutation(api.integrations.claimDelivery, { ...input, now: now.getTime() }),
+          toDelivery,
+        );
+      },
+      async dueDeliveries(now, limit) {
+        return convex.query(api.integrations.dueDeliveries, { now: now.getTime(), limit });
+      },
+      async finishDelivery({ id, attempts }, outcome) {
+        const sent = outcome.ok ? outcome : { ...outcome, retryAt: millis(outcome.retryAt ?? null) };
+        return maybe(await convex.mutation(api.integrations.finishDelivery, { id, attempts, outcome: sent }), toDelivery);
+      },
+      async recordWebhookOutcome(destinationId, outcome, { pauseAfter, now }) {
+        const row = await convex.mutation(api.integrations.recordWebhookOutcome, {
+          destinationId,
+          outcome,
+          pauseAfter,
+          now: now.getTime(),
+        });
+        return row && { ...toDestination(row), paused: row.paused };
+      },
+      async claimFailureAlert(destinationId, now) {
+        return convex.mutation(api.integrations.claimFailureAlert, { destinationId, now: now.getTime() });
+      },
+      async applyConnectionEvent(event) {
+        return convex.mutation(api.webhooks.applyConnectionEvent, event);
+      },
+    },
+
+    billing: {
+      async subscriptionFor(userId) {
+        return maybe(await convex.query(api.billing.subscriptionFor, { userId }), toSubscription);
+      },
+      async countUsageForUser(userId, since, until) {
+        return convex.query(api.billing.countUsageForUser, {
+          userId,
+          since: since.getTime(),
+          ...(until ? { until: until.getTime() } : {}),
+        });
+      },
+      async applySubscriptionEvent({ eventId, eventType, change }) {
+        return convex.mutation(api.webhooks.applySubscriptionEvent, {
+          eventId,
+          eventType,
+          change: change && {
+            ...change,
+            currentPeriodEnd: change.currentPeriodEnd?.getTime() ?? null,
+            sentAt: change.sentAt.getTime(),
+          },
+        });
+      },
+    },
+
+    rateLimits: {
+      async hit(key, windowMs, now) {
+        const { count, resetAt } = await convex.mutation(api.rateLimits.hit, { key, windowMs, now: now.getTime() });
+        return { count, resetAt: new Date(resetAt) };
+      },
+    },
+
+    waitlist: {
+      async add(email, source) {
+        return maybe(await convex.mutation(api.waitlist.add, { email, source }), toWaitlistSignup);
+      },
+      async setEmailStatus(id, outcome) {
+        await convex.mutation(api.waitlist.setEmailStatus, { id, outcome });
+      },
+    },
+
+    tokens: {
+      async create({ expiresAt, ...input }) {
+        return toApiToken(await convex.mutation(api.tokens.create, { ...input, expiresAt: millis(expiresAt) }));
+      },
+      async find(tokenHash) {
+        const row = await convex.query(api.tokens.find, { tokenHash });
+        if (row === null) return null;
+        const { email, userName, ...token } = row;
+        return { ...toApiToken(token), email, userName };
+      },
+      async touch(id, { lastUsedAt, expiresAt }) {
+        await convex.mutation(api.tokens.touch, { id, lastUsedAt: lastUsedAt.getTime(), expiresAt: millis(expiresAt) });
+      },
+      async listForUser(userId) {
+        return (await convex.query(api.tokens.listForUser, { userId })).map(toApiToken);
+      },
+      async revoke(userId, id) {
+        return convex.mutation(api.tokens.revoke, { userId, id });
+      },
+      async revokeByHash(tokenHash) {
+        return convex.mutation(api.tokens.revokeByHash, { tokenHash });
+      },
+      async createGrant({ expiresAt, ...input }, now) {
+        const row = await convex.mutation(api.tokens.createGrant, {
+          ...input,
+          expiresAt: expiresAt.getTime(),
+          now: now.getTime(),
+        });
+        return maybe(row, toDeviceGrant);
+      },
+      async grantByUserCode(userCode) {
+        return maybe(await convex.query(api.tokens.grantByUserCode, { userCode }), toDeviceGrant);
+      },
+      async decideGrant(userCode, decision, now) {
+        const row = await convex.mutation(api.tokens.decideGrant, { userCode, decision, now: now.getTime() });
+        return maybe(row, toDeviceGrant);
+      },
+      async pollGrant(deviceCodeHash, now) {
+        return maybe(await convex.mutation(api.tokens.pollGrant, { deviceCodeHash, now: now.getTime() }), toDeviceGrant);
+      },
+      async redeemGrant(deviceCodeHash, { expiresAt, ...token }) {
+        const row = await convex.mutation(api.tokens.redeemGrant, {
+          deviceCodeHash,
+          ...token,
+          expiresAt: millis(expiresAt),
+        });
+        return maybe(row, toApiToken);
+      },
+    },
+
+    shopify: {
+      async get(shop) {
+        return maybe(await convex.query(api.shopify.get, { shop }), toShopifyShop);
+      },
+      async install({ installedAt, ...input }) {
+        return toShopifyShop(await convex.mutation(api.shopify.install, { ...input, installedAt: installedAt.getTime() }));
+      },
+      async update(shop, { uninstalledAt, ...patch }) {
+        const row = await convex.mutation(api.shopify.update, {
+          shop,
+          ...patch,
+          ...(uninstalledAt !== undefined && { uninstalledAt: millis(uninstalledAt) }),
+        });
+        return maybe(row, toShopifyShop);
+      },
+      async delete(shop) {
+        await convex.mutation(api.shopify.remove, { shop });
+      },
+      async listCustomer(projectId, customer) {
+        return (await convex.query(api.shopify.listCustomer, { projectId, customer })).map(toIssue);
+      },
+      async countCustomer(projectId, customer) {
+        return convex.query(api.shopify.countCustomer, { projectId, customer });
+      },
+    },
+    reviewLinks: {
+      async create({ expiresAt, ...input }) {
+        return toReviewLink(await convex.mutation(api.reviewLinks.create, { ...input, expiresAt: millis(expiresAt) }));
+      },
+      async find(tokenHash) {
+        return maybe(await convex.query(api.reviewLinks.find, { tokenHash }), toReviewLink);
+      },
+      async listForProject(projectId) {
+        return (await convex.query(api.reviewLinks.listForProject, { projectId })).map(toReviewLink);
+      },
+      async revoke(projectId, id, at) {
+        return maybe(await convex.mutation(api.reviewLinks.revoke, { projectId, id, at: at.getTime() }), toReviewLink);
+      },
+      async touch(id, at) {
+        await convex.mutation(api.reviewLinks.touch, { id, at: at.getTime() });
+      },
+      async required(projectId) {
+        return convex.query(api.reviewLinks.required, { projectId });
+      },
+      async setRequired(projectId, required) {
+        await convex.mutation(api.reviewLinks.setRequired, { projectId, required });
+      },
+    },
+
+    auth: {
+      adapter() {
+        return createConvexAuthAdapter(convex);
+      },
+      async recordAttempt(identifier, { at, since, keep }) {
+        return convex.mutation(api.signIn.recordAttempt, {
+          identifier,
+          at: at.getTime(),
+          since: since.getTime(),
+          keep,
+        });
+      },
+      async replaceCode({ identifier, token, expires }) {
+        await convex.mutation(api.signIn.replaceCode, { identifier, token, expires: expires.getTime() });
+      },
+      async revokeCodes(identifier) {
+        await convex.mutation(api.signIn.revokeCodes, { identifier });
+      },
+      async forgetAttempts(identifier) {
+        await convex.mutation(api.signIn.forgetAttempts, { identifier });
+      },
+    },
+  };
+}
+
+/** The filter's own keys only: Convex rejects an argument it has no
+ *  validator for, where the other stores ignore what they don't read. */
+function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId }: IssueFilter = {}) {
+  return {
+    ...(status && { status: [...status] }),
+    ...(kind && { kind }),
+    ...(forAgent && { forAgent }),
+    ...(q !== undefined && { q }),
+    ...(duplicateOf !== undefined && { duplicateOf }),
+    ...(featureId !== undefined && { featureId }),
+  };
+}
+
+function maybe<T, R>(row: T | null, convert: (row: T) => R): R | null {
+  return row === null ? null : convert(row);
+}
+
+function toShopifyShop(
+  row: Omit<Stamped<ShopifyShopRecord, "installedAt" | "uninstalledAt">, "credentials"> & { credentials: string | null },
+): ShopifyShopRecord {
+  return {
+    ...row,
+    credentials: row.credentials === null ? null : asSealedCredentials(row.credentials),
+    installedAt: new Date(row.installedAt),
+    uninstalledAt: row.uninstalledAt === null ? null : new Date(row.uninstalledAt),
+  };
+}
+
+function toProjectKey(key: string): ProjectKey {
+  if (!key.startsWith("pk_")) throw new Error(`stored project key "${key}" is malformed`);
+  return key as ProjectKey;
+}
+
+type Stamped<T, K extends keyof T> = Omit<T, K> & { [P in K]: T[P] extends Date ? number : number | null };
+
+/** The Team a project or connection belongs to. Rows from before Teams have
+ *  none until convex/migrations.ts has run. */
+function teamOf(row: { id: string; teamId?: string }): string {
+  if (row.teamId === undefined) {
+    throw new Error(`row ${row.id} has no team: run \`npx convex run migrations:teams\``);
+  }
+  return row.teamId;
+}
+
+function toTeam(row: Stamped<TeamRecord, "createdAt">): TeamRecord {
+  return { id: row.id, name: row.name, createdAt: new Date(row.createdAt) };
+}
+
+function toTeamMember(row: Stamped<TeamMemberRecord, "createdAt">): TeamMemberRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): TeamInviteRecord {
+  return { ...row, expiresAt: new Date(row.expiresAt), createdAt: new Date(row.createdAt) };
+}
+
+function toProject(
+  row: Stamped<Omit<ProjectRecord, "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey">, "createdAt"> & {
+    key: string;
+    teamId?: string;
+    allowedApps?: string[];
+    sentryOrg?: string | null;
+    aiKey?: string | null;
+  },
+): ProjectRecord {
+  return {
+    id: row.id,
+    teamId: teamOf(row),
+    name: row.name,
+    key: toProjectKey(row.key),
+    allowedOrigins: row.allowedOrigins,
+    allowedApps: row.allowedApps ?? [],
+    sentryOrg: row.sentryOrg ?? null,
+    aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    createdAt: new Date(row.createdAt),
+  };
+}
+
+// Issues stored before feature requests or triage lack those fields. They
+// read as bugs, and as "open": the same backfill the Postgres migrations did.
+// Those stored before imports read as not imported.
+type IssueDoc = Omit<
+  Stamped<IssueRecord, "createdAt">,
+  | "kind"
+  | "importance"
+  | "featureId"
+  | "status"
+  | "priority"
+  | "closeReason"
+  | "statusChangedAt"
+  | "eventsKey"
+  | "crashKey"
+  | "crash"
+  | "duplicateOf"
+  | "embedding"
+  | "importSource"
+  | "importId"
+> &
+  Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
+    duplicateOf?: string | null;
+    embedding?: number[] | null;
+    closeReason?: IssueRecord["closeReason"];
+    statusChangedAt?: number | null;
+    eventsKey?: string | null;
+    crashKey?: string | null;
+    crash?: IssueRecord["crash"];
+  };
+
+function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, embedding, importSource, importId, ...row }: IssueDoc): IssueRecord {
+  return {
+    ...row,
+    duplicateOf: duplicateOf ?? null,
+    embedding: embedding ?? null,
+    importSource: importSource ?? null,
+    importId: importId ?? null,
+    createdAt: new Date(row.createdAt),
+    kind: row.kind ?? "bug",
+    importance: row.importance ?? null,
+    featureId: row.featureId ?? null,
+    eventsKey: row.eventsKey ?? null,
+    crashKey: row.crashKey ?? null,
+    crash: row.crash ?? null,
+    status: status ?? "open",
+    priority: priority ?? "none",
+    closeReason: closeReason ?? null,
+    statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
+  };
+}
+
+function toIssueEvent(row: Stamped<IssueEventRecord, "createdAt">): IssueEventRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toFeature(row: Stamped<FeatureRecord, "createdAt" | "updatedAt">): FeatureRecord {
+  return { ...row, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
+}
+
+// Connections from before Azure DevOps have no auth, status or credentials:
+// they are GitHub App installs, active, with nothing stored.
+type ConnectionDoc = Stamped<Omit<ConnectionRecord, "teamId" | "auth" | "status" | "credentials">, "createdAt"> &
+  Partial<Pick<ConnectionRecord, "auth" | "status">> & {
+    teamId?: string;
+    ownerId?: string;
+    credentials?: string | null;
+  };
+
+function toConnection(row: ConnectionDoc): ConnectionRecord {
+  return {
+    id: row.id,
+    teamId: teamOf(row),
+    provider: row.provider,
+    externalId: row.externalId,
+    label: row.label,
+    auth: row.auth ?? "app",
+    status: row.status ?? "active",
+    credentials: row.credentials ? asSealedCredentials(row.credentials) : null,
+    createdAt: new Date(row.createdAt),
+  };
+}
+
+type DestinationDoc = Stamped<
+  Omit<DestinationRecord, "provider" | "config" | "failureStreak" | "autoPaused" | "failureAlertAt">,
+  "createdAt" | "updatedAt"
+> & {
+  provider: DestinationRecord["provider"];
+  config: DestinationRecord["config"];
+  // Absent on destinations from before them.
+  failureStreak?: number;
+  autoPaused?: { at: number; failures: number; lastError: string } | null;
+  failureAlertAt?: number | null;
+};
+
+/** The validators can't tie `config` to `provider`; `saveDestination`, the
+ *  only writer, is typed so they match. */
+function toDestination(row: DestinationDoc): DestinationRecord {
+  const { autoPaused, failureAlertAt, ...rest } = row;
+  return {
+    ...rest,
+    failureStreak: row.failureStreak ?? 0,
+    autoPaused: autoPaused ? { ...autoPaused, at: new Date(autoPaused.at) } : null,
+    failureAlertAt: failureAlertAt == null ? null : new Date(failureAlertAt),
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  } as DestinationRecord;
+}
+
+type DeliveryDoc = Stamped<Omit<DeliveryRecord, "nextAttemptAt" | "autoAttempts">, "createdAt" | "updatedAt"> & {
+  // Absent on deliveries from before the retry schedule.
+  nextAttemptAt?: number | null;
+  autoAttempts?: number;
+};
+
+function toDelivery(row: DeliveryDoc): DeliveryRecord {
+  return {
+    ...row,
+    nextAttemptAt: date(row.nextAttemptAt ?? null),
+    autoAttempts: row.autoAttempts ?? 0,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function toSubscription(
+  row: Stamped<SubscriptionRecord, "createdAt" | "updatedAt" | "currentPeriodEnd" | "lastEventAt">,
+): SubscriptionRecord {
+  return {
+    ...row,
+    currentPeriodEnd: row.currentPeriodEnd === null ? null : new Date(row.currentPeriodEnd),
+    lastEventAt: row.lastEventAt === null ? null : new Date(row.lastEventAt),
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
+}
+
+const millis = (date: Date | null) => (date === null ? null : date.getTime());
+const date = (time: number | null) => (time === null ? null : new Date(time));
+
+function toReviewLink(
+  row: Stamped<ReviewLinkRecord, "createdAt" | "expiresAt" | "revokedAt" | "lastUsedAt">,
+): ReviewLinkRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: date(row.expiresAt),
+    revokedAt: date(row.revokedAt),
+    lastUsedAt: date(row.lastUsedAt),
+  };
+}
+
+function toApiToken(row: Stamped<ApiTokenRecord, "createdAt" | "lastUsedAt" | "expiresAt">): ApiTokenRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    lastUsedAt: date(row.lastUsedAt),
+    expiresAt: date(row.expiresAt),
+  };
+}
+
+function toDeviceGrant(
+  row: Stamped<DeviceGrantRecord, "createdAt" | "expiresAt" | "lastPolledAt">,
+): DeviceGrantRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: new Date(row.expiresAt),
+    lastPolledAt: date(row.lastPolledAt),
+  };
+}
+
+function toWaitlistSignup(row: Stamped<WaitlistSignupRecord, "createdAt">): WaitlistSignupRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+/** Record converters, also used by the test harness to read whole tables. */
+export const fromConvex = {
+  connection: toConnection,
+  destination: toDestination,
+  waitlistSignup: toWaitlistSignup,
+};

@@ -1,0 +1,106 @@
+import * as SelectPrimitive from "@radix-ui/react-select";
+import { Check, ChevronDown, ChevronUp } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+
+export type SelectOption = { value: string; label: string; disabled?: boolean };
+
+// Radix keeps "" for "nothing chosen", so an option that means "none" travels
+// under this instead, and comes back out as "".
+const NONE = "\u0000none";
+const encode = (value: string) => (value === "" ? NONE : value);
+const decode = (value: string) => (value === NONE ? "" : value);
+
+/**
+ * Pick one of a few values, in the same menu as the rest of the app's (the
+ * project switcher, status, priority) rather than the browser's own. The
+ * trigger takes its look from `className`, so a form field and an inline
+ * "Sort" read as what they are; the open list is the same everywhere. A value
+ * that isn't one of the options shows `placeholder`.
+ */
+export function Select({
+  value,
+  onValueChange,
+  options,
+  placeholder,
+  disabled,
+  className,
+  "aria-label": ariaLabel,
+  align = "start",
+}: {
+  value: string;
+  onValueChange: (value: string) => void;
+  options: readonly SelectOption[];
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+  "aria-label"?: string;
+  align?: "start" | "end";
+}) {
+  const chosen = options.some((o) => o.value === value);
+  return (
+    <SelectPrimitive.Root
+      value={chosen ? encode(value) : ""}
+      // In a form, Radix keeps a hidden native select beside it, and that
+      // reports "" when the value arrives in the same render as its options
+      // (a board loading its default area). A real "none" comes as NONE, so a
+      // bare "" was never picked: passing it on would wipe the field.
+      onValueChange={(v) => {
+        if (v !== "") onValueChange(decode(v));
+      }}
+      disabled={disabled}
+    >
+      <SelectPrimitive.Trigger
+        aria-label={ariaLabel}
+        className={cn(
+          "flex items-center justify-between gap-2 text-left data-[placeholder]:text-muted [&>span]:truncate",
+          "disabled:cursor-not-allowed",
+          className,
+        )}
+      >
+        <SelectPrimitive.Value placeholder={placeholder} />
+        <SelectPrimitive.Icon asChild>
+          <ChevronDown aria-hidden className="size-3.5 shrink-0 text-muted" />
+        </SelectPrimitive.Icon>
+      </SelectPrimitive.Trigger>
+      <SelectPrimitive.Portal>
+        <SelectPrimitive.Content
+          position="popper"
+          align={align}
+          sideOffset={4}
+          collisionPadding={8}
+          className={cn(
+            "relative z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) max-w-[min(32rem,calc(100vw-1rem))]",
+            // the same raised surface as the dropdown menus, and as still
+            "overflow-hidden rounded-lg border border-default bg-elevated shadow-3xl",
+          )}
+        >
+          <SelectPrimitive.ScrollUpButton className="flex h-6 cursor-default items-center justify-center text-muted">
+            <ChevronUp aria-hidden className="size-3.5" />
+          </SelectPrimitive.ScrollUpButton>
+          <SelectPrimitive.Viewport className="p-1">
+            {options.map((o) => (
+              <SelectPrimitive.Item
+                key={o.value}
+                value={encode(o.value)}
+                disabled={o.disabled}
+                className={cn(
+                  "flex cursor-default select-none items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-default outline-none",
+                  "data-[highlighted]:bg-interactive-hover data-[highlighted]:text-emphasis data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
+                )}
+              >
+                <SelectPrimitive.ItemText>{o.label}</SelectPrimitive.ItemText>
+                <SelectPrimitive.ItemIndicator>
+                  <Check aria-hidden className="size-3.5 text-emphasis" />
+                </SelectPrimitive.ItemIndicator>
+              </SelectPrimitive.Item>
+            ))}
+          </SelectPrimitive.Viewport>
+          <SelectPrimitive.ScrollDownButton className="flex h-6 cursor-default items-center justify-center text-muted">
+            <ChevronDown aria-hidden className="size-3.5" />
+          </SelectPrimitive.ScrollDownButton>
+        </SelectPrimitive.Content>
+      </SelectPrimitive.Portal>
+    </SelectPrimitive.Root>
+  );
+}

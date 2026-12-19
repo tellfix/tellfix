@@ -1,0 +1,9 @@
+{
+  "kind": "crash",
+  "at": 5400000,
+  "reason": "REASON_CRASH",
+  "exception": "java.lang.IllegalStateException: Card token missing",
+  "stack": "java.lang.IllegalStateException: Card token missing\n\tat com.acme.checkout.PayViewModel.pay(PayViewModel.kt:88)\n\tat com.acme.checkout.CheckoutFragment.onPayClicked(CheckoutFragment.kt:141)\n\tat android.view.View.performClick(View.java:7659)",
+  "appVersion": "2.3.0",
+  "build": "45"
+}

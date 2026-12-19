@@ -1,0 +1,126 @@
+# The CLI installed the way a user installs it, on every OS it ships for,
+# then run: packages/cli/scripts/smoke.sh (macOS, Linux, Alpine) and
+# smoke.ps1 (Windows, in PowerShell 7 and Windows PowerShell 5.1).
+#
+# On a pull request that touches the CLI or its installers, from a fresh
+# release build served the way tellfix.app serves one. With `site`, from that
+# site instead: ci.yml calls it with https://tellfix.app after release-cli,
+# and Actions → CLI install → Run workflow checks the live install by hand.
+#
+# Runs on GitHub's own runners. A pull request checks Linux only; macOS,
+# Windows and ARM run only on a release and on a manual run, to keep within
+# the free Actions minutes.
+name: CLI install
+
+on:
+  pull_request:
+    paths:
+      - packages/cli/**
+      - .github/workflows/cli-install.yml
+  workflow_dispatch:
+    inputs:
+      site:
+        description: Install from this site, e.g. https://tellfix.app (empty builds one)
+        type: string
+        default: ""
+  workflow_call:
+    inputs:
+      site:
+        type: string
+        default: ""
+
+# A newer push to a pull request replaces its older run; workflow_call and
+# workflow_dispatch runs finish so live release checks are not cancelled.
+concurrency:
+  group: cli-install-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # A release, as release-cli builds it, laid out as tellfix.app serves it.
+  build:
+    if: inputs.site == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/setup
+      - run: |
+          version="$(node -p 'require("./packages/cli/package.json").version')"
+          pnpm -F @tellfix/cli run build:binaries --out "$PWD/site/cli/v$version"
+          echo "$version" > site/cli/latest
+          cp packages/cli/install/install.sh packages/cli/install/install.ps1 site/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cli-site
+          path: site/
+          retention-days: 1
+          compression-level: 0
+
+  install:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      # A pull request checks Linux only: GitHub bills macOS at 10x and
+      # Windows at 2x on a private repo. A release (cli-live in ci.yml) and a
+      # manual run check every OS the CLI ships for.
+      matrix:
+        include: >-
+          ${{ fromJSON(github.event_name == 'pull_request' && '[
+            {"name": "Linux x64", "os": "ubuntu-24.04", "arch": "x64"},
+            {"name": "Alpine x64", "os": "ubuntu-24.04", "arch": "x64", "alpine": true}
+          ]' || '[
+            {"name": "macOS arm64", "os": "macos-15", "arch": "arm64"},
+            {"name": "Linux x64", "os": "ubuntu-24.04", "arch": "x64"},
+            {"name": "Linux arm64", "os": "ubuntu-24.04-arm", "arch": "arm64"},
+            {"name": "Alpine x64", "os": "ubuntu-24.04", "arch": "x64", "alpine": true},
+            {"name": "Alpine arm64", "os": "ubuntu-24.04-arm", "arch": "arm64", "alpine": true},
+            {"name": "Windows x64", "os": "windows-2025", "arch": "x64"}
+          ]') }}
+    env:
+      SITE: ${{ inputs.site || 'http://127.0.0.1:8000' }}
+      TELLFIX_SMOKE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: packages/cli/scripts
+      - if: inputs.site == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: cli-site
+          path: site
+      # The site, served as tellfix.app serves it: the scripts and the
+      # version as text, so irm hands install.ps1 to iex as a string.
+      - if: inputs.site == ''
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/serve.py" <<'EOF'
+          import functools, http.server, sys
+          handler = http.server.SimpleHTTPRequestHandler
+          handler.extensions_map.update({"": "text/plain", ".sh": "text/plain", ".ps1": "text/plain", ".gz": "application/gzip"})
+          http.server.test(functools.partial(handler, directory=sys.argv[1]), port=8000, bind="127.0.0.1")
+          EOF
+          py="$(command -v python3 || command -v python)"
+          nohup "$py" "$RUNNER_TEMP/serve.py" site > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for _ in $(seq 50); do curl -fs "$SITE/cli/latest" && exit 0; sleep 0.2; done
+          cat "$RUNNER_TEMP/serve.log"; exit 1
+      - if: runner.os != 'Windows' && !matrix.alpine
+        run: sh packages/cli/scripts/smoke.sh "$SITE"
+      - if: matrix.alpine
+        run: |
+          docker run --rm --network host -e TELLFIX_SMOKE_ARCH -v "$PWD/packages/cli/scripts:/scripts:ro" alpine:3 \
+            sh -c 'apk add --quiet curl libstdc++ && sh /scripts/smoke.sh "$0"' "$SITE"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./packages/cli/scripts/smoke.ps1 $env:SITE
+      - if: runner.os == 'Windows'
+        shell: powershell
+        run: ./packages/cli/scripts/smoke.ps1 $env:SITE

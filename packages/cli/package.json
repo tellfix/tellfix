@@ -1,0 +1,56 @@
+{
+  "name": "@tellfix/cli",
+  "version": "0.5.0",
+  "description": "The Tellfix CLI: read your projects and the feedback they receive from a terminal, a script or a coding agent.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/cli"
+  },
+  "homepage": "https://tellfix.app",
+  "bugs": {
+    "url": "https://tellfix.app/support",
+    "email": "hello@tellfix.app"
+  },
+  "keywords": [
+    "bug-report",
+    "feedback",
+    "cli",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "tellfix"
+  ],
+  "type": "module",
+  "bin": {
+    "tellfix": "./dist/bin.js"
+  },
+  "files": [
+    "dist",
+    "!dist/**/*.d.ts",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=node --preload ../../scripts/test-reset.ts src",
+    "build:binaries": "bun scripts/binaries.ts",
+    "release:binaries": "node scripts/release.mjs"
+  },
+  "devDependencies": {
+    "@tellfix/shared": "workspace:*",
+    "@types/node": "catalog:",
+    "bun-types": "catalog:",
+    "typescript": "catalog:",
+    "wrangler": "4.158.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

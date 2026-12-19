@@ -1,0 +1,55 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+dist-bin
+*.local
+
+# local preview / screenshot scratch
+.preview
+.wrangler
+.worker-assets
+.dev.vars
+.env
+.env.test
+.storage
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+dashboard/public/widget.js
+dashboard/public/widget-capture.js
+.vercel/
+
+# Local widget UI screenshots (scripts/shoot.mjs)
+widget/.shots/
+
+# Azure Functions local settings (secrets)
+local.settings.json
+
+# e2e (Playwright) output and seeded login
+e2e/test-results/
+e2e/logs/
+e2e/playwright-report/
+e2e/.auth/
+
+# probe files scripts/lint-rules.test.ts writes and removes
+lint-probe-*
+
+# a VS Code extension packaged locally (pnpm -F tellfix-vscode package)
+*.vsix

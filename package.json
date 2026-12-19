@@ -1,0 +1,29 @@
+{
+  "name": "tellfix",
+  "private": true,
+  "version": "0.0.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@10.28.2",
+  "scripts": {
+    "build": "pnpm -r build",
+    "lint": "bun lint --type-aware",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test && pnpm test:repo",
+    "test:repo": "bun check -p scripts/tsconfig.json && bun test --preload ./scripts/test-reset.ts scripts",
+    "verify": "pnpm lint && pnpm test:repo && pnpm -r typecheck && pnpm -r test && pnpm -r build",
+    "release": "node scripts/guards.mjs release && pnpm verify && pnpm -r publish"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "bun",
+      "esbuild"
+    ]
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "bun": "1.4.5-canary.20261130.1",
+    "bun-types": "catalog:",
+    "standardwebhooks": "^1.0.0"
+  }
+}

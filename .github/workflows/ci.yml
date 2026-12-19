@@ -1,0 +1,498 @@
+# Every pull request and every push to main runs four jobs side by side once
+# `scope` has said what to check: lint and typecheck (one job that lists every
+# failure), the unit and integration tests over Postgres, the build, and the
+# browser tests over Postgres. A pull request checks only what it touched:
+# the packages it changed and the packages that depend on them (pnpm's
+# "...[HEAD^1]", against the main it would merge into), plus the packages
+# whose tests read the changed files without depending on them, and the
+# browser tests only when the app or the CLI's installers changed. Root
+# config, the lockfile and the workflows reach everything, so a change to one
+# runs it all, and so does every push to main, except the frameworks test,
+# which installs eleven apps from npm and so runs only when what it installs
+# or the test itself changed, on a pull request or a push to main alike. A
+# manual run runs it too. A push to main that passes all four (and the
+# frameworks test when it runs) via `deploy-gate` then deploys what it changed
+# to Cloudflare: the app (dashboard, widget and API, the `brainbox` Worker,
+# after migrating its database), and releases the standalone CLI when its
+# version is new (the `tellfix-cli` bucket, served at tellfix.app/cli).
+# Deploys use the `production` environment's secrets, which only runs on main
+# can reach, and run only where the CLOUDFLARE_ACCOUNT_ID variable is set, so
+# a fork checks its main without trying to deploy. A manual run (Actions → CI
+# → Run workflow, on main) checks and deploys, for when a push's own run
+# never started.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# A newer push to a pull request replaces its older run; runs on main all
+# finish, so every merge is checked and deployed in order.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # What a pull request touched, so each job below runs for that and no more.
+  # pnpm reads the same diff to pick packages; this decides which jobs run at
+  # all. A push to main, or a manual run, checks everything, but for the
+  # frameworks test: a push runs it only when the push changed its files.
+  scope:
+    runs-on: ubuntu-latest
+    # paths-filter lists a pull request's files through the API
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      # what `pnpm` runs over: every package, or the changed ones and their
+      # dependents. Never the root package: its scripts run every package.
+      packages: ${{ steps.pick.outputs.packages }}
+      # whether any package changed at all (a docs-only change has none)
+      code: ${{ steps.pick.outputs.code }}
+      e2e: ${{ steps.pick.outputs.e2e }}
+      frameworks: ${{ steps.pick.outputs.frameworks }}
+      # whether the WordPress plugin's PHP tests run
+      wordpress: ${{ steps.pick.outputs.wordpress }}
+    steps:
+      # A push's files come from git (a pull request's come from the API), as
+      # in `changes`: against the commit main was at before the push.
+      - if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          filters: |
+            # every package builds, lints and tests with these
+            everything:
+              - .github/**
+              - package.json
+              - pnpm-lock.yaml
+              - pnpm-workspace.yaml
+              - tsconfig.base.json
+              - .oxlintrc.json
+              - scripts/**
+            code:
+              - backend/**
+              - dashboard/**
+              - widget/**
+              - extension/**
+              - packages/**
+              - integrations/**
+              - e2e/**
+            # what the browser tests run: the backend, the dashboard and the
+            # widget, the browser extension, and the CLI from source and as
+            # installed
+            e2e:
+              - backend/**
+              - dashboard/**
+              - widget/**
+              - extension/**
+              - packages/**
+              - e2e/**
+            # what the frameworks test installs into its apps (the web SDK
+            # and everything bundled into it, and the script tag's widget.js),
+            # and the test and its apps, and the job that runs it
+            frameworks:
+              - .github/workflows/ci.yml
+              - widget/**
+              - packages/web/**
+              - packages/core/**
+              - packages/react/**
+              - packages/shared/**
+              - e2e/**
+            # Files a package's tests read without depending on the package
+            # that holds them, so pnpm's dependency graph can't see them.
+            # The widget's tests check the Docker image ships it, hold the
+            # Google Tag Manager template to the settings it reads, check
+            # that the WordPress plugin prints only attributes the widget reads,
+            # and render the Shopify app's embed block against the widget's config
+            widget:
+              - Dockerfile
+              - integrations/gtm/**
+              - integrations/wordpress/**
+              - integrations/shopify/**
+            # the WordPress plugin's own PHP tests, and the job that runs them
+            wordpress:
+              - integrations/wordpress/**
+            # the CLI's tests check the browser test runs every command
+            cli:
+              - e2e/tests/cli.spec.ts
+            # the backend's tests check the self-hosted Caddyfile sends the
+            # API's paths to the API, as the Worker's config does
+            backend:
+              - deploy/Caddyfile
+      - id: pick
+        env:
+          ALL: ${{ github.event_name != 'pull_request' || steps.filter.outputs.everything == 'true' }}
+          CODE: ${{ steps.filter.outputs.code == 'true' }}
+          E2E: ${{ steps.filter.outputs.e2e == 'true' }}
+          # never from ALL: eleven apps from npm cost too many minutes to run on every push
+          FRAMEWORKS: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.frameworks == 'true' }}
+          WIDGET: ${{ steps.filter.outputs.widget == 'true' }}
+          CLI: ${{ steps.filter.outputs.cli == 'true' }}
+          BACKEND: ${{ steps.filter.outputs.backend == 'true' }}
+          WORDPRESS: ${{ steps.filter.outputs.wordpress == 'true' }}
+        run: |
+          if [ "$ALL" = true ]; then
+            echo "packages=-r" >> "$GITHUB_OUTPUT"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "e2e=true" >> "$GITHUB_OUTPUT"
+            echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
+            echo "wordpress=true" >> "$GITHUB_OUTPUT"
+          else
+            packages="--filter=...[HEAD^1]"
+            [ "$WIDGET" = true ] && packages="$packages --filter=@tellfix/widget"
+            [ "$CLI" = true ] && packages="$packages --filter=@tellfix/cli"
+            [ "$BACKEND" = true ] && packages="$packages --filter=@tellfix/backend"
+            echo "packages=$packages --filter=!tellfix" >> "$GITHUB_OUTPUT"
+            if [ "$CODE$WIDGET$CLI$BACKEND" = falsefalsefalsefalse ]; then
+              echo "code=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "code=true" >> "$GITHUB_OUTPUT"
+            fi
+            echo "e2e=$E2E" >> "$GITHUB_OUTPUT"
+            echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
+            echo "wordpress=$WORDPRESS" >> "$GITHUB_OUTPUT"
+          fi
+
+  # The small checks in one job. --no-bail runs every package even after one
+  # fails, and the step fails at the end if any did, so one run lists them all.
+  # Lint is one pass over the whole repository, so it always runs.
+  # --if-present: a pull request can select only packages without the script
+  # (the e2e package has no build), which pnpm otherwise calls an error.
+  checks:
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+          # HEAD^1, the main a pull request merges into, for pnpm to diff against
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      - name: Lint, repo rules and typecheck
+        env:
+          PACKAGES: ${{ needs.scope.outputs.packages }}
+          CODE: ${{ needs.scope.outputs.code }}
+        # set -f: the filter's [HEAD^1] is pnpm's, not a pattern for the shell to expand
+        run: |
+          set -f
+          status=0
+          pnpm lint || status=1
+          pnpm test:repo || status=1
+          if [ "$CODE" = true ]; then pnpm $PACKAGES --if-present --no-bail typecheck || status=1; fi
+          exit $status
+
+  test:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+          fetch-depth: 2
+      # The backend's tests run against Postgres; they create tellfix_test in here.
+      - uses: ./.github/actions/postgres
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/postgres
+        with:
+          wait: "true"
+      - run: |
+          set -f
+          pnpm $PACKAGES --if-present --no-bail test
+        env:
+          PACKAGES: ${{ needs.scope.outputs.packages }}
+
+  build:
+    needs: scope
+    if: needs.scope.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+      # @tellfix/web bundles core, react, shared and the widget from their
+      # builds, so when it builds they build first, changed or not.
+      - run: |
+          set -f
+          deps=""
+          if [ "$PACKAGES" != "-r" ] && pnpm $PACKAGES ls --depth -1 --parseable | grep -q '/packages/web$'; then
+            deps="--filter=@tellfix/web^..."
+          fi
+          pnpm $PACKAGES $deps --if-present build
+        env:
+          PACKAGES: ${{ needs.scope.outputs.packages }}
+
+  # The WordPress plugin (integrations/wordpress) is PHP, outside pnpm: its
+  # unit tests run under PHPUnit with Brain Monkey standing in for WordPress,
+  # on the oldest PHP the plugin supports and on the newest the runner has.
+  wordpress:
+    needs: scope
+    if: needs.scope.outputs.wordpress == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        php: ["7.4", "8.4"]
+    defaults:
+      run:
+        working-directory: integrations/wordpress
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - run: find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: vendor/bin/phpunit
+
+  e2e:
+    needs: scope
+    if: needs.scope.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      # The browser tests' backend recreates its own database in here on every run.
+      - uses: ./.github/actions/postgres
+      - uses: ./.github/actions/setup
+      # Chromium and ffmpeg, cached per Playwright version. The runner image
+      # already has the system libraries Chromium needs.
+      - id: playwright
+        run: echo "version=$(pnpm -F @tellfix/e2e exec playwright --version)" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm -F @tellfix/e2e exec playwright install chromium
+      # Only what the backend and the dashboard import, from its build: both
+      # run from source themselves (tsx, vite).
+      - run: pnpm -F "@tellfix/backend^..." -F "@tellfix/dashboard^..." build
+      - uses: ./.github/actions/postgres
+        with:
+          wait: "true"
+      - run: pnpm -F @tellfix/e2e e2e
+      # every person's video, the traces and the backend's log, to see what failed
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: e2e-results
+          path: |
+            e2e/test-results/
+            e2e/playwright-report/
+            e2e/logs/
+          retention-days: 7
+
+  # The install guides end to end: an app per framework installs the web SDK
+  # from its packed tarball (or pastes the script tag), builds for production,
+  # and sends a report to the real backend (e2e/frameworks).
+  frameworks:
+    needs: scope
+    if: needs.scope.outputs.frameworks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: ./.github/actions/postgres
+      - uses: ./.github/actions/setup
+      - id: playwright
+        run: echo "version=$(pnpm -F @tellfix/e2e exec playwright --version)" >> "$GITHUB_OUTPUT"
+      - id: browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - if: steps.browsers.outputs.cache-hit != 'true'
+        run: pnpm -F @tellfix/e2e exec playwright install chromium
+      # What the apps download from npm, keyed on the versions they pin.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.npm
+          key: frameworks-npm-${{ runner.os }}-${{ hashFiles('e2e/frameworks/apps/*/package.json', 'e2e/frameworks/apps.ts') }}
+      # As the e2e job: what the backend and the dashboard import. The test
+      # builds and packs the web SDK itself.
+      - run: pnpm -F "@tellfix/backend^..." -F "@tellfix/dashboard^..." build
+      - uses: ./.github/actions/postgres
+        with:
+          wait: "true"
+      - run: pnpm -F @tellfix/e2e e2e:frameworks
+      # the traces, each app's install and build log, and the backend's log
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: frameworks-results
+          path: |
+            e2e/test-results/
+            e2e/playwright-report/
+            e2e/logs/
+          retention-days: 7
+
+  # What a push to main changed, so the app deploys and the CLI releases only
+  # when they have to. A manual run on main does both.
+  changes:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
+      cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - id: filter
+        if: github.event_name == 'push'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          filters: |
+            # a change to how it deploys redeploys it
+            app:
+              - .github/workflows/**
+              - backend/**
+              - dashboard/**
+              - widget/**
+              - packages/**
+              - package.json
+              - pnpm-lock.yaml
+            # the standalone CLI at tellfix.app/cli: released when its version is new
+            cli:
+              - .github/workflows/**
+              - packages/cli/**
+
+  # Production deploy gate: wait for the four core verification jobs to pass,
+  # plus `frameworks` whenever it ran (accepting `skipped` when its files did
+  # not change). Keeps deploy jobs' dependencies and conditions consistent.
+  deploy-gate:
+    needs: [checks, test, build, e2e, frameworks]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify required checks
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TEST: ${{ needs.test.result }}
+          BUILD: ${{ needs.build.result }}
+          E2E: ${{ needs.e2e.result }}
+          FRAMEWORKS: ${{ needs.frameworks.result }}
+        run: |
+          failed=0
+          for entry in "checks:$CHECKS" "test:$TEST" "build:$BUILD" "e2e:$E2E"; do
+            job="${entry%%:*}"
+            result="${entry#*:}"
+            if [ "$result" != "success" ]; then
+              echo "::error::Required job '$job' did not succeed (result: ${result:-unknown})"
+              failed=1
+            fi
+          done
+          if [ "$FRAMEWORKS" != "success" ] && [ "$FRAMEWORKS" != "skipped" ]; then
+            echo "::error::Job 'frameworks' must succeed or be skipped (result: ${FRAMEWORKS:-unknown})"
+            failed=1
+          fi
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS)."
+
+  deploy-app:
+    needs: [deploy-gate, changes]
+    if: needs.changes.outputs.app == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://app.tellfix.app
+    concurrency:
+      group: deploy-app
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      # Migrations run before the code that needs them goes live, and a failed
+      # one stops the deploy, so the Worker never runs against a schema behind
+      # it. The old Worker serves in between: a migration must suit the code
+      # already live as well as the new (add first, drop in a later deploy).
+      - name: Migrate the database
+        run: pnpm -F @tellfix/backend deploy:migrate
+        env:
+          # the database's direct (unpooled) connection string, not Hyperdrive's
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      # builds the dashboard and the widget (and what they need), then `wrangler deploy`
+      - run: pnpm -F @tellfix/backend deploy:worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          # the dashboard's PostHog project key (public by design); unset sends nothing
+          VITE_POSTHOG_KEY: ${{ vars.POSTHOG_KEY }}
+      - name: Health check
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors https://app.tellfix.app/health
+
+  # The standalone CLI that tellfix.app/install.sh installs: when
+  # packages/cli's version isn't in the tellfix-cli R2 bucket yet, build it for
+  # every platform and upload it, then point /cli/latest at it
+  # (packages/cli/scripts/release.mjs). A version already there is left alone.
+  release-cli:
+    needs: [deploy-gate, changes]
+    if: needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://tellfix.app/cli/latest
+    concurrency:
+      group: release-cli
+      cancel-in-progress: false
+    outputs:
+      # whether this run released a new version, for cli-live
+      new: ${{ steps.version.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Whether tellfix.app already serves this version, before the release.
+      - id: version
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 --retry-all-errors "https://tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID")
+          if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: ./.github/actions/setup
+      - run: pnpm -F @tellfix/cli release:binaries
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Check the release
+        run: |
+          version=$(node -p "require('./packages/cli/package.json').version")
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --output /dev/null "https://tellfix.app/cli/v$version/SHA256SUMS"
+          # latest names this version, or a newer one when this run is a rerun of an old release
+          latest="$(curl --fail --silent --show-error "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")"
+          test "$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)" = "$latest"
+
+  # What a user gets from tellfix.app after a new release, installed and run
+  # on every OS the CLI ships for (cli-install.yml). Only when this run
+  # released a new version: macOS bills at 10x. A manual run checks it too.
+  cli-live:
+    needs: release-cli
+    if: >-
+      ${{ !cancelled() && needs.release-cli.result == 'success'
+      && (needs.release-cli.outputs.new == 'true' || github.event_name == 'workflow_dispatch') }}
+    uses: ./.github/workflows/cli-install.yml
+    with:
+      site: https://tellfix.app

@@ -1,0 +1,176 @@
+import { useState } from "react";
+import type { Importance } from "@tellfix/core";
+import { Camera, ImageOff, Send, X } from "./icons.tsx";
+import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { panelClass, type Position } from "../lib/position.ts";
+
+const IMPORTANCE: Array<{ value: Importance; label: string }> = [
+  { value: "nice", label: "Nice to have" },
+  { value: "important", label: "Important" },
+  { value: "critical", label: "Blocking me" },
+];
+
+export interface FeatureComposerProps {
+  /** The attached screenshot, marked up, as an object URL. */
+  screenshotUrl?: string;
+  /** The attached screenshot is still rasterising or baking. */
+  capturePending?: boolean;
+  /** The screenshot could not be taken. The request still goes out. */
+  captureFailed?: boolean;
+  /** The viewport corner it sits in. */
+  position: Position;
+  /** Take a screenshot to mark up. The built-in flow keeps this form mounted,
+   *  hidden, until the markup is done, so what was typed survives. */
+  onScreenshot: () => void;
+  /** Drop the attached screenshot and stay on the form. */
+  onRemoveScreenshot: () => void;
+  /** Throw the request away and close. */
+  onCancel: () => void;
+  /** Send it. A feature request needs text or a voice note. Send is held
+   *  while a voice note is still recording. */
+  onSubmit: (text: string, audio: Blob | null, importance: Importance | undefined) => void;
+  /** A line under the panel's title, such as which project reports go to.
+   *  The browser extension sets it; a page's own widget has none. */
+  caption?: string;
+}
+
+/** The feature-request form. Words lead, typed or spoken: an idea is told, not
+ *  shown. How much it matters and a screenshot are both optional. */
+export function FeatureComposer({
+  screenshotUrl,
+  capturePending,
+  captureFailed,
+  position,
+  onScreenshot,
+  onRemoveScreenshot,
+  onCancel,
+  onSubmit,
+  caption,
+}: FeatureComposerProps) {
+  const [text, setText] = useState("");
+  const [audio, setAudio] = useState<Blob | null>(null);
+  const [importance, setImportance] = useState<Importance | undefined>();
+
+  // Held while a voice note is recording or handing over its clip: sending
+  // then would leave out what the user is in the middle of saying. Not while
+  // the mic prompt is up - that can wait forever - and Send then gives up on
+  // the prompt by remounting the voice note.
+  const [voicePhase, setVoicePhase] = useState<VoiceNotePhase>("idle");
+  const [voiceKey, setVoiceKey] = useState(0);
+  const voiceBusy = voicePhase === "recording" || voicePhase === "stopping";
+  const dropMicRequest = () => {
+    if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
+  };
+
+  const canSend = !voiceBusy && (!!text.trim() || !!audio);
+  const hasShot = !!screenshotUrl || !!capturePending;
+
+  return (
+    <div
+      className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+    >
+      <div className="mb-3 flex items-center justify-between">
+        <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
+        <button
+          onClick={onCancel}
+          aria-label="Close"
+          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+
+      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+        <textarea
+          value={text}
+          maxLength={10000}
+          autoFocus
+          data-autofocus=""
+          onChange={(e) => setText(e.target.value)}
+          placeholder="What are you trying to do, and what's in the way?"
+          aria-label="Your idea"
+          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+        />
+        <VoiceNote
+          key={voiceKey}
+          onChange={setAudio}
+          prompt="Or say it out loud"
+          onPhaseChange={setVoicePhase}
+        />
+      </div>
+
+      <p className="mb-1.5 mt-3 text-xs text-muted">How much does it matter to you?</p>
+      <div className="flex gap-1.5" role="group" aria-label="How much it matters">
+        {IMPORTANCE.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={importance === option.value}
+            onClick={() => setImportance((v) => (v === option.value ? undefined : option.value))}
+            // The chosen one is filled; the others only take a darker label on
+            // hover, so a hovered option never looks chosen.
+            className={`flex-1 rounded-lg border px-2 py-1.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${
+              importance === option.value
+                ? "border-interactive bg-interactive-hover text-emphasis"
+                : "border-default text-default hover:text-emphasis"
+            }`}
+          >
+            {option.label}
+          </button>
+        ))}
+      </div>
+
+      {captureFailed ? (
+        <p
+          role="alert"
+          aria-live="assertive"
+          className="mt-3 flex items-center gap-2 rounded-lg bg-background p-2 text-xs text-default"
+        >
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
+          idea still gets through.
+        </p>
+      ) : hasShot ? (
+        <div className="mt-3 flex items-center gap-3">
+          {screenshotUrl ? (
+            <img
+              src={screenshotUrl}
+              alt="Attached screenshot"
+              className="h-12 w-20 rounded-md bg-background object-cover object-top"
+            />
+          ) : (
+            // Still baking: a static ellipsis, not a spinner.
+            <span className="flex h-12 w-20 items-center justify-center rounded-md bg-background text-xs text-muted">
+              …
+            </span>
+          )}
+          <span className="flex-1 text-xs text-default">Screenshot attached</span>
+          <button
+            onClick={onRemoveScreenshot}
+            className="rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          >
+            Remove
+          </button>
+        </div>
+      ) : (
+        <button
+          onClick={onScreenshot}
+          className="mt-3 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+        >
+          <Camera className="h-3.5 w-3.5" /> Add a screenshot
+        </button>
+      )}
+
+      <button
+        onClick={() => {
+          dropMicRequest();
+          onSubmit(text, audio, importance);
+        }}
+        disabled={!canSend}
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+      >
+        <Send className="h-4 w-4" /> Send idea
+      </button>
+    </div>
+  );
+}

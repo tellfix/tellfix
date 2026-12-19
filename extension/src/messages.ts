@@ -1,0 +1,56 @@
+import type { BridgeReport } from "@tellfix/widget/extension-bridge";
+import type { Account, ProjectSummary } from "./api.ts";
+
+// What the popup and the content script ask the background, and what it
+// answers. Every answer is wrapped: { ok: true, result } or { ok: false, error }.
+
+/** From the popup, about the tab it was opened over. */
+export type PopupMessage =
+  | { type: "status"; tabId: number }
+  | { type: "sign-in" }
+  | { type: "cancel-sign-in" }
+  | { type: "sign-out" }
+  | { type: "refresh-projects" }
+  | { type: "choose-project"; tabId: number; projectId: string }
+  | { type: "open"; tabId: number };
+
+/** A report as the content script passes it on: runtime messages carry
+ *  JSON, so each file travels as a `data:` URL. */
+export type WireReport = Omit<BridgeReport, "screenshot" | "session" | "audio"> & {
+  screenshot?: string;
+  session?: string;
+  audio?: string;
+};
+
+/** From a tab's content script, for the widget the extension put there,
+ *  with the key the widget was opened with. */
+export type ContentMessage = { type: "capture"; key: string } | { type: "report"; key: string; report: WireReport };
+
+/** A sign-in in progress, as the popup shows it. */
+export interface LoginView {
+  userCode: string;
+  verificationUrl: string;
+}
+
+/** Everything the popup draws. */
+export interface Status {
+  account: Account | null;
+  /** A sign-in waiting for its approval in the dashboard. */
+  login: LoginView | null;
+  /** Why the last sign-in ended without one, until the next starts. */
+  loginError: string | null;
+  projects: ProjectSummary[];
+  /** The project this tab's reports go to, if there is one yet. */
+  projectId: string | null;
+  page: { ok: true; origin: string | null } | { ok: false; reason: string };
+}
+
+export type Answer<T> = { ok: true; result: T } | { ok: false; error: string };
+
+/** Send `message` to the background and unwrap its answer. */
+export async function ask<T>(send: (message: unknown) => Promise<unknown>, message: PopupMessage | ContentMessage): Promise<T> {
+  const answer = (await send(message)) as Answer<T> | undefined;
+  if (!answer) throw new Error("The Tellfix extension didn't answer. Try again.");
+  if (!answer.ok) throw new Error(answer.error);
+  return answer.result;
+}

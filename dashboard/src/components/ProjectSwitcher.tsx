@@ -1,0 +1,299 @@
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import type { Project } from "@tellfix/shared";
+
+import { track } from "../lib/analytics";
+import { api, isAuthRedirect } from "../lib/api";
+import { groupByTeam, newProjectTeam } from "../lib/team";
+import { cn, normalizeOrigin } from "../lib/utils";
+
+export function ProjectSwitcher({
+  current,
+  projects,
+  onCreated,
+}: {
+  /** null = the all-projects view. */
+  current: Project | null;
+  projects: Project[];
+  onCreated: (project: Project) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [domain, setDomain] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const navigate = useNavigate();
+  const groups = groupByTeam(projects);
+
+  const optionIds = [
+    ...(projects.length > 1 ? ["all"] : []),
+    ...groups.flatMap(({ projects: inTeam }) => inTeam.map((p) => p.id)),
+  ];
+  const selectedIndex = Math.max(0, optionIds.indexOf(current ? current.id : "all"));
+
+  function openMenu() {
+    setActiveIndex(selectedIndex);
+    setOpen(true);
+  }
+
+  function close(restoreFocus = true) {
+    setOpen(false);
+    setCreating(false);
+    setName("");
+    setDomain("");
+    setError(null);
+    if (restoreFocus) triggerRef.current?.focus();
+  }
+
+  function focusOption(index: number) {
+    const options = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    if (options.length === 0) return;
+    const clamped = ((index % options.length) + options.length) % options.length;
+    setActiveIndex(clamped);
+    options[clamped]?.focus();
+  }
+
+  function handleListKeyDown(e: React.KeyboardEvent) {
+    if (creating) return;
+    const options = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    if (options.length === 0) return;
+    const focused = options.indexOf(document.activeElement as HTMLButtonElement);
+    const currentIdx = focused >= 0 ? focused : activeIndex;
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      focusOption(focused < 0 ? 0 : currentIdx + 1);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      focusOption(focused < 0 ? options.length - 1 : currentIdx - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      focusOption(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      focusOption(options.length - 1);
+    }
+  }
+
+  useEffect(() => {
+    if (!open || creating) return;
+    const options = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    options[selectedIndex]?.focus();
+  }, [open, creating, selectedIndex]);
+
+  useEffect(() => {
+    // Not while a create is out: closing would wipe the form, and its error
+    // would only turn up on the next open.
+    if (!open || busy) return;
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && e.target instanceof Node && !ref.current.contains(e.target)) close(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    };
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, busy]);
+
+  async function create(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim() || busy) return;
+    const origin = domain.trim() ? normalizeOrigin(domain) : null;
+    if (domain.trim() && !origin) {
+      setError("Enter a domain like myapp.com or *.myapp.com");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const teamId = newProjectTeam(current, projects);
+      const project = await api.createProject({
+        name: name.trim(),
+        ...(origin ? { allowedOrigins: [origin] } : {}),
+        ...(teamId ? { teamId } : {}),
+      });
+      track("project_created", { first: false });
+      onCreated(project);
+      close();
+      navigate(`/projects/${project.id}`);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  let optionCursor = 0;
+
+  return (
+    <div ref={ref} className="relative min-w-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => {
+          if (busy) return;
+          if (open) close();
+          else openMenu();
+        }}
+        onKeyDown={(e) => {
+          if (busy) return;
+          if (!open && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            openMenu();
+          } else if (open) {
+            handleListKeyDown(e);
+          }
+        }}
+        className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-interactive px-2.5 py-2 text-left text-sm text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {current?.name ?? "All projects"}
+        </span>
+        <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+      </button>
+
+      {open && (
+        // Under the trigger above it, a raised surface like the other menus.
+        <div className="absolute left-0 right-0 top-full z-20 mt-1 min-w-48 overflow-hidden rounded-xl bg-elevated shadow-3xl">
+          {/* a long list scrolls itself, not the page behind it */}
+          <ul
+            ref={listRef}
+            role="listbox"
+            onKeyDown={handleListKeyDown}
+            className="max-h-64 overflow-y-auto overscroll-contain py-1"
+          >
+            {projects.length > 1 && (() => {
+              const idx = optionCursor++;
+              return (
+                <li className="pb-2">
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={current === null}
+                    tabIndex={activeIndex === idx ? 0 : -1}
+                    onFocus={() => setActiveIndex(idx)}
+                    onClick={() => {
+                      close();
+                      if (current !== null) navigate("/projects/all");
+                    }}
+                    className={cn(
+                      "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus focus-visible:ring-inset",
+                      current === null ? "text-emphasis" : "text-default",
+                    )}
+                  >
+                    <span className="min-w-0 flex-1 truncate">All projects</span>
+                    {current === null && <Check className="h-3.5 w-3.5 shrink-0 text-muted" />}
+                  </button>
+                </li>
+              );
+            })()}
+            {groups.map(({ team, projects: inTeam }) => (
+              <li key={team.id} role="presentation">
+                {/* Headings only once there is more than one Team to tell apart. */}
+                {groups.length > 1 && (
+                  <p className="truncate px-3 pb-1 pt-2 text-xs text-muted">
+                    {team.name}
+                  </p>
+                )}
+                <ul role="group" aria-label={team.name}>
+                  {inTeam.map((p) => {
+                    const idx = optionCursor++;
+                    return (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={p.id === current?.id}
+                          tabIndex={activeIndex === idx ? 0 : -1}
+                          onFocus={() => setActiveIndex(idx)}
+                          onClick={() => {
+                            close();
+                            if (p.id !== current?.id) navigate(`/projects/${p.id}`);
+                          }}
+                          className={cn(
+                            "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus focus-visible:ring-inset",
+                            p.id === current?.id ? "text-emphasis" : "text-default",
+                          )}
+                        >
+                          <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                          {p.id === current?.id && <Check className="h-3.5 w-3.5 shrink-0 text-muted" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            ))}
+          </ul>
+          <div className="pt-1">
+            {creating ? (
+              <form onSubmit={create} className="space-y-2.5 p-2.5">
+                <div className="space-y-1">
+                  <label htmlFor="new-project-name" className="block text-xs text-muted">
+                    Project name
+                  </label>
+                  <input
+                    id="new-project-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Project name"
+                    autoFocus
+                    disabled={busy}
+                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label htmlFor="new-project-domain" className="block text-xs text-muted">
+                    Domain (optional) - e.g. myapp.com or *.myapp.com
+                  </label>
+                  <input
+                    id="new-project-domain"
+                    value={domain}
+                    onChange={(e) => {
+                      setDomain(e.target.value);
+                      setError(null);
+                    }}
+                    placeholder="myapp.com or *.myapp.com"
+                    disabled={busy}
+                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={busy || !name.trim()}
+                  className="h-8 w-full rounded-md bg-brand text-sm text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {busy ? "Creating…" : "Create project"}
+                </button>
+                {error && <p className="px-0.5 text-xs text-error">{error}</p>}
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreating(true)}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus focus-visible:ring-inset"
+              >
+                <Plus className="h-3.5 w-3.5" /> New project
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,85 @@
+import { ChevronRight } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { track } from "../lib/analytics";
+import { API_URL } from "../lib/authConfig";
+import { EARLY_SNIPPET_HASH, EARLY_TAG, installTabs, type InstallPlatform } from "../lib/snippet";
+import { cn } from "../lib/utils";
+import { CopyButton } from "./CopyButton";
+
+/** The install code, presented as a small code editor pane with a copy
+ *  action. With more than the web to choose from, it asks where Tellfix goes
+ *  first: one tab per platform whose SDK has shipped. On the web, under it,
+ *  folded away, is the optional <head> snippet that keeps errors from before
+ *  the widget loads. */
+export function InstallSnippet({ projectKey }: { projectKey: string }) {
+  const tabs = installTabs();
+  const [picked, setPicked] = useState<InstallPlatform>("web");
+  const tab = tabs.find((t) => t.platform === picked) ?? tabs[0];
+  if (!tab) return null;
+  const code = tab.code(projectKey, `${API_URL}/ingest`);
+  return (
+    <div>
+      {tabs.length > 1 && (
+        <div role="tablist" aria-label="Where will you add Tellfix?" className="mb-2 flex flex-wrap gap-1.5">
+          {tabs.map((t) => (
+            <button
+              key={t.platform}
+              type="button"
+              role="tab"
+              aria-selected={t.platform === tab.platform}
+              onClick={() => setPicked(t.platform)}
+              className={cn(
+                "h-7 rounded-md px-2.5 text-xs",
+                t.platform === tab.platform
+                  ? "bg-interactive-hover text-emphasis"
+                  : "text-muted hover:bg-interactive-hover hover:text-default",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <CodePane file={tab.file} code={code}>
+        <CopyButton text={code} label="Copy snippet" onCopied={() => track("install_snippet_copied")} />
+      </CodePane>
+      {tab.platform === "web" && (
+        <details className="group mt-3 text-sm">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-muted hover:text-emphasis [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden className="h-3.5 w-3.5 group-open:rotate-90" />
+            Optional: errors from before the widget loads
+          </summary>
+          <div className="mt-2 space-y-2">
+            <p className="text-muted">
+              Reports carry console errors from when the widget's script runs. To include earlier ones, such as an app
+              that fails while it starts, paste this as the first thing in <code>&lt;head&gt;</code>. It keeps up to 50
+              errors until the widget loads, and the page still logs them as before.
+            </p>
+            <CodePane file="<head>" code={EARLY_TAG}>
+              <CopyButton text={EARLY_TAG} label="Copy" />
+            </CodePane>
+            <p className="text-muted">
+              If your Content Security Policy blocks inline scripts, add <code className="break-all">{EARLY_SNIPPET_HASH}</code> to{" "}
+              <code>script-src</code> (it matches only the snippet pasted unchanged), or give the script your nonce.
+            </p>
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function CodePane({ file, code, children }: { file: string; code: string; children: ReactNode }) {
+  return (
+    <div className="overflow-hidden rounded-xl bg-elevated">
+      <div className="flex items-center justify-between px-3 pt-2">
+        <span className="text-xs text-muted">{file}</span>
+        {children}
+      </div>
+      <code className="block overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-relaxed text-default">
+        {code}
+      </code>
+    </div>
+  );
+}

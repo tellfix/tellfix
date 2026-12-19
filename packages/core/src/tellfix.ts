@@ -1,0 +1,191 @@
+import type { Identity, ReportField, WidgetAccess } from "@tellfix/shared";
+import type { ScreenshotOptions } from "./capture.ts";
+import { createDraft, type BeforeSend, type Draft, type DraftOptions } from "./draft.ts";
+import { defaultCaptureLoader, preloadCapture, type CaptureLoader } from "./loader.ts";
+import { captureErrors, type ErrorLog } from "./metadata.ts";
+import { captureTrail, type Trail, type TrailOptions } from "./trail.ts";
+import type { PrivacyOptions } from "./privacy.ts";
+import type { RecordingOptions } from "./session.ts";
+import { readSentry, sendSentryFeedback, type SentrySource } from "./sentry.ts";
+import { SHOW_WIDGET, type SubmitResult, type Transport } from "./transport.ts";
+
+export interface TellfixOptions {
+  /** Where finished reports go. */
+  transport: Transport;
+  /** Who is filing. Can be set later with `identify()`. */
+  identity?: Identity;
+  /** Your app's own details for every report (clinic, plan, ...). Can be set
+   *  later with `setFields()`. */
+  fields?: ReportField[];
+  /** Hold back more of the page: mask text in recordings, cover it in
+   *  screenshots. All off by default. */
+  privacy?: PrivacyOptions;
+  /** Collect the page's console errors and uncaught exceptions for bug
+   *  reports. Default true. With false, `console.error` is never patched and
+   *  reports carry an empty list. Or a log from `captureErrors()` started
+   *  earlier, to keep what was logged before the engine was created; the
+   *  engine then owns it and stops it on `destroy()`. */
+  consoleErrors?: boolean | ErrorLog;
+  /** Keep the page's recent console messages (errors and warnings, unless
+   *  asked for every level) and the requests it makes (method, address,
+   *  status and time, never headers or bodies), each with its time, for bug
+   *  reports. Default true. False keeps neither; `consoleErrors: false`
+   *  leaves the console alone here too. Or a trail from `captureTrail()`
+   *  started earlier; the engine then owns it and stops it on `destroy()`. */
+  trail?: boolean | TrailOptions | Trail;
+  /** Where a bug report's Sentry ids (last error event, replay, trace) come
+   *  from, read when the page is captured. Your Sentry namespace (`import *
+   *  as Sentry from "@sentry/browser"`), or ids passed by hand (`{ eventId,
+   *  replayId, traceId, dsn }`). Default true: `window.Sentry` when the page
+   *  has one. False reads nothing. Only ids are read, never what an event
+   *  holds. Can be changed later with `setSentry()`. */
+  sentry?: SentrySource;
+  /** Also file each report in Sentry's own User Feedback, beside the error it
+   *  points at, through the Sentry SDK above. Default false: it sends the
+   *  user's words to Sentry. */
+  sentryFeedback?: boolean;
+  /** Session recordings: whether to record narration over the mic (default
+   *  yes), and extra rrweb options. */
+  recording?: RecordingOptions;
+  /** Screenshot tuning: pixel density, asset timeout, size budget. */
+  screenshot?: ScreenshotOptions;
+  /** How rrweb and modern-screenshot are loaded. Default `import()`, which a
+   *  bundler splits into chunks of their own; supply your own to load them
+   *  from somewhere else. */
+  loader?: CaptureLoader;
+  /** Sees every finished report before it goes to the transport, to scrub what
+   *  the host may not send (console errors, the URL's query string, identity)
+   *  or return null to drop it. Submit then rejects, so the UI does not claim
+   *  it was sent. */
+  beforeSend?: BeforeSend;
+  /** Called after every successful submit. */
+  onSubmitted?: (result: SubmitResult) => void;
+}
+
+/** One embedded Tellfix. Collects console errors from the moment it is
+ *  created (unless `consoleErrors: false`) and hands out drafts; `destroy()`
+ *  undoes all of it. */
+export interface Tellfix {
+  /** Who files from now on. `null` (or `undefined`) forgets them, for a
+   *  sign-out, so later reports carry no identity. */
+  identify(identity: Identity | null | undefined): void;
+  /** Replaces the details sent with every report from now on. */
+  setFields(fields: ReportField[]): void;
+  /** Where Sentry ids come from from now on: your Sentry namespace, ids
+   *  passed by hand, `true` for `window.Sentry`, or `false` for none. */
+  setSentry(source: SentrySource): void;
+  /** A new report. Throws once the instance is destroyed: its drafts would
+   *  have no console-error log and nothing to cancel them. */
+  draft(options?: DraftOptions): Draft;
+  /** Start loading the capture libraries through this instance's loader, so
+   *  the first capture isn't waiting on the network. A UI calls this when it
+   *  opens. */
+  preloadCapture(): void;
+  /** Whether a UI should show on this page view, as the transport says (a
+   *  project can be for review-link visitors only); shows when it says
+   *  nothing or fails. Never rejects. */
+  access(): Promise<WidgetAccess>;
+  /** Whether a UI should hold its launcher back until `access()` answers, as
+   *  the transport says: only for a project that hid the widget last time.
+   *  Otherwise the launcher shows at once and goes if `access()` says so. */
+  holdForAccess(): boolean;
+  /** Cancel every draft and stop collecting console errors. Final: after it,
+   *  `draft()` throws, the other methods do nothing, and calling `destroy()`
+   *  again is harmless. */
+  destroy(): void;
+}
+
+export function createTellfix({
+  transport,
+  identity,
+  fields,
+  privacy,
+  consoleErrors = true,
+  trail: trailOption = true,
+  sentry = true,
+  sentryFeedback = false,
+  recording,
+  screenshot,
+  loader = defaultCaptureLoader,
+  beforeSend,
+  onSubmitted,
+}: TellfixOptions): Tellfix {
+  let who = identity;
+  let details = fields;
+  let sentrySource = sentry;
+  const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
+  const trail = startTrail(trailOption, consoleErrors !== false);
+  const drafts = new Set<Draft>();
+  let destroyed = false;
+
+  return {
+    identify(next) {
+      if (!destroyed) who = next ?? undefined;
+    },
+    setFields(next) {
+      if (!destroyed) details = next;
+    },
+    setSentry(next) {
+      if (!destroyed) sentrySource = next;
+    },
+    draft(options) {
+      if (destroyed) throw new Error("This Tellfix was destroyed - create a new one");
+      const draft = createDraft(
+        {
+          transport,
+          identity: () => who,
+          fields: () => details,
+          consoleErrors: () => errors?.snapshot() ?? [],
+          trail: (until) => trail?.hold(until),
+          sentry: () => readSentry(sentrySource),
+          ...(sentryFeedback && {
+            sentryFeedback: (report, result) => sendSentryFeedback(sentrySource, report, result.id),
+          }),
+          privacy,
+          screenshot,
+          recording,
+          loader,
+          beforeSend,
+          onSubmitted,
+        },
+        options,
+      );
+      drafts.add(draft);
+      return draft;
+    },
+    preloadCapture() {
+      if (!destroyed) preloadCapture(loader);
+    },
+    access() {
+      if (destroyed || !transport.access) return Promise.resolve(SHOW_WIDGET);
+      // A transport of the host's own that fails to answer shows the widget.
+      return Promise.resolve()
+        .then(() => transport.access?.() ?? SHOW_WIDGET)
+        .catch(() => SHOW_WIDGET);
+    },
+    holdForAccess() {
+      if (destroyed) return false;
+      try {
+        return transport.holdForAccess?.() ?? false;
+      } catch {
+        return false;
+      }
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      for (const draft of drafts) draft.cancel();
+      drafts.clear();
+      errors?.stop();
+      trail?.stop();
+    },
+  };
+}
+
+/** The trail `option` asks for. With the console turned off (`consoleErrors:
+ *  false`), a trail made here leaves it alone unless told otherwise. */
+function startTrail(option: boolean | TrailOptions | Trail, console: boolean): Trail | null {
+  if (option === false) return null;
+  if (option !== true && "snapshot" in option) return option;
+  return captureTrail({ ...(!console && { console: false }), ...(option === true ? {} : option) });
+}

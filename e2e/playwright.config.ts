@@ -1,0 +1,153 @@
+import { defineConfig, devices } from "@playwright/test";
+
+import {
+  DASHBOARD_URL,
+  FAKE_CLICKUP_APP,
+  FAKE_CLICKUP_PORT,
+  FAKE_CLICKUP_URL,
+  FAKE_TRELLO_APP,
+  FAKE_TRELLO_PORT,
+  FAKE_TRELLO_URL,
+  FAKE_ADO_PORT,
+  FAKE_ADO_URL,
+  FAKE_JIRA_URL,
+  FAKE_SHORTCUT_PORT,
+  FAKE_SHORTCUT_TOKEN,
+  FAKE_SHORTCUT_URL,
+  FAKE_GITLAB_PORT,
+  FAKE_GITLAB_URL,
+  FAKE_SLACK_URL,
+  PARTS_API_URL,
+  PARTS_BACKEND_LOG,
+  PARTS_DASHBOARD_PORT,
+  PARTS_DASHBOARD_URL,
+  fakeJiraEnv,
+  WIDGET_PORT,
+  WIDGET_URL,
+  fakeSlackEnv,
+  partsBackendEnv,
+} from "./env.ts";
+import { backendServer, dashboardServer } from "./servers.ts";
+
+// The real backend and dashboard over Postgres. The backend's database is
+// recreated on every run (backend/scripts/reset-e2e-db.ts), which also proves
+// the migrations apply from scratch. Every person a test signs in records a
+// video into test-results/. SLOW_MO (ms) slows each action down for a video a
+// person can follow.
+
+const slowMo = Number(process.env.SLOW_MO ?? 0);
+
+export default defineConfig({
+  testDir: "./tests",
+  // one database: tests share it, so they run one at a time
+  workers: 1,
+  fullyParallel: false,
+  forbidOnly: Boolean(process.env.CI),
+  timeout: 120_000,
+  expect: { timeout: 15_000 },
+  reporter: [["list"], ["html", { open: "never" }]],
+  use: {
+    ...devices["Desktop Chrome"],
+    baseURL: DASHBOARD_URL,
+    viewport: { width: 1280, height: 800 },
+    trace: "retain-on-failure",
+    launchOptions: { slowMo },
+  },
+  webServer: [
+    backendServer,
+    {
+      command: "pnpm exec tsx scripts/fake-azure-devops.ts",
+      cwd: "../backend",
+      url: FAKE_ADO_URL,
+      env: { FAKE_ADO_PORT: String(FAKE_ADO_PORT) },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-slack.ts",
+      cwd: "../backend",
+      url: `${FAKE_SLACK_URL}/apps`,
+      env: fakeSlackEnv,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-jira.ts",
+      cwd: "../backend",
+      url: FAKE_JIRA_URL,
+      env: fakeJiraEnv,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-shortcut.ts",
+      cwd: "../backend",
+      url: `${FAKE_SHORTCUT_URL}/acme/stories`,
+      env: { FAKE_SHORTCUT_PORT: String(FAKE_SHORTCUT_PORT), FAKE_SHORTCUT_TOKEN },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-gitlab.ts",
+      cwd: "../backend",
+      url: `${FAKE_GITLAB_URL}/issues`,
+      env: { FAKE_GITLAB_PORT: String(FAKE_GITLAB_PORT) },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-clickup.ts",
+      cwd: "../backend",
+      url: `${FAKE_CLICKUP_URL}/settings/apps`,
+      env: {
+        FAKE_CLICKUP_PORT: String(FAKE_CLICKUP_PORT),
+        FAKE_CLICKUP_CLIENT_ID: FAKE_CLICKUP_APP.clientId,
+        FAKE_CLICKUP_CLIENT_SECRET: FAKE_CLICKUP_APP.clientSecret,
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-trello.ts",
+      cwd: "../backend",
+      url: `${FAKE_TRELLO_URL}/apps`,
+      env: {
+        FAKE_TRELLO_PORT: String(FAKE_TRELLO_PORT),
+        FAKE_TRELLO_CLIENT_ID: FAKE_TRELLO_APP.clientId,
+        FAKE_TRELLO_CLIENT_SECRET: FAKE_TRELLO_APP.clientSecret,
+        // Under a minute: every call the backend makes refreshes the token first.
+        FAKE_TRELLO_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    dashboardServer,
+    // A backend built from parts over the same database (tests/parts.spec.ts),
+    // and a dashboard of its own in front of it.
+    {
+      command: `pnpm exec tsx scripts/e2e-parts-backend.ts > "${PARTS_BACKEND_LOG}" 2>&1`,
+      cwd: "../backend",
+      url: `${PARTS_API_URL}/health`,
+      env: partsBackendEnv,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: `pnpm exec vite --port ${PARTS_DASHBOARD_PORT} --strictPort`,
+      cwd: "../dashboard",
+      url: PARTS_DASHBOARD_URL,
+      env: { VITE_API_URL: PARTS_API_URL },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    // The widget's dev harness pages, on a host page of their own
+    // (tests/widget-isolation.spec.ts).
+    {
+      command: `pnpm exec vite --port ${WIDGET_PORT} --strictPort`,
+      cwd: "../widget",
+      url: `${WIDGET_URL}/hostile.html`,
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+  ],
+});

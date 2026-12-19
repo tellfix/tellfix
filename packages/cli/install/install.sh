@@ -1,0 +1,132 @@
+#!/bin/sh
+# Installs the Tellfix CLI, `tellfix`, on macOS or Linux:
+#
+#   curl -fsSL https://tellfix.app/install.sh | sh
+#
+# It downloads the build for this machine from tellfix.app, checks it against
+# the release's SHA-256 checksums, checks that it runs, and only then puts it
+# in ~/.tellfix/bin. It needs no Node and no root. Run it again to update.
+#
+#   TELLFIX_VERSION=0.3.0       install that version instead of the newest
+#   TELLFIX_INSTALL_DIR=<dir>   install there instead of ~/.tellfix/bin
+#
+# On Windows, in PowerShell: irm https://tellfix.app/install.ps1 | iex
+
+# All in one function, called on the last line: a download cut short runs
+# nothing.
+main() {
+  set -eu
+  base="${TELLFIX_DOWNLOAD_URL:-https://tellfix.app/cli}"
+  dir="${TELLFIX_INSTALL_DIR:-$HOME/.tellfix/bin}"
+
+  case "$(uname -s)" in
+    Darwin) os=darwin ;;
+    Linux) os=linux ;;
+    *) fail "there is no tellfix for $(uname -s). On Windows, run in PowerShell: irm https://tellfix.app/install.ps1 | iex" ;;
+  esac
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=x64 ;;
+    arm64 | aarch64) arch=arm64 ;;
+    *) fail "there is no tellfix for $(uname -m) processors" ;;
+  esac
+  # A shell running under Rosetta on an Apple silicon Mac: the native build.
+  if [ "$os" = darwin ] && [ "$arch" = x64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then
+    arch=arm64
+  fi
+  libc=""
+  # musl (Alpine and the like), asked of the C library itself: a glibc system
+  # can have musl's loader installed beside its own.
+  if [ "$os" = linux ] && { [ -f /etc/alpine-release ] || ldd --version 2>&1 | grep -qi musl; }; then
+    libc=-musl
+  fi
+  file="tellfix-$os-$arch$libc.gz"
+
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+
+  version="${TELLFIX_VERSION:-}"
+  if [ -z "$version" ]; then
+    download "$base/latest" "$tmp/latest"
+    version="$(tr -d ' \r\n' < "$tmp/latest")"
+  fi
+  version="${version#v}"
+  case "$version" in
+    "" | *[!0-9A-Za-z.-]*) fail "\"$version\" is not a tellfix version" ;;
+  esac
+
+  say "Downloading tellfix $version for $os-$arch$libc..."
+  download "$base/v$version/$file" "$tmp/$file"
+  download "$base/v$version/SHA256SUMS" "$tmp/SHA256SUMS"
+
+  expected="$(awk -v name="$file" '$2 == name { print $1 }' "$tmp/SHA256SUMS")"
+  [ -n "$expected" ] || fail "tellfix $version has no checksum for $file"
+  if command -v sha256sum > /dev/null 2>&1; then
+    actual="$(sha256sum "$tmp/$file" | cut -d ' ' -f 1)"
+  elif command -v shasum > /dev/null 2>&1; then
+    actual="$(shasum -a 256 "$tmp/$file" | cut -d ' ' -f 1)"
+  else
+    fail "checking the download needs sha256sum or shasum, and this machine has neither"
+  fi
+  [ "$actual" = "$expected" ] || fail "the download does not match its checksum, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app"
+
+  gzip -dc "$tmp/$file" > "$tmp/tellfix"
+  chmod 755 "$tmp/tellfix"
+  if ! "$tmp/tellfix" --version > /dev/null 2>&1; then
+    if [ -n "$libc" ]; then
+      fail "tellfix needs the C++ runtime on Alpine and other musl systems: install it (apk add libstdc++) and run this again"
+    fi
+    fail "the downloaded tellfix does not run on this machine"
+  fi
+
+  mkdir -p "$dir"
+  mv -f "$tmp/tellfix" "$dir/tellfix"
+  say "Installed tellfix $version to $dir/tellfix"
+
+  case ":${PATH:-}:" in
+    *":$dir:"*)
+      say ""
+      say "Next: tellfix login"
+      ;;
+    *)
+      say ""
+      say "Add it to your PATH, then open a new terminal:"
+      say ""
+      case "${SHELL:-}" in
+        */fish) say "  fish_add_path $dir" ;;
+        */zsh) say "  echo 'export PATH=\"$dir:\$PATH\"' >> ~/.zshrc" ;;
+        */bash)
+          # Terminal on a Mac opens login shells, which read ~/.bash_profile.
+          # The ~ is for the person to type, so it stays unexpanded.
+          rc=.bashrc
+          if [ "$os" = darwin ]; then rc=.bash_profile; fi
+          say "  echo 'export PATH=\"$dir:\$PATH\"' >> ~/$rc"
+          ;;
+        *) say "  export PATH=\"$dir:\$PATH\"   (in your shell's startup file)" ;;
+      esac
+      say ""
+      say "Or run it now as $dir/tellfix login"
+      ;;
+  esac
+}
+
+say() {
+  printf '%s\n' "$*"
+}
+
+fail() {
+  printf 'tellfix install: %s\n' "$*" >&2
+  exit 1
+}
+
+# To a file, with curl or else wget. Any HTTP error fails.
+download() {
+  if command -v curl > /dev/null 2>&1; then
+    curl --fail --silent --show-error --location --output "$2" "$1" || fail "could not download $1"
+  elif command -v wget > /dev/null 2>&1; then
+    wget --quiet --output-document="$2" "$1" || fail "could not download $1"
+  else
+    fail "downloading needs curl or wget, and this machine has neither"
+  fi
+}
+
+main "$@"

@@ -1,0 +1,66 @@
+@import "tailwindcss";
+@import "./styles/primitives.css";
+@import "./styles/tokens.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/* ============================================================
+   TELLFIX WIDGET - shadow-scoped design tokens
+   Same two-layer system as the site and the dashboard, but this CSS is
+   injected into the widget's Shadow DOM. `:root` is rewritten to
+   `:host` at inject time (embed.ts) because `:root` never matches
+   inside a shadow tree. The app renders inside a `.bb-root`
+   wrapper that also carries `.dark` unless the host asked for the
+   light theme (lib/theme.ts), so the `.dark` overrides apply then.
+   ============================================================ */
+
+@theme inline {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --shadow-button: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(0, 0, 0, 0.6);
+  --shadow-3xl: 0 16px 48px -12px rgba(0, 0, 0, 0.6);
+}
+
+@layer base {
+  .bb-root {
+    /* The host element is pinned to `all: initial` (HOST_CSS in
+       lib/shadow-host.ts), which also drops what the preflight sets on
+       `:host`, and leaves nothing inherited from the page. What the
+       screens inherit starts here. `all` leaves `direction` alone, so an
+       RTL page's would still flow in: the widget's text is English. */
+    direction: ltr;
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    tab-size: 4;
+    color-scheme: light;
+    color: var(--text-emphasis);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    letter-spacing: -0.011em;
+  }
+  .bb-root.dark {
+    color-scheme: dark;
+  }
+}
+
+/* ============================================================
+   TOUCH - no visual change at rest. Nothing in the widget moves:
+   no keyframes, no eased state changes, no press dip (the design
+   rules in design-rules.test.ts). Hover colours change at once.
+   ============================================================ */
+
+@layer base {
+  .bb-root {
+    /* No grey flash over a tapped control on iOS and Android: each one
+       answers the press with its own hover colour. Inherited, so set once. */
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* A tap fires at once instead of waiting out a double-tap zoom, and a
+     long press on a control doesn't select its label. Text the user
+     reads (error messages) stays selectable. */
+  .bb-root :where(button, a) {
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}

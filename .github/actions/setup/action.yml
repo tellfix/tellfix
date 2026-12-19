@@ -1,0 +1,27 @@
+# Node, pnpm and the workspace's node_modules. node_modules itself is cached,
+# keyed on the lockfile: a hit skips `pnpm install` entirely. Runs on main save
+# the cache every pull request reads, so a PR misses only when it changes the
+# lockfile.
+name: Setup
+description: Node 24, pnpm and node_modules from cache
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      with:
+        node-version: 24
+    - id: modules
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+      with:
+        path: |
+          node_modules
+          */node_modules
+          packages/*/node_modules
+          integrations/*/node_modules
+        key: node-modules-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: |
+          node-modules-${{ runner.os }}-${{ runner.arch }}-node24-
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile

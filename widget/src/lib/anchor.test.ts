@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { onScreen, placePopover } from "./anchor.ts";
+
+const viewport = { width: 1000, height: 800 };
+const size = { width: 320, height: 240 };
+
+describe("placePopover", () => {
+  it("goes below the anchor, lined up with its left edge", () => {
+    expect(placePopover({ x: 100, y: 100, width: 80, height: 30 }, size, viewport)).toEqual({ left: 100, top: 138 });
+  });
+
+  it("goes above when only that fits", () => {
+    expect(placePopover({ x: 100, y: 700, width: 80, height: 30 }, size, viewport)).toEqual({ left: 100, top: 452 });
+  });
+
+  it("stays on screen for an anchor at an edge, or bigger than the screen", () => {
+    expect(placePopover({ x: 900, y: 100, width: 80, height: 30 }, size, viewport).left).toBe(672);
+    expect(placePopover({ x: -50, y: -400, width: 2000, height: 2000 }, size, viewport)).toEqual({ left: 8, top: 552 });
+  });
+});
+
+describe("onScreen", () => {
+  it("is false for a box with no size, or wholly out of view", () => {
+    expect(onScreen({ x: 0, y: 0, width: 0, height: 0 }, viewport)).toBe(false);
+    expect(onScreen({ x: 10, y: -100, width: 10, height: 50 }, viewport)).toBe(false);
+    expect(onScreen({ x: 10, y: -20, width: 10, height: 50 }, viewport)).toBe(true);
+    expect(onScreen({ x: 1000, y: 10, width: 10, height: 50 }, viewport)).toBe(false);
+  });
+});

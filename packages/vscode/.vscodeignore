@@ -1,0 +1,8 @@
+# The .vsix carries the bundle and what the stores show; the source and the
+# tests stay here.
+**
+!dist/extension.js
+!media/**
+!package.json
+!README.md
+!LICENSE

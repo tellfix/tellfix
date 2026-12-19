@@ -1,0 +1,27 @@
+---
+const user = Astro.locals.user;
+const identity = user ? JSON.stringify({ id: user.id, email: user.email, name: user.name }) : undefined;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Astro</title>
+    {identity && <meta name="tellfix-user" content={identity} />}
+  </head>
+  <body>
+    <slot />
+    <script>
+      import { init } from "@tellfix/web";
+
+      const user = document.querySelector<HTMLMetaElement>('meta[name="tellfix-user"]')?.content;
+      const tellfix = init({
+        projectKey: "pk_your_project_key",
+        endpoint: "https://app.tellfix.app/ingest",
+        identity: user ? JSON.parse(user) : undefined,
+      });
+      document.querySelector("#report-bug")?.addEventListener("click", () => tellfix.open());
+    </script>
+  </body>
+</html>

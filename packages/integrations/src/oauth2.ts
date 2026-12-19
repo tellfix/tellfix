@@ -1,0 +1,150 @@
+import { errorMessage, type FetchLike } from "./destination.ts";
+import { base64url, utf8 } from "./encoding.ts";
+import { isRecord } from "./github/client.ts";
+
+// The OAuth 2.0 authorization code grant with PKCE and refresh tokens, as
+// tools with short-lived access tokens use it (Trello through Atlassian;
+// Asana, Notion and monday next). Each tool gives its endpoints, scopes and
+// whether its token endpoint takes JSON or a form; the rest is the same.
+
+const TIMEOUT_MS = 15_000;
+
+export interface OAuth2ClientOptions {
+  clientId: string;
+  clientSecret: string;
+  /** Where the tool sends the browser back with `?code`: the app's redirect URL. */
+  redirectUri: string;
+  authorizeUrl: string;
+  tokenUrl: string;
+  /** Sent space-separated. */
+  scopes: readonly string[];
+  /** More query parameters for the authorize URL, such as `prompt`. */
+  authorizeParams?: Record<string, string>;
+  /** How the token endpoint takes its parameters. A form unless set. */
+  tokenBody?: "json" | "form";
+  /** The tool's name, for messages. */
+  name: string;
+  fetch?: FetchLike;
+  now?: () => number;
+}
+
+/** What the token endpoint handed back. */
+export interface OAuth2Tokens {
+  accessToken: string;
+  refreshToken: string;
+  /** Epoch milliseconds. */
+  expiresAt: number;
+}
+
+/**
+ * The token endpoint refused, or couldn't be reached (`status` 0). `code` is
+ * its `error` field; `rejected` is true when the grant itself is dead (an
+ * `invalid_grant`, a revoked or used refresh token): only signing in again
+ * brings it back. A refusal for anything else (the endpoint down, a bad
+ * client secret, which some servers answer `unauthorized_client` or
+ * `access_denied`) is ours to fix, so it isn't `rejected`: marking every
+ * connection for a reconnect over a bad deploy would be worse.
+ */
+export class OAuth2Error extends Error {
+  readonly status: number;
+  readonly code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "OAuth2Error";
+    this.status = status;
+    this.code = code;
+  }
+  get rejected(): boolean {
+    return this.code === "invalid_grant";
+  }
+}
+
+export interface OAuth2Client {
+  /** Where to send the browser. `state` comes back on the redirect: sign it,
+   *  and refuse a redirect whose state isn't yours. */
+  authorizeUrl(params: { state: string; codeChallenge: string }): string;
+  /** The tokens for a code, proved with the PKCE verifier it was asked with. */
+  exchangeCode(code: string, codeVerifier: string): Promise<OAuth2Tokens>;
+  /** A fresh access token. Refresh tokens may be single-use: store the new
+   *  one it returns (the old one is kept when none comes back). */
+  refresh(refreshToken: string): Promise<OAuth2Tokens>;
+}
+
+export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
+  const now = options.now ?? Date.now;
+
+  async function token(params: Record<string, string>, previous?: string): Promise<OAuth2Tokens> {
+    const doFetch = options.fetch ?? fetch;
+    // The client secret goes in the body, never in a URL or a log of one.
+    const all = { client_id: options.clientId, client_secret: options.clientSecret, ...params };
+    const json = options.tokenBody === "json";
+    let res: Response;
+    try {
+      res = await doFetch(options.tokenUrl, {
+        method: "POST",
+        headers: {
+          "content-type": json ? "application/json" : "application/x-www-form-urlencoded",
+          accept: "application/json",
+        },
+        body: json ? JSON.stringify(all) : new URLSearchParams(all).toString(),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch (err) {
+      throw new OAuth2Error(0, "network", `${options.name} sign-in could not be reached: ${errorMessage(err)}`);
+    }
+    const body: unknown = await res.json().catch(() => null);
+    const b = isRecord(body) ? body : {};
+    const access = str(b.access_token);
+    if (!res.ok || !access) {
+      const code = str(b.error) ?? "";
+      const description = str(b.error_description) ?? str(b.message);
+      throw new OAuth2Error(res.status, code, description || code || `${options.name} sign-in answered HTTP ${res.status}`);
+    }
+    const refresh = str(b.refresh_token) ?? previous;
+    if (!refresh) throw new OAuth2Error(res.status, "no_refresh_token", `${options.name} returned no refresh token`);
+    const expiresIn = typeof b.expires_in === "number" ? b.expires_in : Number(b.expires_in ?? 3600);
+    return {
+      accessToken: access,
+      refreshToken: refresh,
+      expiresAt: now() + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000,
+    };
+  }
+
+  return {
+    authorizeUrl({ state, codeChallenge }) {
+      const url = new URL(options.authorizeUrl);
+      url.search = new URLSearchParams({
+        client_id: options.clientId,
+        response_type: "code",
+        redirect_uri: options.redirectUri,
+        scope: options.scopes.join(" "),
+        state,
+        code_challenge: codeChallenge,
+        code_challenge_method: "S256",
+        ...options.authorizeParams,
+      }).toString();
+      return url.toString();
+    },
+    exchangeCode(code, codeVerifier) {
+      return token({
+        grant_type: "authorization_code",
+        code,
+        code_verifier: codeVerifier,
+        redirect_uri: options.redirectUri,
+      });
+    },
+    refresh(refreshToken) {
+      return token({ grant_type: "refresh_token", refresh_token: refreshToken }, refreshToken);
+    },
+  };
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === "string" && v ? v : undefined;
+}
+
+/** The S256 PKCE challenge for a verifier. */
+export async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", utf8(verifier));
+  return base64url(new Uint8Array(digest));
+}

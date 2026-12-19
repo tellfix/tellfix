@@ -1,0 +1,5 @@
+# One app embed block (blocks/tellfix.liquid) that adds the Tellfix widget
+# before </body> on every storefront page. Deployed with the app
+# (`shopify app deploy` from integrations/shopify).
+name = "Tellfix"
+type = "theme"

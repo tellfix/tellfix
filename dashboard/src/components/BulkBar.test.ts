@@ -1,0 +1,82 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { BulkBar } from "./BulkBar";
+import { TooltipProvider } from "./ui/tooltip";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+afterEach(() => {
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  document.body.innerHTML = "";
+});
+
+function mount(returnFocus: () => HTMLElement | null = () => null) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  const render = (count: number) =>
+    act(() =>
+      root.render(
+        // under the app's tooltip provider, as in main.tsx
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(BulkBar, { count, busy: false, error: null, onApply: vi.fn(), onClear: vi.fn(), returnFocus }),
+        ),
+      ),
+    );
+  const bar = () => host.querySelector('[role="toolbar"]');
+  return { render, bar };
+}
+
+describe("bulk bar", () => {
+  it("is fixed to the viewport, out of the page's flow", () => {
+    const { render, bar } = mount();
+    render(2);
+    // so opening it takes no room: the rows stay where the pointer is
+    expect(bar()?.parentElement?.className).toContain("fixed");
+  });
+
+  it("is there to use only while rows are ticked", () => {
+    const { render, bar } = mount();
+    render(0);
+    expect(bar()?.getAttribute("data-state")).toBe("closed");
+    expect(bar()?.hasAttribute("inert")).toBe(true);
+    expect(bar()?.className).toContain("invisible");
+    render(2);
+    expect(bar()?.getAttribute("data-state")).toBe("open");
+    expect(bar()?.hasAttribute("inert")).toBe(false);
+    expect(bar()?.className).not.toContain("invisible");
+  });
+
+  it("keeps saying how many it had once hidden", () => {
+    const { render, bar } = mount();
+    render(3);
+    render(0);
+    expect(bar()?.textContent).toContain("3 selected");
+    expect(bar()?.hasAttribute("inert")).toBe(true);
+  });
+
+  it("hands focus back to the list when it closes with focus on it", () => {
+    const row = document.body.appendChild(document.createElement("input"));
+    const { render, bar } = mount(() => row);
+    render(1);
+    const clear = [...(bar()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Clear");
+    act(() => clear?.focus());
+    render(0);
+    expect(document.activeElement).toBe(row);
+  });
+
+  it("leaves focus alone when it was elsewhere", () => {
+    const row = document.body.appendChild(document.createElement("input"));
+    const search = document.body.appendChild(document.createElement("input"));
+    const { render } = mount(() => row);
+    render(1);
+    act(() => search.focus());
+    render(0);
+    expect(document.activeElement).toBe(search);
+  });
+});

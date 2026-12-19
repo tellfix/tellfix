@@ -1,0 +1,90 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { IssueTriagePatch } from "@tellfix/shared";
+
+import { cn } from "../lib/utils";
+import { PriorityMenu, StatusMenu } from "./TriageControls";
+
+/**
+ * Shown while rows are ticked: one change for all of them.
+ *
+ * It floats over the bottom of the content column rather than sitting above
+ * the list, so ticking a row never pushes the rows down under the pointer. It
+ * stays mounted and is there or not at once, with no motion; closed, it is
+ * hidden and inert, so nothing in it can be reached, and focus that was in it
+ * goes back to the list. It never wraps: one line, the height the page leaves
+ * room for under the last row.
+ */
+export function BulkBar({
+  count,
+  busy,
+  error,
+  onApply,
+  onClear,
+  returnFocus,
+}: {
+  /** Ticked rows in view. Zero closes the bar. */
+  count: number;
+  busy: boolean;
+  error: string | null;
+  onApply: (patch: IssueTriagePatch) => void;
+  onClear: () => void;
+  /** Where focus goes if it was on the bar when the bar closed. */
+  returnFocus: () => HTMLElement | null | undefined;
+}) {
+  const open = count > 0;
+  // Hidden, it still says what it said, not "0 selected".
+  const [shown, setShown] = useState(count);
+  if (open && count !== shown) setShown(count);
+
+  // Inert drops focus to <body>; a keyboard user who pressed Clear carries on
+  // from the list instead of from the top of the page.
+  const bar = useRef<HTMLDivElement>(null);
+  const focusWasIn = useRef(false);
+  useLayoutEffect(() => {
+    if (open) return;
+    if (focusWasIn.current || bar.current?.contains(document.activeElement)) returnFocus()?.focus();
+    focusWasIn.current = false;
+  }, [open, returnFocus]);
+
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-20 flex justify-center px-4 sm:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] lg:left-60">
+      <div
+        ref={bar}
+        // Going inert can blur it before the effect looks, so note focus on the
+        // way in, and forget it only when focus moves on to something else.
+        onFocus={() => (focusWasIn.current = true)}
+        onBlur={(e) => {
+          if (e.relatedTarget && !bar.current?.contains(e.relatedTarget)) focusWasIn.current = false;
+        }}
+        role="toolbar"
+        aria-label="Change the selected reports"
+        data-state={open ? "open" : "closed"}
+        inert={!open}
+        className={cn(
+          "flex max-w-full items-center gap-2 rounded-xl bg-elevated px-3 py-2 shadow-3xl",
+          // there or not, with nothing in between
+          open ? "pointer-events-auto" : "invisible",
+        )}
+      >
+        <span className="shrink-0 text-xs text-emphasis">
+          <span className="tabular-nums">{shown}</span> selected
+        </span>
+        <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
+        <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
+        {error && (
+          <span title={error} className="min-w-0 truncate text-xs text-error">
+            {error}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={onClear}
+          disabled={busy}
+          className="ml-auto shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+        >
+          Clear
+        </button>
+      </div>
+    </div>
+  );
+}

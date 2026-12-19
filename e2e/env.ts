@@ -1,0 +1,161 @@
+import { basename } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// One place for the e2e stack's ports and settings, read by the Playwright
+// config (to boot the servers) and the tests. Its own database and ports, so
+// it never touches a dev stack or the backend's tests.
+
+export const API_PORT = 8798;
+export const DASHBOARD_PORT = 5184;
+/** The fake Azure DevOps (backend/scripts/fake-azure-devops.ts). */
+export const FAKE_ADO_PORT = 8799;
+/** The fake Slack (backend/scripts/fake-slack.ts). */
+export const FAKE_SLACK_PORT = 8797;
+/** The fake Jira Cloud and Atlassian sign-in (backend/scripts/fake-jira.ts).
+ *  Its two sites are this port on localhost and on 127.0.0.1. */
+export const FAKE_JIRA_PORT = 8791;
+/** The fake Shortcut (backend/scripts/fake-shortcut.ts). */
+export const FAKE_SHORTCUT_PORT = 8789;
+/** The fake GitLab (backend/scripts/fake-gitlab.ts). */
+export const FAKE_GITLAB_PORT = 8788;
+/** The fake ClickUp (backend/scripts/fake-clickup.ts). */
+export const FAKE_CLICKUP_PORT = 8800;
+/** The fake Trello (backend/scripts/fake-trello.ts). */
+export const FAKE_TRELLO_PORT = 8801;
+/** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
+ *  and a dashboard in front of it: tests/parts.spec.ts. */
+export const PARTS_API_PORT = 8796;
+/** A webhook receiver the webhook test runs itself (tests/webhook.spec.ts). */
+export const WEBHOOK_RECEIVER_PORT = 8795;
+/** A stand-in for Teams' Workflows and Discord the chat test runs itself
+ *  (tests/chat.spec.ts). */
+export const CHAT_RECEIVER_PORT = 8794;
+export const PARTS_DASHBOARD_PORT = 5186;
+/** A site with a strict Content Security Policy, which the browser extension
+ *  test serves itself (tests/browser-extension.spec.ts). */
+export const EXTENSION_SITE_PORT = 8793;
+/** The widget's dev server, for its harness pages: tests/widget-isolation.spec.ts. */
+export const WIDGET_PORT = 5187;
+export const WIDGET_URL = `http://localhost:${WIDGET_PORT}`;
+/** The frameworks test's apps (frameworks/apps.ts): one port each, from here up. */
+export const FRAMEWORKS_PORT = 5200;
+export const API_URL = `http://localhost:${API_PORT}`;
+export const PARTS_API_URL = `http://localhost:${PARTS_API_PORT}`;
+export const PARTS_DASHBOARD_URL = `http://localhost:${PARTS_DASHBOARD_PORT}`;
+export const DASHBOARD_URL = `http://localhost:${DASHBOARD_PORT}`;
+export const FAKE_ADO_URL = `http://localhost:${FAKE_ADO_PORT}`;
+export const FAKE_SLACK_URL = `http://localhost:${FAKE_SLACK_PORT}`;
+export const FAKE_JIRA_URL = `http://localhost:${FAKE_JIRA_PORT}`;
+
+/** The Atlassian app the fake Jira knows: the backend signs in as it, and the
+ *  fake signs its webhooks with the same secret. */
+export const FAKE_JIRA_APP = { clientId: "fake-jira-client-id", clientSecret: "fake-jira-client-secret" };
+
+export const FAKE_SHORTCUT_URL = `http://localhost:${FAKE_SHORTCUT_PORT}`;
+export const FAKE_CLICKUP_URL = `http://localhost:${FAKE_CLICKUP_PORT}`;
+export const FAKE_TRELLO_URL = `http://localhost:${FAKE_TRELLO_PORT}`;
+/** The API token the fake Shortcut accepts. */
+export const FAKE_SHORTCUT_TOKEN = "fake-shortcut-token";
+export const FAKE_GITLAB_URL = `http://localhost:${FAKE_GITLAB_PORT}`;
+
+/** The ClickUp OAuth app the fake ClickUp knows: the backend signs in as it. */
+export const FAKE_CLICKUP_APP = { clientId: "fake-clickup-client", clientSecret: "fake-clickup-secret" };
+
+/** The Trello OAuth 2.0 client the fake Trello knows: the backend signs in
+ *  as it, and the fake signs its webhooks with the secret. */
+export const FAKE_TRELLO_APP = { clientId: "fake-trello-client", clientSecret: "fake-trello-secret" };
+
+/** The Slack app the fake Slack knows: the backend signs in as it, and the
+ *  fake signs its events with the same secret. */
+export const FAKE_SLACK_APP = {
+  clientId: "fake-client-id",
+  clientSecret: "fake-client-secret",
+  signingSecret: "fake-signing-secret",
+};
+
+// One database per checkout (named after its folder), so two worktrees running
+// e2e at once never drop or migrate each other's.
+const checkout = basename(fileURLToPath(new URL("..", import.meta.url)))
+  .toLowerCase()
+  .replace(/[^a-z0-9]+/g, "_");
+
+/** Who may sign in without an invite (AUTH_ALLOWED_EMAIL_DOMAINS). */
+export const COMPANY_DOMAIN = "acme.test";
+
+/** The backend's output. The console email driver writes sign-in codes and
+ *  invites here, which is how the tests read their email. */
+export const BACKEND_LOG = fileURLToPath(new URL("logs/backend.log", import.meta.url));
+export const PARTS_BACKEND_LOG = fileURLToPath(new URL("logs/parts-backend.log", import.meta.url));
+
+export const backendEnv: Record<string, string> = {
+  DATABASE_DRIVER: "postgres",
+  DATABASE_URL:
+    process.env.E2E_DATABASE_URL ?? `postgres://tellfix:tellfix@localhost:5432/tellfix_e2e_${checkout}`,
+  AUTH_SECRET: "e2e-secret-not-for-production-0000000000000000=",
+  AUTH_URL: `${API_URL}/api/auth`,
+  DASHBOARD_ORIGIN: DASHBOARD_URL,
+  PUBLIC_API_URL: API_URL,
+  PORT: String(API_PORT),
+  STORAGE_DRIVER: "local",
+  EMAIL_DRIVER: "console",
+  BILLING_DISABLED: "true",
+  // Sign in with a 6-digit code read from BACKEND_LOG.
+  AUTH_EMAIL_MODE: "code",
+  AUTH_ALLOWED_EMAIL_DOMAINS: COMPANY_DOMAIN,
+  // Azure DevOps goes to the fake, which accepts the token "fake-pat".
+  INTEGRATIONS_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString("base64"),
+  AZURE_DEVOPS_URL: FAKE_ADO_URL,
+  // Slack goes to the fake too: its consent screen, API and events.
+  SLACK_URL: FAKE_SLACK_URL,
+  SLACK_CLIENT_ID: FAKE_SLACK_APP.clientId,
+  SLACK_CLIENT_SECRET: FAKE_SLACK_APP.clientSecret,
+  SLACK_SIGNING_SECRET: FAKE_SLACK_APP.signingSecret,
+  // Jira goes to the fake: Atlassian's sign-in and API both.
+  JIRA_AUTH_URL: FAKE_JIRA_URL,
+  JIRA_API_URL: FAKE_JIRA_URL,
+  JIRA_CLIENT_ID: FAKE_JIRA_APP.clientId,
+  JIRA_CLIENT_SECRET: FAKE_JIRA_APP.clientSecret,
+  // Shortcut goes to the fake: its API, story pages and webhooks.
+  SHORTCUT_URL: FAKE_SHORTCUT_URL,
+  // GitLab goes to the fake too: its sign-in screen, API and project hooks.
+  GITLAB_URL: FAKE_GITLAB_URL,
+  GITLAB_CLIENT_ID: "fake-client-id",
+  GITLAB_CLIENT_SECRET: "fake-client-secret",
+  // ClickUp goes to the fake: its sign-in page, API, task pages and webhooks.
+  CLICKUP_URL: FAKE_CLICKUP_URL,
+  CLICKUP_CLIENT_ID: FAKE_CLICKUP_APP.clientId,
+  CLICKUP_CLIENT_SECRET: FAKE_CLICKUP_APP.clientSecret,
+  // Trello goes to the fake: its consent screen, token endpoint, API, card
+  // pages and webhooks.
+  TRELLO_URL: FAKE_TRELLO_URL,
+  TRELLO_CLIENT_ID: FAKE_TRELLO_APP.clientId,
+  TRELLO_CLIENT_SECRET: FAKE_TRELLO_APP.clientSecret,
+  // Webhooks go to a receiver on localhost, which a shared deployment refuses.
+  WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
+};
+
+/** The fake Slack: the same app, and where its "Remove app" sends the event. */
+export const fakeSlackEnv: Record<string, string> = {
+  FAKE_SLACK_PORT: String(FAKE_SLACK_PORT),
+  FAKE_SLACK_CLIENT_ID: FAKE_SLACK_APP.clientId,
+  FAKE_SLACK_CLIENT_SECRET: FAKE_SLACK_APP.clientSecret,
+  FAKE_SLACK_SIGNING_SECRET: FAKE_SLACK_APP.signingSecret,
+  FAKE_SLACK_EVENTS_URL: `${API_URL}/webhooks/slack`,
+};
+
+/** The fake Jira: the same app. */
+export const fakeJiraEnv: Record<string, string> = {
+  FAKE_JIRA_PORT: String(FAKE_JIRA_PORT),
+  FAKE_JIRA_CLIENT_ID: FAKE_JIRA_APP.clientId,
+  FAKE_JIRA_CLIENT_SECRET: FAKE_JIRA_APP.clientSecret,
+};
+
+/** The backend from parts: the same database and settings, on its own port
+ *  and in front of its own dashboard. */
+export const partsBackendEnv: Record<string, string> = {
+  ...backendEnv,
+  AUTH_URL: `${PARTS_API_URL}/api/auth`,
+  DASHBOARD_ORIGIN: PARTS_DASHBOARD_URL,
+  PUBLIC_API_URL: PARTS_API_URL,
+  PORT: String(PARTS_API_PORT),
+};

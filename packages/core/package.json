@@ -1,0 +1,38 @@
+{
+  "name": "@tellfix/core",
+  "version": "0.5.0",
+  "private": true,
+  "description": "The Tellfix capture engine: screenshots, marks, session recording, console errors and a Transport that sends the report. No React, no UI.",
+  "license": "MIT",
+  "homepage": "https://tellfix.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/core"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../../scripts/test-reset.ts src"
+  },
+  "dependencies": {
+    "@tellfix/shared": "workspace:*",
+    "modern-screenshot": "^4.6.0",
+    "rrweb": "^2.1.0"
+  },
+  "devDependencies": {
+    "bun-types": "catalog:",
+    "jsdom": "catalog:",
+    "typescript": "catalog:"
+  }
+}

@@ -1,0 +1,23 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: tellfix
+      POSTGRES_PASSWORD: tellfix
+      POSTGRES_DB: tellfix
+    volumes:
+      - tellfix_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tellfix -d tellfix"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Dev only: the API runs on the host via `pnpm dev`. The containerized
+  # production stack (api + migrations + Caddy) is /compose.yaml.
+
+volumes:
+  tellfix_pgdata:

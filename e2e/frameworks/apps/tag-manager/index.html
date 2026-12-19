@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Tag manager</title>
+  </head>
+  <body>
+    <!-- A page whose tags come from Google Tag Manager. GTM is not here: this
+         is what its Custom HTML tag runs (the guide's fallback), which is also
+         what the Tellfix template does: widget.js added by script, with its
+         settings in the URL and no data-* attributes, then who is signed in
+         once it has loaded. GTM's variables are written in as their values. -->
+    <main>
+      <h1>Tag manager</h1>
+      <button data-tellfix="open">Report a bug</button>
+    </main>
+    <script>
+      (function () {
+        var tag = document.createElement("script")
+        tag.src = "https://app.tellfix.app/widget.js?project=pk_your_project_key&endpoint=" + encodeURIComponent("https://app.tellfix.app/ingest")
+        tag.onload = function () {
+          window.Tellfix.identify({ id: "u-1", email: "ana@tag-manager.example", name: "Ana Lima" })
+        }
+        document.head.appendChild(tag)
+      })()
+    </script>
+  </body>
+</html>

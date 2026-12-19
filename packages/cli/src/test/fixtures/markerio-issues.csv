@@ -1,0 +1,6 @@
+Issue ID,Title,Description,Type,Status,Priority,Reporter name,Reporter email,Website URL,Created at,Screenshot URL,Browser,OS,Issue URL,Labels,Assignee,Custom: Plan
+MK-1,Button is grey,"The Pay button looks disabled but works",Bug,Open,High,Grace Hopper,grace@shop.test,https://shop.test/pay,2025-06-01T10:00:00Z,https://cdn.marker.test/MK-1.png,Safari 17,iOS 17,https://app.marker.test/i/MK-1,"ui,payments",Ada,Pro
+MK-2,Export to CSV,Let me export my orders,Suggestion,In progress,Medium,,,https://shop.test/orders,2025-06-02T11:30:00Z,,,,https://app.marker.test/i/MK-2,,,Free
+MK-3,Typo on pricing,"""Anual"" should be ""Annual""",Bug,Resolved,Low,Linus,linus@shop.test,https://shop.test/pricing,2025-06-03T08:15:00Z,,Chrome 125,Linux,https://app.marker.test/i/MK-3,,,
+MK-4,Spam test,asdf,Bug,Won't fix,,,,https://shop.test/,2025-06-04T08:15:00Z,,,,https://app.marker.test/i/MK-4,,,
+MK-5,Slow search,Search takes 10s,Bug,Waiting on customer,Blocker,,,https://shop.test/search,2025-06-05T08:15:00Z,,,,https://app.marker.test/i/MK-5,,,

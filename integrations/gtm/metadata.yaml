@@ -1,0 +1,7 @@
+homepage: "https://tellfix.app"
+documentation: "https://tellfix.app/install/google-tag-manager"
+versions:
+  # PLACEHOLDER: not a real commit. scripts/sync-gtm-template.mjs replaces this
+  # entry with the public repository's commit the first time it syncs.
+  - sha: 0000000000000000000000000000000000000000
+    changeNotes: "First version: loads the Tellfix widget with its settings, and says who is reporting."

@@ -1,0 +1,15 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "types": ["node", "bun-types/vitest"],
+    // Segment's packages, as the stand-ins in stubs/. In Segment's
+    // repository the destination imports the real ones by the same names.
+    "paths": {
+      "@segment/actions-core": ["./stubs/actions-core.ts"],
+      "@segment/browser-destination-runtime/types": ["./stubs/browser-destination-runtime/types.ts"],
+      "@segment/browser-destination-runtime/shim": ["./stubs/browser-destination-runtime/shim.ts"]
+    }
+  },
+  "include": ["tellfix-web", "stubs", "test"]
+}

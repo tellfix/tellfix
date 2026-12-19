@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Segment</title>
+    <!-- A stand-in for Segment's analytics.js, as far as the snippet below
+         uses it: ready(), user(), on(), and identify() telling listeners. It
+         loads late, as analytics.js does, and already knows the user, as
+         analytics.js does from its cookie for someone who signed in before. -->
+    <script>
+      (function () {
+        var listeners = {}
+        var waiting = []
+        var loaded = false
+        var user = { id: "u-1", traits: { email: "ana@segment.example", name: "Ana Lima" } }
+        function emit(event, args) {
+          ;(listeners[event] || []).forEach(function (listener) {
+            listener.apply(null, args)
+          })
+        }
+        window.analytics = {
+          ready: function (callback) {
+            if (loaded) setTimeout(callback, 0)
+            else waiting.push(callback)
+          },
+          on: function (event, listener) {
+            ;(listeners[event] = listeners[event] || []).push(listener)
+          },
+          user: function () {
+            return {
+              id: function () {
+                return user.id
+              },
+              traits: function () {
+                return user.traits
+              },
+            }
+          },
+          identify: function (id, traits) {
+            user = { id: id, traits: traits || {} }
+            emit("identify", [id, user.traits, {}])
+          },
+          reset: function () {
+            user = { id: null, traits: {} }
+            emit("reset", [])
+          },
+        }
+        setTimeout(function () {
+          loaded = true
+          waiting.forEach(function (callback) {
+            callback()
+          })
+        }, 300)
+      })()
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>Segment</h1>
+      <button data-tellfix="open">Report a bug</button>
+    </main>
+    <!-- The install guide's snippet, as pasted. -->
+    <script>
+      (function () {
+        var tag = document.createElement("script")
+        tag.src = "https://app.tellfix.app/widget.js"
+        tag.async = true
+        tag.setAttribute("data-project", "pk_your_project_key")
+        tag.setAttribute("data-endpoint", "https://app.tellfix.app/ingest")
+        tag.onload = function () {
+          if (!window.analytics) return
+          analytics.ready(function () {
+            var user = analytics.user()
+            identify(user.id(), user.traits())
+            analytics.on("identify", identify)
+            analytics.on("reset", function () {
+              window.Tellfix.identify(null)
+            })
+          })
+        }
+        function identify(id, traits) {
+          traits = traits || {}
+          if (!id && !traits.email) return
+          window.Tellfix.identify({ id: id || undefined, email: traits.email, name: traits.name })
+        }
+        document.head.appendChild(tag)
+      })()
+    </script>
+  </body>
+</html>

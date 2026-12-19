@@ -1,0 +1,11 @@
+# Kept out of the plugin zip and the WordPress.org SVN: development files only.
+.distignore
+.gitignore
+.phpunit.result.cache
+README.md
+.wordpress-org
+composer.json
+composer.lock
+phpunit.xml.dist
+tests
+vendor

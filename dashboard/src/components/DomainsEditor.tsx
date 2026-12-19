@@ -1,0 +1,144 @@
+import { useState } from "react";
+import { Globe, Plus, X } from "lucide-react";
+
+import { api, isAuthRedirect } from "../lib/api";
+import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
+
+/** Strip the scheme for display - the chip reads "app.example.com", the
+ *  stored value stays a full origin ("https://app.example.com"). */
+function display(origin: string): string {
+  return origin.replace(/^https:\/\//, "");
+}
+
+export function DomainsEditor({
+  projectId,
+  origins,
+  onChange,
+}: {
+  projectId: string;
+  origins: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const hasLocalhost = origins.includes(LOCALHOST_ORIGIN);
+  const visibleOrigins = origins.filter((o) => o !== LOCALHOST_ORIGIN);
+
+  async function save(next: string[]) {
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await api.updateProject(projectId, { allowedOrigins: next });
+      onChange(updated.allowedOrigins);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function add() {
+    const origin = normalizeOrigin(input);
+    if (!origin) {
+      setError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
+      return;
+    }
+    if (origins.includes(origin)) {
+      setInput("");
+      return;
+    }
+    setInput("");
+    void save([...origins, origin]);
+  }
+
+  /** The list without `origin`. Localhost goes with the last domain: alone it
+   *  would lock the project to localhost, not open it to any site. */
+  function remove(origin: string): string[] {
+    const next = origins.filter((x) => x !== origin);
+    return next.some((x) => x !== LOCALHOST_ORIGIN) ? next : [];
+  }
+
+  function toggleLocalhost(checked: boolean) {
+    const next = checked
+      ? origins.includes(LOCALHOST_ORIGIN)
+        ? origins
+        : [...origins, LOCALHOST_ORIGIN]
+      : origins.filter((x) => x !== LOCALHOST_ORIGIN);
+    void save(next);
+  }
+
+  return (
+    <div>
+      {origins.length === 0 && (
+        <p className="mb-3 text-sm text-default">
+          Feedback is accepted from any site. Add your app's domain to lock it down.
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {visibleOrigins.map((o) => (
+          <span
+            key={o}
+            className="flex h-8 items-center gap-1.5 rounded-md bg-interactive-hover pl-3 pr-1.5 text-sm text-default"
+          >
+            <Globe className="h-3 w-3 text-muted" />
+            {display(o)}
+            <button
+              type="button"
+              aria-label={`Remove ${display(o)}`}
+              disabled={saving}
+              onClick={() => void save(remove(o))}
+              className="rounded-full p-0.5 text-muted hover:bg-interactive-hover hover:text-error"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            add();
+          }}
+          className="flex min-w-0 flex-1 items-center gap-2 sm:flex-none"
+        >
+          <input
+            value={input}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setError(null);
+            }}
+            placeholder="myapp.com or *.myapp.com"
+            disabled={saving}
+            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 sm:w-56 sm:flex-none"
+          />
+          <button
+            type="submit"
+            disabled={saving || !input.trim()}
+            className="flex h-8 items-center gap-1.5 rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add
+          </button>
+        </form>
+      </div>
+      {/* Only beside a domain: with no list every site, localhost too, can send. */}
+      {(visibleOrigins.length > 0 || hasLocalhost) && (
+        <label className="mt-4 flex cursor-pointer items-start gap-2.5 select-none">
+          <input
+            type="checkbox"
+            checked={hasLocalhost}
+            disabled={saving}
+            onChange={(e) => toggleLocalhost(e.target.checked)}
+            className="mt-0.5 size-4 accent-[var(--bg-brand)]"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="text-sm text-emphasis">Allow localhost</span>
+            <span className="text-xs text-muted">
+              Also takes reports from http://localhost and 127.0.0.1 on any port, for local testing.
+            </span>
+          </span>
+        </label>
+      )}
+      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
+    </div>
+  );
+}

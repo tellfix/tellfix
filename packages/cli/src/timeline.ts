@@ -1,0 +1,164 @@
+import type { CapturedMetadata, ComponentInfo, ConsoleEntry, RequestEntry } from "@tellfix/shared";
+
+import { oneLine } from "./format.ts";
+import type { Step } from "./steps.ts";
+
+// The page's trail (its requests and console messages, each with its time)
+// as lines a person or an agent reads: on the replay's clock, merged into the
+// steps the user took, or on their own for a report without a replay. Like
+// steps.ts this needs no Node: the backend's MCP server reads reports with it.
+
+/** How long a console line may run on the timeline. */
+const CONSOLE_LINE_MAX = 300;
+
+/** The marked element's React component on one line, outermost first:
+ *  `SettingsPage › BillingCard › SaveButton (src/billing/Card.tsx:42)`.
+ *  Undefined for a page that isn't React, or a report older than it. */
+export function componentText(component: ComponentInfo | undefined): string | undefined {
+  if (!component) return undefined;
+  const { stack, source } = component;
+  const where = source && `${source.file}:${source.line}`;
+  const names = stack.join(" › ");
+  if (names && where) return `${names} (${where})`;
+  return names || where || undefined;
+}
+
+/** A request that went wrong: an error status, or no response at all. */
+export function requestFailed(request: RequestEntry): boolean {
+  return request.failed !== undefined || (request.status !== undefined && request.status >= 400);
+}
+
+/** The requests that went wrong, oldest first. */
+export function failedRequests(metadata: Pick<CapturedMetadata, "requests">): RequestEntry[] {
+  return (metadata.requests ?? []).filter(requestFailed);
+}
+
+/** `12 (3 failed)`, for a report's header; undefined for a report from a
+ *  widget older than the trail. */
+export function requestsSummary(metadata: Pick<CapturedMetadata, "requests">): string | undefined {
+  if (!metadata.requests) return undefined;
+  const failed = failedRequests(metadata).length;
+  return `${metadata.requests.length}${failed > 0 ? ` (${failed} failed)` : ""}`;
+}
+
+/** `120 ms`, `1.4 s`. */
+export function duration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** The request's address, as a path when it went to the page's own origin. */
+export function requestAddress(url: string, pageUrl: string): string {
+  try {
+    const target = new URL(url);
+    if (target.origin === new URL(pageUrl).origin) return `${target.pathname}${target.search}${target.hash}`;
+  } catch {
+    // not a URL we can read: as it came
+  }
+  return url;
+}
+
+/** `POST /api/pay → 500 (1.2 s)`, `GET /api/me → failed: network`, or
+ *  `→ no response yet` for one still running when the report was made. */
+export function requestLine(request: RequestEntry, pageUrl: string): string {
+  const took = request.ms !== undefined ? ` (${duration(request.ms)})` : "";
+  const outcome =
+    request.status !== undefined
+      ? `${request.status}${took}`
+      : request.failed
+        ? `failed: ${request.failed}${took}`
+        : "no response yet";
+  return `${request.method} ${requestAddress(request.url, pageUrl)} → ${outcome}`;
+}
+
+/** `console.warn: Stock is low (x3)`, on one line. */
+export function consoleLine(entry: ConsoleEntry): string {
+  const repeats = entry.repeats && entry.repeats > 1 ? ` (x${entry.repeats})` : "";
+  return `console.${entry.level}: ${oneLine(entry.text, CONSOLE_LINE_MAX)}${repeats}`;
+}
+
+/** Whether the report carries a trail, as widgets since the trail send. Older
+ *  reports have only `consoleErrors`. */
+export function hasTrail(metadata: CapturedMetadata): boolean {
+  return metadata.console !== undefined || metadata.requests !== undefined;
+}
+
+/** Where core's trail cuts a console line: a longer error kept whole in
+ *  `consoleErrors` is the same error when the trail's copy starts it. */
+const TRAIL_TEXT_MAX = 2_000;
+
+/** The console errors to show on their own: those in `consoleErrors` the
+ *  trail doesn't hold, because it's older than the trail's 50 lines, the
+ *  report's widget is older than the trail, or the trail's console is off.
+ *  The ones it does hold are on the timeline with their times. */
+export function untrailedErrors(metadata: Pick<CapturedMetadata, "console" | "consoleErrors">): string[] {
+  const held = (metadata.console ?? []).filter((entry) => entry.level === "error").map((entry) => entry.text);
+  return metadata.consoleErrors.filter(
+    (error) => !held.some((text) => error === text || (error.length > TRAIL_TEXT_MAX && error.startsWith(text))),
+  );
+}
+
+/** The trail as lines, `at` in epoch milliseconds, oldest first. */
+function trailSteps(metadata: CapturedMetadata): Step[] {
+  return [
+    ...(metadata.console ?? []).map((entry) => ({ at: entry.at, text: consoleLine(entry) })),
+    ...(metadata.requests ?? []).map((request) => ({ at: request.at, text: requestLine(request, metadata.url) })),
+  ].sort((a, b) => a.at - b.at);
+}
+
+/**
+ * The replay's steps with the trail merged in, on the replay's clock: `start`
+ * is when the recording began (its first event's timestamp). What happened
+ * before Record comes first, at negative times. At the same moment a step
+ * comes before what it set off, and the recording's end (the last step
+ * `sessionSteps` gives) after everything.
+ */
+export function mergeTimeline(steps: readonly Step[], metadata: CapturedMetadata, start: number): Step[] {
+  const trail = trailSteps(metadata).map((line) => ({ at: line.at - start, text: line.text }));
+  const last = steps.length - 1;
+  const merged = [
+    ...steps.map((step, order) => ({ step, order, rank: order === last ? 2 : 0 })),
+    ...trail.map((step, order) => ({ step, order, rank: 1 })),
+  ];
+  merged.sort((a, b) => a.step.at - b.step.at || a.rank - b.rank || a.order - b.order);
+  return merged.map(({ step }) => step);
+}
+
+/** The replay's steps with the report's trail merged in, when it has one and
+ *  the recording's start is known; the steps alone otherwise. */
+export function withTrail(steps: readonly Step[], metadata: CapturedMetadata, start: number | undefined): Step[] {
+  return start === undefined || !hasTrail(metadata) ? [...steps] : mergeTimeline(steps, metadata, start);
+}
+
+/** The trail on its own, for a report without a replay: times from the first
+ *  line, since there is no recording to count from. */
+export function trailTimeline(metadata: CapturedMetadata): Step[] {
+  const lines = trailSteps(metadata);
+  const first = lines[0]?.at ?? 0;
+  return lines.map((line) => ({ at: line.at - first, text: line.text }));
+}
+
+/**
+ * The part of a merged timeline to show in `max` lines. The page's requests
+ * and messages from before Record go first, oldest first, so what the user
+ * did on the recording isn't crowded out; then the tail. `earlier` and
+ * `later` count what was left out at each end.
+ */
+export function shownTimeline(lines: readonly Step[], max: number): { lines: Step[]; earlier: number; later: number } {
+  const beforeRecord = lines.findIndex((line) => line.at >= 0);
+  const earlier = Math.max(0, Math.min(beforeRecord === -1 ? lines.length : beforeRecord, lines.length - max));
+  const rest = lines.slice(earlier);
+  return { lines: rest.slice(0, max), earlier, later: Math.max(0, rest.length - max) };
+}
+
+/** `m:ss`, or `-m:ss` before the recording began. */
+export function signedClock(ms: number): string {
+  const seconds = Math.floor(Math.abs(ms) / 1000);
+  const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return ms < 0 && seconds > 0 ? `-${time}` : time;
+}
+
+export function timelineLines(lines: readonly Step[]): string[] {
+  const clocks = lines.map((line) => signedClock(line.at));
+  const width = Math.max(0, ...clocks.map((c) => c.length));
+  return lines.map((line, i) => `${(clocks[i] ?? "").padStart(width)}  ${line.text}`);
+}
