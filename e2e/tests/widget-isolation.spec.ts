@@ -54,14 +54,6 @@ test("a host page's global CSS does not reach the widget", async ({ page }) => {
     });
   });
 
-  await test.step("the React root's anchor takes no room", async () => {
-    const box = await page.locator("[data-tellfix-root]").evaluate((el) => ({
-      display: getComputedStyle(el).display,
-      height: el.getBoundingClientRect().height,
-    }));
-    expect(box).toEqual({ display: "none", height: 0 });
-  });
-
   await test.step("the launcher sits in the bottom-right corner", async () => {
     const box = await launcher.boundingBox();
     const viewport = page.viewportSize();
@@ -108,6 +100,16 @@ test("a host page's global CSS does not reach the widget", async ({ page }) => {
     expect(text.color).not.toBe("rgb(221, 0, 0)");
     // the widget's own tracking, not the page's 0.4em
     expect(Number(text.letterSpacing.replace(/px$/, ""))).toBeLessThan(1);
+  });
+
+  // React mounts lazily on first open, so the root anchor appears once the
+  // chooser is opened above.
+  await test.step("the React root's anchor takes no room", async () => {
+    const box = await page.locator("[data-tellfix-root]").evaluate((el) => ({
+      display: getComputedStyle(el).display,
+      height: el.getBoundingClientRect().height,
+    }));
+    expect(box).toEqual({ display: "none", height: 0 });
   });
 
   await test.step("the hidden attribute still hides it", async () => {
