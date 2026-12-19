@@ -8,7 +8,7 @@ import {
   type SentrySource,
 } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Position } from "./lib/position.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
 import { widgetStore, type StartMode } from "./lib/widget-store.ts";
@@ -39,6 +39,8 @@ export interface MountOptions extends TellfixOptions {
   components?: WidgetComponents;
   /** A line under each panel's title, such as "Reporting to Acme staging". */
   caption?: string;
+  /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
+  emailCapture?: EmailCaptureMode;
 }
 
 /** The mounted widget, for a host with no React tree of its own. */
@@ -85,6 +87,7 @@ export function mount({
   draggable,
   components,
   caption,
+  emailCapture,
   ...options
 }: MountOptions): WidgetHandle {
   const tellfix = createTellfix(options);
@@ -117,6 +120,7 @@ export function mount({
         draggable={draggable}
         components={components}
         caption={caption}
+        emailCapture={emailCapture}
       />
     </TellfixProvider>,
   );

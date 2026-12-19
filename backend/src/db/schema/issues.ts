@@ -1,4 +1,5 @@
-import { index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type {
   CapturedMetadata,
   CrashSummary,
@@ -45,6 +46,8 @@ export const issues = pgTable(
   // The issue this one was merged into, set only with close_reason
   // "duplicate". Deleting that issue leaves this one closed, pointing nowhere.
   duplicateOf: text("duplicate_of").references((): AnyPgColumn => issues.id, { onDelete: "set null" }),
+  // Teammate assigned to triage or resolve this issue.
+  assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
   // What the report says as a vector, when its project has an AI key of its
   // own: compared to find duplicates. Null otherwise.
   embedding: jsonb("embedding").$type<number[]>(),
@@ -88,11 +91,15 @@ export const issues = pgTable(
   // every report the widget sent.
   importSource: text("import_source"),
   importId: text("import_id"),
+  // When automated reporter emails were sent for this issue.
+  receiptEmailSentAt: timestamp("receipt_email_sent_at", { mode: "date", withTimezone: true }),
+  resolutionEmailSentAt: timestamp("resolution_email_sent_at", { mode: "date", withTimezone: true }),
   },
   (t) => [
     index("issues_feature_id_idx").on(t.featureId),
     // the issues merged into one, and the cascade when it is deleted
     index("issues_duplicate_of_idx").on(t.duplicateOf),
+    index("issues_assignee_id_idx").on(t.assigneeId),
     // A project's issues, newest first (the id settles a tie): the list
     // reads a page of them
     index("issues_project_created_idx").on(t.projectId, t.createdAt, t.id),
@@ -142,4 +149,29 @@ export const ingestKeys = pgTable(
       .defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.key] }), index("ingest_keys_issue_idx").on(t.issueId)],
+);
+
+// Revocable per-report guest share links. Only the SHA-256 hash of the token
+// is stored; revoking keeps the row for auditing. Deleting the issue cascades.
+export const issueShares = pgTable(
+  "issue_shares",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    includeReporter: boolean("include_reporter").notNull().default(false),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
+  },
+  (t) => [
+    index("issue_shares_issue_id_idx").on(t.issueId),
+    // At most one active link per report.
+    uniqueIndex("issue_shares_active_issue_idx").on(t.issueId).where(sql`${t.revokedAt} IS NULL`),
+  ],
 );

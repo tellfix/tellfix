@@ -19,7 +19,9 @@
 # can reach, and run only where the CLOUDFLARE_ACCOUNT_ID variable is set, so
 # a fork checks its main without trying to deploy. A manual run (Actions → CI
 # → Run workflow, on main) checks and deploys, for when a push's own run
-# never started.
+# never started. It also publishes @tellfix/web and @tellfix/cli to npm when
+# their versions are new, with npm's trusted publishing (no npm token; see
+# docs/releasing.md).
 name: CI
 
 on:
@@ -44,6 +46,7 @@ jobs:
   # frameworks test: a push runs it only when the push changed its files.
   scope:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # paths-filter lists a pull request's files through the API
     permissions:
       contents: read
@@ -58,6 +61,8 @@ jobs:
       frameworks: ${{ steps.pick.outputs.frameworks }}
       # whether the WordPress plugin's PHP tests run
       wordpress: ${{ steps.pick.outputs.wordpress }}
+      # whether the self-hosted Docker images build and validate
+      docker: ${{ steps.pick.outputs.docker }}
     steps:
       # A push's files come from git (a pull request's come from the API), as
       # in `changes`: against the commit main was at before the push.
@@ -127,6 +132,20 @@ jobs:
             # API's paths to the API, as the Worker's config does
             backend:
               - deploy/Caddyfile
+            # what the self-hosted Docker images package and how they build
+            docker:
+              - Dockerfile
+              - .dockerignore
+              - compose.yaml
+              - compose.behind-proxy.yaml
+              - deploy/Caddyfile
+              - package.json
+              - pnpm-lock.yaml
+              - pnpm-workspace.yaml
+              - backend/**
+              - dashboard/**
+              - widget/**
+              - packages/**
       - id: pick
         env:
           ALL: ${{ github.event_name != 'pull_request' || steps.filter.outputs.everything == 'true' }}
@@ -138,6 +157,7 @@ jobs:
           CLI: ${{ steps.filter.outputs.cli == 'true' }}
           BACKEND: ${{ steps.filter.outputs.backend == 'true' }}
           WORDPRESS: ${{ steps.filter.outputs.wordpress == 'true' }}
+          DOCKER: ${{ steps.filter.outputs.docker == 'true' }}
         run: |
           if [ "$ALL" = true ]; then
             echo "packages=-r" >> "$GITHUB_OUTPUT"
@@ -145,6 +165,7 @@ jobs:
             echo "e2e=true" >> "$GITHUB_OUTPUT"
             echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
             echo "wordpress=true" >> "$GITHUB_OUTPUT"
+            echo "docker=true" >> "$GITHUB_OUTPUT"
           else
             packages="--filter=...[HEAD^1]"
             [ "$WIDGET" = true ] && packages="$packages --filter=@tellfix/widget"
@@ -159,6 +180,7 @@ jobs:
             echo "e2e=$E2E" >> "$GITHUB_OUTPUT"
             echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
             echo "wordpress=$WORDPRESS" >> "$GITHUB_OUTPUT"
+            echo "docker=$DOCKER" >> "$GITHUB_OUTPUT"
           fi
 
   # The small checks in one job. --no-bail runs every package even after one
@@ -235,6 +257,98 @@ jobs:
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
 
+  # Self-hosted Docker images (production runs on Cloudflare; these are for
+  # self-hosters): validate the Compose configs, build migrate/api/web, and
+  # check the api runs on Node 24 and answers /health through Caddy, which
+  # serves the dashboard and widget.js. bake-action, not a `run:` step, so the
+  # GitHub cache gets its runtime token; one cache scope per target so they
+  # don't overwrite each other. Pull requests (forks too, no secrets) read
+  # main's cache and only main writes it, so PR runs don't fill the repo's
+  # cache quota that every job's node_modules shares.
+  docker:
+    needs: scope
+    if: needs.scope.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Validate Compose configuration
+        run: |
+          cp backend/.env.example backend/.env
+          docker compose config --quiet
+          EDGE_NETWORK=edge docker compose -f compose.yaml -f compose.behind-proxy.yaml config --quiet
+      - name: Build migrate, api, and web images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          source: .
+          files: compose.yaml
+          provenance: false
+          targets: migrate,api,web
+          set: |
+            migrate.cache-from=type=gha,scope=docker-migrate
+            api.cache-from=type=gha,scope=docker-api
+            web.cache-from=type=gha,scope=docker-web
+            ${{ github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate' || '' }}
+            ${{ github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=max,scope=docker-api' || '' }}
+            ${{ github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=max,scope=docker-web' || '' }}
+            migrate.output=type=cacheonly
+            api.tags=tellfix-ci-api:test
+            api.output=type=docker
+            web.tags=tellfix-ci-web:test
+            web.output=type=docker
+      - name: Verify built images
+        run: |
+          node_version="$(docker run --rm --entrypoint node tellfix-ci-api:test -v)"
+          echo "api image Node version: $node_version"
+          case "$node_version" in
+            v24.*) ;;
+            *)
+              echo "::error::Expected Node v24 in api image, got $node_version"
+              exit 1
+              ;;
+          esac
+          docker run --rm --entrypoint sh tellfix-ci-web:test -c '
+            set -eu
+            for f in /srv/app/widget.js /srv/app/widget-capture.js /srv/app/index.html; do
+              test -s "$f" || { echo "Missing or empty asset: $f" >&2; exit 1; }
+            done
+          '
+          docker run --rm --entrypoint caddy tellfix-ci-web:test validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      # /health needs no database, so the api starts on a throwaway secret and
+      # an unreachable DATABASE_URL; the image's own HEALTHCHECK says when it's up.
+      - name: Start api and web, and probe them
+        run: |
+          docker network create tellfix-ci
+          docker run -d --name api --network tellfix-ci \
+            -e AUTH_SECRET=ci-smoke -e DATABASE_URL=postgres://tellfix:tellfix@db.invalid:5432/tellfix \
+            tellfix-ci-api:test
+          for _ in $(seq 30); do
+            status="$(docker inspect -f '{{.State.Health.Status}}' api)"
+            [ "$status" = starting ] || break
+            sleep 2
+          done
+          if [ "$status" != healthy ]; then
+            echo "::error::api container is $status"
+            docker logs api
+            exit 1
+          fi
+          docker run -d --name web --network tellfix-ci -e APP_HOST=:80 -p 127.0.0.1:8080:80 tellfix-ci-web:test
+          for _ in $(seq 15); do
+            curl -fsS http://127.0.0.1:8080/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"ok":true'
+          curl -fsS -o /dev/null http://127.0.0.1:8080/widget.js
+          curl -fsS http://127.0.0.1:8080/some/dashboard/route | grep -qi '<!doctype html'
+      - name: Container logs
+        if: failure()
+        run: for c in api web; do docker logs "$c" || :; done
+
   # The WordPress plugin (integrations/wordpress) is PHP, outside pnpm: its
   # unit tests run under PHPUnit with Brain Monkey standing in for WordPress,
   # on the oldest PHP the plugin supports and on the newest the runner has.
@@ -259,8 +373,8 @@ jobs:
           tools: composer:v2
           coverage: none
       - run: composer install --no-interaction --no-progress
-      - run: find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
-      - run: vendor/bin/phpunit
+      - run: composer lint
+      - run: composer test
 
   e2e:
     needs: scope
@@ -354,6 +468,7 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
       cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
@@ -448,13 +563,17 @@ jobs:
 
   # The standalone CLI that tellfix.app/install.sh installs: when
   # packages/cli's version isn't in the tellfix-cli R2 bucket yet, build it for
-  # every platform and upload it, then point /cli/latest at it
+  # every platform, sign SHA256SUMS with keyless Sigstore Cosign, upload all
+  # release artifacts, then point /cli/latest at it
   # (packages/cli/scripts/release.mjs). A version already there is left alone.
   release-cli:
     needs: [deploy-gate, changes]
     if: needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: production
       url: https://tellfix.app/cli/latest
@@ -473,14 +592,43 @@ jobs:
           status=$(curl --silent --output /dev/null --write-out '%{http_code}' --retry 3 --retry-all-errors "https://tellfix.app/cli/v$version/SHA256SUMS?run=$GITHUB_RUN_ID")
           if [ "$status" = 404 ]; then echo "new=true" >> "$GITHUB_OUTPUT"; else echo "new=false" >> "$GITHUB_OUTPUT"; fi
       - uses: ./.github/actions/setup
-      - run: pnpm -F @tellfix/cli release:binaries
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - id: build
+        name: Build standalone binaries if version is new
+        run: pnpm -F @tellfix/cli release:binaries --build
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      # Signed, then checked the way install.sh and install.ps1 check it, with
+      # the identity they expect: a signature they would refuse never ships.
+      # Either step failing stops the release before anything is uploaded.
+      - name: Sign SHA256SUMS with keyless Sigstore Cosign
+        if: steps.build.outputs.released == 'true'
+        run: |
+          cosign sign-blob --yes \
+            --bundle packages/cli/dist-bin/SHA256SUMS.sigstore.json \
+            packages/cli/dist-bin/SHA256SUMS
+          cosign verify-blob \
+            --bundle packages/cli/dist-bin/SHA256SUMS.sigstore.json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main \
+            packages/cli/dist-bin/SHA256SUMS
+      - name: Upload signed release and move /cli/latest
+        if: steps.build.outputs.released == 'true'
+        run: pnpm -F @tellfix/cli release:binaries --upload
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       - name: Check the release
+        env:
+          RELEASED: ${{ steps.build.outputs.released }}
         run: |
           version=$(node -p "require('./packages/cli/package.json').version")
           curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --output /dev/null "https://tellfix.app/cli/v$version/SHA256SUMS"
+          # Its signature, when this run uploaded it: 0.5.0 and older have none.
+          if [ "$RELEASED" = true ]; then
+            curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --output /dev/null "https://tellfix.app/cli/v$version/SHA256SUMS.sigstore.json"
+          fi
           # latest names this version, or a newer one when this run is a rerun of an old release
           latest="$(curl --fail --silent --show-error "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")"
           test "$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)" = "$latest"
@@ -496,3 +644,59 @@ jobs:
     uses: ./.github/workflows/cli-install.yml
     with:
       site: https://tellfix.app
+
+  # Whether npm lacks @tellfix/web's or @tellfix/cli's version, asked on every
+  # push to main rather than only on one that bumps it: a bump whose own run
+  # failed then goes out with the next green run. Cheap, and holds no secret.
+  npm-pending:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'tellfix/tellfix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - id: pending
+        run: node scripts/publish-npm.mjs --pending
+
+  # @tellfix/web and @tellfix/cli on npm: each one whose version npm doesn't
+  # have yet is built, packed by pnpm (which applies publishConfig) and
+  # published with a provenance attestation (scripts/publish-npm.mjs). A
+  # version npm has is left alone. npm's trusted publishing: npm trusts this
+  # job's GitHub OIDC token, for this workflow file and the `npm` environment,
+  # so there is no npm token. It takes only GitHub-hosted runners. Only this
+  # repository publishes: a fork's main skips the job.
+  publish-npm:
+    # After the install test of the web package, when it ran.
+    needs: [checks, test, build, e2e, frameworks, npm-pending]
+    if: >-
+      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.npm-pending.outputs.pending == 'true'
+      && needs.checks.result == 'success' && needs.test.result == 'success'
+      && needs.build.result == 'success' && needs.e2e.result == 'success'
+      && needs.frameworks.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://www.npmjs.com/org/tellfix
+    permissions:
+      contents: read
+      # the OIDC token npm trades for a one-time publish token, and signs provenance with
+      id-token: write
+    concurrency:
+      group: publish-npm
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      # Trusted publishing needs npm 11.5.1 or later; Node 24's own npm may be older.
+      - name: npm 11.5.1 or later
+        run: |
+          if ! node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"; then
+            npm install --global npm@^11.5.1
+          fi
+          npm --version
+      - run: node scripts/publish-npm.mjs
