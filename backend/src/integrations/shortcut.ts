@@ -81,7 +81,11 @@ export async function openShortcut(settings: ShortcutSettings, conn: ConnectionR
   const raw = await openToken(settings.encryptionKey, conn);
   try {
     const parsed = JSON.parse(raw) as Partial<ShortcutCredentials>;
-    if (typeof parsed.token === "string" && typeof parsed.slug === "string" && typeof parsed.webhookSecret === "string") {
+    if (
+      typeof parsed.token === "string" &&
+      typeof parsed.slug === "string" &&
+      typeof parsed.webhookSecret === "string"
+    ) {
       return {
         token: parsed.token,
         slug: parsed.slug,
@@ -99,8 +103,16 @@ export async function openShortcut(settings: ShortcutSettings, conn: ConnectionR
 }
 
 /** The webhook a connection's workspace needs, as its admins are shown it. */
-export function webhookSetup(publicUrl: string, conn: ConnectionRecord, creds: ShortcutCredentials): ShortcutWebhookSetup {
-  return { url: shortcutWebhookUrl(publicUrl, conn.id), secret: creds.webhookSecret, registered: creds.webhookRegistered };
+export function webhookSetup(
+  publicUrl: string,
+  conn: ConnectionRecord,
+  creds: ShortcutCredentials,
+): ShortcutWebhookSetup {
+  return {
+    url: shortcutWebhookUrl(publicUrl, conn.id),
+    secret: creds.webhookSecret,
+    registered: creds.webhookRegistered,
+  };
 }
 
 /** A stored destination as the options `shortcutStories()` takes. */

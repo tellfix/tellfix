@@ -54,7 +54,16 @@ describe("visibleReports", () => {
   });
 
   it("has a Crashes pill for a list with a crash in it", () => {
-    const crash = { kind: "crash" as const, at: 1, reason: "r", appVersion: "1", build: "2", stackHead: "", stackLines: 0, key: "k" };
+    const crash = {
+      kind: "crash" as const,
+      at: 1,
+      reason: "r",
+      appVersion: "1",
+      build: "2",
+      stackHead: "",
+      stackLines: 0,
+      key: "k",
+    };
     const withCrash = [...issues, issue({ id: "5", projectId: "p1", crash })];
     expect(shownFilters(withCrash).map((f) => f.key)).toContain("crash");
     expect(ids(visibleReports(withCrash, { filter: "crash", query: "" }))).toEqual(["5"]);
@@ -74,18 +83,12 @@ describe("visibleReports", () => {
   });
 
   it("drops unticked projects in the all view", () => {
-    expect(
-      ids(visibleReports(issues, { filter: "all", query: "", hiddenProjects: new Set(["p2"]) })),
-    ).toEqual(["1"]);
+    expect(ids(visibleReports(issues, { filter: "all", query: "", hiddenProjects: new Set(["p2"]) }))).toEqual(["1"]);
   });
 
   it("composes the project untick with type filter and search", () => {
-    expect(
-      ids(visibleReports(issues, { filter: "all", query: "save", hiddenProjects: new Set() })),
-    ).toEqual(["1"]);
-    expect(
-      ids(visibleReports(issues, { filter: "replay", query: "", hiddenProjects: new Set(["p1"]) })),
-    ).toEqual([]);
+    expect(ids(visibleReports(issues, { filter: "all", query: "save", hiddenProjects: new Set() }))).toEqual(["1"]);
+    expect(ids(visibleReports(issues, { filter: "replay", query: "", hiddenProjects: new Set(["p1"]) }))).toEqual([]);
   });
 });
 
@@ -118,9 +121,7 @@ function meta(overrides: Partial<CapturedMetadata> = {}): CapturedMetadata {
 
 describe("issueTitle", () => {
   it("prefers the end-user's note", () => {
-    expect(issueTitle({ text: "  The save button is dead  ", metadata: meta() })).toBe(
-      "The save button is dead",
-    );
+    expect(issueTitle({ text: "  The save button is dead  ", metadata: meta() })).toBe("The save button is dead");
   });
 
   it("names a wordless crash after the crash, and still prefers the note", () => {
@@ -167,9 +168,7 @@ describe("pagePath", () => {
 
 describe("pageLabel", () => {
   it("strips scheme and keeps host + path", () => {
-    expect(pageLabel("https://app.example.com/settings?tab=team")).toBe(
-      "app.example.com/settings",
-    );
+    expect(pageLabel("https://app.example.com/settings?tab=team")).toBe("app.example.com/settings");
   });
 
   it("drops the trailing slash for the root path", () => {

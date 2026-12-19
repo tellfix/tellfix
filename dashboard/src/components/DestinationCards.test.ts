@@ -41,7 +41,10 @@ function mount(node: React.ReactElement) {
   act(() => root.render(createElement(MemoryRouter, null, node)));
   const button = (label: string) => {
     const el = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
-    if (!el) throw new Error(`Button "${label}" not found. Available: ${[...host.querySelectorAll("button")].map((b) => b.textContent?.trim()).join(", ")}`);
+    if (!el)
+      throw new Error(
+        `Button "${label}" not found. Available: ${[...host.querySelectorAll("button")].map((b) => b.textContent?.trim()).join(", ")}`,
+      );
     return el;
   };
   const findButton = (label: string) =>
@@ -300,7 +303,12 @@ describe("destination card inline confirmations and per-action busy state", () =
     vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
     vi.spyOn(api, "jiraProjects").mockResolvedValue([{ id: "10000", key: "WEB", name: "Web" }]);
     vi.spyOn(api, "jiraIssueTypes").mockResolvedValue([{ id: "1", name: "Bug" }]);
-    vi.spyOn(api, "jiraIssueType").mockResolvedValue({ environment: true, labels: true, required: [], unsupported: [] });
+    vi.spyOn(api, "jiraIssueType").mockResolvedValue({
+      environment: true,
+      labels: true,
+      required: [],
+      unsupported: [],
+    });
     const testGate = deferred<{ externalId: string; url: string }>();
     vi.spyOn(api, "testDestination").mockReturnValue(testGate.promise);
     const deleteConn = vi.spyOn(api, "deleteConnection").mockResolvedValue({ ok: true });
@@ -363,8 +371,20 @@ describe("destination card inline confirmations and per-action busy state", () =
         project: { id: "ap1", name: "Acme Platform" },
         team: { id: "at1", name: "Core" },
         areaPath: "Acme Platform",
-        bug: { type: "Bug", iteration: { kind: "backlog", path: "Acme Platform" }, tags: [], fields: [], bodyField: "System.Description" },
-        feature: { type: "User Story", iteration: { kind: "backlog", path: "Acme Platform" }, tags: [], fields: [], bodyField: "System.Description" },
+        bug: {
+          type: "Bug",
+          iteration: { kind: "backlog", path: "Acme Platform" },
+          tags: [],
+          fields: [],
+          bodyField: "System.Description",
+        },
+        feature: {
+          type: "User Story",
+          iteration: { kind: "backlog", path: "Acme Platform" },
+          tags: [],
+          fields: [],
+          bodyField: "System.Description",
+        },
       },
       enabled: true,
       createdAt: "2026-01-01T00:00:00.000Z",

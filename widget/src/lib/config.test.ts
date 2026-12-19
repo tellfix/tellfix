@@ -9,9 +9,7 @@ function script(attrs: Record<string, string>): HTMLScriptElement {
 
 describe("readConfig", () => {
   it("parses data-* with sensible defaults", () => {
-    const cfg = readConfig(
-      script({ "data-project": "pk_abc", "data-endpoint": "http://x/ingest" }),
-    );
+    const cfg = readConfig(script({ "data-project": "pk_abc", "data-endpoint": "http://x/ingest" }));
     expect(cfg).toMatchObject({
       projectKey: "pk_abc",
       endpoint: "http://x/ingest",
@@ -62,9 +60,10 @@ describe("readConfig", () => {
     expect(readConfig(script(base))).toMatchObject({ optIn: false, optInLink: true });
     expect(readConfig(script({ ...base, "data-opt-in": "on" }))).toMatchObject({ optIn: true, optInLink: true });
     expect(readConfig(script({ ...base, "data-opt-in": "yes" }))?.optIn).toBe(false);
-    expect(
-      readConfig(script({ ...base, "data-opt-in": "on", "data-opt-in-link": "off" })),
-    ).toMatchObject({ optIn: true, optInLink: false });
+    expect(readConfig(script({ ...base, "data-opt-in": "on", "data-opt-in-link": "off" }))).toMatchObject({
+      optIn: true,
+      optInLink: false,
+    });
   });
 
   it("reads data-theme, keeping dark for an unknown one", () => {
@@ -74,7 +73,7 @@ describe("readConfig", () => {
     expect(readConfig(script({ ...base, "data-theme": "sepia" }))?.theme).toBe("dark");
   });
 
-  it("maps data-mode=\"mount\" to the manual trigger, with mount and position", () => {
+  it('maps data-mode="mount" to the manual trigger, with mount and position', () => {
     const cfg = readConfig(
       script({
         "data-project": "pk_a",
@@ -90,9 +89,7 @@ describe("readConfig", () => {
   });
 
   it("falls back to bottom-right on an unknown position", () => {
-    const cfg = readConfig(
-      script({ "data-project": "pk_a", "data-endpoint": "e", "data-position": "middle" }),
-    );
+    const cfg = readConfig(script({ "data-project": "pk_a", "data-endpoint": "e", "data-position": "middle" }));
     expect(cfg?.position).toBe("bottom-right");
   });
 

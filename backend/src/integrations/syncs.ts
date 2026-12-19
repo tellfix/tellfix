@@ -12,7 +12,15 @@ import { trelloSync } from "./trello-sync.ts";
 import { pushStatus, type StatusSync } from "./status-sync.ts";
 
 /** Every tracker with two-way status sync (status-sync.ts). */
-const SYNCS: readonly StatusSync[] = [githubSync, linearSync, shortcutSync, gitlabSync, jiraSync, clickupSync, trelloSync];
+const SYNCS: readonly StatusSync[] = [
+  githubSync,
+  linearSync,
+  shortcutSync,
+  gitlabSync,
+  jiraSync,
+  clickupSync,
+  trelloSync,
+];
 
 /**
  * After a triage change: move what `issue` was sent as in every tracker

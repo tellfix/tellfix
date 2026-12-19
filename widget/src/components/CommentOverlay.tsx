@@ -44,13 +44,7 @@ function focusedElement(): Element | null {
   return el && el !== document.body && el !== document.documentElement ? el : null;
 }
 
-export function CommentOverlay({
-  onPick,
-  onUnpick,
-  onSubmit,
-  onCancel,
-  sent = 0,
-}: CommentOverlayProps) {
+export function CommentOverlay({ onPick, onUnpick, onSubmit, onCancel, sent = 0 }: CommentOverlayProps) {
   const [picked, setPicked] = useState<{ target: CommentTarget; comment: PageComment } | null>(null);
   const [hover, setHover] = useState<Element | null>(null);
   const [text, setText] = useState("");
@@ -265,7 +259,12 @@ function Popover({
         <span id={title} className="text-sm font-bold text-emphasis">
           Comment
         </span>
-        <button type="button" onClick={onBack} aria-label="Pick something else" className="text-muted hover:text-emphasis">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Pick something else"
+          className="text-muted hover:text-emphasis"
+        >
           <X className="h-4 w-4" />
         </button>
       </div>

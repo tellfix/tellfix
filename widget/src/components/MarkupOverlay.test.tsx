@@ -25,9 +25,7 @@ function typeNote(text: string) {
   });
   const surface = container.firstElementChild;
   act(() => {
-    surface?.dispatchEvent(
-      new MouseEvent("pointerdown", { bubbles: true, clientX: 40, clientY: 60 }),
-    );
+    surface?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 40, clientY: 60 }));
   });
   const input = container.querySelector("input");
   if (!input) throw new Error("text box did not open");
@@ -55,8 +53,7 @@ const pointerAs = (
     target.dispatchEvent(e);
   });
 
-const next = () =>
-  Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Next");
+const next = () => Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Next");
 
 describe("MarkupOverlay", () => {
   it("keeps a note that's still being typed when the user presses Next", () => {

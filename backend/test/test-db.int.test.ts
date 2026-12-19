@@ -80,24 +80,30 @@ describe.skipIf(TEST_STORE !== "postgres")("per-migrations test database", () =>
   });
 
   it("refuses Neon and names Postgres would cut short", () => {
-    expect(() => checkTestDatabaseUrl("postgres://u:p@ep-x-123.eu-central-1.aws.neon.tech/neondb_test")).toThrow(/Neon/);
+    expect(() => checkTestDatabaseUrl("postgres://u:p@ep-x-123.eu-central-1.aws.neon.tech/neondb_test")).toThrow(
+      /Neon/,
+    );
     expect(() => checkTestDatabaseUrl(`postgres://u:p@localhost/${"t".repeat(59)}`)).toThrow(/too long/);
     expect(() => checkTestDatabaseUrl(`postgres://u:p@localhost/${"t".repeat(25)}_0123456789ab`)).not.toThrow();
   });
 
-  it("builds one database once when two runs start together", async () => {
-    const url = perMigrationsUrl(baseUrl, "c0ffee000000");
-    const hash = migrationsHash(withIndex);
-    await Promise.all([1, 2, 3].map(() => prepareTestDatabase(url, { migrationsFolder: withIndex, hash })));
-    const db = postgres(url, { max: 1, onnotice: () => {} });
-    try {
-      const applied = await db`select count(*)::int as n from drizzle.__drizzle_migrations`;
-      expect(applied[0]?.n).toBe(1);
-    } finally {
-      await db.end();
-      await admin.unsafe(`drop database "${new URL(url).pathname.slice(1)}"`);
-    }
-  }, DROPS);
+  it(
+    "builds one database once when two runs start together",
+    async () => {
+      const url = perMigrationsUrl(baseUrl, "c0ffee000000");
+      const hash = migrationsHash(withIndex);
+      await Promise.all([1, 2, 3].map(() => prepareTestDatabase(url, { migrationsFolder: withIndex, hash })));
+      const db = postgres(url, { max: 1, onnotice: () => {} });
+      try {
+        const applied = await db`select count(*)::int as n from drizzle.__drizzle_migrations`;
+        expect(applied[0]?.n).toBe(1);
+      } finally {
+        await db.end();
+        await admin.unsafe(`drop database "${new URL(url).pathname.slice(1)}"`);
+      }
+    },
+    DROPS,
+  );
 
   it("gives two migration sets their own databases, each with its own schema", async () => {
     const urls = [withIndex, withoutIndex].map((dir) => perMigrationsUrl(baseUrl, migrationsHash(dir)));
@@ -119,40 +125,48 @@ describe.skipIf(TEST_STORE !== "postgres")("per-migrations test database", () =>
     await expect(upsert(urls[1]!)).rejects.toThrow(/no unique or exclusion constraint/);
   });
 
-  it("drops only stale per-migrations databases it made", async () => {
-    const fresh = perMigrationsUrl(baseUrl, migrationsHash(withIndex));
-    const stale = perMigrationsUrl(baseUrl, migrationsHash(withoutIndex));
-    await prepareTestDatabase(fresh, { migrationsFolder: withIndex, hash: migrationsHash(withIndex) });
-    await prepareTestDatabase(stale, { migrationsFolder: withoutIndex, hash: migrationsHash(withoutIndex) });
-    const staleName = new URL(stale).pathname.slice(1);
-    await admin.unsafe(`create database "${staleName}_w1" template "${staleName}"`);
-    await admin.unsafe(
-      `comment on database "${staleName}" is 'tellfix-test migrations=000000000000 used=2000-01-01T00:00:00.000Z'`,
-    );
-    // Hash-shaped but never stamped, and stamped but not hash-shaped: not ours.
-    const b = base.pathname.slice(1);
-    await admin.unsafe(`create database "${b}_0123456789ab"`);
-    await admin.unsafe(`create database "${b}_kept"`);
-    await admin.unsafe(`comment on database "${b}_kept" is 'tellfix-test migrations=000000000000 used=2000-01-01T00:00:00.000Z'`);
+  it(
+    "drops only stale per-migrations databases it made",
+    async () => {
+      const fresh = perMigrationsUrl(baseUrl, migrationsHash(withIndex));
+      const stale = perMigrationsUrl(baseUrl, migrationsHash(withoutIndex));
+      await prepareTestDatabase(fresh, { migrationsFolder: withIndex, hash: migrationsHash(withIndex) });
+      await prepareTestDatabase(stale, { migrationsFolder: withoutIndex, hash: migrationsHash(withoutIndex) });
+      const staleName = new URL(stale).pathname.slice(1);
+      await admin.unsafe(`create database "${staleName}_w1" template "${staleName}"`);
+      await admin.unsafe(
+        `comment on database "${staleName}" is 'tellfix-test migrations=000000000000 used=2000-01-01T00:00:00.000Z'`,
+      );
+      // Hash-shaped but never stamped, and stamped but not hash-shaped: not ours.
+      const b = base.pathname.slice(1);
+      await admin.unsafe(`create database "${b}_0123456789ab"`);
+      await admin.unsafe(`create database "${b}_kept"`);
+      await admin.unsafe(
+        `comment on database "${b}_kept" is 'tellfix-test migrations=000000000000 used=2000-01-01T00:00:00.000Z'`,
+      );
 
-    const dropped = await dropStaleTestDatabases(baseUrl);
-    expect(dropped).toEqual([staleName]);
-    expect(await names()).toEqual([`${b}_0123456789ab`, new URL(fresh).pathname.slice(1), `${b}_kept`].sort());
+      const dropped = await dropStaleTestDatabases(baseUrl);
+      expect(dropped).toEqual([staleName]);
+      expect(await names()).toEqual([`${b}_0123456789ab`, new URL(fresh).pathname.slice(1), `${b}_kept`].sort());
 
-    // A stale database someone is connected to stays.
-    const busy = `${b}_${"f".repeat(12)}`;
-    await admin.unsafe(`create database "${busy}"`);
-    await admin.unsafe(`comment on database "${busy}" is 'tellfix-test migrations=000000000000 used=2000-01-01T00:00:00.000Z'`);
-    const busyUrl = new URL(baseUrl);
-    busyUrl.pathname = `/${busy}`;
-    const conn = postgres(busyUrl.toString(), { max: 1 });
-    await conn`select 1`;
-    try {
-      expect(await dropStaleTestDatabases(baseUrl)).toEqual([]);
-      expect(await names()).toContain(busy);
-    } finally {
-      await conn.end();
-    }
-    // Postgres also waits up to 5s for others to leave before refusing a drop.
-  }, DROPS);
+      // A stale database someone is connected to stays.
+      const busy = `${b}_${"f".repeat(12)}`;
+      await admin.unsafe(`create database "${busy}"`);
+      await admin.unsafe(
+        `comment on database "${busy}" is 'tellfix-test migrations=000000000000 used=2000-01-01T00:00:00.000Z'`,
+      );
+      const busyUrl = new URL(baseUrl);
+      busyUrl.pathname = `/${busy}`;
+      const conn = postgres(busyUrl.toString(), { max: 1 });
+      await conn`select 1`;
+      try {
+        expect(await dropStaleTestDatabases(baseUrl)).toEqual([]);
+        expect(await names()).toContain(busy);
+      } finally {
+        await conn.end();
+      }
+      // Postgres also waits up to 5s for others to leave before refusing a drop.
+    },
+    DROPS,
+  );
 });

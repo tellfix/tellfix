@@ -76,9 +76,11 @@ describe("GET /api/billing/subscription", () => {
     const app = makeApp({
       token: { sub: "member_1", email: "member@acme.test" },
       store: {
-        subscriptionFor: vi.fn().mockImplementation(async (uid: string) =>
-          uid === "owner_1" ? makeSubscription({ userId: "owner_1" }) : null,
-        ),
+        subscriptionFor: vi
+          .fn()
+          .mockImplementation(async (uid: string) =>
+            uid === "owner_1" ? makeSubscription({ userId: "owner_1" }) : null,
+          ),
       },
       teams: {
         listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),

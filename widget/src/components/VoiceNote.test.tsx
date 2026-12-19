@@ -17,8 +17,7 @@ vi.mock("../../../packages/core/src/audio.ts", () => ({
   startAudioRecording: () => {
     mic.calls += 1;
     return new Promise((resolve, reject) => {
-      mic.grant = () =>
-        resolve({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop: mic.stop });
+      mic.grant = () => resolve({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop: mic.stop });
       mic.deny = () => reject(new Error("NotAllowedError"));
     });
   },
@@ -45,9 +44,10 @@ const button = (label: string) =>
   Array.from(container.querySelectorAll("button")).find((b) =>
     (b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "").startsWith(label),
   );
-const settle = () => act(async () => {
-  await new Promise((r) => setTimeout(r, 0));
-});
+const settle = () =>
+  act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
 function typeInto(el: HTMLTextAreaElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
   setter?.call(el, value);
@@ -141,9 +141,7 @@ describe("VoiceNote", () => {
 describe("Send while a voice note records", () => {
   it("goes ahead while the mic prompt is up, and lets the mic go if it comes later", async () => {
     const onSubmit = vi.fn();
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />));
     act(() => button("Prefer to type?")?.click());
     act(() => typeInto(container.querySelector("textarea")!, "Total is wrong"));
     act(() => button("Record a voice note")?.click());
@@ -160,9 +158,7 @@ describe("Send while a voice note records", () => {
 
   it("is held in the bug composer until the clip is in", async () => {
     const onSubmit = vi.fn();
-    act(() =>
-      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />),
-    );
+    act(() => root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} />));
     act(() => button("Record a voice note")?.click());
     mic.grant();
     await settle();

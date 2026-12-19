@@ -10,7 +10,10 @@ import { seed } from "./seed.ts";
 // channel, and a report sent the way a host app sends it is posted there.
 // Removing the app in Slack takes the connection away again.
 
-test("a report from the app is posted in the Slack channel the Customer picked", async ({ browser, request }, testInfo) => {
+test("a report from the app is posted in the Slack channel the Customer picked", async ({
+  browser,
+  request,
+}, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-slack.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -70,7 +73,11 @@ test("a report from the app is posted in the Slack channel the Customer picked",
   await test.step("the app sends a report", async () => {
     await ada.say("a customer reports a problem from the app, with a screenshot");
     // What an end-user types must not ping anyone.
-    issueId = await sendReport(request, page, { projectKey, text: "Checkout button does nothing <!channel> @here", site: "northwind" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Checkout button does nothing <!channel> @here",
+      site: "northwind",
+    });
   });
 
   await test.step("it was posted in Slack", async () => {

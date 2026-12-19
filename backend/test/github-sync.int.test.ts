@@ -27,7 +27,12 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const project = await makeProject(me.id);
   const conn = await makeConnection(me.id, "4242");
   await makeDestination(project.id, conn.id, {
-    config: { owner: "acme", repo: "web", labels: [], ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) },
+    config: {
+      owner: "acme",
+      repo: "web",
+      labels: [],
+      ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+    },
   });
   const issue = await makeIssue(project.id);
   const [delivery] = await deliverIssue(testDeps, issue.id);

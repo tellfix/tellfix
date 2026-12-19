@@ -68,7 +68,17 @@ for (const { target, file } of values.host ? [host()] : TARGETS) {
   const binary = join(out, file);
   execFileSync(
     "npx",
-    ["--yes", `bun@${BUN}`, "build", "--compile", "--minify", `--target=${target}`, "src/standalone.ts", "--outfile", binary],
+    [
+      "--yes",
+      `bun@${BUN}`,
+      "build",
+      "--compile",
+      "--minify",
+      `--target=${target}`,
+      "src/standalone.ts",
+      "--outfile",
+      binary,
+    ],
     { cwd: root, env, stdio: ["ignore", "ignore", "inherit"] },
   );
   const gzipped = gzipSync(readFileSync(binary), { level: 9 });

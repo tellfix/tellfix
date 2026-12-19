@@ -1,4 +1,11 @@
-import { errorMessage, resolveToken, type DeliveryResult, type Destination, type FetchLike, type TokenSource } from "../destination.ts";
+import {
+  errorMessage,
+  resolveToken,
+  type DeliveryResult,
+  type Destination,
+  type FetchLike,
+  type TokenSource,
+} from "../destination.ts";
 import { renderTicketAdf, type AdfRenderOptions, type Ticket, type TicketFiles } from "../ticket.ts";
 import {
   UPLOAD_TIMEOUT_MS,
@@ -64,8 +71,20 @@ export function jiraIssues(options: JiraIssuesOptions): Destination {
         return { ok: false, ...(status !== undefined && { status }), error: `token: ${errorMessage(err)}` };
       }
       const shape = ticket.kind === "feature" && options.feature ? options.feature : options;
-      const call = (method: "POST" | "PUT", path: string, body: unknown, extra: Partial<Parameters<typeof jiraRequest>[0]> = {}) =>
-        jiraRequest({ method, url: jiraUrl(options.apiUrl, options.cloudId, path), token, body, fetch: options.fetch, ...extra });
+      const call = (
+        method: "POST" | "PUT",
+        path: string,
+        body: unknown,
+        extra: Partial<Parameters<typeof jiraRequest>[0]> = {},
+      ) =>
+        jiraRequest({
+          method,
+          url: jiraUrl(options.apiUrl, options.cloudId, path),
+          token,
+          body,
+          fetch: options.fetch,
+          ...extra,
+        });
       const warn = (message: string) => options.onWarning?.(message);
 
       const files = ATTACH.flatMap((key) => {
@@ -107,7 +126,9 @@ export function jiraIssues(options: JiraIssuesOptions): Destination {
       }
       // What says "attached" for a file that isn't goes back to its link.
       if (failed.length > 0) {
-        const kept = Object.fromEntries(Object.entries(attachedNames).filter(([k]) => !failed.includes(k as keyof TicketFiles)));
+        const kept = Object.fromEntries(
+          Object.entries(attachedNames).filter(([k]) => !failed.includes(k as keyof TicketFiles)),
+        );
         const again = renderTicketAdf(ticket, kept);
         const fields = { description: again.description, ...(shape.environment && { environment: again.environment }) };
         try {
@@ -229,10 +250,16 @@ export async function transitionJiraIssue(
 ): Promise<{ ok: true; moved: boolean; status?: string } | Failed> {
   const path = `issue/${encodeURIComponent(call.key)}/transitions`;
   try {
-    const list = await jiraRequest({ method: "GET", url: jiraUrl(call.apiUrl, call.cloudId, path), token: call.token, fetch: call.fetch });
+    const list = await jiraRequest({
+      method: "GET",
+      url: jiraUrl(call.apiUrl, call.cloudId, path),
+      token: call.token,
+      fetch: call.fetch,
+    });
     if (list.status !== 200) return { ok: false, status: list.status, error: jiraErrorMessage(list.status, list.body) };
     const transitions = records(isRecord(list.body) ? list.body.transitions : undefined);
-    const wanted = (c: JiraStatusCategory | undefined) => (call.to === "done" ? c === "done" : c === "new" || c === "indeterminate");
+    const wanted = (c: JiraStatusCategory | undefined) =>
+      call.to === "done" ? c === "done" : c === "new" || c === "indeterminate";
     // To do before in progress when reopening: a reopened report hasn't been started.
     const ranked = transitions
       .filter((t) => isRecord(t.to) && wanted(categoryOf(t.to)))
@@ -247,7 +274,8 @@ export async function transitionJiraIssue(
       body: { transition: { id } },
       fetch: call.fetch,
     });
-    if (res.status !== 204 && res.status !== 200) return { ok: false, status: res.status, error: jiraErrorMessage(res.status, res.body) };
+    if (res.status !== 204 && res.status !== 200)
+      return { ok: false, status: res.status, error: jiraErrorMessage(res.status, res.body) };
     const to = isRecord(pick.to) ? str(pick.to.name) : undefined;
     return { ok: true, moved: true, ...(to && { status: to }) };
   } catch (err) {

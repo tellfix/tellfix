@@ -32,7 +32,12 @@ export const FIREFOX_DATA_COLLECTION = [
   "personallyIdentifyingInfo",
 ] as const;
 
-const icons = { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" };
+const icons = {
+  "16": "icons/icon-16.png",
+  "32": "icons/icon-32.png",
+  "48": "icons/icon-48.png",
+  "128": "icons/icon-128.png",
+};
 
 export function manifest({ browser, version, apiUrl, extraHosts = [] }: ManifestOptions): Record<string, unknown> {
   const common = {

@@ -66,8 +66,7 @@ function DangerZone({
       {confirming ? (
         <form onSubmit={destroy} className="space-y-3">
           <p className="text-sm text-default">
-            Type <span className="text-emphasis">{project.name}</span> to confirm.
-            All of its reports go with it.
+            Type <span className="text-emphasis">{project.name}</span> to confirm. All of its reports go with it.
           </p>
           <Input
             value={name}
@@ -128,8 +127,8 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
       label="Review links"
       hint={
         <>
-          A link per person outside your team, such as a client. Opening your site through it names them on every
-          report they send, with no account. Revoke it and it stops working at once.
+          A link per person outside your team, such as a client. Opening your site through it names them on every report
+          they send, with no account. Revoke it and it stops working at once.
           {!admin && " Team admins make and revoke links."}
         </>
       }
@@ -153,10 +152,7 @@ export function Settings() {
   const admin = canAdmin(project.team.role);
 
   return (
-    <SettingsPage
-      title="Settings"
-      subtitle={`Install, key, domains, apps and integrations for ${project.name}.`}
-    >
+    <SettingsPage title="Settings" subtitle={`Install, key, domains, apps and integrations for ${project.name}.`}>
       <SettingsSection
         variant="heading"
         label="Install"
@@ -170,9 +166,9 @@ export function Settings() {
         label="Feature requests"
         hint={
           <>
-            Put a button anywhere in your app. A click opens the widget's feature-request form. From
-            script: <code>window.Tellfix.start("feature")</code>. In React:{" "}
-            <code>useTellfix().start("feature")</code>. The widget's own chooser offers it too.
+            Put a button anywhere in your app. A click opens the widget's feature-request form. From script:{" "}
+            <code>window.Tellfix.start("feature")</code>. In React: <code>useTellfix().start("feature")</code>. The
+            widget's own chooser offers it too.
           </>
         }
       >
@@ -189,9 +185,7 @@ export function Settings() {
 
       <SettingsSection variant="heading" label="Project key" hint="Identifies this project in the snippet.">
         <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
-          <code className="truncate text-xs text-default sm:text-sm">
-            {project.key}
-          </code>
+          <code className="truncate text-xs text-default sm:text-sm">{project.key}</code>
           <CopyButton text={project.key} />
         </div>
       </SettingsSection>
@@ -260,7 +254,11 @@ export function Settings() {
           {has("reviewLinks") && <ReviewLinksSection project={project} admin />}
 
           {has("integrations") && (
-            <SettingsSection variant="heading" label="Destinations" hint="Where every new report is filed, as soon as it arrives.">
+            <SettingsSection
+              variant="heading"
+              label="Destinations"
+              hint="Where every new report is filed, as soon as it arrives."
+            >
               <div className="space-y-2.5">
                 {/* keyed: one project's loaded state, notice or half-filled
                     form must not carry over to the next. Distinct per
@@ -328,16 +326,8 @@ export function Settings() {
                   teamId={project.team.id}
                   teamName={project.team.name}
                 />
-                <TeamsDestination
-                  key={`teams:${project.id}`}
-                  projectId={project.id}
-                  teamId={project.team.id}
-                />
-                <DiscordDestination
-                  key={`discord:${project.id}`}
-                  projectId={project.id}
-                  teamId={project.team.id}
-                />
+                <TeamsDestination key={`teams:${project.id}`} projectId={project.id} teamId={project.team.id} />
+                <DiscordDestination key={`discord:${project.id}`} projectId={project.id} teamId={project.team.id} />
                 <WebhookDestination
                   key={`webhook:${project.id}`}
                   projectId={project.id}
@@ -349,12 +339,7 @@ export function Settings() {
           )}
 
           <SettingsSection variant="heading" label="Danger zone" hint="This can't be undone.">
-            <DangerZone
-              key={`danger:${project.id}`}
-              project={project}
-              projects={projects}
-              onDeleted={removeProject}
-            />
+            <DangerZone key={`danger:${project.id}`} project={project} projects={projects} onDeleted={removeProject} />
           </SettingsSection>
         </>
       ) : (

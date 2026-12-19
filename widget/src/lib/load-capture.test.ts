@@ -11,12 +11,8 @@ afterEach(() => {
 
 describe("captureUrl", () => {
   it("sits beside the widget.js that loaded us, query and all dropped", () => {
-    expect(captureUrl("https://app.tellfix.app/widget.js?v=3")).toBe(
-      "https://app.tellfix.app/widget-capture.js",
-    );
-    expect(captureUrl("https://cdn.test/tellfix/1.2/widget.js")).toBe(
-      "https://cdn.test/tellfix/1.2/widget-capture.js",
-    );
+    expect(captureUrl("https://app.tellfix.app/widget.js?v=3")).toBe("https://app.tellfix.app/widget-capture.js");
+    expect(captureUrl("https://cdn.test/tellfix/1.2/widget.js")).toBe("https://cdn.test/tellfix/1.2/widget-capture.js");
   });
 });
 

@@ -24,14 +24,30 @@ const STATUSES: readonly IssueStatus[] = ["new", "open", "in_progress", "resolve
 const KINDS: readonly IssueKind[] = ["bug", "feature"];
 const PRIORITIES: readonly IssuePriority[] = ["none", "low", "medium", "high", "urgent"];
 const CLOSE_REASONS: readonly IssueCloseReason[] = ["wont_fix", "duplicate", "not_reproducible", "spam"];
-const PROVIDERS = ["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello"] as const;
+const PROVIDERS = [
+  "github",
+  "azure-devops",
+  "slack",
+  "linear",
+  "jira",
+  "webhook",
+  "teams",
+  "discord",
+  "shortcut",
+  "gitlab",
+  "clickup",
+  "trello",
+] as const;
 /** The API's limit on one bulk edit. */
 const MAX_BULK = 100;
 const DEFAULT_LIMIT = 30;
 
 /** `--status new,open` as the statuses it names. */
 function statusesFrom(flag: string): IssueStatus[] {
-  const wanted = flag.split(",").map((part) => part.trim().toLowerCase().replaceAll("-", "_")).filter(Boolean);
+  const wanted = flag
+    .split(",")
+    .map((part) => part.trim().toLowerCase().replaceAll("-", "_"))
+    .filter(Boolean);
   const unknown = wanted.filter((status) => !STATUSES.some((known) => known === status));
   if (unknown.length > 0 || wanted.length === 0) {
     throw usageError(`--status takes ${STATUSES.join(", ")}; got ${flag}`);
@@ -76,7 +92,7 @@ const list: Command = {
   ],
   examples: [
     "tellfix issue list",
-    "tellfix issue list --project \"Acme Web\" --status new,open --kind bug",
+    'tellfix issue list --project "Acme Web" --status new,open --kind bug',
     "tellfix issue list --json --limit 0",
     "tellfix issue list --for-agent --status new",
   ],
@@ -233,7 +249,7 @@ function oneOf<T extends string>(flag: string, value: string, allowed: readonly 
  *  report, so `--reason` alone means closed, and closed needs one. */
 function triagePatch(flags: { status?: string; priority?: string; reason?: string }): IssueTriagePatch {
   const reason = flags.reason === undefined ? undefined : oneOf("reason", flags.reason, CLOSE_REASONS);
-  const status = flags.status === undefined ? (reason && "closed") : oneOf("status", flags.status, STATUSES);
+  const status = flags.status === undefined ? reason && "closed" : oneOf("status", flags.status, STATUSES);
   const priority = flags.priority === undefined ? undefined : oneOf("priority", flags.priority, PRIORITIES);
   if (status === undefined && priority === undefined) {
     throw usageError("Nothing to change: pass --status, --priority or --reason");
@@ -329,7 +345,9 @@ const similar: Command = {
     const { io } = invocation;
     const [id, ...extra] = invocation.args;
     if (!id || extra.length > 0) throw usageError("issue similar takes one id", "Find it with `tellfix issue list`.");
-    const found = await (await clientFor(invocation)).get<SimilarIssue[]>(`/api/issues/${encodeURIComponent(id)}/similar`);
+    const found = await (await clientFor(invocation)).get<SimilarIssue[]>(
+      `/api/issues/${encodeURIComponent(id)}/similar`,
+    );
     if (invocation.json) {
       io.out(json(found));
       return;
@@ -370,7 +388,8 @@ const merge: Command = {
     const { io } = invocation;
     const ids = [...new Set(invocation.args)];
     const into = text(invocation, "into")?.trim();
-    if (ids.length === 0) throw usageError("issue merge takes at least one id", "Find them with `tellfix issue similar <id>`.");
+    if (ids.length === 0)
+      throw usageError("issue merge takes at least one id", "Find them with `tellfix issue similar <id>`.");
     if (!into) throw usageError("issue merge needs --into <id>: the report to keep");
     if (ids.includes(into)) throw usageError("A report can't be merged into itself");
     if (ids.length > MAX_BULK) throw usageError(`issue merge takes up to ${MAX_BULK} ids at once; got ${ids.length}`);
@@ -385,7 +404,8 @@ const merge: Command = {
 
 const send: Command = {
   path: ["issue", "send"],
-  summary: "Send a report to the project's tracker (GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira) or chat (Slack, Teams, Discord) now",
+  summary:
+    "Send a report to the project's tracker (GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira) or chat (Slack, Teams, Discord) now",
   usage: "<id> [--to <tracker>]",
   options: { to: { type: "string" } },
   help: [

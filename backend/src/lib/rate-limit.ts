@@ -69,12 +69,7 @@ export type RateCheck = { limited: false } | { limited: true; retryAfterSeconds:
  *  more than `rule.max`; `retryAfterSeconds` is when it ends, for a
  *  `Retry-After` header. A counter that fails lets the hit through (and logs
  *  it): a broken counter must not turn every report away. */
-export async function checkRateLimit(
-  counter: HitCounter,
-  key: string,
-  rule: RateRule,
-  now: Date,
-): Promise<RateCheck> {
+export async function checkRateLimit(counter: HitCounter, key: string, rule: RateRule, now: Date): Promise<RateCheck> {
   let window: { count: number; resetAt: Date };
   try {
     window = await counter.hit(key, rule.windowMs, now);

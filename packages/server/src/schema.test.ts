@@ -2,13 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import {
-  APP_LIMITS,
-  COMPONENT_LIMITS,
-  feedbackSchema,
-  REPORT_FIELD_LIMITS,
-  TRAIL_LIMITS,
-} from "./schema.ts";
+import { APP_LIMITS, COMPONENT_LIMITS, feedbackSchema, REPORT_FIELD_LIMITS, TRAIL_LIMITS } from "./schema.ts";
 
 /** The report every mobile SDK's own tests encode and compare with, so an SDK
  *  and this schema can't drift apart. */
@@ -131,7 +125,9 @@ describe("feedbackSchema", () => {
     expect(parsed.metadata.identity).toEqual({ name: "", phone: "+1 555 0100" });
     expect(parsed.metadata.fields).toEqual([{ label: "Clinic", value: "" }]);
     const blankLabel = [{ label: "   ", value: "x" }];
-    expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, fields: blankLabel } }).success).toBe(false);
+    expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, fields: blankLabel } }).success).toBe(
+      false,
+    );
   });
 
   it("caps the host app's fields so one report cannot carry unbounded data", () => {
@@ -179,7 +175,11 @@ describe("feedbackSchema", () => {
 
   it("carries a review link's secret, and drops a review link the widget claims for itself", () => {
     const reviewLink = { id: "link-1", name: "Forged" };
-    const parsed = feedbackSchema.parse({ ...valid, reviewToken: "tfr_abc", metadata: { ...valid.metadata, reviewLink } });
+    const parsed = feedbackSchema.parse({
+      ...valid,
+      reviewToken: "tfr_abc",
+      metadata: { ...valid.metadata, reviewLink },
+    });
     expect(parsed.reviewToken).toBe("tfr_abc");
     expect(parsed.metadata).not.toHaveProperty("reviewLink");
   });
@@ -194,7 +194,14 @@ describe("a report from a native app", () => {
   const device = { model: "Pixel 8", manufacturer: "Google", osName: "Android", osVersion: "15" };
   const mobile = {
     ...valid,
-    metadata: { ...valid.metadata, url: "", platform: "android", app, device, sdk: { name: "tellfix-android", version: "0.1.0" } },
+    metadata: {
+      ...valid.metadata,
+      url: "",
+      platform: "android",
+      app,
+      device,
+      sdk: { name: "tellfix-android", version: "0.1.0" },
+    },
   };
 
   it("parses the contract fixture, keeping every key it sends", () => {

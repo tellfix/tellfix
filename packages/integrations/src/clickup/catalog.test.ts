@@ -21,17 +21,33 @@ describe("clickup catalog", () => {
 
   it("throws ClickupApiError for a rejected token", async () => {
     const fetch = fakeFetch({ status: 401, body: { err: "Token invalid", ECODE: "OAUTH_025" } });
-    const err = await clickup({ ...base, fetch }).user().catch((e: unknown) => e);
+    const err = await clickup({ ...base, fetch })
+      .user()
+      .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ClickupApiError);
     expect((err as ClickupApiError).status).toBe(401);
   });
 
   it("lists Workspaces and spaces by name, leaving archived spaces out", async () => {
     const fetch = fakeFetch(
-      { status: 200, body: { teams: [{ id: "2", name: "Zeta" }, { id: "1", name: "Acme" }] } },
       {
         status: 200,
-        body: { spaces: [{ id: "s2", name: "Web" }, { id: "s1", name: "Apps" }, { id: "s3", name: "Old", archived: true }] },
+        body: {
+          teams: [
+            { id: "2", name: "Zeta" },
+            { id: "1", name: "Acme" },
+          ],
+        },
+      },
+      {
+        status: 200,
+        body: {
+          spaces: [
+            { id: "s2", name: "Web" },
+            { id: "s1", name: "Apps" },
+            { id: "s3", name: "Old", archived: true },
+          ],
+        },
       },
     );
     const catalog = clickup({ ...base, fetch });
@@ -52,7 +68,15 @@ describe("clickup catalog", () => {
         status: 200,
         body: {
           folders: [
-            { id: "f1", name: "Product", hidden: false, lists: [{ id: "l1", name: "Bugs" }, { id: "l2", name: "Old", archived: true }] },
+            {
+              id: "f1",
+              name: "Product",
+              hidden: false,
+              lists: [
+                { id: "l1", name: "Bugs" },
+                { id: "l2", name: "Old", archived: true },
+              ],
+            },
             { id: "f0", name: "hidden", hidden: true, lists: [{ id: "l9", name: "Folderless twin" }] },
           ],
         },
@@ -100,7 +124,13 @@ describe("clickup catalog", () => {
   it("leaves the folder out for a folderless list", async () => {
     const fetch = fakeFetch({
       status: 200,
-      body: { id: "l9", name: "Inbox", folder: { id: "f0", name: "hidden", hidden: true }, space: { id: "s1" }, statuses: [] },
+      body: {
+        id: "l9",
+        name: "Inbox",
+        folder: { id: "f0", name: "hidden", hidden: true },
+        space: { id: "s1" },
+        statuses: [],
+      },
     });
     const list = await clickup({ ...base, fetch }).list("l9");
     expect(list.folder).toBeUndefined();
@@ -151,7 +181,11 @@ describe("clickup catalog", () => {
   });
 
   it("deletes a webhook, and says when ClickUp has none by that id", async () => {
-    const fetch = fakeFetch({ status: 200, body: {} }, { status: 404, body: { err: "Webhook not found" } }, { status: 500, body: null });
+    const fetch = fakeFetch(
+      { status: 200, body: {} },
+      { status: 404, body: { err: "Webhook not found" } },
+      { status: 500, body: null },
+    );
     const catalog = clickup({ ...base, fetch });
     expect(await catalog.deleteWebhook("wh-1")).toBe(true);
     expect(fetch.calls[0]!.method).toBe("DELETE");
@@ -182,7 +216,9 @@ describe("clickup catalog", () => {
 
 describe("statusesOf", () => {
   it("counts a type it doesn't know as custom", () => {
-    expect(statusesOf([{ status: "shipped", type: "archived", orderindex: 0 }])).toEqual([{ name: "shipped", type: "custom" }]);
+    expect(statusesOf([{ status: "shipped", type: "archived", orderindex: 0 }])).toEqual([
+      { name: "shipped", type: "custom" },
+    ]);
   });
 
   it("finishes in closed and done statuses only", () => {

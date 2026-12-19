@@ -1,13 +1,7 @@
 import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createTellfix,
-  type Draft,
-  type DraftState,
-  type Mark,
-  type Report,
-} from "@tellfix/core";
+import { createTellfix, type Draft, type DraftState, type Mark, type Report } from "@tellfix/core";
 import { TellfixShadow, createShadowHost, DraftMarkup, MarkupOverlay } from "./markup.ts";
 
 // The markup step as a brick of its own, through the public `./markup` entry:
@@ -147,9 +141,7 @@ describe("MarkupOverlay over a plain image", () => {
     });
     const surface = container.querySelector(".cursor-text");
     act(() => {
-      surface?.dispatchEvent(
-        new MouseEvent("pointerdown", { bubbles: true, clientX: 50, clientY: 80 }),
-      );
+      surface?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 50, clientY: 80 }));
     });
     const input = container.querySelector("input");
     expect(input).not.toBeNull();

@@ -34,7 +34,12 @@ describe("pickProject", () => {
       reason: "allowed-origin",
     });
     expect(pickProject([previews, shop], "https://shop.acme.test", EMPTY_MEMORY)?.project).toBe(shop);
-    for (const site of ["https://acme.test", "https://evilacme.test", "http://pr-7.acme.test", "https://pr-7.acme.test:8443"]) {
+    for (const site of [
+      "https://acme.test",
+      "https://evilacme.test",
+      "http://pr-7.acme.test",
+      "https://pr-7.acme.test:8443",
+    ]) {
       expect(pickProject([staging, previews], site, EMPTY_MEMORY)).toBeNull();
     }
   });

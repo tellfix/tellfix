@@ -35,8 +35,8 @@
       "/.well-known/oauth-protected-resource/*",
       "/.well-known/oauth-authorization-server",
       // The Shopify app: its app URL and OAuth pages, webhooks and admin API.
-      "/shopify/*",
-    ],
+      "/shopify/*"
+    ]
   },
 
   // Run the Worker beside the database, not at the visitor's nearest edge.
@@ -55,7 +55,7 @@
 
   "routes": [
     { "pattern": "app.tellfix.app", "custom_domain": true },
-    { "pattern": "api.tellfix.app", "custom_domain": true },
+    { "pattern": "api.tellfix.app", "custom_domain": true }
   ],
 
   "vars": {
@@ -73,7 +73,7 @@
     // run (below) deletes older ones. It only logs what it would delete until
     // RETENTION_DRY_RUN is "false": read the first runs' logs before that.
     "RETENTION_DAYS": "365",
-    "RETENTION_DRY_RUN": "true",
+    "RETENTION_DRY_RUN": "true"
   },
 
   // Two Cron Triggers, both handled by src/worker.ts's `scheduled`, which
@@ -84,5 +84,5 @@
   // the retention run.
   "triggers": { "crons": ["* * * * *", "30 3 * * *"] },
 
-  "observability": { "enabled": true },
+  "observability": { "enabled": true }
 }

@@ -54,29 +54,65 @@
 }
 
 /* ---- surfaces ---- */
-@utility bg-background { background-color: var(--bg-background); }
-@utility bg-elevated { background-color: var(--bg-elevated); }
-@utility bg-interactive-hover { background-color: var(--bg-interactive-hover); }
+@utility bg-background {
+  background-color: var(--bg-background);
+}
+@utility bg-elevated {
+  background-color: var(--bg-elevated);
+}
+@utility bg-interactive-hover {
+  background-color: var(--bg-interactive-hover);
+}
 
 /* ---- text ---- */
-@utility text-emphasis { color: var(--text-emphasis); }
-@utility text-default { color: var(--text-default); }
-@utility text-muted { color: var(--text-muted); }
-@utility text-on-brand { color: var(--text-on-brand); }
+@utility text-emphasis {
+  color: var(--text-emphasis);
+}
+@utility text-default {
+  color: var(--text-default);
+}
+@utility text-muted {
+  color: var(--text-muted);
+}
+@utility text-on-brand {
+  color: var(--text-on-brand);
+}
 
 /* ---- borders ---- */
-@utility border-default { border-color: var(--border-default); }
-@utility border-interactive { border-color: var(--border-interactive); }
-@utility ring-focus { --tw-ring-color: var(--ring-focus); }
+@utility border-default {
+  border-color: var(--border-default);
+}
+@utility border-interactive {
+  border-color: var(--border-interactive);
+}
+@utility ring-focus {
+  --tw-ring-color: var(--ring-focus);
+}
 
 /* ---- brand ---- */
-@utility bg-brand { background-color: var(--bg-brand); }
-@utility bg-brand-hover { background-color: var(--bg-brand-hover); }
-@utility ring-brand { --tw-ring-color: var(--ring-brand); }
+@utility bg-brand {
+  background-color: var(--bg-brand);
+}
+@utility bg-brand-hover {
+  background-color: var(--bg-brand-hover);
+}
+@utility ring-brand {
+  --tw-ring-color: var(--ring-brand);
+}
 
 /* ---- error ---- */
-@utility bg-error { background-color: var(--bg-error); }
-@utility bg-error-hover { background-color: var(--bg-error-hover); }
-@utility border-error { border-color: var(--border-error); }
-@utility text-error { color: var(--text-error); }
-@utility ring-error { --tw-ring-color: var(--ring-error); }
+@utility bg-error {
+  background-color: var(--bg-error);
+}
+@utility bg-error-hover {
+  background-color: var(--bg-error-hover);
+}
+@utility border-error {
+  border-color: var(--border-error);
+}
+@utility text-error {
+  color: var(--text-error);
+}
+@utility ring-error {
+  --tw-ring-color: var(--ring-error);
+}

@@ -153,7 +153,12 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
   return handle;
 }
 
-export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
+export {
+  TELLFIX_CLOUD_ENDPOINT,
+  type CustomDestination,
+  type Destination,
+  type ProjectDestination,
+} from "./destination.ts";
 export type {
   CaptureMode,
   ChooserProps,

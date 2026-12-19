@@ -185,12 +185,9 @@ export const saveDestination = serverMutation({
     const now = Date.now();
     const same = await ctx.db
       .query("destinations")
-      .withIndex("by_project_provider", (q) =>
-        q.eq("projectId", input.projectId).eq("provider", input.provider),
-      )
+      .withIndex("by_project_provider", (q) => q.eq("projectId", input.projectId).eq("provider", input.provider))
       .collect();
-    const existing =
-      input.provider === "webhook" ? same.find((d) => d.connectionId === input.connectionId) : same[0];
+    const existing = input.provider === "webhook" ? same.find((d) => d.connectionId === input.connectionId) : same[0];
     if (existing) {
       const health = savedWebhookHealth(healthOf(existing), input.enabled);
       await ctx.db.patch(existing._id, {
@@ -364,7 +361,9 @@ export const dueDeliveries = serverQuery({
     // gte(0) leaves out the null and missing ones, which sort before numbers.
     const failed = await ctx.db
       .query("deliveries")
-      .withIndex("by_status_next_attempt", (q) => q.eq("status", "failed").gte("nextAttemptAt", 0).lte("nextAttemptAt", now))
+      .withIndex("by_status_next_attempt", (q) =>
+        q.eq("status", "failed").gte("nextAttemptAt", 0).lte("nextAttemptAt", now),
+      )
       .take(limit * 4);
     const cutoff = leaseCutoff(new Date(now)).getTime();
     const stale = (

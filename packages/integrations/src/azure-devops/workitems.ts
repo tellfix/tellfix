@@ -2,13 +2,7 @@ import type { Importance } from "@tellfix/shared";
 
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../github/client.ts";
-import {
-  renderTicketHtml,
-  type HtmlRenderOptions,
-  type Ticket,
-  type TicketFile,
-  type TicketFiles,
-} from "../ticket.ts";
+import { renderTicketHtml, type HtmlRenderOptions, type Ticket, type TicketFile, type TicketFiles } from "../ticket.ts";
 import {
   AZURE_DEVOPS_URL,
   UPLOAD_TIMEOUT_MS,

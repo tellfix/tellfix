@@ -35,7 +35,14 @@ export const REGISTRY_AS_OF = "2026-12-08T12:00:00Z";
 const vitePreview = (port: number) => ["vite", "preview", "--strictPort", "--port", String(port)];
 
 export const APPS: FrameworkApp[] = [
-  { name: "react", title: "React", guides: ["react"], config: "src/feedback.tsx", button: "chooser", start: vitePreview },
+  {
+    name: "react",
+    title: "React",
+    guides: ["react"],
+    config: "src/feedback.tsx",
+    button: "chooser",
+    start: vitePreview,
+  },
   {
     name: "nextjs",
     title: "Next.js",

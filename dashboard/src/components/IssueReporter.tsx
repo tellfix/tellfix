@@ -1,14 +1,7 @@
 import { Check, Copy, Mail, Phone } from "lucide-react";
 import type { Identity, ReportField, ReportReviewLink } from "@tellfix/shared";
 
-import {
-  cleanIdentity,
-  fieldHref,
-  hasReporter,
-  highlightLine,
-  initials,
-  reporterSummary,
-} from "../lib/reporter";
+import { cleanIdentity, fieldHref, hasReporter, highlightLine, initials, reporterSummary } from "../lib/reporter";
 import { useFlash } from "../lib/flash";
 import { Eyebrow } from "./Eyebrow";
 
@@ -94,10 +87,7 @@ export function ReporterCard({
         {tiles.length > 0 && (
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 pb-4">
             {tiles.map((tile, i) => (
-              <div
-                key={`${tile.label}-${i}`}
-                className={`min-w-0 ${wide(tile, i) ? "col-span-2" : ""}`}
-              >
+              <div key={`${tile.label}-${i}`} className={`min-w-0 ${wide(tile, i) ? "col-span-2" : ""}`}>
                 <dt className="truncate text-xs text-muted">{tile.label}</dt>
                 <dd className="mt-0.5 truncate text-xs">
                   <TileValue field={tile} />

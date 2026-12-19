@@ -108,8 +108,13 @@ export function fakeAzureDevops(opts: { rule?: Rule; rejectAll?: boolean } = {})
     /** The JSON Patch ops of each work item actually created (not validate-only). */
     created: () =>
       calls
-        .filter((c) => c.method === "POST" && c.path.includes("/_apis/wit/workitems/") && !c.path.includes("validateOnly"))
-        .map((c) => ({ type: decodeURIComponent(c.path.split("$")[1]?.split("?")[0] ?? ""), ops: c.body as PatchOp[] })),
+        .filter(
+          (c) => c.method === "POST" && c.path.includes("/_apis/wit/workitems/") && !c.path.includes("validateOnly"),
+        )
+        .map((c) => ({
+          type: decodeURIComponent(c.path.split("$")[1]?.split("?")[0] ?? ""),
+          ops: c.body as PatchOp[],
+        })),
     uploads: () => calls.filter((c) => c.method === "POST" && c.path.includes("/_apis/wit/attachments")),
   };
 }

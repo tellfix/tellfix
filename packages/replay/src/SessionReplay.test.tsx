@@ -132,7 +132,10 @@ describe("SessionReplay", () => {
   });
 
   it("holds playback still while the scrubber is dragged, then plays on from where it landed", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     act(() => play()?.click());
@@ -157,7 +160,10 @@ describe("SessionReplay", () => {
   });
 
   it("stays paused after a scrub that started paused", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     replayers.calls = [];
@@ -174,7 +180,10 @@ describe("SessionReplay", () => {
   });
 
   it("ends a scrub when the window loses focus mid-drag", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     act(() => play()?.click());
@@ -192,7 +201,10 @@ describe("SessionReplay", () => {
   });
 
   it("doesn't scrub on a right-click", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     act(() => play()?.click());

@@ -144,10 +144,7 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
         </h1>
         <ul className="mt-8 space-y-2">
           {invites.map((invite) => (
-            <li
-              key={invite.id}
-              className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3"
-            >
+            <li key={invite.id} className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3">
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-emphasis">{invite.teamName}</span>
                 <span className="block truncate text-xs text-muted">
@@ -162,11 +159,7 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
           ))}
         </ul>
         {error && <p className="mt-3 text-center text-sm text-error">{error}</p>}
-        <button
-          type="button"
-          onClick={onSkip}
-          className="mx-auto mt-6 block text-xs text-muted hover:text-emphasis"
-        >
+        <button type="button" onClick={onSkip} className="mx-auto mt-6 block text-xs text-muted hover:text-emphasis">
           Not now
         </button>
       </div>
@@ -237,16 +230,9 @@ export function Home() {
             {session?.user && (
               <span className="hidden items-center gap-2 sm:flex">
                 {session.user.image && (
-                  <img
-                    src={session.user.image}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="size-6 rounded-full"
-                  />
+                  <img src={session.user.image} alt="" referrerPolicy="no-referrer" className="size-6 rounded-full" />
                 )}
-                <span className="text-xs text-muted">
-                  {session.user.name ?? session.user.email}
-                </span>
+                <span className="text-xs text-muted">{session.user.name ?? session.user.email}</span>
               </span>
             )}
             <Button variant="ghost" size="sm" onClick={() => void logout()}>

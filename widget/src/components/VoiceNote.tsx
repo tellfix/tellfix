@@ -37,12 +37,7 @@ export interface VoiceNoteProps {
 /** Voice capture as the primary way to file a report: one big mic target, bars
  *  that track the speaker's voice per frequency band, and playback before
  *  sending - people won't submit audio they can't hear back. */
-export function VoiceNote({
-  onChange,
-  prompt = "Say what went wrong",
-  onPhaseChange,
-  autoFocus,
-}: VoiceNoteProps) {
+export function VoiceNote({ onChange, prompt = "Say what went wrong", onPhaseChange, autoFocus }: VoiceNoteProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [envelope, setEnvelope] = useState<number[]>([]);
@@ -217,9 +212,7 @@ export function VoiceNote({
         data-autofocus={autoFocus ? "" : undefined}
         aria-label={live ? "Stop recording" : label}
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-60 ${
-          live
-            ? "bg-error text-error ring-2 ring-error"
-            : "bg-brand text-on-brand shadow-button hover:bg-brand-hover"
+          live ? "bg-error text-error ring-2 ring-error" : "bg-brand text-on-brand shadow-button hover:bg-brand-hover"
         }`}
       >
         {live ? (

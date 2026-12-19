@@ -45,8 +45,7 @@ export class ConvexStorage implements Storage {
 /** The id from Convex's upload response. Ids are branded strings; Convex
  *  validates this one again when `files.save` receives it. */
 function storageIdFrom(body: unknown): Id<"_storage"> {
-  const storageId =
-    typeof body === "object" && body !== null && "storageId" in body ? body.storageId : undefined;
+  const storageId = typeof body === "object" && body !== null && "storageId" in body ? body.storageId : undefined;
   if (typeof storageId !== "string") throw new Error("Convex upload returned no storageId");
   return storageId as Id<"_storage">;
 }

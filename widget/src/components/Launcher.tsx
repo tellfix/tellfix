@@ -1,12 +1,6 @@
 import { useRef, useState, type PointerEvent } from "react";
 import { MessageSquarePlus } from "./icons.tsx";
-import {
-  clampOffset,
-  nearestCorner,
-  posClass,
-  type Insets,
-  type Position,
-} from "../lib/position.ts";
+import { clampOffset, nearestCorner, posClass, type Insets, type Position } from "../lib/position.ts";
 
 /** The floating button that opens the widget, shown with `trigger="floating"`. */
 export interface LauncherProps {

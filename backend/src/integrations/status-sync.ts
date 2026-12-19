@@ -1,7 +1,13 @@
 import type { IntegrationProvider, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore, IssueRecord } from "../store/types.ts";
+import type {
+  ConnectionRecord,
+  DeliveryRecord,
+  DestinationRecord,
+  IntegrationStore,
+  IssueRecord,
+} from "../store/types.ts";
 import { PROVIDER_NAME } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 

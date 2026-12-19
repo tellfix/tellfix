@@ -54,9 +54,7 @@ export function UserMenu() {
         <Avatar image={user?.image} initial={initial} className="size-8" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm text-emphasis">{name}</span>
-          {user?.email && user.name && (
-            <span className="block truncate text-xs text-muted">{user.email}</span>
-          )}
+          {user?.email && user.name && <span className="block truncate text-xs text-muted">{user.email}</span>}
         </span>
         <EllipsisVertical className="h-4 w-4 shrink-0 text-muted" />
       </DropdownMenuTrigger>
@@ -88,7 +86,10 @@ export function UserMenu() {
             </Link>
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
+        <DropdownMenuItem
+          className={has("tokens") || has("billing") ? undefined : "mt-1"}
+          onSelect={() => void logout()}
+        >
           <LogOut />
           Log out
         </DropdownMenuItem>

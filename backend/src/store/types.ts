@@ -79,10 +79,7 @@ export interface TeamInviteRecord {
  *  (`mayManage` in `store/team-rules.ts`) is refused as `forbidden`. */
 export type MembershipChange = "done" | "not_found" | "last_owner" | "forbidden";
 
-export type InviteAcceptance =
-  | { status: "accepted"; teamId: string }
-  | { status: "not_found" }
-  | { status: "expired" };
+export type InviteAcceptance = { status: "accepted"; teamId: string } | { status: "not_found" } | { status: "expired" };
 
 export interface ProjectRecord {
   id: string;
@@ -185,7 +182,10 @@ export type NewIssue = Omit<
   | "importId"
 > &
   Partial<
-    Pick<IssueRecord, "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash">
+    Pick<
+      IssueRecord,
+      "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash"
+    >
   > & {
     createdAt?: Date;
   };
@@ -396,9 +396,7 @@ export type WebhookResult = "applied" | "duplicate";
 export interface ProjectStore {
   /** Newest first, each with its issue count and how many of those are
    *  feature requests. */
-  listForTeams(
-    teamIds: string[],
-  ): Promise<Array<ProjectRecord & { issueCount: number; featureRequestCount: number }>>;
+  listForTeams(teamIds: string[]): Promise<Array<ProjectRecord & { issueCount: number; featureRequestCount: number }>>;
   create(input: NewProject): Promise<ProjectRecord>;
   get(id: string): Promise<ProjectRecord | null>;
   getByKey(key: ProjectKey): Promise<ProjectRecord | null>;
@@ -615,11 +613,7 @@ export interface IntegrationStore {
    * reconnect leaves the new credentials alone. Status is left as it is. True
    * when it swapped.
    */
-  replaceCredentials(
-    id: string,
-    expected: SealedCredentials | null,
-    next: SealedCredentials,
-  ): Promise<boolean>;
+  replaceCredentials(id: string, expected: SealedCredentials | null, next: SealedCredentials): Promise<boolean>;
   /** Every Team's connections to one tool, for the jobs that look after them
    *  (refreshing Jira's webhooks). Oldest first. */
   listConnectionsByProvider(provider: IntegrationProvider): Promise<ConnectionRecord[]>;
@@ -771,10 +765,7 @@ export interface DeviceGrantRecord {
   lastPolledAt: Date | null;
 }
 
-export type NewDeviceGrant = Pick<
-  DeviceGrantRecord,
-  "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt"
->;
+export type NewDeviceGrant = Pick<DeviceGrantRecord, "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt">;
 
 export type GrantDecision = { status: "approved"; userId: string } | { status: "denied" };
 
@@ -852,7 +843,12 @@ export interface ShopifyStore {
   /** Insert, or replace the grant of the same shop: installing again keeps
    *  the shop's link to Tellfix and its project. Either way it is installed
    *  as of `installedAt`. */
-  install(input: { shop: string; credentials: SealedCredentials; scopes: string; installedAt: Date }): Promise<ShopifyShopRecord>;
+  install(input: {
+    shop: string;
+    credentials: SealedCredentials;
+    scopes: string;
+    installedAt: Date;
+  }): Promise<ShopifyShopRecord>;
   /** Changes what is given. Null when there is no such shop. */
   update(
     shop: string,
@@ -889,7 +885,10 @@ export interface ReviewLinkRecord {
   lastUsedAt: Date | null;
 }
 
-export type NewReviewLink = Pick<ReviewLinkRecord, "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt">;
+export type NewReviewLink = Pick<
+  ReviewLinkRecord,
+  "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt"
+>;
 
 /** Review links and the project setting that shows the widget only to
  *  visitors who came through one. Whether a link still works is decided

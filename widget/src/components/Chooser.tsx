@@ -36,9 +36,7 @@ export function Chooser({
   caption,
 }: ChooserProps) {
   return (
-    <div
-      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}
-    >
+    <div className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}>
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Send feedback</span>
         <button

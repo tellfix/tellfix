@@ -48,7 +48,10 @@ export interface Status {
 export type Answer<T> = { ok: true; result: T } | { ok: false; error: string };
 
 /** Send `message` to the background and unwrap its answer. */
-export async function ask<T>(send: (message: unknown) => Promise<unknown>, message: PopupMessage | ContentMessage): Promise<T> {
+export async function ask<T>(
+  send: (message: unknown) => Promise<unknown>,
+  message: PopupMessage | ContentMessage,
+): Promise<T> {
   const answer = (await send(message)) as Answer<T> | undefined;
   if (!answer) throw new Error("The Tellfix extension didn't answer. Try again.");
   if (!answer.ok) throw new Error(answer.error);

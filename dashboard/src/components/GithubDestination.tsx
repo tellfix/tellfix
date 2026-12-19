@@ -52,9 +52,7 @@ export function GithubDestination({
       {notice === "connected" && (
         <p className="mb-3 text-xs text-default">GitHub connected. Pick a repository below.</p>
       )}
-      {notice === "error" && (
-        <p className="mb-3 text-xs text-error">GitHub didn't connect. Try again.</p>
-      )}
+      {notice === "error" && <p className="mb-3 text-xs text-error">GitHub didn't connect. Try again.</p>}
       {error ? (
         <p className="text-xs text-error">{error}</p>
       ) : !loaded ? (
@@ -206,14 +204,10 @@ function RepoSettings({
   const busy = pending !== null;
   const [repos, setRepos] = useState<IntegrationRepo[] | null>(null);
   const [repoError, setRepoError] = useState<string | null>(null);
-  const [repo, setRepo] = useState(
-    destination ? `${destination.config.owner}/${destination.config.repo}` : "",
-  );
+  const [repo, setRepo] = useState(destination ? `${destination.config.owner}/${destination.config.repo}` : "");
   const [labels, setLabels] = useState(destination?.config.labels.join(", ") ?? "");
   // Saved before feature requests means none set, and the backend uses enhancement.
-  const [featureLabels, setFeatureLabels] = useState(
-    (destination?.config.featureLabels ?? ["enhancement"]).join(", "),
-  );
+  const [featureLabels, setFeatureLabels] = useState((destination?.config.featureLabels ?? ["enhancement"]).join(", "));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
 
@@ -281,7 +275,10 @@ function RepoSettings({
             disabled={busy}
             className={`${DESTINATION_SELECT_CLASS} mt-1`}
             placeholder="Choose a repository…"
-            options={repos.map((r) => ({ value: r.fullName, label: r.private ? `${r.fullName} (private)` : r.fullName }))}
+            options={repos.map((r) => ({
+              value: r.fullName,
+              label: r.private ? `${r.fullName} (private)` : r.fullName,
+            }))}
           />
         </label>
         <label className="block text-xs text-muted">

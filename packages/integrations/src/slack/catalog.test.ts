@@ -44,7 +44,9 @@ describe("slack catalog", () => {
   });
 
   it("leaves out archived channels and rows that aren't channels", async () => {
-    const fetch = fakeFetch(page([channel("C1", "old", { is_archived: true }), { id: "C2" }, null, channel("C3", "live")]));
+    const fetch = fakeFetch(
+      page([channel("C1", "old", { is_archived: true }), { id: "C2" }, null, channel("C3", "live")]),
+    );
     expect(await slack({ token: "t", fetch }).channels()).toEqual([
       { id: "C3", name: "live", private: false, member: false },
     ]);

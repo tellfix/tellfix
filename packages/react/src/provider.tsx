@@ -95,9 +95,7 @@ export type TellfixProviderProps = (OwnedProps | GivenProps) & { children?: Reac
  */
 export function TellfixProvider(props: TellfixProviderProps) {
   if (props.tellfix) {
-    return (
-      <TellfixContext.Provider value={props.tellfix}>{props.children}</TellfixContext.Provider>
-    );
+    return <TellfixContext.Provider value={props.tellfix}>{props.children}</TellfixContext.Provider>;
   }
   return <OwnedProvider {...props} />;
 }

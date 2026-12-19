@@ -84,9 +84,7 @@ describe("screenshotCovers", () => {
 
   it("adds the host's own selector, or every line of text", () => {
     const widget = page();
-    expect(covered({ maskScreenshots: true, maskTextSelector: ".phi" }, widget)).toEqual([
-      2, 3, 4, 5, 8, 10, 16, 17,
-    ]);
+    expect(covered({ maskScreenshots: true, maskTextSelector: ".phi" }, widget)).toEqual([2, 3, 4, 5, 8, 10, 16, 17]);
     expect(covered({ maskScreenshots: true, maskAllText: true }, widget)).toEqual([
       1, 2, 3, 4, 5, 8, 10, 15, 16, 17, 19,
     ]);

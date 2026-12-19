@@ -41,7 +41,9 @@ for (const file of declarations(dist)) {
       unknown.push(`${relative(web, file)}: ${match}`);
       return match;
     }
-    let path = relative(dirname(file), join(types, name, `${entry}.js`)).split(sep).join("/");
+    let path = relative(dirname(file), join(types, name, `${entry}.js`))
+      .split(sep)
+      .join("/");
     if (!path.startsWith(".")) path = `./${path}`;
     return `${lead}${quote}${path}${quote}`;
   });

@@ -29,9 +29,7 @@ describe("widget.js configured by its URL", () => {
     // The capture libraries come from the same folder, the query string dropped.
     const { loadCapture } = await import("./lib/load-capture.ts");
     const loading = loadCapture();
-    const capture = Array.from(document.head.querySelectorAll("script")).find((s) =>
-      s.src.includes("widget-capture"),
-    );
+    const capture = Array.from(document.head.querySelectorAll("script")).find((s) => s.src.includes("widget-capture"));
     expect(capture?.src).toBe("https://app.tellfix.app/widget-capture.js");
     capture?.dispatchEvent(new Event("error"));
     await expect(loading).rejects.toThrow("Couldn't load widget-capture.js");

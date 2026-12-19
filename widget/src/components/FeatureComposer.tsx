@@ -66,9 +66,7 @@ export function FeatureComposer({
   const hasShot = !!screenshotUrl || !!capturePending;
 
   return (
-    <div
-      className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
-    >
+    <div className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}>
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
         <button
@@ -92,12 +90,7 @@ export function FeatureComposer({
           aria-label="Your idea"
           className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
         />
-        <VoiceNote
-          key={voiceKey}
-          onChange={setAudio}
-          prompt="Or say it out loud"
-          onPhaseChange={setVoicePhase}
-        />
+        <VoiceNote key={voiceKey} onChange={setAudio} prompt="Or say it out loud" onPhaseChange={setVoicePhase} />
       </div>
 
       <p className="mb-1.5 mt-3 text-xs text-muted">How much does it matter to you?</p>
@@ -127,8 +120,8 @@ export function FeatureComposer({
           aria-live="assertive"
           className="mt-3 flex items-center gap-2 rounded-lg bg-background p-2 text-xs text-default"
         >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
-          idea still gets through.
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your idea still gets
+          through.
         </p>
       ) : hasShot ? (
         <div className="mt-3 flex items-center gap-3">

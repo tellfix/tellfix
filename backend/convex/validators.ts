@@ -74,9 +74,7 @@ export const capturedMetadata = v.object({
   // browser extension, and the review link a report came through.
   source: v.optional(v.literal("extension")),
   platform: v.optional(v.union(v.literal("web"), v.literal("ios"), v.literal("android"))),
-  app: v.optional(
-    v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() }),
-  ),
+  app: v.optional(v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() })),
   device: v.optional(
     v.object({
       model: v.string(),

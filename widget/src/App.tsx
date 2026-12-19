@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   canSessionRecord,
   type CommentTarget,
@@ -18,14 +10,7 @@ import {
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
 import type { TriggerMode } from "@tellfix/shared";
-import {
-  canStart,
-  formMounted,
-  initialFlow,
-  reduceFlow,
-  type Flow,
-  type FlowAction,
-} from "./lib/flow.ts";
+import { canStart, formMounted, initialFlow, reduceFlow, type Flow, type FlowAction } from "./lib/flow.ts";
 import { pageOf, pinStore } from "./lib/comment-pins.ts";
 import type { Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
@@ -340,11 +325,7 @@ export function App({
       {/* Under every panel, and gone while the page is a frozen screenshot. */}
       {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
       {trigger === "floating" && step.name === "idle" && (
-        <Launcher
-          position={corner}
-          onClick={ui.open}
-          onMove={movable ? moveLauncher : undefined}
-        />
+        <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
       )}
       {step.name === "choosing" && (
         <Chooser
@@ -413,9 +394,7 @@ export function App({
             onScreenshot={startMarkup}
             onRemoveScreenshot={dropScreenshot}
             onCancel={reset}
-            onSubmit={(text, audio, importance) =>
-              void send({ text, audio, kind: "feature", importance })
-            }
+            onSubmit={(text, audio, importance) => void send({ text, audio, kind: "feature", importance })}
             caption={caption}
           />
         </div>

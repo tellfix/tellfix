@@ -465,7 +465,9 @@ function detailRows(t: Ticket): Row[] {
     const c = t.crash;
     rows.push([
       "Crashed",
-      { text: `${crashKindLabel(c.kind).split(" ")[0]}: ${crashHeadline(c)}, ${agoText(c.at)} before the report, in ${c.appVersion} (${c.build})` },
+      {
+        text: `${crashKindLabel(c.kind).split(" ")[0]}: ${crashHeadline(c)}, ${agoText(c.at)} before the report, in ${c.appVersion} (${c.build})`,
+      },
     ]);
   }
   rows.push(["User", { text: reporter(m.identity) }]);
@@ -522,15 +524,14 @@ function markdownBody(c: Content): string {
   if (c.transcript) parts.push(`**Voice note**\n\n${quote(c.transcript)}`);
   else if (c.audio) parts.push(`**Voice note**\n\n[Listen to the voice note](${c.audio})`);
   if (c.video) parts.push(`**Screen recording**\n\n[Watch the recording](${c.video})`);
-  parts.push(
-    ["| | |", "|---|---|", ...c.details.map(([k, v]) => `| ${cell(k)} | ${markdownCell(v)} |`)].join("\n"),
-  );
+  parts.push(["| | |", "|---|---|", ...c.details.map(([k, v]) => `| ${cell(k)} | ${markdownCell(v)} |`)].join("\n"));
   if (c.stack) parts.push(markdownBlock(c.stack.label, c.stack.lines, true));
   if (c.sentryEvent) parts.push(markdownSentryEvent(c.sentryEvent));
   if (c.failedRequests.total > 0) parts.push(markdownFailedRequests(c.failedRequests));
   if (c.consoleErrors.total > 0) parts.push(markdownConsoleErrors(c.consoleErrors));
   if (c.steps.total > 0) {
-    const rest = c.steps.shown.length < c.steps.total ? [`[All ${c.steps.total} steps in Tellfix](${c.steps.dashboard})`] : [];
+    const rest =
+      c.steps.shown.length < c.steps.total ? [`[All ${c.steps.total} steps in Tellfix](${c.steps.dashboard})`] : [];
     parts.push([markdownBlock(stepsLabel(c.steps), c.steps.shown, true), ...rest].join("\n\n"));
   }
   parts.push(c.links.map((l) => `[${l.label}](${l.url})`).join(" · "));
@@ -632,7 +633,9 @@ function htmlBody(c: Content): string {
   if (c.video) parts.push(`<p><strong>Screen recording</strong></p>\n<p>${link(c.video, "Watch the recording")}</p>`);
   parts.push(htmlTable(c.details));
   if (c.stack) {
-    parts.push(`<p><strong>${escapeHtml(c.stack.label)}</strong></p>\n<pre>${escapeHtml(c.stack.lines.join("\n"))}</pre>`);
+    parts.push(
+      `<p><strong>${escapeHtml(c.stack.label)}</strong></p>\n<pre>${escapeHtml(c.stack.lines.join("\n"))}</pre>`,
+    );
   }
   if (c.sentryEvent) {
     const text = sentryEventLines(c.sentryEvent).join("\n");
@@ -650,17 +653,19 @@ function htmlBody(c: Content): string {
   }
   if (c.steps.total > 0) {
     const rest =
-      c.steps.shown.length < c.steps.total ? `\n<p>${link(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>` : "";
-    parts.push(`<p><strong>${escapeHtml(stepsLabel(c.steps))}</strong></p>\n<pre>${escapeHtml(c.steps.shown.join("\n"))}</pre>${rest}`);
+      c.steps.shown.length < c.steps.total
+        ? `\n<p>${link(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>`
+        : "";
+    parts.push(
+      `<p><strong>${escapeHtml(stepsLabel(c.steps))}</strong></p>\n<pre>${escapeHtml(c.steps.shown.join("\n"))}</pre>${rest}`,
+    );
   }
   parts.push(`<p>${c.links.map((l) => link(l.url, l.label)).join(" · ")}</p>`);
   return `${parts.join("\n")}\n`;
 }
 
 function htmlTable(rows: Row[]): string {
-  const body = rows
-    .map(([k, v]) => `<tr><th align="left">${escapeHtml(k)}</th><td>${htmlCell(v)}</td></tr>`)
-    .join("");
+  const body = rows.map(([k, v]) => `<tr><th align="left">${escapeHtml(k)}</th><td>${htmlCell(v)}</td></tr>`).join("");
   return `<table>${body}</table>`;
 }
 
@@ -723,7 +728,8 @@ function adfBody(c: Content, attached: AdfRenderOptions): AdfNode[] {
   else if (c.audio) nodes.push(adfHeading("Voice note"), adfParagraph([adfLink(c.audio, "Listen to the voice note")]));
   else if (attached.audio) nodes.push(adfHeading("Voice note"), adfParagraph([adfText(`Attached: ${attached.audio}`)]));
   if (c.video) nodes.push(adfHeading("Screen recording"), adfParagraph([adfLink(c.video, "Watch the recording")]));
-  else if (attached.video) nodes.push(adfHeading("Screen recording"), adfParagraph([adfText(`Attached: ${attached.video}`)]));
+  else if (attached.video)
+    nodes.push(adfHeading("Screen recording"), adfParagraph([adfText(`Attached: ${attached.video}`)]));
   nodes.push(adfHeading("Details"), adfDetails(c.details));
   if (c.stack) nodes.push(adfHeading(c.stack.label), adfCode(c.stack.lines.join("\n")));
   if (c.sentryEvent) nodes.push(adfHeading("Sentry event"), adfCode(sentryEventLines(c.sentryEvent).join("\n")));
@@ -855,7 +861,9 @@ function slackBlocks(title: string, c: Content, dashboard: string): SlackBlock[]
 
   const context = (text: string) => blocks.push({ type: "context", elements: [mrkdwn(text)] });
   if (c.stack?.lines[0]) {
-    context(`*${escapeSlack(c.stack.label)}* · \`${slackCut(c.stack.lines[0].trim().replace(/`/g, "'"), SLACK_ERROR_PREVIEW_MAX)}\``);
+    context(
+      `*${escapeSlack(c.stack.label)}* · \`${slackCut(c.stack.lines[0].trim().replace(/`/g, "'"), SLACK_ERROR_PREVIEW_MAX)}\``,
+    );
   }
   if (c.sentryEvent) context(slackSentryEvent(c.sentryEvent));
   if (c.failedRequests.total > 0) context(slackFailedRequests(c.failedRequests));
@@ -1069,13 +1077,23 @@ function adaptiveCard(title: string, c: Content, dashboard: string, b: TeamsBudg
       ...teamsLines(c.transcript, b, dashboard, { isSubtle: true }),
     );
   } else if (c.audio) {
-    body.push(richText([run("Voice note ", { weight: "Bolder" }), linkRun("Listen to the voice note", c.audio)], "Medium"));
+    body.push(
+      richText([run("Voice note ", { weight: "Bolder" }), linkRun("Listen to the voice note", c.audio)], "Medium"),
+    );
   }
   if (c.video) {
-    body.push(richText([run("Screen recording ", { weight: "Bolder" }), linkRun("Watch the recording", c.video)], "Medium"));
+    body.push(
+      richText([run("Screen recording ", { weight: "Bolder" }), linkRun("Watch the recording", c.video)], "Medium"),
+    );
   }
   if (c.image && isWebUrl(c.image.url)) {
-    body.push({ type: "Image", url: c.image.url, altText: c.image.alt, size: "Auto", selectAction: openUrl(c.image.url) });
+    body.push({
+      type: "Image",
+      url: c.image.url,
+      altText: c.image.alt,
+      size: "Auto",
+      selectAction: openUrl(c.image.url),
+    });
   }
   c.details.slice(0, b.rows).forEach(([label, value], i) => {
     const text = cutEscaped(value.text, b.value, plain);
@@ -1201,7 +1219,8 @@ function discordEmbed(title: string, c: Content, t: Ticket): DiscordEmbed {
     const lines = sentryEventLines(c.sentryEvent);
     extras.push(discordCodeField("Sentry event", { shown: lines, total: lines.length }));
   }
-  if (c.failedRequests.total > 0) extras.push(discordCodeField(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.failedRequests.total > 0)
+    extras.push(discordCodeField(failedRequestsLabel(c.failedRequests), c.failedRequests));
   if (c.consoleErrors.total > 0) extras.push(discordCodeField(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
   const links = discordLinks(c.links);
   if (links) extras.push({ name: "Links", value: links });
@@ -1225,9 +1244,7 @@ function discordEmbed(title: string, c: Content, t: Ticket): DiscordEmbed {
     ...(description && { description }),
     color: t.kind === "feature" ? DISCORD_FEATURE_COLOR : DISCORD_BUG_COLOR,
     fields,
-    ...(c.image &&
-      isWebUrl(c.image.url) &&
-      c.image.url.length <= DISCORD_URL_MAX && { image: { url: c.image.url } }),
+    ...(c.image && isWebUrl(c.image.url) && c.image.url.length <= DISCORD_URL_MAX && { image: { url: c.image.url } }),
     footer,
     ...(isIsoDate(t.createdAt) && { timestamp: t.createdAt }),
   };

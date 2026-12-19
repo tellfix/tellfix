@@ -72,8 +72,7 @@ export const initialFlow = (open: boolean): Flow => ({
 
 /** Whether a new report may start: a host's `start()` must not restart one
  *  under way. */
-export const canStart = (flow: Flow): boolean =>
-  flow.step.name === "idle" || flow.step.name === "choosing";
+export const canStart = (flow: Flow): boolean => flow.step.name === "idle" || flow.step.name === "choosing";
 
 /** The form a report is written in, kept mounted (hidden) through the steps
  *  that come back to it, so what the user typed or said survives them. */
@@ -119,9 +118,7 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
     case "record":
       return canStart(flow) ? to({ name: "recording", recording: action.recording }, "bug") : flow;
     case "stop":
-      return step.name === "recording" && step.recording === action.recording
-        ? to({ name: "stopping" })
-        : flow;
+      return step.name === "recording" && step.recording === action.recording ? to({ name: "stopping" }) : flow;
     case "stopped":
       return step.name === "stopping" ? to({ name: "composing" }) : flow;
     case "submit":

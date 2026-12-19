@@ -54,14 +54,7 @@ export interface SessionReplayProps {
 
 // rrweb-player's shipped dist is broken (its Player never constructs a Replayer),
 // so we drive @rrweb/replay directly with our own play/seek controls.
-export function SessionReplay({
-  url,
-  audioUrl,
-  vw,
-  vh,
-  credentials = "same-origin",
-  className,
-}: SessionReplayProps) {
+export function SessionReplay({ url, audioUrl, vw, vh, credentials = "same-origin", className }: SessionReplayProps) {
   const frameRef = useRef<HTMLDivElement>(null);
   const replayerRef = useRef<Replayer | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -141,10 +134,7 @@ export function SessionReplay({
           const { wrapper, iframe } = replayer;
           const fw = iframe.offsetWidth || vw;
           const fh = iframe.offsetHeight || vh;
-          const scale = Math.min(
-            el.clientWidth / Math.max(fw, 1),
-            el.clientHeight / Math.max(fh, 1),
-          );
+          const scale = Math.min(el.clientWidth / Math.max(fw, 1), el.clientHeight / Math.max(fh, 1));
           wrapper.style.position = "absolute";
           wrapper.style.left = "50%";
           wrapper.style.top = "50%";

@@ -16,10 +16,7 @@ type Loaded = AppEventsLoad;
 
 /** The steps an app recorded before the report, oldest first. */
 export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["crash"] }) {
-  const steps = useMemo(
-    () => (loaded.state === "ready" ? appSteps(loaded.events, crash) : []),
-    [loaded, crash],
-  );
+  const steps = useMemo(() => (loaded.state === "ready" ? appSteps(loaded.events, crash) : []), [loaded, crash]);
   const crashed = crash ? crashStepText(crash.kind) : undefined;
   const text = steps.map((step) => `${signedClock(step.at)}  ${step.text}`).join("\n");
   return (
@@ -38,9 +35,7 @@ export function AppSteps({ loaded, crash }: { loaded: Loaded; crash: Issue["cras
           {steps.map((step, i) => (
             <li key={i} className="flex gap-3 text-xs leading-relaxed">
               <span className="w-10 shrink-0 text-right tabular-nums text-muted">{signedClock(step.at)}</span>
-              <span
-                className={`min-w-0 wrap-anywhere ${crashed === step.text ? "text-error" : "text-default"}`}
-              >
+              <span className={`min-w-0 wrap-anywhere ${crashed === step.text ? "text-error" : "text-default"}`}>
                 {step.text}
               </span>
             </li>

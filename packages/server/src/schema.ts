@@ -142,9 +142,7 @@ export const metadataSchema = z.object({
 });
 
 export const feedbackSchema = z.object({
-  projectKey: z.custom<`pk_${string}`>(
-    (v) => typeof v === "string" && v.startsWith("pk_"),
-  ),
+  projectKey: z.custom<`pk_${string}`>((v) => typeof v === "string" && v.startsWith("pk_")),
   // Absent from clients older than feature requests; absent means "bug".
   kind: z.enum(["bug", "feature"]).optional(),
   importance: z.enum(["nice", "important", "critical"]).optional(),
@@ -169,9 +167,5 @@ type _MetadataKeys = Exclude<keyof CapturedMetadata, keyof z.infer<typeof metada
 const _noMissingKeys: [_MetadataKeys] extends [never] ? true : _MetadataKeys = true;
 void _noMissingKeys;
 type _Feedback = (x: z.infer<typeof feedbackSchema>) => FeedbackPayload;
-const _guards: [_Region, _Metadata, _Feedback] = [
-  (x) => x,
-  (x) => x,
-  (x) => x,
-];
+const _guards: [_Region, _Metadata, _Feedback] = [(x) => x, (x) => x, (x) => x];
 void _guards;

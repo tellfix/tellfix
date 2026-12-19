@@ -32,10 +32,7 @@ const COOKIE_NAME = "authjs.session-token";
 
 /** Mint a real Auth.js session cookie so verifyAuth() resolves this user.
  *  `email` matters for anything that keys off the address (billing exemptions). */
-export async function authCookie(
-  userId: string,
-  email = "test@local",
-): Promise<string> {
+export async function authCookie(userId: string, email = "test@local"): Promise<string> {
   const token = await encode({
     salt: COOKIE_NAME,
     secret: testEnv.AUTH_SECRET!,
@@ -46,10 +43,7 @@ export async function authCookie(
 
 /** An API token of `userId`'s, as `tellfix login` leaves one, and the header
  *  that sends it. */
-export async function makeToken(
-  userId: string,
-  over: { kind?: "cli" | "personal"; expiresAt?: Date | null } = {},
-) {
+export async function makeToken(userId: string, over: { kind?: "cli" | "personal"; expiresAt?: Date | null } = {}) {
   const token = newToken();
   const row = await getStore().tokens.create({
     userId,
@@ -70,10 +64,7 @@ export async function makeToken(
  * Pass `{ subscribed: false }` for the billing tests, which are the ones that
  * care about the unpaid state.
  */
-export async function makeUser(
-  email = `u-${crypto.randomUUID()}@test.local`,
-  opts: { subscribed?: boolean } = {},
-) {
+export async function makeUser(email = `u-${crypto.randomUUID()}@test.local`, opts: { subscribed?: boolean } = {}) {
   const adapter = getStore().auth.adapter();
   const user = await adapter.createUser!({ id: crypto.randomUUID(), email, emailVerified: null, name: "Test" });
   if (opts.subscribed !== false) await subscribeUser(user.id);
@@ -404,7 +395,11 @@ export async function makeGitlabConnection(
   const server = opts.server ?? "https://gitlab.com";
   const user = opts.user ?? { id: 41, username: "ana" };
   const pat = opts.server !== undefined;
-  const identity = { teamId: await teamOf(userId), provider: "gitlab" as const, externalId: gitlabExternalId(server, user.id) };
+  const identity = {
+    teamId: await teamOf(userId),
+    provider: "gitlab" as const,
+    externalId: gitlabExternalId(server, user.id),
+  };
   return getStore().integrations.saveConnection({
     ...identity,
     label: gitlabLabel(server, user.username),
@@ -481,7 +476,11 @@ export const CLICKUP_CONFIG: ClickupDestinationConfig = {
 export async function makeClickupDestination(
   projectId: string,
   conn: { id: string; teamId: string; externalId: string },
-  over: { config?: Partial<ClickupDestinationConfig>; enabled?: boolean; webhook?: { id: string; secret: string } } = {},
+  over: {
+    config?: Partial<ClickupDestinationConfig>;
+    enabled?: boolean;
+    webhook?: { id: string; secret: string };
+  } = {},
 ) {
   const webhook = over.webhook && {
     id: over.webhook.id,

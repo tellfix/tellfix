@@ -30,7 +30,12 @@ const TARGETS = {
   cline: { name: "Cline", dir: [".cline", "skills"], when: [".cline"] },
   kiro: { name: "Kiro", dir: [".kiro", "skills"], when: [".kiro"] },
   // Antigravity reads .agents/skills in a project, so only its home folder is its own.
-  antigravity: { name: "Antigravity", dir: [".gemini", "config", "skills"], when: [".gemini", "config"], homeOnly: true },
+  antigravity: {
+    name: "Antigravity",
+    dir: [".gemini", "config", "skills"],
+    when: [".gemini", "config"],
+    homeOnly: true,
+  },
 } as const satisfies Record<string, Where>;
 
 type Target = keyof typeof TARGETS;
@@ -39,12 +44,32 @@ const ALL = Object.keys(TARGETS) as Target[];
 
 /** Agents that read the shared folder, by the name you'd call them. */
 const READS_AGENTS = [
-  "codex", "cursor", "grok", "gemini", "copilot", "opencode", "amp", "goose", "factory", "droid", "devin",
-  "windsurf", "roo", "junie", "crush", "qwen", "warp", "zed", "openclaw",
+  "codex",
+  "cursor",
+  "grok",
+  "gemini",
+  "copilot",
+  "opencode",
+  "amp",
+  "goose",
+  "factory",
+  "droid",
+  "devin",
+  "windsurf",
+  "roo",
+  "junie",
+  "crush",
+  "qwen",
+  "warp",
+  "zed",
+  "openclaw",
 ] as const;
 
 function targetsFrom(flag: string): Target[] {
-  const wanted = flag.split(",").map((part) => part.trim().toLowerCase()).filter(Boolean);
+  const wanted = flag
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
   const resolve = (agent: string): Target | undefined =>
     ALL.find((target) => target === agent) ?? (READS_AGENTS.some((name) => name === agent) ? "agents" : undefined);
   const unknown = wanted.filter((agent) => resolve(agent) === undefined);
@@ -57,7 +82,11 @@ function targetsFrom(flag: string): Target[] {
 async function skill(invocation: Invocation): Promise<string> {
   const body = await invocation.io.skill.read();
   if (body === null) {
-    throw new CliError(`The skill file is missing from this install: ${invocation.io.skill.from}`, undefined, "Reinstall the CLI.");
+    throw new CliError(
+      `The skill file is missing from this install: ${invocation.io.skill.from}`,
+      undefined,
+      "Reinstall the CLI.",
+    );
   }
   return body;
 }
@@ -90,17 +119,23 @@ const install: Command = {
     "Run it again after updating the CLI: it replaces the file. To put the",
     "skill somewhere else, `tellfix skill print > <path>/SKILL.md`.",
   ],
-  examples: ["tellfix skill install", "tellfix skill install --agent claude --project", "tellfix skill install --agent cline"],
+  examples: [
+    "tellfix skill install",
+    "tellfix skill install --agent claude --project",
+    "tellfix skill install --agent cline",
+  ],
   async run(invocation) {
     const { io } = invocation;
-    if (invocation.args.length > 0) throw usageError(`skill install takes no arguments; got ${invocation.args.join(" ")}`);
+    if (invocation.args.length > 0)
+      throw usageError(`skill install takes no arguments; got ${invocation.args.join(" ")}`);
     const flag = text(invocation, "agent");
     const base = invocation.flags.project ? io.cwd : io.home;
     const targets: Target[] = [];
     for (const target of flag === undefined ? ALL : targetsFrom(flag)) {
       const { when, homeOnly }: Where = TARGETS[target];
       if (homeOnly && invocation.flags.project) {
-        if (flag !== undefined) throw usageError(`${target} reads .agents/skills in a project; use --agent agents --project`);
+        if (flag !== undefined)
+          throw usageError(`${target} reads .agents/skills in a project; use --agent agents --project`);
         continue;
       }
       // Without --agent, an agent with a folder of its own gets the skill only when it is there.
@@ -129,7 +164,8 @@ const print: Command = {
   summary: "Print the skill file, to put it wherever your agent reads skills",
   examples: ["tellfix skill print > ~/.config/agent/skills/tellfix/SKILL.md"],
   async run(invocation) {
-    if (invocation.args.length > 0) throw usageError(`skill print takes no arguments; got ${invocation.args.join(" ")}`);
+    if (invocation.args.length > 0)
+      throw usageError(`skill print takes no arguments; got ${invocation.args.join(" ")}`);
     invocation.io.out((await skill(invocation)).trimEnd());
   },
 };

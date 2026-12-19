@@ -79,9 +79,7 @@ export function BillingReturn() {
       <div className="w-full max-w-md text-center">
         {phase === "waiting" && (
           <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              Confirming your payment
-            </h1>
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">Confirming your payment</h1>
             <p className="mt-2 text-sm text-muted">
               This usually takes a couple of seconds. Don&rsquo;t close this tab.
             </p>
@@ -98,12 +96,10 @@ export function BillingReturn() {
 
         {phase === "slow" && (
           <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              Payment received, still activating
-            </h1>
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">Payment received, still activating</h1>
             <p className="mt-2 text-sm text-muted">
-              Your payment went through, but we haven&rsquo;t finished setting up the
-              account yet. It usually resolves on its own within a minute.
+              Your payment went through, but we haven&rsquo;t finished setting up the account yet. It usually resolves
+              on its own within a minute.
             </p>
             <Button className="mt-6" onClick={retryPoll}>
               Check again
@@ -113,12 +109,8 @@ export function BillingReturn() {
 
         {phase === "failed" && (
           <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              Payment didn&rsquo;t go through
-            </h1>
-            <p className="mt-2 text-sm text-muted">
-              Nothing was charged. You can pick a plan and try again.
-            </p>
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">Payment didn&rsquo;t go through</h1>
+            <p className="mt-2 text-sm text-muted">Nothing was charged. You can pick a plan and try again.</p>
             <Button className="mt-6" onClick={() => navigate("/billing", { replace: true })}>
               Back to plans
             </Button>

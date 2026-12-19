@@ -182,10 +182,11 @@ function integrationsFromEnv(): IntegrationsOptions {
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       gitlab: {
         encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
-        ...(env.GITLAB_CLIENT_ID && env.GITLAB_CLIENT_SECRET && {
-          clientId: env.GITLAB_CLIENT_ID,
-          clientSecret: env.GITLAB_CLIENT_SECRET,
-        }),
+        ...(env.GITLAB_CLIENT_ID &&
+          env.GITLAB_CLIENT_SECRET && {
+            clientId: env.GITLAB_CLIENT_ID,
+            clientSecret: env.GITLAB_CLIENT_SECRET,
+          }),
         url: env.GITLAB_URL,
         allowPrivateUrls: env.WEBHOOKS_ALLOW_PRIVATE_URLS,
       },

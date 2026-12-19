@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import type { Status } from "./messages.ts";
 import { drawPopup, type PopupActions } from "./popup-view.ts";
 
-const signedOut: Status = { account: null, login: null, loginError: null, projects: [], projectId: null, page: { ok: true, origin: "https://a.test" } };
+const signedOut: Status = {
+  account: null,
+  login: null,
+  loginError: null,
+  projects: [],
+  projectId: null,
+  page: { ok: true, origin: "https://a.test" },
+};
 const signedIn: Status = {
   ...signedOut,
   account: { email: "ana@acme.test", name: "Ana" },
@@ -36,7 +43,10 @@ describe("the popup", () => {
   });
 
   it("shows the code to check while a sign-in waits", () => {
-    const { root, actions, buttonNamed } = draw({ ...signedOut, login: { userCode: "BCDF-GHJK", verificationUrl: "x" } });
+    const { root, actions, buttonNamed } = draw({
+      ...signedOut,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "x" },
+    });
     expect(root.querySelector(".code")?.textContent).toBe("BCDF-GHJK");
     buttonNamed("Cancel")!.click();
     expect(actions.cancelSignIn).toHaveBeenCalled();

@@ -12,7 +12,13 @@ import { isOriginAllowed } from "../lib/origins.ts";
 import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type ProjectRecord, type Store } from "../store/types.ts";
+import {
+  IDEMPOTENCY_WINDOW_MS,
+  type IdempotencyKey,
+  type NewIssue,
+  type ProjectRecord,
+  type Store,
+} from "../store/types.ts";
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -51,10 +57,7 @@ export const ingest = new Hono<AppEnv>();
 // Public: called cross-origin from arbitrary customer sites, no cookies. The
 // per-project origin allowlist is enforced in the handler (not via CORS).
 // Retry-After is exposed so the widget can say when to try again after a 429.
-ingest.use(
-  "*",
-  cors({ origin: (origin) => origin ?? "*", credentials: false, exposeHeaders: ["Retry-After"] }),
-);
+ingest.use("*", cors({ origin: (origin) => origin ?? "*", credentials: false, exposeHeaders: ["Retry-After"] }));
 
 const accessSchema = z.object({
   projectKey: z.string().max(200),
@@ -81,21 +84,24 @@ ingest.post(
   // The question is a project key and a token: a few hundred bytes.
   bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "Body too large" }, 413) }),
   async (c) => {
-  c.header("Cache-Control", "no-store");
-  const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
-  const parsed = accessSchema.safeParse(raw);
-  if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
-  const { store } = c.get("deps");
-  const project = parsed.data.projectKey.startsWith("pk_")
-    ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
-    : null;
-  if (!project) return c.json({ error: "Unknown project key" }, 401);
-  if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+    c.header("Cache-Control", "no-store");
+    const raw: unknown = await c.req
+      .text()
+      .then(JSON.parse)
+      .catch(() => null);
+    const parsed = accessSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    const { store } = c.get("deps");
+    const project = parsed.data.projectKey.startsWith("pk_")
+      ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
+      : null;
+    if (!project) return c.json({ error: "Unknown project key" }, 401);
+    if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
 
-  const now = new Date();
-  const review = await checkReview(store, project, parsed.data.reviewToken, now);
-  if (review.link) await touchLink(store, review.link, now);
-  return c.json<WidgetAccess>(widgetAccess(review));
+    const now = new Date();
+    const review = await checkReview(store, project, parsed.data.reviewToken, now);
+    if (review.link) await touchLink(store, review.link, now);
+    return c.json<WidgetAccess>(widgetAccess(review));
   },
 );
 
@@ -225,11 +231,7 @@ export async function acceptReport(
     // Auto-crop the highlighted region into a second image (best-effort).
     if (feedback.region) {
       try {
-        const cropBytes = await cropRegion(
-          screenshotBytes,
-          feedback.region,
-          feedback.metadata.viewport.width,
-        );
+        const cropBytes = await cropRegion(screenshotBytes, feedback.region, feedback.metadata.viewport.width);
         if (cropBytes) {
           cropKey = `${project.id}/${issueId}/crop.png`;
           await storage.put(cropKey, cropBytes, "image/png");
@@ -350,10 +352,7 @@ export async function acceptReport(
 /** 429, with when to try again in `Retry-After` and in the body. */
 function tooMany(c: Context<AppEnv>, check: RateCheck & { limited: true }): Response {
   c.header("Retry-After", String(check.retryAfterSeconds));
-  return c.json(
-    { error: "Too many reports. Try again later.", retryAfter: check.retryAfterSeconds },
-    429,
-  );
+  return c.json({ error: "Too many reports. Try again later.", retryAfter: check.retryAfterSeconds }, 429);
 }
 
 /** Transcribes one recording and records the outcome. Never throws, and gives
@@ -374,11 +373,9 @@ async function transcribeAndStore(
     await store.issues.setTranscript(issueId, kind, { status: "done", text });
   } catch (err) {
     console.error(`[ingest] ${kind} transcription failed for issue ${issueId}:`, err);
-    await store.issues
-      .setTranscript(issueId, kind, { status: "failed" })
-      .catch((dbErr: unknown) => {
-        console.error(`[ingest] failed to mark transcription failed for ${issueId}:`, dbErr);
-      });
+    await store.issues.setTranscript(issueId, kind, { status: "failed" }).catch((dbErr: unknown) => {
+      console.error(`[ingest] failed to mark transcription failed for ${issueId}:`, dbErr);
+    });
   }
 }
 

@@ -40,7 +40,9 @@ export async function newChatConnection(
   teamId: string,
   provider: ChatProvider,
   input: { url: string; featureUrl?: string },
-): Promise<{ ok: true; connection: Omit<ConnectionRecord, "id" | "createdAt" | "status"> } | { ok: false; error: string }> {
+): Promise<
+  { ok: true; connection: Omit<ConnectionRecord, "id" | "createdAt" | "status"> } | { ok: false; error: string }
+> {
   const transport = webhookTransport(settings);
   const check = (raw: string): Promise<WebhookUrlCheck> =>
     CHECK[provider](raw, { allowPrivate: settings.allowPrivateUrls, resolveHost: transport.resolveHost });
@@ -55,7 +57,8 @@ export async function newChatConnection(
   if (provider === "discord") {
     const looked = await discordTarget(main.url, transport.fetch);
     if (!looked.ok) return looked;
-    const featureTarget = feature?.ok && feature.url !== main.url ? await discordTarget(feature.url, transport.fetch) : null;
+    const featureTarget =
+      feature?.ok && feature.url !== main.url ? await discordTarget(feature.url, transport.fetch) : null;
     if (featureTarget && !featureTarget.ok) return { ok: false, error: `Feature requests URL: ${featureTarget.error}` };
     endpoint = { ...looked.target, ...(featureTarget?.ok && { feature: featureTarget.target }) };
     label = looked.name ?? "Discord webhook";

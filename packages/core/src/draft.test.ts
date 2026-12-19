@@ -146,7 +146,7 @@ describe("Draft screenshots", () => {
 
     function SaveButton() {}
     const fiber = { type: "body", _debugOwner: { type: SaveButton, _debugOwner: null } };
-    Object.assign(document.body, { "__reactFiber$test": fiber });
+    Object.assign(document.body, { __reactFiber$test: fiber });
     try {
       draft.cancel();
       draft.captureScreenshot();
@@ -261,9 +261,7 @@ describe("Draft screenshots", () => {
 
   it("does not flag a failure for an older capture beside a newer shot", async () => {
     const slow = deferred<Blob>();
-    capture.captureViewport
-      .mockReturnValueOnce(slow.promise)
-      .mockResolvedValueOnce(blob("good"));
+    capture.captureViewport.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(blob("good"));
     const draft = bb.draft();
 
     draft.captureScreenshot();
@@ -537,9 +535,7 @@ describe("Draft submit", () => {
     capture.captureViewport.mockResolvedValue(blob("shot"));
     const draft = bb.draft();
     draft.captureScreenshot();
-    await expect(draft.submit({ text: " ", kind: "feature" })).rejects.toThrow(
-      "say or type what you'd like",
-    );
+    await expect(draft.submit({ text: " ", kind: "feature" })).rejects.toThrow("say or type what you'd like");
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -662,7 +658,10 @@ describe("Draft trail", () => {
     vi.spyOn(Date, "now").mockImplementation(() => clock);
     // stubbed before the trail starts, so the trail wraps the stubs
     bb.destroy();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 500 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 500 })),
+    );
     vi.spyOn(console, "warn").mockImplementation(() => {});
     bb = createTellfix({ transport });
   });
@@ -950,7 +949,12 @@ describe("Draft Sentry", () => {
     // an error the composer itself caused is not the bug
     lastEvent = ID("b");
     await draft.submit({ text: "broken" });
-    expect(sent[0]?.metadata.sentry).toEqual({ eventId: ID("a"), orgId: "1", projectId: "2", host: "o1.ingest.sentry.io" });
+    expect(sent[0]?.metadata.sentry).toEqual({
+      eventId: ID("a"),
+      orgId: "1",
+      projectId: "2",
+      host: "o1.ingest.sentry.io",
+    });
     tellfix.destroy();
   });
 

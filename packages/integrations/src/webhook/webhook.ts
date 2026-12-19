@@ -576,7 +576,8 @@ export function isPrivateAddress(address: string): boolean {
  */
 export function checkWebhookUrl(raw: string, opts: { allowPrivate?: boolean } = {}): WebhookUrlCheck {
   const value = raw.trim();
-  if (value.length > WEBHOOK_URL_MAX) return { ok: false, error: `The URL is longer than ${WEBHOOK_URL_MAX} characters.` };
+  if (value.length > WEBHOOK_URL_MAX)
+    return { ok: false, error: `The URL is longer than ${WEBHOOK_URL_MAX} characters.` };
   let url: URL;
   try {
     url = new URL(value);

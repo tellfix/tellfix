@@ -205,7 +205,10 @@ export const projectsRoute = new Hono<AppEnv>()
     const { aiKey, ...rest } = parsed.data;
     const { ai } = c.get("deps");
     if (aiKey && !ai) {
-      return c.json({ error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" }, 409);
+      return c.json(
+        { error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" },
+        409,
+      );
     }
     const patch = {
       ...rest,

@@ -62,10 +62,7 @@ export const MarkShape = memo(function MarkShape({ mark, blurLive = false }: Mar
             strokeWidth={STROKE_WIDTH}
             strokeLinecap="round"
           />
-          <polygon
-            points={`${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`}
-            fill={mark.color}
-          />
+          <polygon points={`${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`} fill={mark.color} />
         </g>
       );
     }

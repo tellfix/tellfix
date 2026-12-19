@@ -54,11 +54,7 @@ function mount(current: Project | null = PROJECTS[0] ?? null) {
   const onCreated = vi.fn();
   act(() => {
     root.render(
-      createElement(
-        MemoryRouter,
-        null,
-        createElement(ProjectSwitcher, { current, projects: PROJECTS, onCreated }),
-      ),
+      createElement(MemoryRouter, null, createElement(ProjectSwitcher, { current, projects: PROJECTS, onCreated })),
     );
   });
   const trigger = host.querySelector('button[aria-haspopup="listbox"]') as HTMLButtonElement;
@@ -77,12 +73,7 @@ describe("ProjectSwitcher keyboard navigation", () => {
     act(() => trigger.click());
 
     const options = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'));
-    expect(options.map((o) => o.textContent?.trim())).toEqual([
-      "All projects",
-      "Alpha",
-      "Beta",
-      "Gamma",
-    ]);
+    expect(options.map((o) => o.textContent?.trim())).toEqual(["All projects", "Alpha", "Beta", "Gamma"]);
     const [optAll, optAlpha, optBeta, optGamma] = options;
     if (!optAll || !optAlpha || !optBeta || !optGamma) throw new Error("Expected 4 options");
 

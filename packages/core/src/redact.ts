@@ -81,9 +81,7 @@ export function redactUrl(url: string): string {
 
   const queryAt = beforeHash.indexOf("?");
   let out =
-    queryAt < 0
-      ? beforeHash
-      : `${beforeHash.slice(0, queryAt + 1)}${redactParams(beforeHash.slice(queryAt + 1))}`;
+    queryAt < 0 ? beforeHash : `${beforeHash.slice(0, queryAt + 1)}${redactParams(beforeHash.slice(queryAt + 1))}`;
 
   if (hash !== null) {
     const hashQueryAt = hash.indexOf("?");

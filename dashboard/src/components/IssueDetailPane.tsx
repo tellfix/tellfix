@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  Inbox,
+  Lightbulb,
+  RotateCcw,
+  ZoomIn,
+} from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
@@ -8,7 +18,15 @@ import { SessionReplay } from "@tellfix/replay";
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
-import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
+import {
+  environmentMeta,
+  importanceLabel,
+  importSourceName,
+  isAppReport,
+  issueTitle,
+  openableUrl,
+  pageLabel,
+} from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, closeReasonLabel, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
@@ -30,15 +48,7 @@ import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
 
-function Figure({
-  label,
-  aside,
-  children,
-}: {
-  label: string;
-  aside?: string;
-  children: React.ReactNode;
-}) {
+function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
@@ -84,7 +94,13 @@ function TriageBar({
   const done = issue.status === "resolved" || issue.status === "closed";
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      <StatusMenu status={issue.status} closeReason={issue.closeReason ?? undefined} onChange={onChange} disabled={busy} shortcut="s" />
+      <StatusMenu
+        status={issue.status}
+        closeReason={issue.closeReason ?? undefined}
+        onChange={onChange}
+        disabled={busy}
+        shortcut="s"
+      />
       <PriorityMenu priority={issue.priority} onChange={onChange} disabled={busy} shortcut="p" />
       {issue.status === "closed" && issue.closeReason && (
         <span className="text-xs text-muted">{closeReasonLabel(issue.closeReason)}</span>
@@ -511,9 +527,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     <article className="mx-auto w-full max-w-6xl">
       <header className="px-4 pt-6 sm:px-6">
         {back}
-        <h2 className="line-clamp-2 text-lg tracking-tight text-emphasis wrap-anywhere">
-          {issueTitle(issue)}
-        </h2>
+        <h2 className="line-clamp-2 text-lg tracking-tight text-emphasis wrap-anywhere">{issueTitle(issue)}</h2>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           {issue.kind === "feature" && (
             <span className="flex items-center gap-1 text-emphasis">

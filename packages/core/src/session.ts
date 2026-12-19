@@ -1,13 +1,7 @@
 import type { eventWithTime, recordOptions } from "rrweb";
 import { startAudioRecording, type AudioRecorder } from "./audio.ts";
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
-import {
-  BLOCK_CLASS,
-  IGNORE_CLASS,
-  MASK_CLASS,
-  recordMaskOptions,
-  type PrivacyOptions,
-} from "./privacy.ts";
+import { BLOCK_CLASS, IGNORE_CLASS, MASK_CLASS, recordMaskOptions, type PrivacyOptions } from "./privacy.ts";
 import { redactUrl } from "./redact.ts";
 
 export interface SessionCapture {
@@ -195,8 +189,7 @@ export function startSessionRecording({
         ])
       : null;
     const offset = audio ? micOffsetMs(startedAt, micStartedAt) : null;
-    const payload =
-      offset === null ? { v: 1, events } : { v: 1, events, audioOffsetMs: offset };
+    const payload = offset === null ? { v: 1, events } : { v: 1, events, audioOffsetMs: offset };
     return { session: await gzipJson(JSON.stringify(payload)), audio, events: events.length };
   };
   // A second Stop (the cap firing as the user clicks) gets the first one's
@@ -220,10 +213,7 @@ export function startSessionRecording({
 
 /** How far into the session the mic actually started (the permission prompt
  *  delays it) - stored in the log so the dashboard can sync voice to replay. */
-export function micOffsetMs(
-  sessionStartedAt: number,
-  micStartedAt: number | null,
-): number | null {
+export function micOffsetMs(sessionStartedAt: number, micStartedAt: number | null): number | null {
   if (micStartedAt === null) return null;
   return Math.max(0, micStartedAt - sessionStartedAt);
 }

@@ -3,11 +3,7 @@ import type { Storage } from "./types.ts";
 /** The part of a Workers R2 binding this driver uses. Structural, so the
  *  backend needs no Workers type package: any `R2Bucket` satisfies it. */
 export interface R2BucketLike {
-  put(
-    key: string,
-    value: Uint8Array,
-    options?: { httpMetadata?: { contentType?: string } },
-  ): Promise<unknown>;
+  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
   /** Up to 1,000 keys per call; a missing key is not an error. */
   delete(keys: string | string[]): Promise<void>;

@@ -53,12 +53,8 @@ export function subtractBillingCycle(end: Date, period: BillingPeriod): Date {
  * column: `currentPeriodEnd` minus one cycle, falling back to `createdAt`
  * before Dodo reports a renewal date.
  */
-export function periodStartFor(
-  row: Pick<SubscriptionRecord, "period" | "currentPeriodEnd" | "createdAt">,
-): Date {
-  return row.currentPeriodEnd
-    ? subtractBillingCycle(row.currentPeriodEnd, row.period)
-    : row.createdAt;
+export function periodStartFor(row: Pick<SubscriptionRecord, "period" | "currentPeriodEnd" | "createdAt">): Date {
+  return row.currentPeriodEnd ? subtractBillingCycle(row.currentPeriodEnd, row.period) : row.createdAt;
 }
 
 /** Accounts allowed past the paywall without paying: ours, the reviewers'
@@ -114,11 +110,7 @@ export async function billingStateFor(
   // they had 1,000 tickets when Dodo will not charge them until 12,000.
   const ticketsPerPeriod = TICKETS_PER_MONTH[row.plan] * (row.period === "annual" ? 12 : 1);
   const periodStart = periodStartFor(row);
-  const ticketsUsed = await billing.store.countUsageForUser(
-    userId,
-    periodStart,
-    row.currentPeriodEnd ?? undefined,
-  );
+  const ticketsUsed = await billing.store.countUsageForUser(userId, periodStart, row.currentPeriodEnd ?? undefined);
 
   const subscription: Subscription = {
     plan: row.plan,
@@ -141,11 +133,7 @@ export async function billingStateFor(
 
 /** Whether the Account may use the product. Always, on a deployment
  *  without billing. */
-export async function userHasAccess(
-  deps: Deps,
-  userId: string,
-  email: string | null | undefined,
-): Promise<boolean> {
+export async function userHasAccess(deps: Deps, userId: string, email: string | null | undefined): Promise<boolean> {
   if (!deps.billing) return true;
   return accountHasAccess(deps.billing, userId, email);
 }

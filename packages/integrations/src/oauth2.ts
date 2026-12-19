@@ -98,7 +98,11 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
     if (!res.ok || !access) {
       const code = str(b.error) ?? "";
       const description = str(b.error_description) ?? str(b.message);
-      throw new OAuth2Error(res.status, code, description || code || `${options.name} sign-in answered HTTP ${res.status}`);
+      throw new OAuth2Error(
+        res.status,
+        code,
+        description || code || `${options.name} sign-in answered HTTP ${res.status}`,
+      );
     }
     const refresh = str(b.refresh_token) ?? previous;
     if (!refresh) throw new OAuth2Error(res.status, "no_refresh_token", `${options.name} returned no refresh token`);

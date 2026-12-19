@@ -62,10 +62,37 @@ describe("requestRows", () => {
       }),
     );
     expect(rows).toEqual([
-      { method: "GET", address: "/api/cart?id=1", url: "https://shop.test/api/cart?id=1", outcome: "200", took: "42 ms", failed: false },
-      { method: "POST", address: "https://pay.test/charge", url: "https://pay.test/charge", outcome: "502", took: "1.2 s", failed: true },
-      { method: "GET", address: "/api/me", url: "https://shop.test/api/me", outcome: "Failed: network", took: "3 ms", failed: true },
-      { method: "GET", address: "/api/slow", url: "https://shop.test/api/slow", outcome: "No response yet", failed: false },
+      {
+        method: "GET",
+        address: "/api/cart?id=1",
+        url: "https://shop.test/api/cart?id=1",
+        outcome: "200",
+        took: "42 ms",
+        failed: false,
+      },
+      {
+        method: "POST",
+        address: "https://pay.test/charge",
+        url: "https://pay.test/charge",
+        outcome: "502",
+        took: "1.2 s",
+        failed: true,
+      },
+      {
+        method: "GET",
+        address: "/api/me",
+        url: "https://shop.test/api/me",
+        outcome: "Failed: network",
+        took: "3 ms",
+        failed: true,
+      },
+      {
+        method: "GET",
+        address: "/api/slow",
+        url: "https://shop.test/api/slow",
+        outcome: "No response yet",
+        failed: false,
+      },
     ]);
   });
 

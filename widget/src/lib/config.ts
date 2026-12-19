@@ -61,8 +61,7 @@ export type Setting = (typeof SETTINGS)[number];
 
 /** The tag that loaded the widget, when `document.currentScript` can't say
  *  (a module script): one with the attributes, or one whose src carries them. */
-export const SCRIPT_SELECTOR =
-  'script[data-project][data-endpoint], script[src*="widget.js?"][src*="project="]';
+export const SCRIPT_SELECTOR = 'script[data-project][data-endpoint], script[src*="widget.js?"][src*="project="]';
 
 /** The `data-*` attribute for a setting: `feature-requests` → `featureRequests`. */
 const datasetKey = (name: Setting) => name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -84,8 +83,7 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
   if (!script) return null;
   const params = srcParams(script);
   // An attribute wins over the same setting in the URL.
-  const get = (name: Setting): string | undefined =>
-    script.dataset[datasetKey(name)] ?? params?.get(name) ?? undefined;
+  const get = (name: Setting): string | undefined => script.dataset[datasetKey(name)] ?? params?.get(name) ?? undefined;
 
   const projectKey = get("project");
   const endpoint = get("endpoint");

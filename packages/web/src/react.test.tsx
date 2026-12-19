@@ -96,8 +96,7 @@ describe("<Tellfix />", () => {
   it("passes draggable on to the widget: off, the launcher keeps the host's corner", async () => {
     // a corner this visitor dragged the launcher to on an earlier visit
     localStorage.setItem("tellfix:launcher-corner", "top-left");
-    const corner = () =>
-      shadow()?.querySelector<HTMLElement>('button[aria-label="Send feedback"]')?.dataset.position;
+    const corner = () => shadow()?.querySelector<HTMLElement>('button[aria-label="Send feedback"]')?.dataset.position;
     try {
       act(() => {
         root.render(<Tellfix projectKey="pk_test" position="bottom-left" draggable={false} />);
@@ -259,7 +258,8 @@ describe("<Tellfix />", () => {
     await submit();
 
     expect(urls).toEqual([TELLFIX_CLOUD_ENDPOINT, "https://tellfix.example.com/ingest"]);
-    for (const url of asked) expect([`${TELLFIX_CLOUD_ENDPOINT}/access`, "https://tellfix.example.com/ingest/access"]).toContain(url);
+    for (const url of asked)
+      expect([`${TELLFIX_CLOUD_ENDPOINT}/access`, "https://tellfix.example.com/ingest/access"]).toContain(url);
     expect(keys).toEqual(["pk_test", "pk_test"]);
   });
 

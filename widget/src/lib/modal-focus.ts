@@ -79,9 +79,9 @@ export function getTabbableElements(root: ParentNode): HTMLElement[] {
 
 /** Pick the element to focus when a modal panel opens or unhides. */
 export function findInitialFocusTarget(root: ParentNode): HTMLElement | null {
-  const auto = Array.from(
-    root.querySelectorAll<HTMLElement>("[data-autofocus], [autofocus]"),
-  ).find((el) => !isDisabled(el) && !isHidden(el) && !el.closest(OUTSIDE_PANELS));
+  const auto = Array.from(root.querySelectorAll<HTMLElement>("[data-autofocus], [autofocus]")).find(
+    (el) => !isDisabled(el) && !isHidden(el) && !el.closest(OUTSIDE_PANELS),
+  );
   if (auto) return auto;
 
   const tabbables = getTabbableElements(root);
@@ -121,14 +121,7 @@ export interface UseModalDialogOptions {
  * - Traps Tab / Shift+Tab inside the open shadow root and guards document `focusin`.
  * - Restores focus on return to `idle` (remounted Launcher in floating mode, host trigger in manual mode).
  */
-export function useModalDialog({
-  hostEl,
-  open,
-  modal,
-  stepName,
-  formHidden,
-  trigger,
-}: UseModalDialogOptions) {
+export function useModalDialog({ hostEl, open, modal, stepName, formHidden, trigger }: UseModalDialogOptions) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const preCommitActiveRef = useRef<Element | null>(null);
   const wasOpenRef = useRef(false);
@@ -145,12 +138,7 @@ export function useModalDialog({
 
     if ((open || modal) && !previousFocusRef.current) {
       const active = deepActiveElement();
-      if (
-        active &&
-        active !== document.body &&
-        active !== document.documentElement &&
-        !isInsideHost(active, hostEl)
-      ) {
+      if (active && active !== document.body && active !== document.documentElement && !isInsideHost(active, hostEl)) {
         previousFocusRef.current = active;
       }
     }
@@ -256,8 +244,7 @@ export function useModalDialog({
     if (modalEntered || stepChanged || formUnhidden) {
       const shadow = hostEl.shadowRoot;
       const current = shadow?.activeElement ?? null;
-      const childAutofocused =
-        current !== null && current !== preCommitActiveRef.current && isVisibleTabbable(current);
+      const childAutofocused = current !== null && current !== preCommitActiveRef.current && isVisibleTabbable(current);
       if (!childAutofocused) {
         focusPanel();
       }
@@ -266,7 +253,7 @@ export function useModalDialog({
       previousFocusRef.current = null;
       if (trigger === "floating") {
         const shadow = hostEl.shadowRoot;
-        const launcher = shadow ? getTabbableElements(shadow)[0] ?? null : null;
+        const launcher = shadow ? (getTabbableElements(shadow)[0] ?? null) : null;
         if (!focusElement(launcher)) focusElement(saved);
       } else {
         focusElement(saved);

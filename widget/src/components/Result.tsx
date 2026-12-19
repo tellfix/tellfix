@@ -79,9 +79,7 @@ export function Result({
               keeps its size beside it. */}
           <p role="alert" aria-live="assertive" className="flex items-start gap-2 text-sm text-error">
             <X className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {message ?? "Something went wrong"}
-            </span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? "Something went wrong"}</span>
           </p>
           <div className="mt-3 flex gap-3">
             {onRetry && (

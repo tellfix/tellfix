@@ -158,7 +158,14 @@ function projectsInMemory(): Store["projects"] {
     listForTeams: async (teamIds) =>
       rows.filter((p) => teamIds.includes(p.teamId)).map((p) => ({ ...p, issueCount: 0, featureRequestCount: 0 })),
     create: async (input) => {
-      const row = { ...input, allowedApps: input.allowedApps ?? [], sentryOrg: null, aiKey: null, id: crypto.randomUUID(), createdAt: new Date() };
+      const row = {
+        ...input,
+        allowedApps: input.allowedApps ?? [],
+        sentryOrg: null,
+        aiKey: null,
+        id: crypto.randomUUID(),
+        createdAt: new Date(),
+      };
       rows.unshift(row);
       return row;
     },
@@ -195,7 +202,12 @@ describe("a store without teams", () => {
     expect(((await listed.json()) as Project[]).map((p) => p.id)).toEqual([project.id]);
 
     // A project of any other Team stays out of reach.
-    const other = await projects.create({ teamId: "t-elsewhere", name: "Theirs", key: "pk_theirs", allowedOrigins: [] });
+    const other = await projects.create({
+      teamId: "t-elsewhere",
+      name: "Theirs",
+      key: "pk_theirs",
+      allowedOrigins: [],
+    });
     const res = await app.request(`/api/projects/${other.id}`, {
       headers: { cookie: await authCookie(ben.id, "ben@acme.test") },
     });
@@ -276,7 +288,9 @@ describe("createApp", () => {
     const { shopify } = fromEnv();
     expect((await build({ shopify }).request("/shopify/auth?shop=demo.myshopify.com")).status).toBe(302);
     expect((await build({}).request("/shopify/auth?shop=demo.myshopify.com")).status).toBe(404);
-    expect(() => build({ shopify, store: storeWith("auth", "teams", "billing", "tokens") })).toThrow(/shopify and retention modules/);
+    expect(() => build({ shopify, store: storeWith("auth", "teams", "billing", "tokens") })).toThrow(
+      /shopify and retention modules/,
+    );
     // customers/redact deletes reports as retention does
     expect(() => build({ shopify, store: storeWith("auth", "teams", "billing", "tokens", "shopify") })).toThrow(
       /shopify and retention modules/,

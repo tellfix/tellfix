@@ -61,17 +61,15 @@ describe("renderTicket title", () => {
   });
 
   it("says a wordless feature request is one in its fallback title", () => {
-    expect(renderTicket(ticket({ kind: "feature" })).title).toBe(
-      "Feature request from Billing · Example",
-    );
+    expect(renderTicket(ticket({ kind: "feature" })).title).toBe("Feature request from Billing · Example");
   });
 
   it("falls back to the transcript, then to the page title, then to the URL", () => {
     expect(renderTicket(ticket({ transcript: "it crashed" })).title).toBe("it crashed");
     expect(renderTicket(ticket()).title).toBe("Feedback on Billing · Example");
-    expect(
-      renderTicket(ticket({ metadata: { ...metadata, title: "  " } })).title,
-    ).toBe("Feedback on https://app.example.com/billing");
+    expect(renderTicket(ticket({ metadata: { ...metadata, title: "  " } })).title).toBe(
+      "Feedback on https://app.example.com/billing",
+    );
   });
 });
 
@@ -141,9 +139,7 @@ describe("renderTicket body", () => {
   });
 
   it("shows the screenshot inline when there is no crop, and no image when there is neither", () => {
-    const shot = renderTicket(
-      ticket({ links: { dashboard: "d", screenshot: "https://x/shot" } }),
-    ).body;
+    const shot = renderTicket(ticket({ links: { dashboard: "d", screenshot: "https://x/shot" } })).body;
     expect(shot.startsWith("![Screenshot](https://x/shot)")).toBe(true);
     expect(shot).not.toContain("Full screenshot");
 
@@ -153,19 +149,22 @@ describe("renderTicket body", () => {
   });
 
   it("falls back to the metadata selector and to 'anonymous'", () => {
-    const body = renderTicket(
-      ticket({ metadata: { ...metadata, selector: "#root" } }),
-    ).body;
+    const body = renderTicket(ticket({ metadata: { ...metadata, selector: "#root" } })).body;
     expect(body).toContain("| Element | `#root` |");
     expect(body).toContain("| User | anonymous |");
   });
 
   it("names the marked element's React component next to the element", () => {
-    const component = { stack: ["SettingsPage", "SaveButton"], source: { file: "src/billing/Card.tsx", line: 42, column: 7 } };
+    const component = {
+      stack: ["SettingsPage", "SaveButton"],
+      source: { file: "src/billing/Card.tsx", line: 42, column: 7 },
+    };
     const body = renderTicket(
       ticket({ region: { x: 1, y: 2, width: 3, height: 4, selector: "#save", component } }),
     ).body;
-    expect(body).toContain("| Element | `#save` |\n| Component | `SettingsPage › SaveButton (src/billing/Card.tsx:42)` |");
+    expect(body).toContain(
+      "| Element | `#save` |\n| Component | `SettingsPage › SaveButton (src/billing/Card.tsx:42)` |",
+    );
     const fromMetadata = renderTicket(ticket({ metadata: { ...metadata, component: { stack: ["App"] } } })).body;
     expect(fromMetadata).toContain("| Component | `App` |");
     expect(renderTicket(ticket()).body).not.toContain("Component");
@@ -199,9 +198,7 @@ describe("renderTicket body", () => {
   });
 
   it("names a reporter known only by phone instead of calling them anonymous", () => {
-    const body = renderTicket(
-      ticket({ metadata: { ...metadata, identity: { phone: "+1 555 0100" } } }),
-    ).body;
+    const body = renderTicket(ticket({ metadata: { ...metadata, identity: { phone: "+1 555 0100" } } })).body;
     expect(body).toContain("| User | +1 555 0100 |");
   });
 
@@ -216,24 +213,18 @@ describe("renderTicket body", () => {
   });
 
   it("escapes pipes and newlines inside table cells", () => {
-    const body = renderTicket(
-      ticket({ metadata: { ...metadata, title: "A | B\nC", userAgent: "UA|1" } }),
-    ).body;
+    const body = renderTicket(ticket({ metadata: { ...metadata, title: "A | B\nC", userAgent: "UA|1" } })).body;
     expect(body).toContain("| Page | [A \\| B C](https://app.example.com/billing) |");
     expect(body).toContain("| Browser | UA\\|1 |");
   });
 
   it("folds the spaces around a line break into one, and keeps other spaces", () => {
-    const body = renderTicket(
-      ticket({ metadata: { ...metadata, title: "A  B \n\t\n  C", userAgent: "UA" } }),
-    ).body;
+    const body = renderTicket(ticket({ metadata: { ...metadata, title: "A  B \n\t\n  C", userAgent: "UA" } })).body;
     expect(body).toContain("| Page | [A  B C](https://app.example.com/billing) |");
   });
 
   it("links a voice note with no transcript, so a spoken request still reaches the ticket", () => {
-    const body = renderTicket(
-      ticket({ kind: "feature", links: { dashboard: "d", audio: "https://x/voice" } }),
-    ).body;
+    const body = renderTicket(ticket({ kind: "feature", links: { dashboard: "d", audio: "https://x/voice" } })).body;
     expect(body.startsWith("**Voice note**\n\n[Listen to the voice note](https://x/voice)")).toBe(true);
   });
 
@@ -241,7 +232,9 @@ describe("renderTicket body", () => {
     const body = renderTicket(
       ticket({ text: "Chart is blank", links: { dashboard: "d", video: "https://x/rec" } }),
     ).body;
-    expect(body.startsWith("Chart is blank\n\n**Screen recording**\n\n[Watch the recording](https://x/rec)")).toBe(true);
+    expect(body.startsWith("Chart is blank\n\n**Screen recording**\n\n[Watch the recording](https://x/rec)")).toBe(
+      true,
+    );
     expect(renderTicketHtml(ticket({ links: { dashboard: "d", video: "https://x/rec" } })).body).toContain(
       '<p><strong>Screen recording</strong></p>\n<p><a href="https://x/rec">Watch the recording</a></p>',
     );
@@ -257,9 +250,7 @@ describe("renderTicket body", () => {
   });
 
   it("marks a feature request and its importance at the top of the details", () => {
-    const body = renderTicket(
-      ticket({ kind: "feature", importance: "critical", text: "Bulk export" }),
-    ).body;
+    const body = renderTicket(ticket({ kind: "feature", importance: "critical", text: "Bulk export" })).body;
     expect(body).toContain(
       ["|---|---|", "| Type | Feature request |", "| Importance | Blocking them |", "| Page |"].join("\n"),
     );
@@ -305,7 +296,12 @@ describe("failed requests", () => {
   });
 
   it("caps the list at 10 and says how many more there were", () => {
-    const many = Array.from({ length: 13 }, (_, i) => ({ at: i, method: "GET", url: `https://a.test/r${i}`, status: 503 }));
+    const many = Array.from({ length: 13 }, (_, i) => ({
+      at: i,
+      method: "GET",
+      url: `https://a.test/r${i}`,
+      status: 503,
+    }));
     const body = renderTicket(ticket({ metadata: { ...metadata, requests: many } })).body;
     expect(body).toContain("<summary>13 failed requests</summary>");
     expect(body).toContain("GET https://a.test/r9 → 503");
@@ -315,7 +311,9 @@ describe("failed requests", () => {
 
   it("says the same in HTML and in Slack, escaped", () => {
     const html = renderTicketHtml(withRequests).body;
-    expect(html).toContain("<p><strong>2 failed requests</strong></p>\n<pre>POST /api/pay?x=1 → 500 (1.2 s)\nGET https://cdn.example.net/rates.json → failed: network (4 ms)</pre>");
+    expect(html).toContain(
+      "<p><strong>2 failed requests</strong></p>\n<pre>POST /api/pay?x=1 → 500 (1.2 s)\nGET https://cdn.example.net/rates.json → failed: network (4 ms)</pre>",
+    );
     const contexts = renderTicketBlocks(withRequests).blocks.flatMap((b) =>
       b.type === "context" ? b.elements.map((e) => e.text) : [],
     );
@@ -377,7 +375,9 @@ describe("renderTicketHtml", () => {
     expect(body).toContain('<img src="https://api.tellfix.app/f/crop" alt="Highlighted region"');
     expect(body).toContain("<p>Clicking save does nothing.</p>\n<p>Second paragraph</p>");
     expect(body).toContain("<blockquote>I pressed save<br>and nothing happened</blockquote>");
-    expect(body).toContain('<tr><th align="left">Page</th><td><a href="https://app.example.com/billing">Billing · Example</a></td></tr>');
+    expect(body).toContain(
+      '<tr><th align="left">Page</th><td><a href="https://app.example.com/billing">Billing · Example</a></td></tr>',
+    );
     expect(body).toContain("<td><code>form &gt; button.save</code></td>");
     expect(body).toContain("<strong>1 console error</strong></p>\n<pre>TypeError: x</pre>");
     expect(body).toContain(
@@ -401,12 +401,14 @@ describe("renderTicketHtml", () => {
     expect(body).not.toMatch(/<script|<b>|<i>|<img onerror/);
     expect(body).toContain("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;");
     expect(body).toContain("UA &amp; co");
-    expect(body).toContain("<th align=\"left\">&lt;i&gt;Plan&lt;/i&gt;</th><td>&#39;pro&#39;</td>");
+    expect(body).toContain('<th align="left">&lt;i&gt;Plan&lt;/i&gt;</th><td>&#39;pro&#39;</td>');
   });
 
   it("links a voice note with no transcript", () => {
     const { body } = renderTicketHtml(ticket({ links: { dashboard: "d", audio: "https://x/voice" } }));
-    expect(body).toContain('<p><strong>Voice note</strong></p>\n<p><a href="https://x/voice">Listen to the voice note</a></p>');
+    expect(body).toContain(
+      '<p><strong>Voice note</strong></p>\n<p><a href="https://x/voice">Listen to the voice note</a></p>',
+    );
   });
 
   it("does not link a page URL that isn't http(s)", () => {
@@ -418,7 +420,10 @@ describe("renderTicketHtml", () => {
   it("uses the tracker's own copies in place of every public link, and splits out the environment", () => {
     const { body, environment } = renderTicketHtml(
       ticket({ links: { dashboard: "d", crop: "https://x/crop", screenshot: "https://x/shot" } }),
-      { crop: "https://dev.azure.com/o/_apis/wit/attachments/c", screenshot: "https://dev.azure.com/o/_apis/wit/attachments/s" },
+      {
+        crop: "https://dev.azure.com/o/_apis/wit/attachments/c",
+        screenshot: "https://dev.azure.com/o/_apis/wit/attachments/s",
+      },
     );
     expect(body).toContain('<img src="https://dev.azure.com/o/_apis/wit/attachments/c" alt="Highlighted region"');
     expect(body).toContain('<a href="https://dev.azure.com/o/_apis/wit/attachments/s">Full screenshot</a>');
@@ -546,12 +551,18 @@ describe("renderTicketBlocks", () => {
     expect(sections(blocks)).toEqual([`${escaped}\n${escaped}`, `*Voice note*\n> ${escaped}`]);
     // Every `<` left is one of ours: the page link and the footer.
     const written = JSON.stringify(blocks.filter((b) => b.type !== "header"));
-    expect(written.match(/<[^|>]*\|/g)).toEqual(["<https://app.example.com/billing|", "<https://app.tellfix.app/projects/p1/issues/iss_1|"]);
+    expect(written.match(/<[^|>]*\|/g)).toEqual([
+      "<https://app.example.com/billing|",
+      "<https://app.tellfix.app/projects/p1/issues/iss_1|",
+    ]);
     expect(written).not.toMatch(/<[!@]/);
     // Slack decodes entities in plain text too, so the header is escaped like the rest.
     expect(blocks[0]).toEqual({
       type: "header",
-      text: { type: "plain_text", text: "&lt;!channel&gt; &lt;!here&gt; &lt;@U123&gt; &lt;https://evil.example|click&gt; &amp; done" },
+      text: {
+        type: "plain_text",
+        text: "&lt;!channel&gt; &lt;!here&gt; &lt;@U123&gt; &lt;https://evil.example|click&gt; &amp; done",
+      },
     });
   });
 
@@ -584,7 +595,9 @@ describe("renderTicketBlocks", () => {
   it("links the voice note when there is no transcript, in the footer when there is", () => {
     const links = { dashboard: "https://app.tellfix.app/i/1", audio: "https://api.tellfix.app/f/audio" };
     const spoken = renderTicketBlocks(ticket({ links }));
-    expect(sections(spoken.blocks)).toEqual(["*Voice note*\n<https://api.tellfix.app/f/audio|Listen to the voice note>"]);
+    expect(sections(spoken.blocks)).toEqual([
+      "*Voice note*\n<https://api.tellfix.app/f/audio|Listen to the voice note>",
+    ]);
 
     const transcribed = renderTicketBlocks(ticket({ links, transcript: "hello" }));
     expect(sections(transcribed.blocks)).toEqual(["*Voice note*\n> hello"]);
@@ -593,7 +606,9 @@ describe("renderTicketBlocks", () => {
 
   it("cuts long words to what a section takes and links to the rest", () => {
     const long = `${"word ".repeat(700)}end`;
-    const [body] = sections(renderTicketBlocks(ticket({ text: long, links: { dashboard: "https://app.tellfix.app/i/1" } })).blocks);
+    const [body] = sections(
+      renderTicketBlocks(ticket({ text: long, links: { dashboard: "https://app.tellfix.app/i/1" } })).blocks,
+    );
     expect(body!.length).toBeLessThanOrEqual(3000);
     expect(body!.length).toBeGreaterThan(2900);
     expect(body!.endsWith("…\n<https://app.tellfix.app/i/1|Read the rest in Tellfix>")).toBe(true);
@@ -629,7 +644,8 @@ describe("renderTicketBlocks", () => {
     const footer = JSON.stringify(blocks.at(-1));
     expect(footer).toContain("<https://app.tellfix.app/i/1|Open in Tellfix>");
     for (const b of blocks) {
-      const texts = b.type === "context" ? b.elements.map((e) => e.text) : "text" in b && b.type === "section" ? [b.text.text] : [];
+      const texts =
+        b.type === "context" ? b.elements.map((e) => e.text) : "text" in b && b.type === "section" ? [b.text.text] : [];
       for (const t of texts) expect(t.length).toBeLessThanOrEqual(3000);
     }
   });
@@ -652,7 +668,9 @@ describe("renderTicketBlocks", () => {
       image_url: "https://api.tellfix.app/f/shot",
       alt_text: "Screenshot",
     });
-    expect(image({ screenshot: "https://a/shot", crop: "https://a/crop" })).toMatchObject({ image_url: "https://a/crop" });
+    expect(image({ screenshot: "https://a/shot", crop: "https://a/crop" })).toMatchObject({
+      image_url: "https://a/crop",
+    });
     expect(image({})).toBeUndefined();
     expect(image({ crop: "data:image/png;base64,AAAA" })).toBeUndefined();
     expect(image({ crop: `https://a/${"x".repeat(3000)}` })).toBeUndefined();
@@ -708,7 +726,9 @@ describe("renderTicketBlocks", () => {
 
   it("counts console errors and previews the first line of the first", () => {
     const errors = (consoleErrors: string[]) =>
-      renderTicketBlocks(ticket({ metadata: { ...metadata, consoleErrors } })).blocks.filter((b) => b.type === "context");
+      renderTicketBlocks(ticket({ metadata: { ...metadata, consoleErrors } })).blocks.filter(
+        (b) => b.type === "context",
+      );
     expect(errors([])).toHaveLength(1);
     expect(errors(["Boom `x` <b>"])[0]).toEqual({
       type: "context",
@@ -736,7 +756,10 @@ describe("renderTicketAdf", () => {
     walk(nodes);
     return out;
   }
-  const said = (nodes: unknown) => texts(nodes).map((t) => t.text).join("");
+  const said = (nodes: unknown) =>
+    texts(nodes)
+      .map((t) => t.text)
+      .join("");
   const links = (nodes: unknown) =>
     texts(nodes).flatMap((t) =>
       (t.marks ?? []).flatMap((m) => {
@@ -749,8 +772,14 @@ describe("renderTicketAdf", () => {
     const out = renderTicketAdf(ticket({ text: "Pay button does nothing\n\nTried twice." }));
     expect(out.title).toBe("Pay button does nothing");
     expect(out.description).toMatchObject({ type: "doc", version: 1 });
-    expect(out.description.content[0]).toEqual({ type: "paragraph", content: [{ type: "text", text: "Pay button does nothing" }] });
-    expect(out.description.content[1]).toEqual({ type: "paragraph", content: [{ type: "text", text: "Tried twice." }] });
+    expect(out.description.content[0]).toEqual({
+      type: "paragraph",
+      content: [{ type: "text", text: "Pay button does nothing" }],
+    });
+    expect(out.description.content[1]).toEqual({
+      type: "paragraph",
+      content: [{ type: "text", text: "Tried twice." }],
+    });
   });
 
   it("keeps the report's words as plain text: markup and Jira wiki syntax are not read", () => {
@@ -790,7 +819,11 @@ describe("renderTicketAdf", () => {
     });
     const attached = renderTicketAdf(t, { crop: "crop.png", screenshot: "screenshot.png" });
     expect(said(attached.description)).toContain("Screenshots attached: crop.png, screenshot.png");
-    expect(links(attached.description).map((l) => l.href).some((h) => h.includes("/f/"))).toBe(false);
+    expect(
+      links(attached.description)
+        .map((l) => l.href)
+        .some((h) => h.includes("/f/")),
+    ).toBe(false);
 
     const linked = renderTicketAdf(t);
     expect(links(linked.description).map((l) => l.href)).toEqual(
@@ -800,7 +833,11 @@ describe("renderTicketAdf", () => {
 
   it("links a screenshot that couldn't be attached beside a crop that was", () => {
     const t = ticket({
-      links: { dashboard: "https://app.tellfix.app/i/1", screenshot: "https://api.tellfix.app/f/shot", crop: "https://api.tellfix.app/f/crop" },
+      links: {
+        dashboard: "https://app.tellfix.app/i/1",
+        screenshot: "https://api.tellfix.app/f/shot",
+        crop: "https://api.tellfix.app/f/crop",
+      },
     });
     const out = renderTicketAdf(t, { crop: "crop.png" });
     expect(said(out.description)).toContain("Screenshot attached: crop.png");
@@ -811,7 +848,9 @@ describe("renderTicketAdf", () => {
     const out = renderTicketAdf(
       ticket({ text: "x", metadata: { ...metadata, consoleErrors: ["TypeError: x is undefined"] } }),
     );
-    const list = out.description.content.find((n): n is Extract<AdfNode, { type: "bulletList" }> => n.type === "bulletList");
+    const list = out.description.content.find(
+      (n): n is Extract<AdfNode, { type: "bulletList" }> => n.type === "bulletList",
+    );
     expect(said(list)).toContain("Viewport: 1440 × 900 @2x");
     const code = out.description.content.find((n) => n.type === "codeBlock");
     expect(code).toEqual({ type: "codeBlock", content: [{ type: "text", text: "TypeError: x is undefined" }] });
@@ -954,7 +993,7 @@ describe("an app's steps and crash", () => {
     expect(body).toContain("<p><strong>Stack (first 1 of 120 lines)</strong></p>\n<pre>&lt;script&gt;</pre>");
     expect(body).toContain("<p><strong>Last 10 of 14 steps</strong></p>");
     expect(body).toContain(">All 14 steps in Tellfix</a>");
-    expect(body).toContain("<th align=\"left\">Crashed</th>");
+    expect(body).toContain('<th align="left">Crashed</th>');
   });
 
   it("gives Slack the crash's first line and a count of the steps", () => {
@@ -963,7 +1002,9 @@ describe("an app's steps and crash", () => {
       .filter((b): b is Extract<SlackBlock, { type: "context" }> => b.type === "context")
       .map((b) => b.elements[0]?.text ?? "");
     expect(context).toContain("*Stack (first 10 of 120 lines)* · `at frame0`");
-    expect(context.some((text) => text.startsWith("*14 steps before the report* · <https://app.tellfix.app/"))).toBe(true);
+    expect(context.some((text) => text.startsWith("*14 steps before the report* · <https://app.tellfix.app/"))).toBe(
+      true,
+    );
   });
 
   it("gives a Teams card and a Discord embed the crash and its stack", () => {
@@ -1056,12 +1097,20 @@ describe("Sentry", () => {
     const t = ticket({ sentry: { eventId: EVENT, org: "acme", event } });
     const card = JSON.stringify(renderTicketAdaptiveCard(t));
     expect(card).toContain(`https://acme.sentry.io/issues/?query=${EVENT}`);
-    for (const line of ["Sentry event", "TypeError: total is <undefined>", "sum · release web@1.2.3", "  src/cart.ts:10:3 in sum"]) {
+    for (const line of [
+      "Sentry event",
+      "TypeError: total is <undefined>",
+      "sum · release web@1.2.3",
+      "  src/cart.ts:10:3 in sum",
+    ]) {
       expect(card).toContain(JSON.stringify(line));
     }
     const embed = renderTicketDiscordEmbed(t);
     expect(embed.fields).toContainEqual(
-      expect.objectContaining({ name: "Sentry event", value: expect.stringContaining(`(https://acme.sentry.io/issues/?query=${EVENT})`) }),
+      expect.objectContaining({
+        name: "Sentry event",
+        value: expect.stringContaining(`(https://acme.sentry.io/issues/?query=${EVENT})`),
+      }),
     );
     expect(embed.fields).toContainEqual({
       name: "Sentry event",

@@ -167,12 +167,18 @@ describe("merging", () => {
       duplicateOf: null,
     });
     const was = { status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "3" } as const;
-    expect(undoPatch(was, { status: "open" })).toEqual({ status: "closed", closeReason: "duplicate", duplicateOf: "3" });
+    expect(undoPatch(was, { status: "open" })).toEqual({
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "3",
+    });
   });
 
   it("logs a merge and an unmerge", () => {
     const base = { id: "e", issueId: "1", createdAt: "2026-10-01T10:00:00.000Z", actor: { id: "u", name: "Ada" } };
-    expect(describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2" })).toBe("Ada merged it into another report");
+    expect(describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2" })).toBe(
+      "Ada merged it into another report",
+    );
     expect(describeEvent({ ...base, kind: "duplicate_of", from: "2", to: null })).toBe("Ada unmerged it");
   });
 });

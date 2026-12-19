@@ -15,24 +15,14 @@ import {
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
-import {
-  byDemand,
-  FEATURE_FILTERS,
-  type FeatureFilterKey,
-  titleFromRequest,
-  waitingRequests,
-} from "../lib/feature";
+import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
 import { cn, timeAgo } from "../lib/utils";
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">
-      {children}
-    </div>
-  );
+  return <div className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
 }
 
 /** How many asked, as the number a voting board would show. */
@@ -54,14 +44,10 @@ function FeatureRow({ feature, projectId }: { feature: Feature; projectId: strin
       <Demand count={feature.requestCount} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm text-emphasis">{feature.title}</span>
-        {feature.description && (
-          <span className="block truncate text-xs text-muted">{feature.description}</span>
-        )}
+        {feature.description && <span className="block truncate text-xs text-muted">{feature.description}</span>}
       </span>
       <FeatureStatusBadge status={feature.status} />
-      <span className="hidden w-14 shrink-0 text-right text-xs text-muted sm:block">
-        {timeAgo(feature.updatedAt)}
-      </span>
+      <span className="hidden w-14 shrink-0 text-right text-xs text-muted sm:block">{timeAgo(feature.updatedAt)}</span>
     </Link>
   );
 }
@@ -91,9 +77,7 @@ function WaitingRow({
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3">
       <Link to={`/projects/${projectId}/issues/${request.id}`} className="min-w-0 flex-1 basis-64">
-        <span className="block truncate text-sm text-emphasis hover:underline">
-          {titleFromRequest(request)}
-        </span>
+        <span className="block truncate text-sm text-emphasis hover:underline">{titleFromRequest(request)}</span>
         <span className="block truncate text-xs text-muted">{meta.join(" · ")}</span>
       </Link>
       <div className="flex shrink-0 items-center gap-2">
@@ -108,9 +92,7 @@ function WaitingRow({
               {features.map((feature) => (
                 <DropdownMenuItem key={feature.id} onSelect={() => onAdd(request, feature)}>
                   <span className="truncate">{feature.title}</span>
-                  <span className="ml-auto pl-3 text-xs text-muted">
-                    {feature.requestCount}
-                  </span>
+                  <span className="ml-auto pl-3 text-xs text-muted">{feature.requestCount}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -141,10 +123,12 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
   const load = useCallback(
     () =>
-      Promise.all([api.listFeatures(projectId), api.listIssues(projectId, { kind: "feature" })]).then(([features, issues]) => ({
-        features: byDemand(features),
-        waiting: waitingRequests(issues),
-      })),
+      Promise.all([api.listFeatures(projectId), api.listIssues(projectId, { kind: "feature" })]).then(
+        ([features, issues]) => ({
+          features: byDemand(features),
+          waiting: waitingRequests(issues),
+        }),
+      ),
     [projectId],
   );
 
@@ -211,8 +195,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
           </Button>
         </div>
         <p className="mt-1 text-sm text-muted">
-          What your users want built. Sort each new request into a feature; the most asked
-          for rise to the top.
+          What your users want built. Sort each new request into a feature; the most asked for rise to the top.
         </p>
 
         {newTitle !== null && (
@@ -239,9 +222,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {error && <p className="mt-4 text-sm text-error">{error}</p>}
 
-        {!data && !error && (
-          <Loading className="mt-6 block" />
-        )}
+        {!data && !error && <Loading className="mt-6 block" />}
 
         {data && data.waiting.length > 0 && (
           <section className="mt-6">
@@ -267,8 +248,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
           <div className="py-16">
             <EmptyState icon={<Lightbulb />} title="No feature requests yet">
               <p className="mt-1 max-w-sm text-sm text-muted">
-                Requests from the widget land here. Add a "Request a feature" button to your app
-                from{" "}
+                Requests from the widget land here. Add a "Request a feature" button to your app from{" "}
                 <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
                   Settings
                 </Link>
@@ -291,9 +271,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
                     onClick={() => setFilter(f.key)}
                     className={cn(
                       "rounded-md px-3 py-1 text-xs",
-                      filter === f.key
-                        ? "bg-interactive-hover text-emphasis"
-                        : "text-muted hover:text-emphasis",
+                      filter === f.key ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
                     )}
                   >
                     {f.label} <span className="tabular-nums">{count}</span>
@@ -310,9 +288,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
                 ))}
               </ul>
             ) : (
-              <p className="pb-4 pt-10 text-center text-sm text-muted">
-                No {active.label.toLowerCase()} features.
-              </p>
+              <p className="pb-4 pt-10 text-center text-sm text-muted">No {active.label.toLowerCase()} features.</p>
             )}
           </section>
         )}

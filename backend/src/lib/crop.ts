@@ -10,11 +10,7 @@ function clamp(v: number, min: number, max: number): number {
  *  Best-effort: returns null for a degenerate/out-of-bounds region; callers ignore
  *  errors so a crop failure never blocks ingest. The widget sends PNG, so this
  *  only reads PNG; it is plain JavaScript, so it runs on Workers as well as Node. */
-export async function cropRegion(
-  image: Uint8Array,
-  region: Region,
-  viewportWidth: number,
-): Promise<Uint8Array | null> {
+export async function cropRegion(image: Uint8Array, region: Region, viewportWidth: number): Promise<Uint8Array | null> {
   const png = decode(image);
   const W = png.width;
   const H = png.height;
@@ -34,9 +30,7 @@ export async function cropRegion(
   const depth = palette ? 8 : png.depth;
 
   const row = W * channels;
-  const out = new (data.constructor as Uint8ArrayConstructor | Uint16ArrayConstructor)(
-    width * height * channels,
-  );
+  const out = new (data.constructor as Uint8ArrayConstructor | Uint16ArrayConstructor)(width * height * channels);
   for (let y = 0; y < height; y++) {
     const from = (top + y) * row + left * channels;
     out.set(data.subarray(from, from + width * channels), y * width * channels);

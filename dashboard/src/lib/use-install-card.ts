@@ -67,9 +67,8 @@ export function useInstallCard<P extends InstallProvider, N>(opts: {
         state: data.state,
         connections: data.state.connections.filter((c) => c.provider === provider),
         destination:
-          data.destinations.find(
-            (d): d is Extract<ProjectDestination, { provider: P }> => d.provider === provider,
-          ) ?? null,
+          data.destinations.find((d): d is Extract<ProjectDestination, { provider: P }> => d.provider === provider) ??
+          null,
       }
     : null;
 

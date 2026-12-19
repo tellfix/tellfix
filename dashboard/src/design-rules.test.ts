@@ -37,21 +37,33 @@ const inOneClass = (a: string, b: string) =>
 
 const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boolean }> = [
   // Regular and Bold only
-  { rule: "weights are font-normal and font-bold", pattern: /\bfont-(?:thin|extralight|light|medium|semibold|extrabold|black)\b|\bfont-\[/g },
+  {
+    rule: "weights are font-normal and font-bold",
+    pattern: /\bfont-(?:thin|extralight|light|medium|semibold|extrabold|black)\b|\bfont-\[/g,
+  },
   { rule: "CSS weights are 400 and 700", pattern: /font-weight:(?!\s*(?:400|700|normal|bold)\b)[^;]+/g, only: css },
   // text-xs 12, text-sm 14, text-lg 18, text-2xl 24
   { rule: "sizes are text-xs, text-sm, text-lg and text-2xl", pattern: /\btext-(?:base|xl|[3-9]xl|\[\d[^\]]*\])/g },
-  { rule: "CSS sizes are 12, 14, 18 and 24px", pattern: /font-size:(?!\s*(?:(?:12|14|18|24)px|inherit)\b)[^;]+/g, only: css },
+  {
+    rule: "CSS sizes are 12, 14, 18 and 24px",
+    pattern: /font-size:(?!\s*(?:(?:12|14|18|24)px|inherit)\b)[^;]+/g,
+    only: css,
+  },
   // neutral and red, red only for errors; links are text-emphasis, underlined
   {
     rule: "colours are neutral and red",
-    pattern: /\b(?:text|bg|border|ring|fill|stroke|decoration|outline|from|via|to|shadow|accent|caret)-(?:blue|green|amber|yellow|orange|purple|violet|indigo|sky|emerald|teal|cyan|pink|rose|lime|info|success|warning|link)\b|\b(?:text|bg|border|fill|stroke)-\[(?:#|rgb|hsl|oklch)|(?:fill|stroke)="#(?!(?:4285F4|34A853|FBBC05|EA4335)")|gradient/g,
+    pattern:
+      /\b(?:text|bg|border|ring|fill|stroke|decoration|outline|from|via|to|shadow|accent|caret)-(?:blue|green|amber|yellow|orange|purple|violet|indigo|sky|emerald|teal|cyan|pink|rose|lime|info|success|warning|link)\b|\b(?:text|bg|border|fill|stroke)-\[(?:#|rgb|hsl|oklch)|(?:fill|stroke)="#(?!(?:4285F4|34A853|FBBC05|EA4335)")|gradient/g,
   },
   // three text shades, three surfaces
-  { rule: "text is text-emphasis, text-default or text-muted", pattern: /\btext-(?:gray|black|white|neutral|zinc|slate|red)-|\btext-(?:placeholder|white|black)\b/g },
+  {
+    rule: "text is text-emphasis, text-default or text-muted",
+    pattern: /\btext-(?:gray|black|white|neutral|zinc|slate|red)-|\btext-(?:placeholder|white|black)\b/g,
+  },
   {
     rule: "surfaces are bg-background, bg-elevated or bg-interactive-hover",
-    pattern: /\bbg-(?:gray|black|white|neutral|zinc|slate|red)-|\bbg-(?:subtle|canvas|white|black)\b|\bbg-interactive(?!-hover)\b/g,
+    pattern:
+      /\bbg-(?:gray|black|white|neutral|zinc|slate|red)-|\bbg-(?:subtle|canvas|white|black)\b|\bbg-interactive(?!-hover)\b/g,
   },
   { rule: "no em dashes", pattern: /—|&mdash;/g },
   { rule: "no pills", pattern: inOneClass("\\brounded-full\\b", "\\bpx-") },
@@ -62,10 +74,14 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   // no animation, no transitions, no motion in JS
   {
     rule: "no animation",
-    pattern: /@keyframes|\banimate-|(?<![\w-])(?:fade|zoom|slide|spin)-(?:in|out)\b|\bmotion-(?:safe|reduce):|behavior:\s*["']smooth["']|\.animate\(/g,
+    pattern:
+      /@keyframes|\banimate-|(?<![\w-])(?:fade|zoom|slide|spin)-(?:in|out)\b|\bmotion-(?:safe|reduce):|behavior:\s*["']smooth["']|\.animate\(/g,
   },
   { rule: "CSS animates nothing", pattern: /\banimation(?:-name)?:(?!\s*none\b)[^;]*/g, only: css },
-  { rule: "no transitions", pattern: /\btransition\b(?!:\s*none\b)|\btransition-|\bduration-\d|\bease-(?:in|out|linear|\[)/g },
+  {
+    rule: "no transitions",
+    pattern: /\btransition\b(?!:\s*none\b)|\btransition-|\bduration-\d|\bease-(?:in|out|linear|\[)/g,
+  },
   { rule: "no press scale", pattern: /@utility press|\bpress-scale|\bscale-\d|\bactive:scale|\bscale:/g },
   // only what styles/tokens.css defines
   { rule: "no retired tokens", pattern: /\bborder-(?:subtle|error-subtle)\b/g },

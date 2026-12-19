@@ -25,8 +25,7 @@ export type TellfixProps = Destination &
     /** Keep the page's recent console messages and requests, timed, for bug
      *  reports. Default true. */
     trail?: boolean | TrailOptions;
-  } &
-  Omit<TellfixWidgetProps, "optInScope"> & {
+  } & Omit<TellfixWidgetProps, "optInScope"> & {
     /** Optional. Components under `<Tellfix>` can also use the engine
      *  (`useTellfixEngine()`, `useDraft()`); `useTellfix()` works anywhere. */
     children?: ReactNode;
@@ -128,7 +127,12 @@ export function useTellfix(): WidgetControls {
 }
 
 export type { WidgetControls } from "./page-widget.ts";
-export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
+export {
+  TELLFIX_CLOUD_ENDPOINT,
+  type CustomDestination,
+  type Destination,
+  type ProjectDestination,
+} from "./destination.ts";
 // A host's focus trap lets the widget's keys through with this (see the
 // widget's README, "Focus traps").
 export { TELLFIX_HOST_ID, isTellfixEvent } from "@tellfix/widget";

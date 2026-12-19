@@ -75,11 +75,7 @@ export function useDrawing({ color, onCommit }: DrawingOptions): Drawing {
       // type, so a new primary of the *same* type means the one drawing has
       // lifted, and its pointerup went missing: that one may start over, so
       // a lost event can't lock the surface.
-      if (
-        live.current &&
-        e.pointerId !== pointer.current &&
-        !(e.isPrimary && e.pointerType === pointerType.current)
-      ) {
+      if (live.current && e.pointerId !== pointer.current && !(e.isPrimary && e.pointerType === pointerType.current)) {
         return;
       }
       pointer.current = e.pointerId;
@@ -130,17 +126,20 @@ export function useDrawing({ color, onCommit }: DrawingOptions): Drawing {
     [schedule],
   );
 
-  const finish = useCallback((e?: React.PointerEvent) => {
-    if (e && live.current && e.pointerId !== pointer.current) return;
-    pointer.current = null;
-    origin.current = null;
-    cancelAnimationFrame(frame.current);
-    frame.current = 0;
-    const d = live.current;
-    live.current = null;
-    setDraft(null);
-    if (d && !isDegenerate(d)) onCommit(d);
-  }, [onCommit]);
+  const finish = useCallback(
+    (e?: React.PointerEvent) => {
+      if (e && live.current && e.pointerId !== pointer.current) return;
+      pointer.current = null;
+      origin.current = null;
+      cancelAnimationFrame(frame.current);
+      frame.current = 0;
+      const d = live.current;
+      live.current = null;
+      setDraft(null);
+      if (d && !isDegenerate(d)) onCommit(d);
+    },
+    [onCommit],
+  );
 
   return { draft, begin, extend, finish };
 }

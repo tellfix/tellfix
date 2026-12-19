@@ -11,7 +11,10 @@ import { seed } from "./seed.ts";
 // it becomes a Jira issue with its screenshot attached. Moving the issue to
 // done in Jira resolves the report; reopening the report moves it back.
 
-test("a report from the app is filed in Jira, and its status follows the issue both ways", async ({ browser, request }, testInfo) => {
+test("a report from the app is filed in Jira, and its status follows the issue both ways", async ({
+  browser,
+  request,
+}, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-jira.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -68,7 +71,11 @@ test("a report from the app is filed in Jira, and its status follows the issue b
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await ada.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Checkout button does nothing *really*", site: "northwind" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Checkout button does nothing *really*",
+      site: "northwind",
+    });
   });
 
   let jiraUrl = "";
@@ -89,7 +96,10 @@ test("a report from the app is filed in Jira, and its status follows the issue b
       await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
     }
     await expect(page.locator("ul.attachments")).toContainText("screenshot.png");
-    await expect(page.locator("ul.links").getByRole("link", { name: "Tellfix report" })).toHaveAttribute("href", new RegExp(issueId));
+    await expect(page.locator("ul.links").getByRole("link", { name: "Tellfix report" })).toHaveAttribute(
+      "href",
+      new RegExp(issueId),
+    );
   });
 
   await test.step("done in Jira resolves the report", async () => {

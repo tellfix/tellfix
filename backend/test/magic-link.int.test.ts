@@ -12,9 +12,7 @@ const URL_UNDER_TEST = "https://api.tellfix.app/api/auth/callback/magic-link?tok
 /** The magic-link provider, sending through `emailer` when given. */
 function magicLinkProvider(emailer?: Emailer) {
   const deps = resolveDeps({ ...fromEnv(), ...(emailer && { emailer }) });
-  const provider = createAuthConfig(deps, deps.auth!)().providers.find(
-    (p) => "id" in p && p.id === "magic-link",
-  );
+  const provider = createAuthConfig(deps, deps.auth!)().providers.find((p) => "id" in p && p.id === "magic-link");
   if (!provider || !("sendVerificationRequest" in provider)) {
     throw new Error("magic-link provider is not registered");
   }

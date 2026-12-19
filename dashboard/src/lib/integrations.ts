@@ -78,7 +78,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       // A Slack message's id is a channel and a timestamp: nothing to read.
       if (d.provider === "slack") return { text: "Slack message", tone: "ok", href: d.url };
       // A webhook keeps no page: the message id is for the receiver's logs.
-      if (d.provider === "webhook") return { text: endpoint ? `Sent to webhook ${endpoint}` : "Sent to webhook", tone: "ok" };
+      if (d.provider === "webhook")
+        return { text: endpoint ? `Sent to webhook ${endpoint}` : "Sent to webhook", tone: "ok" };
       // Workflows keeps no message id or link.
       if (d.provider === "teams") return { text: "Sent to Microsoft Teams", tone: "ok" };
       if (d.provider === "discord") return { text: "Discord message", tone: "ok", href: d.url };
@@ -101,7 +102,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
-      if (d.nextAttemptAt) return { text: `${name}: ${error}. Trying again ${retryIn(d.nextAttemptAt, now)}.`, tone: "error" };
+      if (d.nextAttemptAt)
+        return { text: `${name}: ${error}. Trying again ${retryIn(d.nextAttemptAt, now)}.`, tone: "error" };
       if (d.attempts > 1) return { text: `${name} failed after ${d.attempts} tries: ${error}`, tone: "error" };
       return { text: `${name}: ${error}`, tone: "error" };
     }
@@ -208,7 +210,10 @@ export function trelloLabelName(label: { name: string; color?: string }): string
 }
 
 /** The list resolved reports go to unless someone picks: one called Done, if the board has one. */
-export function trelloDoneList<T extends { id: string; name: string }>(lists: readonly T[], startId: string): T | undefined {
+export function trelloDoneList<T extends { id: string; name: string }>(
+  lists: readonly T[],
+  startId: string,
+): T | undefined {
   return lists.find((l) => l.id !== startId && /^(done|closed|complete(d)?|shipped|resolved)$/i.test(l.name.trim()));
 }
 
@@ -258,7 +263,9 @@ export function gitlabCanSync(project: Pick<GitlabProject, "accessLevel">): bool
 
 /** How the project picker lists one project. */
 export function gitlabProjectLabel(project: Pick<GitlabProject, "pathWithNamespace" | "accessLevel">): string {
-  return gitlabCanSync(project) ? project.pathWithNamespace : `${project.pathWithNamespace} (no sync: not a Maintainer)`;
+  return gitlabCanSync(project)
+    ? project.pathWithNamespace
+    : `${project.pathWithNamespace} (no sync: not a Maintainer)`;
 }
 
 /** `ENG-123` from a Linear issue's link (`https://linear.app/acme/issue/ENG-123/title`). */
@@ -382,7 +389,14 @@ export function pickConnectionId(
 
 /** "bug, feedback ,," → ["bug", "feedback"], de-duplicated. */
 export function parseLabels(input: string): string[] {
-  return [...new Set(input.split(",").map((l) => l.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      input
+        .split(",")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /** Whether a GitHub destination closes and reopens issues both ways. A new
@@ -397,7 +411,9 @@ export function syncsStatus(config: Pick<GithubDestinationConfig, "syncStatus"> 
  *  default for it, unless that is a done state; then its first to-do state. */
 export function shortcutStartState(workflow: ShortcutWorkflow): ShortcutWorkflowState | undefined {
   const notDone = workflow.states.filter((s) => s.type !== "done");
-  return notDone.find((s) => s.id === workflow.defaultStateId) ?? notDone.find((s) => s.type === "unstarted") ?? notDone[0];
+  return (
+    notDone.find((s) => s.id === workflow.defaultStateId) ?? notDone.find((s) => s.type === "unstarted") ?? notDone[0]
+  );
 }
 
 /** Where a resolved report's story goes unless someone picks: the
@@ -487,7 +503,14 @@ export function defaultJiraFeatureType(types: readonly JiraIssueType[]): JiraIss
 
 /** "bug, needs triage" → ["bug", "needs-triage"]: Jira labels can't hold spaces. */
 export function parseJiraLabels(input: string): string[] {
-  return [...new Set(input.split(",").map((l) => l.trim().replace(/\s+/g, "-")).filter(Boolean))];
+  return [
+    ...new Set(
+      input
+        .split(",")
+        .map((l) => l.trim().replace(/\s+/g, "-"))
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /** Whether a labels input has a label with a space in it, which is saved with a dash. */
@@ -573,12 +596,6 @@ export function stopSendingConfirmationText({
 }
 
 /** Confirmation copy for permanently removing a project's webhook endpoint. */
-export function removeWebhookConfirmationText({
-  label,
-  projectName,
-}: {
-  label: string;
-  projectName: string;
-}): string {
+export function removeWebhookConfirmationText({ label, projectName }: { label: string; projectName: string }): string {
   return `Remove webhook ${label} from ${projectName}? Reports will stop being sent, and the endpoint URL and signing secret are permanently deleted and cannot be recovered.`;
 }

@@ -51,11 +51,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
 }
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">
-      {children}
-    </div>
-  );
+  return <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -97,11 +93,7 @@ const ReportRow = memo(function ReportRow({
   // The project pins the domain, so the meta line shows only the path (or an
   // app's screen) - and not even that when issueTitle already fell back to it.
   // In the all view the project name leads the meta line instead.
-  const meta = [
-    ...(projectLabel ? [projectLabel] : []),
-    ...(path ? [path] : []),
-    ...(reporter ? [reporter] : []),
-  ];
+  const meta = [...(projectLabel ? [projectLabel] : []), ...(path ? [path] : []), ...(reporter ? [reporter] : [])];
   const thumb = issue.crop?.url ?? issue.screenshot?.url;
   // A row the pointer rests on, or J lands on, is fetched before it's opened,
   // so the report paints at once instead of through a skeleton.
@@ -163,9 +155,7 @@ const ReportRow = memo(function ReportRow({
         )}
         <span className="truncate text-sm text-emphasis">{title}</span>
         {meta.length > 0 && (
-          <span className="hidden min-w-0 truncate text-xs text-muted sm:block">
-            {meta.join(" · ")}
-          </span>
+          <span className="hidden min-w-0 truncate text-xs text-muted sm:block">{meta.join(" · ")}</span>
         )}
       </span>
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
@@ -201,13 +191,10 @@ const ReportRow = memo(function ReportRow({
       {errorCount > 0 && (
         // just the count on a phone, so a big one can't squeeze the title out
         <Chip error>
-          {errorCount}{" "}
-          <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
+          {errorCount} <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
         </Chip>
       )}
-      <span className="w-14 shrink-0 text-right text-xs text-muted">
-        {timeAgo(issue.createdAt)}
-      </span>
+      <span className="w-14 shrink-0 text-right text-xs text-muted">{timeAgo(issue.createdAt)}</span>
     </Link>
   );
 });
@@ -356,9 +343,7 @@ export function Reports() {
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   const [sort, setSort] = useState<"newest" | "priority">("newest");
   // keyed by scope too: another project doesn't inherit this one's error
-  const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(
-    null,
-  );
+  const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
   const [query, setQuery] = useState("");
   // all-projects view: ids unticked in the Projects dropdown
   const [hiddenProjects, setHiddenProjects] = useState<ReadonlySet<string>>(new Set());
@@ -500,29 +485,17 @@ export function Reports() {
     if (!issues) return pickedFilter;
     return visibleFilters.some((f) => f.key === pickedFilter) ? pickedFilter : "all";
   }, [issues, pickedFilter, visibleFilters]);
-  const active = useMemo(
-    () => REPORT_FILTERS.find((f) => f.key === filter) ?? REPORT_FILTERS[0],
-    [filter],
-  );
+  const active = useMemo(() => REPORT_FILTERS.find((f) => f.key === filter) ?? REPORT_FILTERS[0], [filter]);
   // all view: apply the project tick/untick before anything else, so the
   // filter buttons and counts reflect what's actually on screen
   const hidden = project ? undefined : hiddenProjects;
-  const scoped = useMemo(
-    () => issues?.filter((i) => !hidden?.has(i.projectId)) ?? null,
-    [issues, hidden],
-  );
+  const scoped = useMemo(() => issues?.filter((i) => !hidden?.has(i.projectId)) ?? null, [issues, hidden]);
   const activeTab = useMemo<TriageTabKey>(
     () => (!triageOn ? "all" : picked?.scope === scope ? picked.tab : defaultTab(scoped ?? [])),
     [triageOn, picked, scope, scoped],
   );
-  const tabDef = useMemo(
-    () => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0],
-    [activeTab],
-  );
-  const tabIssues = useMemo(
-    () => (scoped ? scoped.filter(tabDef.match) : null),
-    [scoped, tabDef],
-  );
+  const tabDef = useMemo(() => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0], [activeTab]);
+  const tabIssues = useMemo(() => (scoped ? scoped.filter(tabDef.match) : null), [scoped, tabDef]);
   const tabCounts = useMemo(() => {
     const counts: Record<TriageTabKey, number> = { inbox: 0, open: 0, done: 0, all: 0 };
     if (!scoped) return counts;
@@ -555,10 +528,7 @@ export function Reports() {
       return indexed ? indexed.searchHaystack.includes(q) : matchesIssue(issue, q);
     });
   }, [tabIssues, active, query, issueIndex]);
-  const visible = useMemo(
-    () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
-    [filtered, sort],
-  );
+  const visible = useMemo(() => (filtered && sort === "priority" ? byPriority(filtered) : filtered), [filtered, sort]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
       return { today: [] as Issue[], earlier: [] as Issue[] };
@@ -569,10 +539,7 @@ export function Reports() {
   const grouped = sort === "newest" && today.length > 0 && earlier.length > 0;
   const selected: ReadonlySet<string> = ticks?.scope === scope ? ticks.ids : EMPTY_SET;
   // a ticked row that has left the view (another tab, a search) isn't edited
-  const ticked = useMemo(
-    () => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [],
-    [visible, selected],
-  );
+  const ticked = useMemo(() => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [], [visible, selected]);
   // what a report opened from here steps through: this list, in this order
   const queue = useMemo<Queue>(
     () => ({
@@ -623,9 +590,7 @@ export function Reports() {
     return (
       <div className="flex flex-1 items-center justify-center p-6 py-16">
         <EmptyState icon={<Camera />} title="No reports yet">
-          <p className="mt-1 text-sm text-muted">
-            Reports from all your projects land here as end-users send them.
-          </p>
+          <p className="mt-1 text-sm text-muted">Reports from all your projects land here as end-users send them.</p>
         </EmptyState>
       </div>
     );
@@ -638,8 +603,8 @@ export function Reports() {
         <div className="w-full max-w-lg">
           <EmptyState icon={<Camera />} title="Waiting for the first report">
             <p className="mt-1 text-sm text-muted">
-              Paste this into your app, just before <code>&lt;/body&gt;</code>.
-              Reports land here as end-users send them. Lock reporting to your own domains in{" "}
+              Paste this into your app, just before <code>&lt;/body&gt;</code>. Reports land here as end-users send
+              them. Lock reporting to your own domains in{" "}
               <Link to={`/projects/${project.id}/settings`} className="text-emphasis underline underline-offset-4">
                 Settings
               </Link>
@@ -661,9 +626,7 @@ export function Reports() {
       const updated = new Map((await api.triageIssues(ticked, patch)).map((i) => [i.id, i]));
       // a report fetched ahead must not open as it was
       for (const id of ticked) forgetIssue(id);
-      setResult((prev) =>
-        prev?.issues ? { ...prev, issues: prev.issues.map((i) => updated.get(i.id) ?? i) } : prev,
-      );
+      setResult((prev) => (prev?.issues ? { ...prev, issues: prev.issues.map((i) => updated.get(i.id) ?? i) } : prev));
       setTicks({ scope, ids: new Set() });
       setBulk(null);
     } catch (e) {
@@ -711,9 +674,7 @@ export function Reports() {
                   onClick={() => setFilter(f.key)}
                   className={cn(
                     "rounded-md px-3 py-1 text-xs",
-                    filter === f.key
-                      ? "bg-interactive-hover text-emphasis"
-                      : "text-muted hover:text-emphasis",
+                    filter === f.key ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
                   )}
                 >
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
@@ -796,14 +757,41 @@ export function Reports() {
         <div ref={lists} className={cn("mt-6", triageOn ? "pb-24" : "pb-6")}>
           {!visible && <Loading className="block pt-10 text-center" />}
           {visible && visible.length > 0 && !grouped && (
-            <ReportList issues={visible} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+            <ReportList
+              issues={visible}
+              issueIndex={issueIndex}
+              projectNames={projectNames}
+              selected={selected}
+              onToggle={triageOn ? toggle : undefined}
+              locked={bulk.busy}
+              queue={queue}
+              onOpen={noteOpened}
+            />
           )}
           {visible && grouped && (
             <>
               <GroupLabel>Today</GroupLabel>
-              <ReportList issues={today} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+              <ReportList
+                issues={today}
+                issueIndex={issueIndex}
+                projectNames={projectNames}
+                selected={selected}
+                onToggle={triageOn ? toggle : undefined}
+                locked={bulk.busy}
+                queue={queue}
+                onOpen={noteOpened}
+              />
               <GroupLabel>Earlier</GroupLabel>
-              <ReportList issues={earlier} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
+              <ReportList
+                issues={earlier}
+                issueIndex={issueIndex}
+                projectNames={projectNames}
+                selected={selected}
+                onToggle={triageOn ? toggle : undefined}
+                locked={bulk.busy}
+                queue={queue}
+                onOpen={noteOpened}
+              />
             </>
           )}
           {visible && current?.reading && (

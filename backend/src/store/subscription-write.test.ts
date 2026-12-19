@@ -6,7 +6,13 @@ import type { SubscriptionChange } from "./types.ts";
 vi.spyOn(console, "warn").mockImplementation(() => {});
 
 const at = (s: number) => new Date(Date.UTC(2026, 10, 1) + s * 1000);
-const create = { userId: "u1", dodoCustomerId: "cus", dodoProductId: "pdt_pro", plan: "pro", period: "monthly" } as const;
+const create = {
+  userId: "u1",
+  dodoCustomerId: "cus",
+  dodoProductId: "pdt_pro",
+  plan: "pro",
+  period: "monthly",
+} as const;
 
 function change(over: Partial<SubscriptionChange> = {}): SubscriptionChange {
   return { dodoSubscriptionId: "sub_a", status: "active", currentPeriodEnd: null, sentAt: at(10), create, ...over };
@@ -55,7 +61,9 @@ describe("planSubscriptionWrite", () => {
   });
 
   it("ignores an event older than the row's state", () => {
-    expect(planSubscriptionWrite(row({ lastEventAt: at(20) }), change({ status: "cancelled" }))).toEqual({ kind: "skip" });
+    expect(planSubscriptionWrite(row({ lastEventAt: at(20) }), change({ status: "cancelled" }))).toEqual({
+      kind: "skip",
+    });
   });
 
   describe("an event for a subscription other than the Account's current one", () => {

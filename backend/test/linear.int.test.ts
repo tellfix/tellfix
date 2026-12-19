@@ -135,7 +135,13 @@ describe("connecting Linear", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?linear=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "linear", externalId: LINEAR_ORG.id, label: "Acme", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "linear",
+      externalId: LINEAR_ORG.id,
+      label: "Acme",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain(LINEAR_TOKEN);
     expect(String(conn?.credentials)).not.toContain(LINEAR_REFRESH);
     expect(await tokenOf(conn!.id)).toBe(LINEAR_TOKEN);
@@ -171,9 +177,19 @@ describe("the destination pickers", () => {
     const teams = await app.request(`/api/integrations/connections/${conn.id}/linear/teams`, { headers: { cookie } });
     expect(await teams.json()).toEqual([WEB_TEAM]);
 
-    const team = await app.request(`/api/integrations/connections/${conn.id}/linear/teams/${WEB_TEAM.id}`, { headers: { cookie } });
+    const team = await app.request(`/api/integrations/connections/${conn.id}/linear/teams/${WEB_TEAM.id}`, {
+      headers: { cookie },
+    });
     const body = (await team.json()) as { states: Array<{ id: string }>; labels: unknown[]; projects: unknown[] };
-    expect(body.states.map((s) => s.id)).toEqual(["st-triage", "st-backlog", "st-todo", "st-doing", "st-done", "st-canceled", "st-dup"]);
+    expect(body.states.map((s) => s.id)).toEqual([
+      "st-triage",
+      "st-backlog",
+      "st-todo",
+      "st-doing",
+      "st-done",
+      "st-canceled",
+      "st-dup",
+    ]);
     expect(body.labels).toEqual([
       { id: "lab-bug", name: "Bug", teamId: WEB_TEAM.id },
       { id: "lab-feature", name: "Feature" },
@@ -320,7 +336,10 @@ describe("filing reports in Linear", () => {
     const [delivery] = await deliverIssue(testDeps, issue.id);
     expect(delivery).toMatchObject({ status: "sent" });
     const [refresh, create] = linear.calls;
-    expect(refresh).toMatchObject({ op: "oauth/token", body: { grant_type: "refresh_token", refresh_token: LINEAR_REFRESH } });
+    expect(refresh).toMatchObject({
+      op: "oauth/token",
+      body: { grant_type: "refresh_token", refresh_token: LINEAR_REFRESH },
+    });
     expect(create).toMatchObject({ op: "Create", authorization: "Bearer lin_oauth_refreshed_1" });
     // Saved: the next call uses it without refreshing again.
     expect(await tokenOf(conn.id)).toBe("lin_oauth_refreshed_1");
@@ -343,7 +362,10 @@ describe("filing reports in Linear", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const [failed] = await deliverIssue(testDeps, issue.id);
     error.mockRestore();
-    expect(failed).toMatchObject({ status: "failed", error: "Linear rejected the token. Connect Linear again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Linear rejected the token. Connect Linear again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 

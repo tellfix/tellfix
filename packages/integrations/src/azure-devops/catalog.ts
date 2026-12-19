@@ -159,7 +159,9 @@ export function azureDevops(options: AzureDevopsCatalogOptions): AzureDevopsCata
 
     async workItemType(organization, project, type) {
       const body = await get(
-        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "fields"], { $expand: "allowedValues" }),
+        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "fields"], {
+          $expand: "allowedValues",
+        }),
       );
       const fields = listOf(body);
       const has = (ref: string) => fields.some((f) => f.referenceName === ref);

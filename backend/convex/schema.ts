@@ -150,9 +150,7 @@ export default defineSchema({
     createdAt: v.number(),
   }).index("by_project_key", ["projectId", "key"]),
 
-  features: defineTable(featureFields)
-    .index("with_id", ["id"])
-    .index("by_project", ["projectId"]),
+  features: defineTable(featureFields).index("with_id", ["id"]).index("by_project", ["projectId"]),
 
   // Append-only triage log; removed with its issue (projects.remove).
   issueEvents: defineTable({

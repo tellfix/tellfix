@@ -27,14 +27,19 @@ function setup(answer: (call: Call) => Answer, server = URL) {
   const fetch = fakeFetch(answer);
   const store = secrets();
   let clock = 0;
-  const auth = new Auth(store, { fetch, now: () => clock, sleep: async (ms) => void (clock += ms), userAgent: "tellfix-vscode/1.0.0" }, () => server);
+  const auth = new Auth(
+    store,
+    { fetch, now: () => clock, sleep: async (ms) => void (clock += ms), userAgent: "tellfix-vscode/1.0.0" },
+    () => server,
+  );
   return { fetch, store, auth };
 }
 
 function server(me: Answer = { status: 200, body: { email: "dana@acme.test", name: "Dana" } }) {
   return (call: Call): Answer => {
     if (call.url.endsWith("/api/oauth/device")) return { status: 200, body: STARTED };
-    if (call.url.endsWith("/api/oauth/token")) return { status: 200, body: { access_token: "tfx_new", token_type: "Bearer" } };
+    if (call.url.endsWith("/api/oauth/token"))
+      return { status: 200, body: { access_token: "tfx_new", token_type: "Bearer" } };
     if (call.url.endsWith("/api/oauth/revoke")) return { status: 200, body: { ok: true } };
     if (call.url.endsWith("/api/me")) return me;
     return { status: 404 };
@@ -48,7 +53,11 @@ describe("signing in", () => {
     let changes = 0;
     auth.onDidChange(() => void changes++);
 
-    const me = await auth.signIn("VS Code on dana-laptop", (login) => void shown.push(login.user_code), () => false);
+    const me = await auth.signIn(
+      "VS Code on dana-laptop",
+      (login) => void shown.push(login.user_code),
+      () => false,
+    );
     expect(me).toEqual({ email: "dana@acme.test", name: "Dana" });
     expect(shown).toEqual(["WDJB-MJHT"]);
     expect(fetch.calls[0]?.body).toEqual({ client_name: "VS Code on dana-laptop" });
@@ -62,21 +71,35 @@ describe("signing in", () => {
   it("ends the token a new sign-in replaces", async () => {
     const { fetch, store, auth } = setup(server());
     store.kept.set(secretKey(URL), "tfx_old");
-    await auth.signIn("x", () => {}, () => false);
+    await auth.signIn(
+      "x",
+      () => {},
+      () => false,
+    );
     expect(store.kept.get(secretKey(URL))).toBe("tfx_new");
     expect(fetch.calls.at(-1)).toMatchObject({ url: `${URL}/api/oauth/revoke`, body: { token: "tfx_old" } });
   });
 
   it("keeps nothing when the server refuses the new token", async () => {
     const { store, auth } = setup(server({ status: 401, body: { error: "Unauthorized" } }));
-    await expect(auth.signIn("x", () => {}, () => false)).rejects.toThrow("no longer accepts");
+    await expect(
+      auth.signIn(
+        "x",
+        () => {},
+        () => false,
+      ),
+    ).rejects.toThrow("no longer accepts");
     expect(store.kept.size).toBe(0);
   });
 
   it("keeps a token per server, as the settings name it", async () => {
     const { store, auth } = setup(server(), "tellfix.example.com/");
     expect(auth.url).toBe("https://tellfix.example.com");
-    await auth.signIn("x", () => {}, () => false);
+    await auth.signIn(
+      "x",
+      () => {},
+      () => false,
+    );
     expect([...store.kept.keys()]).toEqual(["tellfix.token:https://tellfix.example.com"]);
   });
 
@@ -93,7 +116,9 @@ describe("signing out", () => {
     store.kept.set(secretKey(URL), "tfx_old");
     expect(await auth.signOut()).toEqual({ revoked: true });
     expect(store.kept.size).toBe(0);
-    expect(fetch.calls).toEqual([expect.objectContaining({ url: `${URL}/api/oauth/revoke`, body: { token: "tfx_old" } })]);
+    expect(fetch.calls).toEqual([
+      expect.objectContaining({ url: `${URL}/api/oauth/revoke`, body: { token: "tfx_old" } }),
+    ]);
   });
 
   it("forgets it even when the server can't be told, and says so", async () => {
@@ -113,8 +138,12 @@ describe("signing out", () => {
 describe("the words", () => {
   it("say why a sign-in stopped", () => {
     expect(signInFailure(URL, new DeviceFlowError("unsupported", "x"))).toContain(`${URL} is not a Tellfix server`);
-    expect(signInFailure(URL, new DeviceFlowError("expired", "x"))).toBe("The code ran out before it was approved. Sign in again.");
-    expect(signInFailure(URL, new DeviceFlowError("unreachable", `Could not reach ${URL}: offline`))).toBe(`Could not reach ${URL}: offline`);
+    expect(signInFailure(URL, new DeviceFlowError("expired", "x"))).toBe(
+      "The code ran out before it was approved. Sign in again.",
+    );
+    expect(signInFailure(URL, new DeviceFlowError("unreachable", `Could not reach ${URL}: offline`))).toBe(
+      `Could not reach ${URL}: offline`,
+    );
     expect(signInFailure(URL, new Error("boom"))).toBe("boom");
   });
 

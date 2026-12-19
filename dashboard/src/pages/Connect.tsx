@@ -113,8 +113,8 @@ function Answer({ request }: { request: string }) {
       </dl>
 
       <p className="mt-4 text-left text-sm text-muted">
-        It will be able to read and change your reports, and do everything else you can in Tellfix, in every team
-        you belong to. It is disconnected after 90 days without use, or when you revoke it under API tokens.
+        It will be able to read and change your reports, and do everything else you can in Tellfix, in every team you
+        belong to. It is disconnected after 90 days without use, or when you revoke it under API tokens.
       </p>
 
       <ConsentActions busy={busy} error={error} onAnswer={(decision) => void answer(decision)} />

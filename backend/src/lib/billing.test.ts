@@ -2,12 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { Deps, ResolvedBilling } from "../deps.ts";
 import type { BillingStore, SubscriptionRecord } from "../store/types.ts";
-import {
-  accountHasAccess,
-  billingStateFor,
-  periodStartFor,
-  subtractBillingCycle,
-} from "./billing.ts";
+import { accountHasAccess, billingStateFor, periodStartFor, subtractBillingCycle } from "./billing.ts";
 
 function makeSubscription(over: Partial<SubscriptionRecord> = {}): SubscriptionRecord {
   return {
@@ -158,9 +153,9 @@ describe("billingStateFor", () => {
   });
 
   it("reports coveredByTeam when a member without a personal plan belongs to a paid team", async () => {
-    const subscriptionFor = vi.fn().mockImplementation(async (uid: string) =>
-      uid === "owner_1" ? makeSubscription({ userId: "owner_1" }) : null,
-    );
+    const subscriptionFor = vi
+      .fn()
+      .mockImplementation(async (uid: string) => (uid === "owner_1" ? makeSubscription({ userId: "owner_1" }) : null));
     const billing = makeBilling({ subscriptionFor });
     const deps = {
       billing,

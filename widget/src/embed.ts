@@ -166,8 +166,7 @@ function boot() {
     fields: earlyFields,
     // A call to setSentry() before the widget mounted wins over the tag.
     sentry: earlySentry ?? config.sentry,
-    onSubmitted: ({ id }) =>
-      window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
+    onSubmitted: ({ id }) => window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
   });
 
   // "mount" mode: the host opens feedback from its own element. Delegated,

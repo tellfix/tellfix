@@ -340,7 +340,10 @@ const stateSchema = z.object({
   provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello"]).optional(),
 });
 
-type InstallProvider = Extract<IntegrationProvider, "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello">;
+type InstallProvider = Extract<
+  IntegrationProvider,
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello"
+>;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
  *  who started it, for which Team and project, and for which tool. */
@@ -493,7 +496,8 @@ async function linearLookup<T>(
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 const GITLAB_UNAVAILABLE = "GitLab is not configured on this deployment";
-const GITLAB_OAUTH_UNAVAILABLE = "Signing in to GitLab is not set up on this deployment. Connect with an access token instead.";
+const GITLAB_OAUTH_UNAVAILABLE =
+  "Signing in to GitLab is not set up on this deployment. Connect with an access token instead.";
 const GITLAB_REJECTED = "GitLab rejected the token. Connect GitLab again.";
 
 const gitlabTokenSchema = z.object({
@@ -606,9 +610,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     try {
       const github = deps.integrations.githubApp();
       const userToken = await github.userToken(code);
-      const mine = (await github.userInstallations(userToken)).find(
-        (i) => String(i.id) === installationId,
-      );
+      const mine = (await github.userInstallations(userToken)).find((i) => String(i.id) === installationId);
       if (!mine) return back("error");
       await requireModule(deps.store, "integrations").saveConnection({
         teamId: state.teamId,
@@ -719,7 +721,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     const refused = c.req.query("error");
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
-      console.error("[integrations] Atlassian sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] Atlassian sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -743,7 +748,10 @@ export const integrationsRoute = new Hono<AppEnv>()
         // A site connected again keeps its webhook: it is the same site.
         const before = existing.find((conn) => conn.provider === "jira" && conn.externalId === site.id);
         let webhook: StoredJira["webhook"];
-        if (before) webhook = await openJira(settings, before).then((s) => s.webhook).catch(() => undefined);
+        if (before)
+          webhook = await openJira(settings, before)
+            .then((s) => s.webhook)
+            .catch(() => undefined);
         const stored: StoredJira = {
           accessToken: tokens.accessToken,
           ...(tokens.refreshToken && { refreshToken: tokens.refreshToken }),
@@ -799,7 +807,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
       // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Linear sent the install back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] Linear sent the install back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -856,7 +867,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
       // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] ClickUp sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] ClickUp sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -897,7 +911,9 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/clickup-spaces/:spaceId/tags", (c) =>
     clickupLookup(c, (catalog) => catalog.tags(c.req.param("spaceId"))),
   )
-  .get("/connections/:id/clickup-lists/:listId", (c) => clickupLookup(c, (catalog) => catalog.list(c.req.param("listId"))))
+  .get("/connections/:id/clickup-lists/:listId", (c) =>
+    clickupLookup(c, (catalog) => catalog.list(c.req.param("listId"))),
+  )
   // Where to send the browser to approve our Trello app, on Atlassian's
   // sign-in. The state ties what comes back to the person, Team and project
   // that started it; the PKCE challenge is worked out from it (trelloPkce).
@@ -907,7 +923,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     const state = await installState(c, "trello");
     if (state instanceof Response) return state;
     const { challenge } = await trelloPkce(options.secret, state);
-    return c.json({ url: trelloAppFor(integrations.trello, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
+    return c.json({
+      url: trelloAppFor(integrations.trello, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }),
+    });
   })
   // Atlassian redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret and the PKCE verifier,
@@ -931,7 +949,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
       // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Trello sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] Trello sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -961,8 +982,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What a Trello connection offers the destination pickers: the member's
   // open boards, and a board's open lists and labels.
   .get("/connections/:id/trello-boards", (c) => trelloLookup(c, (catalog) => catalog.boards()))
-  .get("/connections/:id/trello-boards/:boardId/lists", (c) => trelloLookup(c, (catalog) => catalog.lists(c.req.param("boardId"))))
-  .get("/connections/:id/trello-boards/:boardId/labels", (c) => trelloLookup(c, (catalog) => catalog.labels(c.req.param("boardId"))))
+  .get("/connections/:id/trello-boards/:boardId/lists", (c) =>
+    trelloLookup(c, (catalog) => catalog.lists(c.req.param("boardId"))),
+  )
+  .get("/connections/:id/trello-boards/:boardId/labels", (c) =>
+    trelloLookup(c, (catalog) => catalog.labels(c.req.param("boardId"))),
+  )
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -1004,7 +1029,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (refused === "access_denied") return back("cancelled");
     if (refused) {
       // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] GitLab sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      console.error(
+        "[integrations] GitLab sent the sign-in back with an error:",
+        JSON.stringify(refused.slice(0, 100)),
+      );
       return back("error");
     }
     const code = c.req.query("code");
@@ -1017,7 +1045,11 @@ export const integrationsRoute = new Hono<AppEnv>()
       const tokens = await gitlabAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
       const server = gitlabOauthServer(settings);
       const user = await gitlabCatalogFor(settings, server, tokens.accessToken).user();
-      const identity = { teamId: state.teamId, provider: "gitlab" as const, externalId: gitlabExternalId(server, user.id) };
+      const identity = {
+        teamId: state.teamId,
+        provider: "gitlab" as const,
+        externalId: gitlabExternalId(server, user.id),
+      };
       await requireModule(deps.store, "integrations").saveConnection({
         ...identity,
         label: gitlabLabel(server, user.username),
@@ -1056,7 +1088,13 @@ export const integrationsRoute = new Hono<AppEnv>()
       user = await catalog.user();
       const scopes = await catalog.tokenScopes();
       if (scopes && !scopes.includes("api")) {
-        return c.json({ error: "That token doesn't have the api scope, which filing issues and adding the sync webhook need. Make one that has it." }, 400);
+        return c.json(
+          {
+            error:
+              "That token doesn't have the api scope, which filing issues and adding the sync webhook need. Make one that has it.",
+          },
+          400,
+        );
       }
     } catch (err) {
       if (!(err instanceof GitlabApiError)) throw err;
@@ -1068,7 +1106,11 @@ export const integrationsRoute = new Hono<AppEnv>()
             : `Couldn't reach GitLab at ${server}: ${err.message}`;
       return c.json({ error }, err.status === 401 || err.status === 403 || err.status === 404 ? 400 : 502);
     }
-    const identity = { teamId: access.team.id, provider: "gitlab" as const, externalId: gitlabExternalId(server, user.id) };
+    const identity = {
+      teamId: access.team.id,
+      provider: "gitlab" as const,
+      externalId: gitlabExternalId(server, user.id),
+    };
     const row = await requireModule(deps.store, "integrations").saveConnection({
       ...identity,
       label: gitlabLabel(server, user.username),
@@ -1108,7 +1150,11 @@ export const integrationsRoute = new Hono<AppEnv>()
             : err.message;
       return c.json({ error }, err.status === 401 || err.status === 404 ? 400 : 502);
     }
-    const identity = { teamId: access.team.id, provider: "azure-devops" as const, externalId: patExternalId(organization) };
+    const identity = {
+      teamId: access.team.id,
+      provider: "azure-devops" as const,
+      externalId: patExternalId(organization),
+    };
     const row = await requireModule(deps.store, "integrations").saveConnection({
       ...identity,
       label: organization,
@@ -1142,7 +1188,10 @@ export const integrationsRoute = new Hono<AppEnv>()
       if (!(err instanceof ShortcutApiError)) throw err;
       if (err.status === 401) {
         return c.json(
-          { error: "Shortcut rejected the token. Check it's a current API token, from Settings → API Tokens in Shortcut." },
+          {
+            error:
+              "Shortcut rejected the token. Check it's a current API token, from Settings → API Tokens in Shortcut.",
+          },
           400,
         );
       }
@@ -1150,7 +1199,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     }
     const integrations = requireModule(deps.store, "integrations");
     const identity = { teamId: access.team.id, provider: "shortcut" as const, externalId: workspace.id };
-    const connections = (await integrations.listConnections(access.team.id)).filter((conn) => conn.provider === "shortcut");
+    const connections = (await integrations.listConnections(access.team.id)).filter(
+      (conn) => conn.provider === "shortcut",
+    );
     const replacing = connections.find((conn) => conn.id === parsed.data.replaces);
     if (replacing && replacing.externalId !== workspace.id) {
       return c.json(
@@ -1171,7 +1222,9 @@ export const integrationsRoute = new Hono<AppEnv>()
     const creds: ShortcutCredentials = {
       token,
       slug: workspace.slug,
-      pastSlugs: prior ? [prior.slug, ...prior.pastSlugs].filter((slug, i, all) => slug !== workspace.slug && all.indexOf(slug) === i) : [],
+      pastSlugs: prior
+        ? [prior.slug, ...prior.pastSlugs].filter((slug, i, all) => slug !== workspace.slug && all.indexOf(slug) === i)
+        : [],
       webhookSecret: prior?.webhookSecret ?? newShortcutSecret(),
       webhookRegistered: prior?.webhookRegistered ?? false,
     };
@@ -1186,7 +1239,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     let row = await save();
     if (!creds.webhookRegistered) {
       try {
-        creds.webhookRegistered = await catalog.addWebhook(shortcutWebhookUrl(deps.options.publicUrl, row.id), creds.webhookSecret);
+        creds.webhookRegistered = await catalog.addWebhook(
+          shortcutWebhookUrl(deps.options.publicUrl, row.id),
+          creds.webhookSecret,
+        );
       } catch (err) {
         console.error("[integrations] could not add the Shortcut webhook:", err instanceof Error ? err.message : err);
       }
@@ -1270,7 +1326,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     const settings = deps.integrations.webhook;
     if (!settings) return c.json({ error: WEBHOOK_UNAVAILABLE }, 503);
     if (conn.status === "needs_reauth") {
-      return c.json({ error: "This webhook's URL is gone (HTTP 410). Remove it and add the new URL.", code: "needs_reauth" }, 409);
+      return c.json(
+        { error: "This webhook's URL is gone (HTTP 410). Remove it and add the new URL.", code: "needs_reauth" },
+        409,
+      );
     }
     try {
       const rolled = await rolledEndpoint(settings.encryptionKey, conn);
@@ -1375,9 +1434,7 @@ export const integrationsRoute = new Hono<AppEnv>()
     try {
       const repos = await integrations.githubApp().installationRepos(conn.externalId);
       return c.json(
-        repos.map(
-          (r): IntegrationRepo => ({ owner: r.owner, name: r.name, fullName: r.fullName, private: r.private }),
-        ),
+        repos.map((r): IntegrationRepo => ({ owner: r.owner, name: r.name, fullName: r.fullName, private: r.private })),
       );
     } catch (err) {
       console.error("[integrations] listing repos failed:", err);

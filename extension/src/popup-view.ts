@@ -55,7 +55,12 @@ export function drawPopup(root: HTMLElement, status: Status, actions: PopupActio
     );
   } else if (!status.account) {
     body.push(
-      el(doc, "p", {}, "Report bugs on any page, with a screenshot of what you see, to a project in your Tellfix account."),
+      el(
+        doc,
+        "p",
+        {},
+        "Report bugs on any page, with a screenshot of what you see, to a project in your Tellfix account.",
+      ),
       status.loginError && el(doc, "p", { className: "error" }, status.loginError),
       button(doc, "Sign in to Tellfix", "primary", actions.signIn),
     );

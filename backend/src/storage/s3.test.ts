@@ -31,7 +31,7 @@ describe("S3Storage", () => {
     expect(url.pathname).toBe("/feedback/p/i/audio.webm");
   });
 
-  it("signs for the region it is given, such as R2's \"auto\"", async () => {
+  it('signs for the region it is given, such as R2\'s "auto"', async () => {
     const storage = new S3Storage({
       bucket: "feedback",
       region: "auto",

@@ -1,4 +1,11 @@
-import type { CapturedMetadata, ComponentInfo, Identity, PageComment, ReportField, SentryContext } from "@tellfix/shared";
+import type {
+  CapturedMetadata,
+  ComponentInfo,
+  Identity,
+  PageComment,
+  ReportField,
+  SentryContext,
+} from "@tellfix/shared";
 import { redactUrl } from "./redact.ts";
 import { earlyErrors } from "./early.ts";
 import { onConsole, type TrailSnapshot } from "./trail.ts";

@@ -2,12 +2,7 @@ import { useEffect, useState } from "react";
 import type { ApiToken, CreatedApiToken } from "@tellfix/shared";
 
 import { CopyButton } from "../components/CopyButton";
-import {
-  SettingsListCard,
-  SettingsPage,
-  SettingsSection,
-  StandaloneSettingsShell,
-} from "../components/SettingsLayout";
+import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";

@@ -49,7 +49,17 @@ describe("the report page", () => {
       { screenshot: "data:image/png;base64,AAA", crop: "data:image/png;base64,BBB", steps: ["0:00  opened /checkout"] },
       "n",
     );
-    for (const part of ["Close-up", "base64,BBB", "Screenshot", "base64,AAA", "Console errors (1)", "TypeError: total is undefined", "Steps", "opened /checkout", "https://shop.example.com/checkout"]) {
+    for (const part of [
+      "Close-up",
+      "base64,BBB",
+      "Screenshot",
+      "base64,AAA",
+      "Console errors (1)",
+      "TypeError: total is undefined",
+      "Steps",
+      "opened /checkout",
+      "https://shop.example.com/checkout",
+    ]) {
       expect(html, part).toContain(part);
     }
   });
@@ -98,12 +108,19 @@ describe("what the page fetches", () => {
       }),
     );
     const fetch = fakeFetch((call) =>
-      call.url.endsWith("shot.png") ? { status: 200, bytes: PNG } : call.url.endsWith("session.gz") ? { status: 200, bytes: session } : { status: 404 },
+      call.url.endsWith("shot.png")
+        ? { status: 200, bytes: PNG }
+        : call.url.endsWith("session.gz")
+          ? { status: 200, bytes: session }
+          : { status: 404 },
     );
     const api = createApi({ url: URL, token: "t", fetch, userAgent: "test" });
     const extras = await extrasOf(
       api,
-      issue({ screenshot: { key: "k", url: "/api/files/shot.png" }, session: { key: "s", url: "/api/files/session.gz" } }),
+      issue({
+        screenshot: { key: "k", url: "/api/files/shot.png" },
+        session: { key: "s", url: "/api/files/session.gz" },
+      }),
     );
     expect(extras.screenshot).toMatch(/^data:image\/png;base64,/);
     expect(extras.crop).toBeUndefined();
@@ -114,6 +131,8 @@ describe("what the page fetches", () => {
   it("does without a replay that can't be read", async () => {
     const fetch = fakeFetch(() => ({ status: 200, bytes: new TextEncoder().encode("not json") }));
     const api = createApi({ url: URL, token: "t", fetch, userAgent: "test" });
-    expect(await extrasOf(api, issue({ session: { key: "s", url: "/api/files/session.gz" } }))).toEqual({ steps: null });
+    expect(await extrasOf(api, issue({ session: { key: "s", url: "/api/files/session.gz" } }))).toEqual({
+      steps: null,
+    });
   });
 });

@@ -35,11 +35,7 @@ const FORBIDDEN: Record<TeamRole, string> = {
  * response to send: 404 to someone outside the Team (nothing is revealed),
  * 403 to a member without the role, 402 when the Team's plan has lapsed.
  */
-export async function teamAccess(
-  c: Context<AppEnv>,
-  teamId: string,
-  min: TeamRole,
-): Promise<TeamAccess | Response> {
+export async function teamAccess(c: Context<AppEnv>, teamId: string, min: TeamRole): Promise<TeamAccess | Response> {
   const uid = c.get("authUser").token?.sub;
   if (!uid) return c.json({ error: "Unauthorized" }, 401);
   const { teams } = c.get("store");

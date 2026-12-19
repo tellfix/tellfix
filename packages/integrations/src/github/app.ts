@@ -76,11 +76,7 @@ export function githubApp(options: GithubAppOptions): GithubApp {
       }),
     );
     const signingInput = `${header}.${claims}`;
-    const signature = await crypto.subtle.sign(
-      "RSASSA-PKCS1-v1_5",
-      await signingKey(),
-      utf8(signingInput),
-    );
+    const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", await signingKey(), utf8(signingInput));
     return `${signingInput}.${base64url(new Uint8Array(signature))}`;
   }
 

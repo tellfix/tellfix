@@ -43,7 +43,7 @@ export function shopifyDataRequestEmail(req: ShopifyDataRequest): RenderedEmail 
     `Search for "${search}" in the project's reports to see them: ${req.reportsUrl}`,
     "",
     "Reports only carry a customer's name and email when the app embed's",
-    "\"Send the customer's name and email\" setting is on. A customer may also",
+    '"Send the customer\'s name and email" setting is on. A customer may also',
     "have typed details into a report, or shown them in its screenshot.",
     "",
     "Answering the customer is up to you, as the store's owner. Tellfix keeps",

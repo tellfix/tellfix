@@ -21,12 +21,7 @@ export function normalizeDb(value: number): number {
  * tracks its own slice of frequency, so they move independently instead of
  * showing one overall level duplicated across the row.
  */
-export function bandLevels(
-  data: Readonly<Float32Array>,
-  bands: number,
-  loPass: number,
-  hiPass: number,
-): number[] {
+export function bandLevels(data: Readonly<Float32Array>, bands: number, loPass: number, hiPass: number): number[] {
   if (bands <= 0) return [];
   const lo = Math.max(0, Math.min(loPass, data.length));
   const hi = Math.max(lo, Math.min(hiPass, data.length));
@@ -50,11 +45,7 @@ export function bandLevels(
 
 /** True when any band moved enough to be worth a re-render. Called every frame,
  *  so this is what keeps the meter off the render path while the room is quiet. */
-export function bandsChanged(
-  next: readonly number[],
-  prev: readonly number[],
-  threshold = 0.01,
-): boolean {
+export function bandsChanged(next: readonly number[], prev: readonly number[], threshold = 0.01): boolean {
   if (next.length !== prev.length) return true;
   return next.some((v, i) => Math.abs(v - (prev[i] ?? 0)) > threshold);
 }

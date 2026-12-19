@@ -17,7 +17,12 @@ const base: OAuth2ClientOptions = {
 
 describe("oauth2Client", () => {
   it("builds the authorize URL with PKCE, the scopes and any extra parameters", () => {
-    const url = new URL(oauth2Client({ ...base, authorizeParams: { prompt: "consent" } }).authorizeUrl({ state: "st", codeChallenge: "ch" }));
+    const url = new URL(
+      oauth2Client({ ...base, authorizeParams: { prompt: "consent" } }).authorizeUrl({
+        state: "st",
+        codeChallenge: "ch",
+      }),
+    );
     expect(url.origin + url.pathname).toBe("https://auth.tool.test/authorize");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       client_id: "cid",
@@ -52,28 +57,46 @@ describe("oauth2Client", () => {
     const tokens = await oauth2Client({ ...base, tokenBody: "json", fetch }).refresh("rt1");
     expect(tokens).toEqual({ accessToken: "at2", refreshToken: "rt1", expiresAt: 1_060_000 });
     expect(fetch.calls[0]!.headers["content-type"]).toBe("application/json");
-    expect(fetch.calls[0]!.body).toEqual({ client_id: "cid", client_secret: "csecret", grant_type: "refresh_token", refresh_token: "rt1" });
+    expect(fetch.calls[0]!.body).toEqual({
+      client_id: "cid",
+      client_secret: "csecret",
+      grant_type: "refresh_token",
+      refresh_token: "rt1",
+    });
   });
 
   it("says a dead grant is rejected, and anything else isn't", async () => {
-    const dead = await oauth2Client({ ...base, fetch: fakeFetch({ status: 403, body: { error: "invalid_grant", error_description: "Unknown or invalid refresh token." } }) })
+    const dead = await oauth2Client({
+      ...base,
+      fetch: fakeFetch({
+        status: 403,
+        body: { error: "invalid_grant", error_description: "Unknown or invalid refresh token." },
+      }),
+    })
       .refresh("rt")
       .catch((e: unknown) => e);
     expect(dead).toBeInstanceOf(OAuth2Error);
     expect((dead as OAuth2Error).rejected).toBe(true);
     expect((dead as OAuth2Error).message).toBe("Unknown or invalid refresh token.");
 
-    const down = await oauth2Client({ ...base, fetch: fakeFetch({ status: 503, body: null }) }).refresh("rt").catch((e: unknown) => e);
+    const down = await oauth2Client({ ...base, fetch: fakeFetch({ status: 503, body: null }) })
+      .refresh("rt")
+      .catch((e: unknown) => e);
     expect((down as OAuth2Error).rejected).toBe(false);
     expect((down as OAuth2Error).status).toBe(503);
 
     // A bad client secret is ours to fix: it doesn't mean every grant is dead.
-    const client = await oauth2Client({ ...base, fetch: fakeFetch({ status: 401, body: { error: "unauthorized_client" } }) })
+    const client = await oauth2Client({
+      ...base,
+      fetch: fakeFetch({ status: 401, body: { error: "unauthorized_client" } }),
+    })
       .refresh("rt")
       .catch((e: unknown) => e);
     expect((client as OAuth2Error).rejected).toBe(false);
 
-    const offline = await oauth2Client({ ...base, fetch: fakeFetch(new Error("ECONNRESET")) }).refresh("rt").catch((e: unknown) => e);
+    const offline = await oauth2Client({ ...base, fetch: fakeFetch(new Error("ECONNRESET")) })
+      .refresh("rt")
+      .catch((e: unknown) => e);
     expect((offline as OAuth2Error).status).toBe(0);
     expect((offline as OAuth2Error).rejected).toBe(false);
   });

@@ -45,7 +45,11 @@ describe("linearIssues", () => {
     const result = await dest.deliver(ticket);
 
     expect(dest.kind).toBe("linear");
-    expect(result).toEqual({ ok: true, externalId: ISSUE_ID, url: "https://linear.app/acme/issue/ENG-42/save-does-nothing" });
+    expect(result).toEqual({
+      ok: true,
+      externalId: ISSUE_ID,
+      url: "https://linear.app/acme/issue/ENG-42/save-does-nothing",
+    });
     const call = fetch.calls[0]!;
     expect(call.url).toBe("https://api.linear.app/graphql");
     expect(call.method).toBe("POST");
@@ -85,7 +89,10 @@ describe("linearIssues", () => {
 
   it("leaves out labels and state when none are set", async () => {
     const fetch = fakeFetch(created);
-    await linearIssues({ teamId: "team-1", token: "t", feature: { labelIds: [] }, fetch }).deliver({ ...ticket, kind: "feature" });
+    await linearIssues({ teamId: "team-1", token: "t", feature: { labelIds: [] }, fetch }).deliver({
+      ...ticket,
+      kind: "feature",
+    });
     const input = (fetch.calls[0]!.body as { variables: Input }).variables.input;
     expect(input).not.toHaveProperty("labelIds");
     expect(input).not.toHaveProperty("stateId");
@@ -108,7 +115,10 @@ describe("linearIssues", () => {
       status: 200,
       body: { data: null, errors: [{ message: "Argument Validation Error", extensions: { code: "INVALID_INPUT" } }] },
     };
-    const limited = { status: 429, body: { errors: [{ message: "Rate limit exceeded", extensions: { code: "RATELIMITED" } }] } };
+    const limited = {
+      status: 429,
+      body: { errors: [{ message: "Rate limit exceeded", extensions: { code: "RATELIMITED" } }] },
+    };
     const fetch = fakeFetch(authError, invalid, limited, new TypeError("network down"));
     const dest = linearIssues({ teamId: "team-1", token: "t", fetch });
 

@@ -150,7 +150,15 @@ describe("sessionSteps", () => {
       at(10, 3, { source: 0, adds: [{ parentId: 40, node: el(50, "span") }], removes: [], texts: [], attributes: [] }),
       at(20, 3, {
         source: 0,
-        adds: [{ parentId: 3, node: el(40, "div", {}, [el(41, "a", { href: "/a" }, [txt(42, "First")]), el(43, "button", {}, [txt(44, "Last")])]) }],
+        adds: [
+          {
+            parentId: 3,
+            node: el(40, "div", {}, [
+              el(41, "a", { href: "/a" }, [txt(42, "First")]),
+              el(43, "button", {}, [txt(44, "Last")]),
+            ]),
+          },
+        ],
         removes: [],
         texts: [],
         attributes: [],
@@ -178,11 +186,22 @@ describe("sessionSteps", () => {
       // the form goes, and a new one comes with a field of the same id
       mutation(100, { removes: [{ parentId: 2, id: 3 }] }),
       mutation(200, {
-        adds: [{ parentId: 2, node: el(10, "form", {}, [el(11, "label", { for: "name" }, [txt(12, "Full name")]), el(13, "input", { id: "name" })]) }],
+        adds: [
+          {
+            parentId: 2,
+            node: el(10, "form", {}, [
+              el(11, "label", { for: "name" }, [txt(12, "Full name")]),
+              el(13, "input", { id: "name" }),
+            ]),
+          },
+        ],
       }),
       click(300, 13),
     ];
-    expect(sessionSteps(events).map((step) => step.text)).toEqual(['clicked the "Full name" field', "the recording ends"]);
+    expect(sessionSteps(events).map((step) => step.text)).toEqual([
+      'clicked the "Full name" field',
+      "the recording ends",
+    ]);
   });
 
   it("starts typing again as a new step after the user does something else", () => {
@@ -250,7 +269,10 @@ describe("sessionSteps", () => {
       }),
       click(300, 20),
     ];
-    expect(sessionSteps(events).map((step) => step.text)).toEqual(['clicked the "you@work.com" field', "the recording ends"]);
+    expect(sessionSteps(events).map((step) => step.text)).toEqual([
+      'clicked the "you@work.com" field',
+      "the recording ends",
+    ]);
   });
 
   it("reads a page nested far deeper than any real one without running out of stack", () => {
@@ -400,7 +422,10 @@ describe("appSteps", () => {
 });
 
 describe("stepsHeading", () => {
-  const steps = [{ at: 0, text: "a" }, { at: 75_000, text: "b" }];
+  const steps = [
+    { at: 0, text: "a" },
+    { at: 75_000, text: "b" },
+  ];
   it("says where the steps came from", () => {
     expect(stepsHeading(steps, "app")).toBe(
       "Steps (from the app, the last 1:15 before the report; typed text is never recorded):",

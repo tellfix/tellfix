@@ -11,7 +11,15 @@ import type { ConnectionRecord } from "../src/store/types.ts";
 import { testEnv } from "./env.ts";
 import { testDeps } from "./harness.ts";
 import { authCookie, makeIssue, makeProject, makeUser, teamOf } from "./helpers.ts";
-import { ACME, BETA, fakeJira, JIRA_CONFIG, jiraSettings, makeJiraConnection, makeJiraDestination } from "./jira-fake.ts";
+import {
+  ACME,
+  BETA,
+  fakeJira,
+  JIRA_CONFIG,
+  jiraSettings,
+  makeJiraConnection,
+  makeJiraDestination,
+} from "./jira-fake.ts";
 
 vi.mock("../src/lib/transcription.ts", () => ({
   transcribeAudio: vi.fn(),
@@ -86,7 +94,11 @@ describe("connecting Jira", () => {
     const state = await app.request(`/api/integrations?teamId=${await teamOf(me.id)}`, { headers: { cookie } });
     expect(((await state.json()) as { jira: unknown }).jira).toEqual({ available: true });
 
-    const res = await app.request("/api/integrations/jira/install", { method: "POST", headers, body: JSON.stringify({ projectId: project.id }) });
+    const res = await app.request("/api/integrations/jira/install", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: project.id }),
+    });
     expect(res.status).toBe(200);
     const url = new URL(((await res.json()) as { url: string }).url);
     expect(url.origin + url.pathname).toBe("https://auth.atlassian.com/authorize");
@@ -99,41 +111,67 @@ describe("connecting Jira", () => {
   it("saves one connection per site the grant reaches, and tokens nobody can read back", async () => {
     const jira = fakeJira();
     const { me, project, cookie, headers } = await setup();
-    const start = await app.request("/api/integrations/jira/install", { method: "POST", headers, body: JSON.stringify({ projectId: project.id }) });
+    const start = await app.request("/api/integrations/jira/install", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: project.id }),
+    });
     const state = new URL(((await start.json()) as { url: string }).url).searchParams.get("state")!;
     const code = jira.issueCode(`${testEnv.PUBLIC_API_URL}/api/integrations/jira/callback`);
 
-    const res = await app.request(`/api/integrations/jira/callback?code=${code}&state=${encodeURIComponent(state)}`, { headers: { cookie } });
+    const res = await app.request(`/api/integrations/jira/callback?code=${code}&state=${encodeURIComponent(state)}`, {
+      headers: { cookie },
+    });
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?jira=connected`);
 
     const list = await app.request(`/api/integrations?teamId=${await teamOf(me.id)}`, { headers: { cookie } });
     const raw = await list.text();
-    const { connections } = JSON.parse(raw) as { connections: Array<{ provider: string; externalId: string; label: string; auth: string }> };
-    expect(connections.filter((c) => c.provider === "jira").map((c) => [c.externalId, c.label, c.auth]).sort()).toEqual([
+    const { connections } = JSON.parse(raw) as {
+      connections: Array<{ provider: string; externalId: string; label: string; auth: string }>;
+    };
+    expect(
+      connections
+        .filter((c) => c.provider === "jira")
+        .map((c) => [c.externalId, c.label, c.auth])
+        .sort(),
+    ).toEqual([
       [ACME.id, ACME.name, "oauth"],
       [BETA.id, BETA.name, "oauth"],
     ]);
     expect(raw).not.toContain("fake-at-");
     expect(raw).not.toContain("fake-rt-");
-    const beta = (await getStore().integrations.listConnections(await teamOf(me.id))).find((c) => c.externalId === BETA.id);
+    const beta = (await getStore().integrations.listConnections(await teamOf(me.id))).find(
+      (c) => c.externalId === BETA.id,
+    );
     expect(await stored(beta!)).toMatchObject({ siteUrl: BETA.url, accessToken: expect.stringMatching(/^fake-at-/) });
   });
 
   it("says so when the person cancels, the state is someone else's, or no site is reachable", async () => {
     const jira = fakeJira({ sites: [] });
     const { me, project, cookie, headers } = await setup();
-    const start = await app.request("/api/integrations/jira/install", { method: "POST", headers, body: JSON.stringify({ projectId: project.id }) });
+    const start = await app.request("/api/integrations/jira/install", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ projectId: project.id }),
+    });
     const state = encodeURIComponent(new URL(((await start.json()) as { url: string }).url).searchParams.get("state")!);
 
-    const cancelled = await app.request(`/api/integrations/jira/callback?error=access_denied&state=${state}`, { headers: { cookie } });
+    const cancelled = await app.request(`/api/integrations/jira/callback?error=access_denied&state=${state}`, {
+      headers: { cookie },
+    });
     expect(cancelled.headers.get("location")).toMatch(/\?jira=cancelled$/);
 
     const stranger = await authCookie((await makeUser()).id);
-    expect((await app.request(`/api/integrations/jira/callback?code=x&state=${state}`, { headers: { cookie: stranger } })).status).toBe(400);
+    expect(
+      (await app.request(`/api/integrations/jira/callback?code=x&state=${state}`, { headers: { cookie: stranger } }))
+        .status,
+    ).toBe(400);
 
     const code = jira.issueCode(`${testEnv.PUBLIC_API_URL}/api/integrations/jira/callback`);
-    const none = await app.request(`/api/integrations/jira/callback?code=${code}&state=${state}`, { headers: { cookie } });
+    const none = await app.request(`/api/integrations/jira/callback?code=${code}&state=${state}`, {
+      headers: { cookie },
+    });
     expect(none.headers.get("location")).toMatch(/\?jira=no_sites$/);
     expect(await getStore().integrations.listConnections(await teamOf(me.id))).toEqual([]);
   });
@@ -164,7 +202,17 @@ describe("a Jira destination", () => {
       environment: true,
       labels: true,
       priorities: expect.arrayContaining([{ id: "3", name: "Medium" }]),
-      required: [{ id: "customfield_10050", name: "Product", kind: "option", allowedValues: [{ id: "100", name: "Store" }, { id: "101", name: "Admin" }] }],
+      required: [
+        {
+          id: "customfield_10050",
+          name: "Product",
+          kind: "option",
+          allowedValues: [
+            { id: "100", name: "Store" },
+            { id: "101", name: "Admin" },
+          ],
+        },
+      ],
       unsupported: [],
     });
     expect((await get("jira-issue-types?project=NOPE")).status).toBe(404);
@@ -194,9 +242,14 @@ describe("a Jira destination", () => {
     expect(missing.status).toBe(422);
     expect(await missing.json()).toEqual({ error: "Bug: Product needs a value." });
 
-    const task = await save(project.id, headers, conn.id, { ...INPUT, feature: { ...INPUT.feature, issueType: { id: "10007", name: "Task" } } });
+    const task = await save(project.id, headers, conn.id, {
+      ...INPUT,
+      feature: { ...INPUT.feature, issueType: { id: "10007", name: "Task" } },
+    });
     expect(task.status).toBe(422);
-    expect(((await task.json()) as { error: string }).error).toMatch(/^Task: Jira requires Owner, which Tellfix can't fill/);
+    expect(((await task.json()) as { error: string }).error).toMatch(
+      /^Task: Jira requires Owner, which Tellfix can't fill/,
+    );
     expect(jira.webhooks).toEqual([]);
 
     const ok = await save(project.id, headers, conn.id, { ...INPUT, bug: { ...INPUT.bug, labels: ["user feedback"] } });
@@ -207,8 +260,13 @@ describe("a Jira destination", () => {
       bug: { environment: true, labels: ["user-feedback"] },
       feature: { environment: false },
     });
-    expect(jira.webhooks).toMatchObject([{ cloudId: ACME.id, url: `${testEnv.PUBLIC_API_URL}/webhooks/jira`, jql: "project IN (10001)" }]);
-    expect((await stored(await reread(conn.id))).webhook).toMatchObject({ id: String(jira.webhooks[0]!.id), jql: "project IN (10001)" });
+    expect(jira.webhooks).toMatchObject([
+      { cloudId: ACME.id, url: `${testEnv.PUBLIC_API_URL}/webhooks/jira`, jql: "project IN (10001)" },
+    ]);
+    expect((await stored(await reread(conn.id))).webhook).toMatchObject({
+      id: String(jira.webhooks[0]!.id),
+      jql: "project IN (10001)",
+    });
 
     // A second project on the same site joins the one webhook.
     const other = await makeProject(me.id);
@@ -241,7 +299,9 @@ describe("a Jira destination", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ externalId: "WEB-1", url: `${ACME.url}/browse/WEB-1` });
 
-    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(
+      200,
+    );
     expect(jira.webhooks).toEqual([]);
   });
 });
@@ -296,7 +356,12 @@ describe("delivering to Jira", () => {
     const { me, project } = await setup();
     const conn = await makeJiraConnection(me.id, jira);
     await makeJiraDestination(project.id, conn.id);
-    const issue = await makeIssue(project.id, { kind: "feature", importance: "important", text: "Dark mode", screenshotKey: null });
+    const issue = await makeIssue(project.id, {
+      kind: "feature",
+      importance: "important",
+      text: "Dark mode",
+      screenshotKey: null,
+    });
     await deliverIssue(testDeps, issue.id);
     expect(jira.issues[0]?.fields).toMatchObject({ issuetype: { name: "Story" }, labels: ["idea"] });
     expect(jira.issues[0]?.fields.environment).toBeUndefined();
@@ -332,7 +397,11 @@ describe("delivering to Jira", () => {
 
     const fresh = await jiraAccess(jiraSettings(), getStore().integrations, acme);
     const betaNow = await stored(await reread(beta.id));
-    expect(betaNow).toMatchObject({ accessToken: fresh.token, refreshToken: fresh.stored.refreshToken, siteUrl: BETA.url });
+    expect(betaNow).toMatchObject({
+      accessToken: fresh.token,
+      refreshToken: fresh.stored.refreshToken,
+      siteUrl: BETA.url,
+    });
   });
 
   it("asks to reconnect when Atlassian won't refresh the grant", async () => {
@@ -344,7 +413,10 @@ describe("delivering to Jira", () => {
     const issue = await makeIssue(project.id, { screenshotKey: null });
 
     const [delivery] = await deliverIssue(testDeps, issue.id);
-    expect(delivery).toMatchObject({ status: "failed", error: "Jira rejected the token. Connect Jira again in Settings." });
+    expect(delivery).toMatchObject({
+      status: "failed",
+      error: "Jira rejected the token. Connect Jira again in Settings.",
+    });
     expect((await reread(conn.id)).status).toBe("needs_reauth");
     const lookup = await app.request(`/api/integrations/connections/${conn.id}/jira-projects`, { headers: { cookie } });
     expect(lookup.status).toBe(409);
@@ -388,12 +460,20 @@ describe("Jira to Tellfix", () => {
     const { jira, issue, key } = await registered();
     const [hook] = await jira.move(key, "31");
     const path = new URL(hook!.url).pathname;
-    const unsigned = await app.request(path, { method: "POST", headers: { "content-type": "application/json" }, body: hook!.body });
+    const unsigned = await app.request(path, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: hook!.body,
+    });
     expect(unsigned.status).toBe(401);
     const { signJiraWebhookJwt } = await import("@tellfix/integrations");
     const now = Math.floor(Date.now() / 1000);
     const wrongApp = await signJiraWebhookJwt({ aud: "another-app", exp: now + 60 }, testEnv.JIRA_CLIENT_SECRET!);
-    const other = await app.request(path, { method: "POST", headers: { authorization: `Bearer ${wrongApp}`, ...JSON_HEADERS }, body: hook!.body });
+    const other = await app.request(path, {
+      method: "POST",
+      headers: { authorization: `Bearer ${wrongApp}`, ...JSON_HEADERS },
+      body: hook!.body,
+    });
     expect(other.status).toBe(401);
     expect((await statusOf(issue.id)).status).toBe("new");
   });
@@ -403,7 +483,11 @@ describe("Jira to Tellfix", () => {
     const [hook] = await jira.move(key, "31");
     const body = JSON.parse(hook!.body) as { changelog: { items: unknown[] } };
     body.changelog.items = [{ field: "summary", fieldId: "summary" }];
-    const res = await app.request("/webhooks/jira", { method: "POST", headers: hook!.headers, body: JSON.stringify(body) });
+    const res = await app.request("/webhooks/jira", {
+      method: "POST",
+      headers: hook!.headers,
+      body: JSON.stringify(body),
+    });
     expect(res.status).toBe(200);
     expect((await statusOf(issue.id)).status).toBe("new");
 
@@ -413,7 +497,10 @@ describe("Jira to Tellfix", () => {
 
     const stray = JSON.parse(hook!.body) as { issue: { key: string } };
     stray.issue.key = "WEB-999";
-    expect((await app.request("/webhooks/jira", { method: "POST", headers: hook!.headers, body: JSON.stringify(stray) })).status).toBe(200);
+    expect(
+      (await app.request("/webhooks/jira", { method: "POST", headers: hook!.headers, body: JSON.stringify(stray) }))
+        .status,
+    ).toBe(200);
   });
 });
 

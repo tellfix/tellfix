@@ -145,8 +145,7 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
     return c.json({ error: "Invalid JSON" }, 400);
   }
   const installationId = payload.installation?.id;
-  const uninstalled =
-    type === "installation" && payload.action === "deleted" && installationId !== undefined;
+  const uninstalled = type === "installation" && payload.action === "deleted" && installationId !== undefined;
 
   // Issue events aren't recorded: there are many (every edit and label in
   // every repository the app can see), and a close or reopen is applied as
@@ -235,7 +234,8 @@ export const slackWebhook = new Hono<AppEnv>().post("/slack", async (c) => {
   const type = payload.event.type;
   // `tokens.bot` lists the bot users whose token was revoked. A user's own
   // token being revoked (`tokens.oauth`) leaves the bot's working.
-  const removed = type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
+  const removed =
+    type === "app_uninstalled" || (type === "tokens_revoked" && (payload.event.tokens?.bot?.length ?? 0) > 0);
 
   try {
     const result = await requireModule(c.get("store"), "integrations").applyConnectionEvent({
@@ -370,7 +370,9 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
     return c.json({ error: "Invalid JSON" }, 400);
   }
   for (const storyId of shortcutStoriesMoved(payload)) {
-    const storyUrls = [creds.slug, ...creds.pastSlugs].map((slug) => shortcutStoryUrl(slug, storyId, appUrlOf(settings)));
+    const storyUrls = [creds.slug, ...creds.pastSlugs].map((slug) =>
+      shortcutStoryUrl(slug, storyId, appUrlOf(settings)),
+    );
     try {
       const moved = await pullStatusFromShortcut(deps, { connectionId: conn.id, storyUrls });
       if (moved) {
@@ -403,7 +405,9 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
   const deps = c.get("deps");
   const settings = deps.integrations.jira;
   if (!settings) {
-    console.error("[webhooks] Jira isn't set up (JIRA_CLIENT_ID, JIRA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    console.error(
+      "[webhooks] Jira isn't set up (JIRA_CLIENT_ID, JIRA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting",
+    );
     return c.json({ error: "Webhooks not configured" }, 500);
   }
   const ok = await verifyJiraWebhookJwt(c.req.header("authorization"), {
@@ -421,7 +425,8 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
     return c.json({ error: "Invalid JSON" }, 400);
   }
   const statusChanged = (payload.changelog?.items ?? []).some((i) => i.fieldId === "status" || i.field === "status");
-  if (payload.webhookEvent !== "jira:issue_updated" || !statusChanged || !payload.issue) return c.json({ received: true });
+  if (payload.webhookEvent !== "jira:issue_updated" || !statusChanged || !payload.issue)
+    return c.json({ received: true });
   try {
     const moved = await pullStatusFromJira(deps, payload.issue);
     // After the answer, as for GitHub: Jira gives up on a slow webhook.

@@ -17,8 +17,7 @@ vi.mock("./widget-ui.tsx", () => {
 
 const transport: Transport = { send: async () => ({ id: "r1" }) };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-const shown = () =>
-  document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root")?.textContent ?? "";
+const shown = () => document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root")?.textContent ?? "";
 
 describe("TellfixWidget's UI chunk with optIn", () => {
   it("is not loaded until the user opts in", async () => {

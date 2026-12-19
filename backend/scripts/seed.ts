@@ -9,16 +9,9 @@ const EMAIL = "seed@tellfix.local";
 const KEY = "pk_test_local" as const;
 
 async function seed() {
-  let [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.email, EMAIL))
-    .limit(1);
+  let [user] = await db.select().from(users).where(eq(users.email, EMAIL)).limit(1);
   if (!user) {
-    [user] = await db
-      .insert(users)
-      .values({ email: EMAIL, name: "Seed User" })
-      .returning();
+    [user] = await db.insert(users).values({ email: EMAIL, name: "Seed User" }).returning();
   }
   if (!user) throw new Error("Failed to create seed user");
 
@@ -26,11 +19,7 @@ async function seed() {
   await db.insert(teams).values({ id: user.id, name: "Seed User's team" }).onConflictDoNothing();
   await db.insert(teamMembers).values({ teamId: user.id, userId: user.id, role: "owner" }).onConflictDoNothing();
 
-  let [project] = await db
-    .select()
-    .from(projects)
-    .where(eq(projects.key, KEY))
-    .limit(1);
+  let [project] = await db.select().from(projects).where(eq(projects.key, KEY)).limit(1);
   if (!project) {
     [project] = await db
       .insert(projects)
@@ -44,9 +33,7 @@ async function seed() {
   }
   if (!project) throw new Error("Failed to create seed project");
 
-  console.log(
-    `Seeded: project key=${project.key} id=${project.id} owner=${user.id}`,
-  );
+  console.log(`Seeded: project key=${project.key} id=${project.id} owner=${user.id}`);
   process.exit(0);
 }
 

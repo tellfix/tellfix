@@ -39,11 +39,7 @@ function RequestRow({
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
         <span className="text-emphasis">{who}</span>
         {where && <span className="text-muted">{where}</span>}
-        {request.importance && (
-          <span className="text-xs text-default">
-            {importanceLabel(request.importance)}
-          </span>
-        )}
+        {request.importance && <span className="text-xs text-default">{importanceLabel(request.importance)}</span>}
         <span className="ml-auto text-xs text-muted">{timeAgo(request.createdAt)}</span>
       </div>
       {said ? (
@@ -148,11 +144,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
     return (
       <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
         {back}
-        {error ? (
-          <p className="text-sm text-error">{error}</p>
-        ) : (
-          <Loading />
-        )}
+        {error ? <p className="text-sm text-error">{error}</p> : <Loading />}
       </div>
     );
   }
@@ -171,9 +163,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex w-16 shrink-0 flex-col items-center py-2">
             <span className="text-lg font-bold leading-tight text-emphasis">{feature.requestCount}</span>
-            <span className="text-xs text-muted">
-              {feature.requestCount === 1 ? "request" : "requests"}
-            </span>
+            <span className="text-xs text-muted">{feature.requestCount === 1 ? "request" : "requests"}</span>
           </div>
           <div className="min-w-0 flex-1">
             <input
@@ -225,9 +215,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
                 size="sm"
                 disabled={busy}
                 onClick={() =>
-                  void act(() =>
-                    api.updateFeature(feature.id, { description: description.trim() || null }),
-                  )
+                  void act(() => api.updateFeature(feature.id, { description: description.trim() || null }))
                 }
               >
                 Save description

@@ -57,13 +57,10 @@ export function Composer({
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
 
-  const canSend =
-    !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
+  const canSend = !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
 
   return (
-    <div
-      className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
-    >
+    <div className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}>
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Send feedback</span>
         <button
@@ -87,17 +84,13 @@ export function Composer({
           aria-live="assertive"
           className="mb-3 flex items-center gap-2 rounded-lg bg-background p-3 text-xs text-default"
         >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
-          note still gets through.
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your note still gets
+          through.
         </p>
       ) : sessionReady && screenshotUrl ? (
         <>
           <div className="relative mb-3 overflow-hidden rounded-lg">
-            <img
-              src={screenshotUrl}
-              alt="Recording preview"
-              className="max-h-44 w-full bg-background object-contain"
-            />
+            <img src={screenshotUrl} alt="Recording preview" className="max-h-44 w-full bg-background object-contain" />
             <span className="absolute inset-0 flex items-center justify-center">
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand">
                 <Play className="h-4 w-4 text-on-brand" />
@@ -123,12 +116,7 @@ export function Composer({
           Typing is one click away for whoever wants it. */}
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
         {!voiceDone && (
-          <VoiceNote
-            key={voiceKey}
-            onChange={setAudio}
-            onPhaseChange={setVoicePhase}
-            autoFocus={!typing}
-          />
+          <VoiceNote key={voiceKey} onChange={setAudio} onPhaseChange={setVoicePhase} autoFocus={!typing} />
         )}
         {typing && (
           <div>

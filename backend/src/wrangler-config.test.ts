@@ -24,7 +24,10 @@ vi.mock("./create-app.ts", () => ({
 // wrangler.jsonc is JSON with comments and trailing commas.
 function readJsonc(path: string): unknown {
   const text = readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
-  const noComments = text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_m, str: string | undefined) => str ?? "");
+  const noComments = text.replace(
+    /("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (_m, str: string | undefined) => str ?? "",
+  );
   return JSON.parse(noComments.replace(/,(\s*[}\]])/g, "$1"));
 }
 
@@ -81,8 +84,17 @@ describe("the production Worker config", () => {
     // would answer with the dashboard's index.html instead.
     const first = config.assets?.run_worker_first ?? [];
     expect(first).toContain("/shopify/*");
-    for (const path of ["/shopify/app", "/shopify/auth", "/shopify/auth/callback", "/shopify/webhooks", "/shopify/api/status"]) {
-      expect(first.some((pattern) => matches(pattern, path)), path).toBe(true);
+    for (const path of [
+      "/shopify/app",
+      "/shopify/auth",
+      "/shopify/auth/callback",
+      "/shopify/webhooks",
+      "/shopify/api/status",
+    ]) {
+      expect(
+        first.some((pattern) => matches(pattern, path)),
+        path,
+      ).toBe(true);
     }
   });
 
@@ -90,7 +102,10 @@ describe("the production Worker config", () => {
     const caddy = readFileSync(fileURLToPath(new URL("../../deploy/Caddyfile", import.meta.url)), "utf8");
     const api = /@api path ([^\n]+)/.exec(caddy)?.[1]?.split(/\s+/) ?? [];
     for (const path of ["/shopify/app", "/shopify/auth/callback", "/mcp", "/api/projects"]) {
-      expect(api.some((pattern) => matches(pattern, path)), path).toBe(true);
+      expect(
+        api.some((pattern) => matches(pattern, path)),
+        path,
+      ).toBe(true);
     }
   });
 

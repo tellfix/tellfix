@@ -6,13 +6,7 @@ import { DismissContext, type DismissLayer, type DismissRegistry } from "./use-d
  * priority) to innermost (highest priority, ties broken by LIFO) so a single
  * `keydown` listener invokes only the topmost active layer on Escape.
  */
-export function DismissLayerProvider({
-  hostEl,
-  children,
-}: {
-  hostEl?: HTMLElement | null;
-  children: ReactNode;
-}) {
+export function DismissLayerProvider({ hostEl, children }: { hostEl?: HTMLElement | null; children: ReactNode }) {
   const layersRef = useRef<DismissLayer[]>([]);
 
   const registry = useMemo<DismissRegistry>(

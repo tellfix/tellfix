@@ -51,10 +51,7 @@ export function loadCapture(src = ownSrc, timeoutMs = CAPTURE_LOAD_TIMEOUT_MS): 
       script.remove();
       reject(err);
     };
-    const timer = setTimeout(
-      () => fail(new Error("Timed out loading widget-capture.js")),
-      timeoutMs,
-    );
+    const timer = setTimeout(() => fail(new Error("Timed out loading widget-capture.js")), timeoutMs);
     script.src = captureUrl(src);
     script.async = true;
     script.onload = () => {

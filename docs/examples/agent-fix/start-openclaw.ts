@@ -37,7 +37,8 @@ interface Report {
   projectId: string;
 }
 
-const promptFor = (report: Report) => PROMPT.replace(/\{(id|projectId)\}/g, (_, key: "id" | "projectId") => report[key]);
+const promptFor = (report: Report) =>
+  PROMPT.replace(/\{(id|projectId)\}/g, (_, key: "id" | "projectId") => report[key]);
 
 /** Starts your agent on one report: one agent turn on the Gateway, in a
  *  session of its own. Only the prompt goes on, with the report's two ids in

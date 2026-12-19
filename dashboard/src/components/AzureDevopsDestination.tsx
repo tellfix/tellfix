@@ -77,7 +77,10 @@ export function AzureDevopsDestination({
         <div className="flex items-center gap-2">
           <AzureDevopsMark className="size-4 shrink-0" />
           <span className="text-sm text-emphasis">Azure DevOps</span>
-          <DestinationStatusBadge errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null} active={Boolean(destination)} />
+          <DestinationStatusBadge
+            errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null}
+            active={Boolean(destination)}
+          />
         </div>
         {connection && (
           <div className="flex items-center gap-1">
@@ -210,9 +213,8 @@ function TokenForm({
       <p className="text-sm text-muted">
         Paste your organization's URL and a personal access token with{" "}
         <span className="text-default">Work Items (Read &amp; write)</span> and{" "}
-        <span className="text-default">Project and Team (Read)</span>. Work items are created as the token's owner, so
-        a service account's token keeps working when people leave. The token is stored encrypted and never shown
-        again.
+        <span className="text-default">Project and Team (Read)</span>. Work items are created as the token's owner, so a
+        service account's token keeps working when people leave. The token is stored encrypted and never shown again.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-xs text-muted">
@@ -313,8 +315,12 @@ function WorkItemSettings({
   const projectName = project?.name;
   const adoTeam = team?.id;
   const projects = useLoaded(useCallback(() => api.adoProjects(conn), [conn]));
-  const teams = useLoaded(useMemo(() => (adoProject ? () => api.adoTeams(conn, adoProject) : null), [conn, adoProject]));
-  const types = useLoaded(useMemo(() => (adoProject ? () => api.adoTypes(conn, adoProject) : null), [conn, adoProject]));
+  const teams = useLoaded(
+    useMemo(() => (adoProject ? () => api.adoTeams(conn, adoProject) : null), [conn, adoProject]),
+  );
+  const types = useLoaded(
+    useMemo(() => (adoProject ? () => api.adoTypes(conn, adoProject) : null), [conn, adoProject]),
+  );
   const settings = useLoaded(
     useMemo(
       () =>
@@ -334,7 +340,10 @@ function WorkItemSettings({
   const featureIteration = feature.iteration ?? "backlog";
 
   const bugInfo = useLoaded(
-    useMemo(() => (adoProject && bugType ? () => api.adoType(conn, adoProject, bugType) : null), [conn, adoProject, bugType]),
+    useMemo(
+      () => (adoProject && bugType ? () => api.adoType(conn, adoProject, bugType) : null),
+      [conn, adoProject, bugType],
+    ),
   );
   const featureInfo = useLoaded(
     useMemo(
@@ -343,11 +352,22 @@ function WorkItemSettings({
     ),
   );
 
-  const loadError = projects.error ?? teams.error ?? types.error ?? settings.error ?? bugInfo.error ?? featureInfo.error;
+  const loadError =
+    projects.error ?? teams.error ?? types.error ?? settings.error ?? bugInfo.error ?? featureInfo.error;
   // "Fixed" isn't saved until it has an iteration: it never quietly becomes the backlog.
   const bugIterationInput = board ? iterationInput(bugIteration, bug.fixedPath, board.backlogIteration) : null;
-  const featureIterationInput = board ? iterationInput(featureIteration, feature.fixedPath, board.backlogIteration) : null;
-  const ready = !!(project && team && bugInfo.data && featureInfo.data && area && bugIterationInput && featureIterationInput);
+  const featureIterationInput = board
+    ? iterationInput(featureIteration, feature.fixedPath, board.backlogIteration)
+    : null;
+  const ready = !!(
+    project &&
+    team &&
+    bugInfo.data &&
+    featureInfo.data &&
+    area &&
+    bugIterationInput &&
+    featureIterationInput
+  );
 
   function save() {
     if (!project || !team || !bugInfo.data || !featureInfo.data || !bugIterationInput || !featureIterationInput) return;
@@ -424,7 +444,9 @@ function WorkItemSettings({
             disabled={busy || !board}
             className={`${DESTINATION_SELECT_CLASS} mt-1`}
             placeholder="Pick a team first"
-            options={[...new Set([area, ...(board?.areaPaths ?? [])])].filter(Boolean).map((a) => ({ value: a, label: a }))}
+            options={[...new Set([area, ...(board?.areaPaths ?? [])])]
+              .filter(Boolean)
+              .map((a) => ({ value: a, label: a }))}
             onValueChange={setAreaPath}
           />
         </label>
@@ -466,9 +488,7 @@ function WorkItemSettings({
         />
       </div>
 
-      {board && (
-        <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />
-      )}
+      {board && <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />}
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
         {destination && (
@@ -515,7 +535,13 @@ function WorkItemSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText={sent ? `work item ${sent.externalId}` : ""} suffix=". It's safe to close." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText={sent ? `work item ${sent.externalId}` : ""}
+        suffix=". It's safe to close."
+      />
     </form>
   );
 }
@@ -581,7 +607,9 @@ function KindFields({
           disabled={busy || !types}
           className={`${DESTINATION_SELECT_CLASS} mt-1`}
           placeholder="Pick a project first"
-          options={types ? types.map((t) => ({ value: t.name, label: t.name })) : type ? [{ value: type, label: type }] : []}
+          options={
+            types ? types.map((t) => ({ value: t.name, label: t.name })) : type ? [{ value: type, label: type }] : []
+          }
           onValueChange={(t) => set({ type: t, fields: {} })}
         />
       </label>
@@ -662,11 +690,7 @@ function KindFields({
 }
 
 function Heading({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="pt-3 pb-1 text-xs font-bold text-default">
-      {children}
-    </div>
-  );
+  return <div className="pt-3 pb-1 text-xs font-bold text-default">{children}</div>;
 }
 
 function Warning({ text }: { text: string | null }) {

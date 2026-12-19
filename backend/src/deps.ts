@@ -191,7 +191,7 @@ export function resolveDeps(deps: AppDeps): Deps {
     }
     const emailMode = deps.auth.emailMode ?? "link";
     if (emailMode === "off" && !deps.auth.google) {
-      throw new Error("Sign-in with email off (emailMode \"off\") needs Google: set auth.google");
+      throw new Error('Sign-in with email off (emailMode "off") needs Google: set auth.google');
     }
     const { reviewer } = deps.auth;
     if (reviewer && emailMode !== "code" && emailMode !== "both") {
@@ -202,7 +202,9 @@ export function resolveDeps(deps: AppDeps): Deps {
     }
     const reviewerEmail = reviewer?.email.trim().toLowerCase() ?? "";
     if (reviewer && !isReviewerEmail(reviewerEmail)) {
-      throw new Error(`The reviewer's address must be a plain address like reviewer@example.com; got "${reviewer.email}"`);
+      throw new Error(
+        `The reviewer's address must be a plain address like reviewer@example.com; got "${reviewer.email}"`,
+      );
     }
     if (reviewer && Number.isNaN(reviewer.until.getTime())) {
       throw new Error("The reviewer's code needs a date to stop working (until)");
@@ -259,7 +261,10 @@ export function resolveDeps(deps: AppDeps): Deps {
     auth,
     billing,
     shopify,
-    ai: deps.ai && store.triage ? { encryptionKey: deps.ai.encryptionKey, embedder: deps.ai.embedder ?? openAiEmbedder } : null,
+    ai:
+      deps.ai && store.triage
+        ? { encryptionKey: deps.ai.encryptionKey, embedder: deps.ai.embedder ?? openAiEmbedder }
+        : null,
     hitCounter: store.rateLimits ?? memoryHitCounter(),
     options: {
       ...options,

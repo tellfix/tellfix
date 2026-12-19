@@ -1,22 +1,10 @@
 import { useEffect, useState } from "react";
 import { Navigate, useParams } from "react-router-dom";
 import { useSession } from "@hono/auth-js/react";
-import type {
-  CreatedInvite,
-  InviteRole,
-  ProjectTeam,
-  TeamInvite,
-  TeamMember,
-  TeamRole,
-} from "@tellfix/shared";
+import type { CreatedInvite, InviteRole, ProjectTeam, TeamInvite, TeamMember, TeamRole } from "@tellfix/shared";
 
 import { CopyButton } from "../components/CopyButton";
-import {
-  SettingsListCard,
-  SettingsPage,
-  SettingsSection,
-  StandaloneSettingsShell,
-} from "../components/SettingsLayout";
+import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -32,16 +20,26 @@ const selectClass =
 
 function Avatar({ member }: { member: TeamMember }) {
   if (member.image) {
-    return <img src={member.image} alt="" referrerPolicy="no-referrer" className="size-8 shrink-0 rounded-lg object-cover" />;
+    return (
+      <img src={member.image} alt="" referrerPolicy="no-referrer" className="size-8 shrink-0 rounded-lg object-cover" />
+    );
   }
   return (
-    <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-lg bg-interactive-hover text-sm text-emphasis">
+    <span
+      aria-hidden
+      className="grid size-8 shrink-0 place-items-center rounded-lg bg-interactive-hover text-sm text-emphasis"
+    >
       {userInitial(member.name, member.email)}
     </span>
   );
 }
 
-function TeamName({ teamId, name, editable, onRenamed }: {
+function TeamName({
+  teamId,
+  name,
+  editable,
+  onRenamed,
+}: {
   teamId: string;
   name: string;
   editable: boolean;
@@ -52,9 +50,7 @@ function TeamName({ teamId, name, editable, onRenamed }: {
   const [error, setError] = useState<string | null>(null);
 
   if (!editable) {
-    return (
-      <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{name}</div>
-    );
+    return <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{name}</div>;
   }
 
   async function save(e: React.FormEvent) {
@@ -238,7 +234,10 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
         </SettingsSection>
       )}
 
-      <SettingsSection label="Members" hint={admin ? "Change what people can do, or remove them." : "Who's in this team."}>
+      <SettingsSection
+        label="Members"
+        hint={admin ? "Change what people can do, or remove them." : "Who's in this team."}
+      >
         <SettingsListCard loading={!members} error={error} actionError={actionError}>
           {members?.map((m) => {
             const self = m.email.toLowerCase() === myEmail;
@@ -272,29 +271,27 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
                 ) : (
                   <Badge>{ROLE_LABELS[m.role]}</Badge>
                 )}
-                {self ? (
-                  !lastOwner && (
-                    <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void leave(m.userId)}>
-                      Leave
-                    </Button>
-                  )
-                ) : (
-                  mayManage(actor, m.role) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={busy !== null}
-                      className="text-error hover:text-error"
-                      onClick={() => {
-                        if (window.confirm(`Remove ${m.email} from ${team.name}?`)) {
-                          void run(`remove:${m.userId}`, () => api.removeMember(teamId, m.userId));
-                        }
-                      }}
-                    >
-                      Remove
-                    </Button>
-                  )
-                )}
+                {self
+                  ? !lastOwner && (
+                      <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => void leave(m.userId)}>
+                        Leave
+                      </Button>
+                    )
+                  : mayManage(actor, m.role) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy !== null}
+                        className="text-error hover:text-error"
+                        onClick={() => {
+                          if (window.confirm(`Remove ${m.email} from ${team.name}?`)) {
+                            void run(`remove:${m.userId}`, () => api.removeMember(teamId, m.userId));
+                          }
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    )}
               </li>
             );
           })}
@@ -314,12 +311,18 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
                       {ROLE_LABELS[invite.role]} · invited {timeAgo(invite.createdAt)}
                     </span>
                   </span>
-                  {expired ? <Badge variant="error">Expired</Badge> : <CopyButton text={invite.url} label="Copy link" />}
+                  {expired ? (
+                    <Badge variant="error">Expired</Badge>
+                  ) : (
+                    <CopyButton text={invite.url} label="Copy link" />
+                  )}
                   <Button
                     variant="ghost"
                     size="sm"
                     disabled={busy !== null}
-                    onClick={() => void run(`resend:${invite.id}`, () => api.createInvite(teamId, invite.email, invite.role))}
+                    onClick={() =>
+                      void run(`resend:${invite.id}`, () => api.createInvite(teamId, invite.email, invite.role))
+                    }
                   >
                     {expired ? "Renew" : "Resend"}
                   </Button>
@@ -348,11 +351,7 @@ export function Team() {
   // The all view spans Teams, so has no one Team to show.
   if (!project) return <Navigate to="/projects/all" replace />;
   return (
-    <TeamSettings
-      key={project.team.id}
-      team={project.team}
-      onRenamed={(name) => setTeamName(project.team.id, name)}
-    />
+    <TeamSettings key={project.team.id} team={project.team} onRenamed={(name) => setTeamName(project.team.id, name)} />
   );
 }
 

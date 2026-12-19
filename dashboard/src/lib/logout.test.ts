@@ -29,11 +29,9 @@ describe("logout", () => {
   });
 
   it("still signs out when localStorage throws (private mode)", async () => {
-    const removeItem = vi
-      .spyOn(Storage.prototype, "removeItem")
-      .mockImplementation(() => {
-        throw new Error("storage disabled");
-      });
+    const removeItem = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("storage disabled");
+    });
 
     await expect(logout()).resolves.toBeUndefined();
     expect(signOut).toHaveBeenCalled();

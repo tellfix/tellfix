@@ -179,10 +179,7 @@ export function MarkupOverlay({
     [marks, imgLoaded],
   );
 
-  const hasBlur = useMemo(
-    () => marks.some((m) => m.kind === "blur") || draft?.kind === "blur",
-    [marks, draft],
-  );
+  const hasBlur = useMemo(() => marks.some((m) => m.kind === "blur") || draft?.kind === "blur", [marks, draft]);
 
   useEffect(() => {
     const img = imgRef.current;
@@ -215,76 +212,75 @@ export function MarkupOverlay({
     return m ? boundsOf(m) : null;
   }, [marks, selected]);
 
-  const cursor =
-    tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+  const cursor = tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
 
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={onCancel} />
       <div
         className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden ${cursor}`}
-      onPointerDown={onPointerDown}
-      onPointerMove={extend}
-      onPointerUp={finish}
-      onPointerCancel={finish}
-    >
-      {screenshotUrl ? (
-        <img
-          ref={imgRef}
-          src={screenshotUrl}
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          onLoad={(e) => {
-            if (e.currentTarget.naturalWidth > 0) setImgLoaded(true);
-          }}
-          className="absolute inset-0 h-full w-full"
-        />
-      ) : (
-        // Until the freeze lands the live page shows through, dimmed - the user
-        // can already start drawing and the marks land in the same coordinates.
-        <div className="absolute inset-0 bg-black/30" />
-      )}
+        onPointerDown={onPointerDown}
+        onPointerMove={extend}
+        onPointerUp={finish}
+        onPointerCancel={finish}
+      >
+        {screenshotUrl ? (
+          <img
+            ref={imgRef}
+            src={screenshotUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            onLoad={(e) => {
+              if (e.currentTarget.naturalWidth > 0) setImgLoaded(true);
+            }}
+            className="absolute inset-0 h-full w-full"
+          />
+        ) : (
+          // Until the freeze lands the live page shows through, dimmed - the user
+          // can already start drawing and the marks land in the same coordinates.
+          <div className="absolute inset-0 bg-black/30" />
+        )}
 
-      {screenshotUrl && imgLoaded && hasBlur && (
-        <canvas
-          ref={blurCanvasRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full"
-        />
-      )}
-
-      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-        {/* Held apart from the draft on purpose: the committed layer keeps the
-            same element identities across a stroke, so React skips it entirely
-            and only the one shape being drawn re-renders per frame. */}
-        {committed}
-        {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
-        {selectedBounds && (
-          <rect
-            x={selectedBounds.x - 4}
-            y={selectedBounds.y - 4}
-            width={selectedBounds.width + 8}
-            height={selectedBounds.height + 8}
-            fill="none"
-            stroke="#ffffff"
-            strokeWidth={1}
-            strokeDasharray="4 3"
+        {screenshotUrl && imgLoaded && hasBlur && (
+          <canvas
+            ref={blurCanvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full"
           />
         )}
-      </svg>
 
-      {typing && (
-        <MarkTextInput
-          at={typing}
-          color={color}
-          onChange={(value) => setTyping({ ...typing, value })}
-          onCommit={commitTyping}
-          onCancel={() => setTyping(null)}
-        />
-      )}
+        <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+          {/* Held apart from the draft on purpose: the committed layer keeps the
+            same element identities across a stroke, so React skips it entirely
+            and only the one shape being drawn re-renders per frame. */}
+          {committed}
+          {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
+          {selectedBounds && (
+            <rect
+              x={selectedBounds.x - 4}
+              y={selectedBounds.y - 4}
+              width={selectedBounds.width + 8}
+              height={selectedBounds.height + 8}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={1}
+              strokeDasharray="4 3"
+            />
+          )}
+        </svg>
 
-      {/* Stacked just above the toolbar, not at the top of the viewport (#62):
+        {typing && (
+          <MarkTextInput
+            at={typing}
+            color={color}
+            onChange={(value) => setTyping({ ...typing, value })}
+            onCommit={commitTyping}
+            onCancel={() => setTyping(null)}
+          />
+        )}
+
+        {/* Stacked just above the toolbar, not at the top of the viewport (#62):
           the top of the page is the header, nav and hero - very often the exact
           thing the user opened the widget to report - and a label sitting over it
           hides what they came to mark up. `bottom-24` clears the toolbar, whose
@@ -292,47 +288,44 @@ export function MarkupOverlay({
           into two rows (see MarkupToolbar), so the label climbs by one row and its gap: 8.875rem.
           Squared off, not a pill, and at body size: it is the one sentence on
           this screen. */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
-        {capturePending ? (
-          // Static words, not a spinner: nothing in the widget moves.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            Freezing the page…
-          </span>
-        ) : captureFailed ? (
-          <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note
-            still sends
-          </span>
-        ) : (
-          // Say plainly that this is a picture: people otherwise try to click
-          // the page, which Record is for.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
-        )}
-      </div>
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
+          {capturePending ? (
+            // Static words, not a spinner: nothing in the widget moves.
+            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
+          ) : captureFailed ? (
+            <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
+              <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note still sends
+            </span>
+          ) : (
+            // Say plainly that this is a picture: people otherwise try to click
+            // the page, which Record is for.
+            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
+          )}
+        </div>
 
-      <MarkupToolbar
-        tool={tool}
-        color={color}
-        canUndo={past.length > 0}
-        canDelete={!!selected}
-        onTool={(t) => {
-          commitTyping();
-          setTool(t);
-          setSelected(null);
-        }}
-        onColor={setColor}
-        onUndo={undo}
-        onDelete={removeSelected}
-        onCancel={onCancel}
-        // The toolbar swallows its own pointerdowns, so pressing Next never
-        // reaches the surface handler that closes the text box - the note
-        // still being typed has to be folded in here or it's silently dropped.
-        onDone={() => {
-          const mark = typedMark();
-          setTyping(null);
-          onDone(mark ? [...marks, mark] : marks);
-        }}
-      />
+        <MarkupToolbar
+          tool={tool}
+          color={color}
+          canUndo={past.length > 0}
+          canDelete={!!selected}
+          onTool={(t) => {
+            commitTyping();
+            setTool(t);
+            setSelected(null);
+          }}
+          onColor={setColor}
+          onUndo={undo}
+          onDelete={removeSelected}
+          onCancel={onCancel}
+          // The toolbar swallows its own pointerdowns, so pressing Next never
+          // reaches the surface handler that closes the text box - the note
+          // still being typed has to be folded in here or it's silently dropped.
+          onDone={() => {
+            const mark = typedMark();
+            setTyping(null);
+            onDone(mark ? [...marks, mark] : marks);
+          }}
+        />
       </div>
     </EnsureDismissLayerProvider>
   );

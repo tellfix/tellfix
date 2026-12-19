@@ -70,7 +70,10 @@ export async function trelloRequest(req: TrelloRequest): Promise<TrelloResponse>
 }
 
 /** GET, throwing `TrelloApiError` on anything but a 200. */
-export async function trelloGet(path: string, opts: { token: string; apiUrl?: string; fetch?: FetchLike }): Promise<unknown> {
+export async function trelloGet(
+  path: string,
+  opts: { token: string; apiUrl?: string; fetch?: FetchLike },
+): Promise<unknown> {
   const res = await trelloRequest({ method: "GET", path, ...opts });
   if (res.status !== 200) throw new TrelloApiError(res.status, res.body);
   return res.body;

@@ -35,12 +35,7 @@ import {
 } from "./DestinationControls";
 import { LinearMark } from "./ProviderMark";
 import { Button } from "./ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "./ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
@@ -152,7 +147,13 @@ function WorkspaceForm({
           setConfirmAction(null);
         }}
         selectLabel="Linear workspace"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add workspace"
         showAdd={!rejected}
         busy={busy}
@@ -471,7 +472,13 @@ function TeamSettings({
         />
       )}
       {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report filed:" linkText="see it in Linear" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report filed:"
+        linkText="see it in Linear"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

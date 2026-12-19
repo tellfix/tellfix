@@ -18,7 +18,10 @@ export const DEFAULT_REVIEW_EXPIRY = "30";
 
 export type ReviewLinkStatus = "active" | "expired" | "revoked";
 
-export function reviewLinkStatus(link: Pick<ReviewLink, "revokedAt" | "expiresAt">, now = Date.now()): ReviewLinkStatus {
+export function reviewLinkStatus(
+  link: Pick<ReviewLink, "revokedAt" | "expiresAt">,
+  now = Date.now(),
+): ReviewLinkStatus {
   if (link.revokedAt !== undefined) return "revoked";
   if (link.expiresAt !== undefined && new Date(link.expiresAt).getTime() <= now) return "expired";
   return "active";

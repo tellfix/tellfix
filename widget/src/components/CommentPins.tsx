@@ -10,13 +10,7 @@ const CARD = { width: 288, height: 180 };
  *  corner of what it is about, on the page it was left on. They follow
  *  their elements as the page scrolls, resizes or re-renders, and hide while
  *  those are off screen. Clicking one shows its comment. */
-export function CommentPins({
-  pins,
-  onRemove,
-}: {
-  pins: readonly CommentPin[];
-  onRemove: (id: string) => void;
-}) {
+export function CommentPins({ pins, onRemove }: { pins: readonly CommentPin[]; onRemove: (id: string) => void }) {
   // A timer too, for layout that moves without a scroll or resize.
   useViewportTick(1000);
   const [open, setOpen] = useState<string | null>(null);
@@ -63,7 +57,13 @@ export function CommentPins({
               {n}
             </button>
             {expanded && (
-              <PinCard pin={pin} n={n} at={placePopover(at, CARD, viewport)} onClose={() => close(pin.id)} onRemove={() => onRemove(pin.id)} />
+              <PinCard
+                pin={pin}
+                n={n}
+                at={placePopover(at, CARD, viewport)}
+                onClose={() => close(pin.id)}
+                onRemove={() => onRemove(pin.id)}
+              />
             )}
           </div>
         );
@@ -104,7 +104,13 @@ function PinCard({
         <span id={title} className="text-sm font-bold text-emphasis">
           Comment {n}
         </span>
-        <button type="button" onClick={onClose} aria-label="Close comment" autoFocus className="text-muted hover:text-emphasis">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close comment"
+          autoFocus
+          className="text-muted hover:text-emphasis"
+        >
           <X className="h-4 w-4" />
         </button>
       </div>
@@ -117,7 +123,9 @@ function PinCard({
           <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(pin.comment.element)}</p>
         )
       )}
-      <p className="max-h-32 overflow-y-auto text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">{pin.text}</p>
+      <p className="max-h-32 overflow-y-auto text-sm text-emphasis [overflow-wrap:anywhere] whitespace-pre-wrap">
+        {pin.text}
+      </p>
       <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Sent</span>
         <button type="button" onClick={onRemove} className="text-xs text-muted hover:text-emphasis">

@@ -211,7 +211,7 @@ describe("TellfixWidget", () => {
     expect(buttons().some((b) => b.startsWith("Screenshot"))).toBe(false);
   });
 
-  it("opens a feature request from a host's start(\"feature\") and sends it as one", async () => {
+  it('opens a feature request from a host\'s start("feature") and sends it as one', async () => {
     const sent: Report[] = [];
     const capturing: Transport = {
       send: async (report) => {
@@ -514,9 +514,7 @@ describe("TellfixWidget", () => {
       // Recording: the user works in the host page, so not a dialog.
       expect(document.getElementById(TELLFIX_HOST_ID)?.hasAttribute("aria-modal")).toBe(false);
 
-      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
-        b.textContent?.includes("Stop"),
-      );
+      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) => b.textContent?.includes("Stop"));
       await act(async () => {
         stop?.click();
         await new Promise((resolve) => setTimeout(resolve, 300));
@@ -598,11 +596,12 @@ describe("TellfixWidget flow", () => {
   it("says when to try again after too many reports, and keeps the report for it", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        new Response(JSON.stringify({ error: "Too many reports. Try again later.", retryAfter: 120 }), {
-          status: 429,
-          headers: { "Retry-After": "120" },
-        }),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: "Too many reports. Try again later.", retryAfter: 120 }), {
+            status: 429,
+            headers: { "Retry-After": "120" },
+          }),
       ),
     );
     act(() => {
@@ -642,9 +641,7 @@ describe("TellfixWidget flow", () => {
     await act(async () => findButton("Send idea")?.click());
     const panel = () =>
       // every corner panel carries panelClass(), which ends in this
-      Array.from(shadow()?.querySelectorAll(".overscroll-contain") ?? []).find(
-        (el) => !el.closest("[hidden]"),
-      );
+      Array.from(shadow()?.querySelectorAll(".overscroll-contain") ?? []).find((el) => !el.closest("[hidden]"));
     const sending = panel();
     expect(sending?.textContent).toContain("Sending");
 

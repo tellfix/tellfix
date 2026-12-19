@@ -47,7 +47,10 @@ function signature(secret: string, d: Delivery): string {
   return `v1,${createHmac("sha256", key).update(signed).digest("base64")}`;
 }
 
-test("a report from the app is POSTed, signed, to the webhook the Customer added", async ({ browser, request }, testInfo) => {
+test("a report from the app is POSTed, signed, to the webhook the Customer added", async ({
+  browser,
+  request,
+}, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-webhook.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -167,7 +170,11 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
     await expect(zap.getByText("Old secret")).toBeVisible();
     await expect(zap.getByText(secret)).toBeVisible();
     await expect(zap.getByText(/signed with both secrets until/)).toBeVisible();
-    const rolled = (await zap.getByText(/^whsec_/).first().textContent()) ?? "";
+    const rolled =
+      (await zap
+        .getByText(/^whsec_/)
+        .first()
+        .textContent()) ?? "";
     expect(rolled).toMatch(/^whsec_/);
     expect(rolled).not.toBe(secret);
     await card.screenshot({ path: testInfo.outputPath("webhook-card-rolled.png") });
@@ -176,7 +183,10 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
     await expect(zap.getByText(/Test report sent as msg_test_/)).toBeVisible();
     await expect.poll(() => received.length).toBe(4);
     const hook = received[3]!;
-    expect(String(hook.headers["webhook-signature"]).split(" ")).toEqual([signature(rolled, hook), signature(secret, hook)]);
+    expect(String(hook.headers["webhook-signature"]).split(" ")).toEqual([
+      signature(rolled, hook),
+      signature(secret, hook),
+    ]);
   });
 
   await test.step("pause it", async () => {

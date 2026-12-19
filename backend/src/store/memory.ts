@@ -49,7 +49,10 @@ export function createMemoryStore(): Store {
         return copyProject(row);
       },
       async get(id) {
-        return maybe(projects.find((p) => p.id === id), copyProject);
+        return maybe(
+          projects.find((p) => p.id === id),
+          copyProject,
+        );
       },
       async getByKey(key) {
         return maybe(
@@ -111,7 +114,9 @@ export function createMemoryStore(): Store {
         if (issues.some((i) => i.id === input.id)) throw new Error(`issue ${input.id} already exists`);
         if (
           importSource != null &&
-          issues.some((i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId)
+          issues.some(
+            (i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId,
+          )
         ) {
           throw new Error(`issue ${importSource}:${importId} already imported`);
         }

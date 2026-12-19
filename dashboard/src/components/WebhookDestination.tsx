@@ -202,7 +202,12 @@ function AddWebhook({
 
 /** "Dec 16, 14:05", in the reader's own time. */
 function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function EndpointSettings({
@@ -337,8 +342,8 @@ function EndpointSettings({
             )}
             {endpoint.previousSecretUntil && (
               <p className="text-default">
-                Each request is signed with both secrets until {when(endpoint.previousSecretUntil)}, then with the new one
-                only. Move your receiver to the new secret before then.
+                Each request is signed with both secrets until {when(endpoint.previousSecretUntil)}, then with the new
+                one only. Move your receiver to the new secret before then.
               </p>
             )}
             <p>
@@ -377,7 +382,11 @@ function EndpointSettings({
           onSubmit={(e) => {
             e.preventDefault();
             void run("save", async () => {
-              await api.saveDestination(projectId, "webhook", { connectionId: connection.id, config: { events }, enabled });
+              await api.saveDestination(projectId, "webhook", {
+                connectionId: connection.id,
+                config: { events },
+                enabled,
+              });
               onChanged();
             });
           }}

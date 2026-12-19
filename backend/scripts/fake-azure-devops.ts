@@ -41,7 +41,12 @@ interface WorkItem {
 }
 
 const project = { id: "5b0c1c6e-0000-4000-8000-00000000a11d", name: "Web Shop" };
-const checkout: Team = { id: "t-checkout", name: "Checkout Team", area: "Web Shop\\Checkout", bugsBehavior: "asRequirements" };
+const checkout: Team = {
+  id: "t-checkout",
+  name: "Checkout Team",
+  area: "Web Shop\\Checkout",
+  bugsBehavior: "asRequirements",
+};
 const teams: Team[] = [
   checkout,
   { id: "t-growth", name: "Growth Team", area: "Web Shop\\Growth", bugsBehavior: "off" },
@@ -66,7 +71,12 @@ const types: Record<string, Field[]> = {
     ...common,
     { referenceName: "Microsoft.VSTS.TCM.ReproSteps", name: "Repro Steps" },
     { referenceName: "Microsoft.VSTS.TCM.SystemInfo", name: "System Info" },
-    { referenceName: "Microsoft.VSTS.Common.Severity", name: "Severity", alwaysRequired: true, defaultValue: "3 - Medium" },
+    {
+      referenceName: "Microsoft.VSTS.Common.Severity",
+      name: "Severity",
+      alwaysRequired: true,
+      defaultValue: "3 - Medium",
+    },
   ],
   "User Story": [...common, { referenceName: "System.Description", name: "Description" }],
   Task: [...common, { referenceName: "System.Description", name: "Description" }],
@@ -117,44 +127,81 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (seg[0] !== ORG) return send(res, 404, { message: `TF400813: Organization ${seg[0]} not found` });
   if (path(seg.slice(1), "_apis/projects")) return send(res, 200, list([project]));
   if (seg[1] === "_apis" && seg[2] === "projects" && seg[4] === "teams") {
-    return isProject(seg[3]) ? send(res, 200, list(teams.map(({ id, name }) => ({ id, name })))) : notFoundProject(res, seg[3]);
+    return isProject(seg[3])
+      ? send(res, 200, list(teams.map(({ id, name }) => ({ id, name }))))
+      : notFoundProject(res, seg[3]);
   }
   if (!isProject(seg[1])) return notFoundProject(res, seg[1]);
 
   const team = teamOf(seg[2]);
   if (team && seg[3] === "_apis" && seg[4] === "work" && seg[5] === "teamsettings") {
     if (seg[6] === "teamfieldvalues") {
-      return send(res, 200, { field: { referenceName: "System.AreaPath" }, defaultValue: team.area, values: [{ value: team.area, includeChildren: true }] });
+      return send(res, 200, {
+        field: { referenceName: "System.AreaPath" },
+        defaultValue: team.area,
+        values: [{ value: team.area, includeChildren: true }],
+      });
     }
     if (seg[6] === "iterations") {
       const tf = url.searchParams.get("$timeframe");
       const rows = sprints.filter((s) => !tf || s.timeFrame === tf);
-      return send(res, 200, list(rows.map((s) => ({ id: s.name, name: s.name, path: s.path, attributes: { timeFrame: s.timeFrame } }))));
+      return send(
+        res,
+        200,
+        list(rows.map((s) => ({ id: s.name, name: s.name, path: s.path, attributes: { timeFrame: s.timeFrame } }))),
+      );
     }
-    return send(res, 200, { bugsBehavior: team.bugsBehavior, backlogIteration: { id: "root", name: project.name, path: "" } });
+    return send(res, 200, {
+      bugsBehavior: team.bugsBehavior,
+      backlogIteration: { id: "root", name: project.name, path: "" },
+    });
   }
 
   const wit = seg[2] === "_apis" && seg[3] === "wit" ? seg.slice(4) : null;
   if (!wit) return send(res, 404, { message: `No route for ${url.pathname}` });
 
   if (method === "GET" && wit[0] === "workitemtypes" && wit.length === 1) {
-    return send(res, 200, list(Object.keys(types).map((name) => ({ name, referenceName: `Microsoft.VSTS.WorkItemTypes.${name}`, color: name === "Bug" ? "CC293D" : "009CCC" }))));
+    return send(
+      res,
+      200,
+      list(
+        Object.keys(types).map((name) => ({
+          name,
+          referenceName: `Microsoft.VSTS.WorkItemTypes.${name}`,
+          color: name === "Bug" ? "CC293D" : "009CCC",
+        })),
+      ),
+    );
   }
   if (method === "GET" && wit[0] === "workitemtypecategories") {
-    return send(res, 200, list([{ referenceName: "Microsoft.HiddenCategory", workItemTypes: hiddenTypes.map((name) => ({ name })) }]));
+    return send(
+      res,
+      200,
+      list([{ referenceName: "Microsoft.HiddenCategory", workItemTypes: hiddenTypes.map((name) => ({ name })) }]),
+    );
   }
   if (method === "GET" && wit[0] === "workitemtypes" && wit[2] === "fields") {
     const fields = types[wit[1] ?? ""];
-    return fields ? send(res, 200, list(fields)) : send(res, 404, { message: `TF201036: Work item type ${wit[1]} does not exist` });
+    return fields
+      ? send(res, 200, list(fields))
+      : send(res, 404, { message: `TF201036: Work item type ${wit[1]} does not exist` });
   }
   if (method === "POST" && wit[0] === "attachments") {
     const id = crypto.randomUUID();
     const name = url.searchParams.get("fileName") ?? "file";
     attachments.set(id, { name, bytes: await body(req) });
-    return send(res, 201, { id, url: `${ORIGIN}/${ORG}/${project.id}/_apis/wit/attachments/${id}?fileName=${encodeURIComponent(name)}` });
+    return send(res, 201, {
+      id,
+      url: `${ORIGIN}/${ORG}/${project.id}/_apis/wit/attachments/${id}?fileName=${encodeURIComponent(name)}`,
+    });
   }
   if (method === "POST" && wit[0] === "workitems" && wit[1]?.startsWith("$")) {
-    return createWorkItem(res, wit[1].slice(1), JSON.parse((await body(req)).toString("utf8")) as PatchOp[], url.searchParams.get("validateOnly") === "true");
+    return createWorkItem(
+      res,
+      wit[1].slice(1),
+      JSON.parse((await body(req)).toString("utf8")) as PatchOp[],
+      url.searchParams.get("validateOnly") === "true",
+    );
   }
   return send(res, 404, { message: `No route for ${url.pathname}` });
 }
@@ -172,7 +219,10 @@ function createWorkItem(res: ServerResponse, type: string, ops: PatchOp[], valid
   }
   for (const ref of Object.keys(values)) {
     if (!fields.some((f) => f.referenceName === ref)) {
-      return send(res, 400, { message: `TF51535: Cannot find field ${ref}.`, typeKey: "WorkItemTrackingFieldDefinitionNotFoundException" });
+      return send(res, 400, {
+        message: `TF51535: Cannot find field ${ref}.`,
+        typeKey: "WorkItemTrackingFieldDefinitionNotFoundException",
+      });
     }
   }
   const area = String(values["System.AreaPath"] ?? project.name);
@@ -181,13 +231,19 @@ function createWorkItem(res: ServerResponse, type: string, ops: PatchOp[], valid
   }
   const iteration = String(values["System.IterationPath"] ?? project.name);
   if (iteration !== project.name && !sprints.some((s) => s.path === iteration)) {
-    return send(res, 400, { message: `TF401347: Invalid tree name given for work item -1, field 'System.IterationPath'.` });
+    return send(res, 400, {
+      message: `TF401347: Invalid tree name given for work item -1, field 'System.IterationPath'.`,
+    });
   }
   const missing = fields.find((f) => f.alwaysRequired && !f.defaultValue && values[f.referenceName] === undefined);
   if (missing) {
-    return send(res, 400, { message: `TF401320: Rule Error for field ${missing.name}. Error code: Required, HasValues, LimitedToValues, AllowsOldValue, InvalidEmpty.`, typeKey: "RuleValidationException" });
+    return send(res, 400, {
+      message: `TF401320: Rule Error for field ${missing.name}. Error code: Required, HasValues, LimitedToValues, AllowsOldValue, InvalidEmpty.`,
+      typeKey: "RuleValidationException",
+    });
   }
-  for (const f of fields) if (values[f.referenceName] === undefined && f.defaultValue) values[f.referenceName] = f.defaultValue;
+  for (const f of fields)
+    if (values[f.referenceName] === undefined && f.defaultValue) values[f.referenceName] = f.defaultValue;
   values["System.AreaPath"] = area;
   values["System.IterationPath"] = iteration;
   if (validateOnly) return send(res, 200, { id: -1, fields: values });
@@ -205,25 +261,44 @@ function boardUrl(team: Team | undefined): string {
 }
 
 function board(team: Team): string {
-  const items = workItems.filter((w) => w.fields["System.AreaPath"] === team.area && (w.type !== "Bug" || team.bugsBehavior !== "off"));
+  const items = workItems.filter(
+    (w) => w.fields["System.AreaPath"] === team.area && (w.type !== "Bug" || team.bugsBehavior !== "off"),
+  );
   const columns = ["New", "Active", "Resolved", "Closed"].map((state) => {
     const cards = items
       .filter((w) => (w.fields["System.State"] ?? "New") === state)
-      .map((w) => `<a class="card ${w.type === "Bug" ? "bug" : "story"}" href="/${ORG}/${encodeURIComponent(project.name)}/_workitems/edit/${w.id}">
+      .map(
+        (
+          w,
+        ) => `<a class="card ${w.type === "Bug" ? "bug" : "story"}" href="/${ORG}/${encodeURIComponent(project.name)}/_workitems/edit/${w.id}">
           <div class="meta"><span class="type">${esc(w.type)}</span> ${w.id}</div>
           <div class="title">${esc(String(w.fields["System.Title"] ?? ""))}</div>
-          <div class="tags">${String(w.fields["System.Tags"] ?? "").split("; ").filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join("")}</div>
-          <div class="meta">${esc(String(w.fields["System.IterationPath"] ?? "").split("\\").pop() ?? "")}${w.relations.some((r) => r.rel === "AttachedFile") ? " · 📎" : ""}</div>
-        </a>`)
+          <div class="tags">${String(w.fields["System.Tags"] ?? "")
+            .split("; ")
+            .filter(Boolean)
+            .map((t) => `<span>${esc(t)}</span>`)
+            .join("")}</div>
+          <div class="meta">${esc(
+            String(w.fields["System.IterationPath"] ?? "")
+              .split("\\")
+              .pop() ?? "",
+          )}${w.relations.some((r) => r.rel === "AttachedFile") ? " · 📎" : ""}</div>
+        </a>`,
+      )
       .join("");
     return `<section><h3>${state} <small>${items.filter((w) => (w.fields["System.State"] ?? "New") === state).length}</small></h3>${cards}</section>`;
   });
-  const tabs = teams.map((t) => `<a class="${t.id === team.id ? "on" : ""}" href="${boardUrl(t)}">${esc(t.name)}</a>`).join("");
-  return shell(`${team.name} board`, `
+  const tabs = teams
+    .map((t) => `<a class="${t.id === team.id ? "on" : ""}" href="${boardUrl(t)}">${esc(t.name)}</a>`)
+    .join("");
+  return shell(
+    `${team.name} board`,
+    `
     <div class="crumbs">${ORG} / ${esc(project.name)} / Boards / <b>${esc(team.name)}</b></div>
     <nav class="tabs">${tabs}</nav>
     <div class="board">${columns.join("")}</div>
-    <script>setTimeout(() => location.reload(), 4000)</script>`);
+    <script>setTimeout(() => location.reload(), 4000)</script>`,
+  );
 }
 
 function workItemPage(w: WorkItem): string {
@@ -239,8 +314,13 @@ function workItemPage(w: WorkItem): string {
     ["Severity", f["Microsoft.VSTS.Common.Severity"]],
     ["Assigned to", f["System.AssignedTo"] ?? "Unassigned"],
     ["Tags", f["System.Tags"]],
-  ].filter(([, v]) => v !== undefined).map(([k, v]) => `<dt>${esc(String(k))}</dt><dd>${esc(String(v))}</dd>`).join("");
-  return shell(`${w.type} ${w.id}`, `
+  ]
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `<dt>${esc(String(k))}</dt><dd>${esc(String(v))}</dd>`)
+    .join("");
+  return shell(
+    `${w.type} ${w.id}`,
+    `
     <div class="crumbs"><a href="${boardUrl(teams.find((t) => t.area === f["System.AreaPath"]))}">← Board</a></div>
     <div class="wi-head ${w.type === "Bug" ? "bug" : "story"}"><span class="type">${esc(w.type.toUpperCase())} ${w.id}</span><h1>${esc(String(f["System.Title"] ?? ""))}</h1></div>
     <div class="wi">
@@ -254,7 +334,8 @@ function workItemPage(w: WorkItem): string {
         <h2>Attachments (${files.length})</h2>${files.map((r) => `<a href="${esc(r.url)}">📎 ${esc(r.attributes?.comment ?? "file")}</a>`).join("<br>")}
         <h2>Links</h2>${links.map((r) => `<a href="${esc(r.url)}">🔗 ${esc(r.attributes?.comment ?? r.url)}</a>`).join("<br>")}
       </aside>
-    </div>`);
+    </div>`,
+  );
 }
 
 function shell(title: string, content: string): string {

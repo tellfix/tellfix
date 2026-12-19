@@ -85,7 +85,7 @@ export type ReportFilterKey = (typeof REPORT_FILTERS)[number]["key"];
 
 /** The pills worth showing for a list: All, and each filter that matches
  *  something. */
-export function shownFilters(issues: Issue[]): typeof REPORT_FILTERS[number][] {
+export function shownFilters(issues: Issue[]): (typeof REPORT_FILTERS)[number][] {
   return REPORT_FILTERS.filter((f) => f.key === "all" || issues.some(f.match));
 }
 

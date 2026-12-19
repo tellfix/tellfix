@@ -126,7 +126,11 @@ describe("POST /ingest rate limits", () => {
     const app = createApp({ store: { projects, issues }, storage, options: { ...options, ingestRateLimit: limit } });
     const project = await makeProject((await makeUser()).id);
     const send = () =>
-      app.request("/ingest", { method: "POST", body: form(project.key), headers: { "cf-connecting-ip": "192.0.2.10" } });
+      app.request("/ingest", {
+        method: "POST",
+        body: form(project.key),
+        headers: { "cf-connecting-ip": "192.0.2.10" },
+      });
     expect((await send()).status).toBe(201);
     expect((await send()).status).toBe(429);
   });

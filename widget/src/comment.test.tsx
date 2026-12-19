@@ -131,7 +131,7 @@ describe("comment mode", () => {
     expect(dialog?.textContent).not.toContain("agent");
     expect(findButton("Send comment")?.disabled).toBe(true);
 
-    act(() => typeInto((inWidget("textarea") as HTMLTextAreaElement), "  Should say Buy now  "));
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "  Should say Buy now  "));
     act(() => findButton("Send comment")?.click());
     await settle();
 
@@ -202,7 +202,7 @@ describe("comment mode", () => {
     await settle();
     expect(inWidget('[role="dialog"]')?.textContent).toContain("On “Buy nwo”");
 
-    const textarea = (inWidget("textarea") as HTMLTextAreaElement);
+    const textarea = inWidget("textarea") as HTMLTextAreaElement;
     act(() => typeInto(textarea, "Typo"));
     // Ctrl+Enter sends
     act(() => {

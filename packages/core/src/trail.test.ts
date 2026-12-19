@@ -166,7 +166,11 @@ describe("requests", () => {
     expect(fake).toHaveBeenCalledWith("/api/pay?token=abc&step=2", { method: "post", body: "secret body" });
     await settle();
     const [entry] = made(trail);
-    expect(entry).toMatchObject({ method: "POST", url: `${location.origin}/api/pay?token=redacted&step=2`, status: 500 });
+    expect(entry).toMatchObject({
+      method: "POST",
+      url: `${location.origin}/api/pay?token=redacted&step=2`,
+      status: 500,
+    });
     expect(entry?.ms).toBeGreaterThanOrEqual(0);
     // nothing of the body or headers is kept
     expect(JSON.stringify(entry)).not.toContain("secret");

@@ -65,7 +65,8 @@ describe("the widget's design rules", () => {
   });
 
   it("has no colour besides the neutrals and red", () => {
-    const hue = /(?<![\w-])(?:[a-z]+:)*(text|bg|border|ring|fill|stroke|outline|decoration|from|via|to|accent|caret)-(blue|green|amber|yellow|info|success|warning|link)\b/;
+    const hue =
+      /(?<![\w-])(?:[a-z]+:)*(text|bg|border|ring|fill|stroke|outline|decoration|from|via|to|accent|caret)-(blue|green|amber|yellow|info|success|warning|link)\b/;
     expect(offenders(hue)).toEqual([]);
   });
 

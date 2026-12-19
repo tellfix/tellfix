@@ -24,7 +24,7 @@ export const api: Command = {
   examples: [
     "tellfix api /api/me",
     "tellfix api /api/projects/<id>/features",
-    "tellfix api /api/issues/<id> --method PATCH --data '{\"status\":\"resolved\"}'",
+    'tellfix api /api/issues/<id> --method PATCH --data \'{"status":"resolved"}\'',
   ],
   async run(invocation) {
     const { io } = invocation;
@@ -47,7 +47,10 @@ export const api: Command = {
     const res = await (await clientFor(invocation)).raw(method, path, body);
     if (res.text) io.out(res.text.trimEnd());
     if (!res.ok) {
-      throw new CliError(`${method} ${path} answered HTTP ${res.status}`, res.status === 401 ? EXIT.auth : EXIT.failure);
+      throw new CliError(
+        `${method} ${path} answered HTTP ${res.status}`,
+        res.status === 401 ? EXIT.auth : EXIT.failure,
+      );
     }
   },
 };

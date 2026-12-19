@@ -52,9 +52,7 @@ export async function toIssue(
   const screenshot = row.screenshotKey
     ? { key: row.screenshotKey, url: await storage.presignGet(row.screenshotKey) }
     : undefined;
-  const crop = row.cropKey
-    ? { key: row.cropKey, url: await storage.presignGet(row.cropKey) }
-    : undefined;
+  const crop = row.cropKey ? { key: row.cropKey, url: await storage.presignGet(row.cropKey) } : undefined;
   const video = row.videoKey
     ? {
         key: row.videoKey,
@@ -64,12 +62,8 @@ export async function toIssue(
         transcriptStatus: row.videoTranscriptStatus ?? undefined,
       }
     : undefined;
-  const session = row.sessionKey
-    ? { key: row.sessionKey, url: await storage.presignGet(row.sessionKey) }
-    : undefined;
-  const events = row.eventsKey
-    ? { key: row.eventsKey, url: await storage.presignGet(row.eventsKey) }
-    : undefined;
+  const session = row.sessionKey ? { key: row.sessionKey, url: await storage.presignGet(row.sessionKey) } : undefined;
+  const events = row.eventsKey ? { key: row.eventsKey, url: await storage.presignGet(row.eventsKey) } : undefined;
   const crash =
     row.crash && row.crashKey
       ? { ...row.crash, key: row.crashKey, url: await storage.presignGet(row.crashKey) }

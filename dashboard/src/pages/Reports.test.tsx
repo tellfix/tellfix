@@ -125,13 +125,16 @@ describe("Reports", () => {
     const yesterday = new Date(now.getTime() - 48 * 3600_000).toISOString();
     const issues = [
       makeIssue(0, { status: "new", createdAt: now.toISOString(), session: { key: "s0" }, video: undefined }),
-      makeIssue(1, { status: "open", createdAt: yesterday, session: undefined, video: { key: "v1", mime: "video/webm" } }),
+      makeIssue(1, {
+        status: "open",
+        createdAt: yesterday,
+        session: undefined,
+        video: { key: "v1", mime: "video/webm" },
+      }),
       makeIssue(2, { status: "resolved", createdAt: yesterday, session: undefined, video: undefined }),
     ];
 
-    vi.spyOn(api, "triageIssues").mockResolvedValue([
-      { ...issues[0]!, status: "resolved", priority: "urgent" },
-    ]);
+    vi.spyOn(api, "triageIssues").mockResolvedValue([{ ...issues[0]!, status: "resolved", priority: "urgent" }]);
 
     const { host } = await mountReports(issues);
 

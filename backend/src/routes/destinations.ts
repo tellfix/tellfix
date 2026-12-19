@@ -4,7 +4,12 @@ import { z } from "zod";
 
 import { isValidAdoSegment, prepareDestination } from "../integrations/azure-devops.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
-import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
+import {
+  prepareClickupDestination,
+  projectWebhookRemover,
+  removeWebhook,
+  syncWebhook,
+} from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
 import { isJiraId, prepareJiraDestination, syncJiraWebhook } from "../integrations/jira.ts";
 import { prepareLinearDestination } from "../integrations/linear.ts";
@@ -24,9 +29,26 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 export const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello"]);
+const provider = z.enum([
+  "github",
+  "azure-devops",
+  "slack",
+  "linear",
+  "jira",
+  "webhook",
+  "teams",
+  "discord",
+  "shortcut",
+  "gitlab",
+  "clickup",
+  "trello",
+]);
 
-const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
+const ghName = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9_.-]+$/);
 
 const githubConfig = z.object({
   owner: ghName,
@@ -147,7 +169,12 @@ const clickupConfig = z.object({
 });
 
 /** GitLab labels: GitLab makes any that don't exist, and splits them at commas. */
-const gitlabLabel = z.string().trim().min(1).max(255).regex(/^[^,]+$/, "A GitLab label can't have a comma in it");
+const gitlabLabel = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .regex(/^[^,]+$/, "A GitLab label can't have a comma in it");
 const gitlabConfig = z.object({
   projectId: z.number().int().positive(),
   labels: z.array(gitlabLabel).max(20).default([]),
@@ -279,7 +306,9 @@ export const destinationsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const integrations = requireModule(c.get("store"), "integrations");
     const rows = await integrations.deliveryTargets(access.project.id, { includePaused: true });
-    return c.json(rows.map(({ destination, connection }) => ({ ...toDestination(destination), label: connection.label })));
+    return c.json(
+      rows.map(({ destination, connection }) => ({ ...toDestination(destination), label: connection.label })),
+    );
   })
   // Azure DevOps destinations are proved before they are saved: each kind of
   // report is dry-run created, and a rule it breaks comes back as a 422.
@@ -324,7 +353,10 @@ export const destinationsRoute = new Hono<AppEnv>()
       const saved = hooks.find((d) => d.connectionId === conn.id);
       if (!saved && hooks.length >= MAX_WEBHOOKS_PER_PROJECT) {
         return c.json(
-          { error: `A project can send to ${MAX_WEBHOOKS_PER_PROJECT} webhooks. Remove one first.`, code: "webhook_limit" },
+          {
+            error: `A project can send to ${MAX_WEBHOOKS_PER_PROJECT} webhooks. Remove one first.`,
+            code: "webhook_limit",
+          },
           409,
         );
       }
@@ -349,7 +381,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(SHORTCUT_REJECTED, 409);
       const prepared = await prepareShortcutDestination(settings, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
         return c.json(SHORTCUT_REJECTED, 409);
@@ -363,7 +396,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(TRELLO_REJECTED, 409);
       const prepared = await prepareTrelloDestination(settings, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         // A rejected token or refresh token has marked the connection already.
         if (prepared.rejected) return c.json(TRELLO_REJECTED, 409);
         return c.json({ error: prepared.error }, prepared.status);
@@ -377,7 +411,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(CLICKUP_REJECTED, 409);
       const prepared = await prepareClickupDestination(settings, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
         return c.json(CLICKUP_REJECTED, 409);
@@ -409,7 +444,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(SLACK_REJECTED, 409);
       const prepared = await prepareSlackDestination(slack, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
         return c.json(SLACK_REJECTED, 409);
@@ -423,7 +459,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(JIRA_REJECTED, 409);
       const prepared = await prepareJiraDestination(jira, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", {
           credentials: prepared.credentials ?? conn.credentials,
@@ -444,7 +481,8 @@ export const destinationsRoute = new Hono<AppEnv>()
       if (conn.status === "needs_reauth") return c.json(LINEAR_REJECTED, 409);
       const prepared = await prepareLinearDestination(linear, integrations, conn, input.config);
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", {
           credentials: prepared.credentials ?? conn.credentials,
@@ -464,7 +502,8 @@ export const destinationsRoute = new Hono<AppEnv>()
         previous,
       });
       if (!prepared.ok) {
-        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (prepared.unreadable)
+          return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
         if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
         await integrations.setConnectionStatus(conn.id, "needs_reauth", {
           credentials: prepared.credentials ?? conn.credentials,
@@ -487,7 +526,8 @@ export const destinationsRoute = new Hono<AppEnv>()
     if (conn.status === "needs_reauth") return c.json(REJECTED, 409);
     const prepared = await prepareDestination(ado, conn, input.config);
     if (!prepared.ok) {
-      if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+      if (prepared.unreadable)
+        return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
       if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
       await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
       return c.json(REJECTED, 409);

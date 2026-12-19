@@ -37,7 +37,10 @@ describe("installTabs", () => {
   it("keeps a platform hidden until its SDK has shipped", () => {
     const ios: InstallTab = { platform: "ios", label: "iOS", file: "App.swift", shipped: false, code: () => "" };
     expect(installTabs([...installTabs(), ios]).map((tab) => tab.platform)).toEqual(["web"]);
-    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual(["web", "ios"]);
+    expect(installTabs([...installTabs(), { ...ios, shipped: true }]).map((tab) => tab.platform)).toEqual([
+      "web",
+      "ios",
+    ]);
   });
 
   it("counts a native SDK as shipped only once its tab is", () => {
@@ -50,7 +53,9 @@ describe("installTabs", () => {
 
 describe("EARLY_TAG", () => {
   it("is one inline classic script, whose text is what the CSP hash allows", async () => {
-    const scripts = new DOMParser().parseFromString(`<head>${EARLY_TAG}</head>`, "text/html").querySelectorAll("script");
+    const scripts = new DOMParser()
+      .parseFromString(`<head>${EARLY_TAG}</head>`, "text/html")
+      .querySelectorAll("script");
     expect(scripts).toHaveLength(1);
     const script = scripts[0]!;
     expect(script.getAttributeNames()).toEqual([]);

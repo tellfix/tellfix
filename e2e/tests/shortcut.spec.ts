@@ -106,7 +106,9 @@ test("a report becomes a Shortcut story, and its status syncs both ways", async 
 
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await katherine.say("the report in Tellfix is resolved");
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved");
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+      "Tellfix changed status from New to Resolved",
+    );
   });
 
   await test.step("reopening the report moves the story back", async () => {

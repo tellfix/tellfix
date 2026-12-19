@@ -30,9 +30,7 @@ export const applySubscriptionEvent = serverMutation({
         status: subscriptionStatus,
         currentPeriodEnd: nullable(v.number()),
         sentAt: v.number(),
-        product: v.optional(
-          nullable(v.object({ dodoProductId: v.string(), plan: planId, period: billingPeriod })),
-        ),
+        product: v.optional(nullable(v.object({ dodoProductId: v.string(), plan: planId, period: billingPeriod }))),
         create: v.union(
           v.object({
             userId: v.string(),

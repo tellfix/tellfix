@@ -18,7 +18,10 @@ function fromEnvTest(): Record<string, string> {
       const eq = line.indexOf("=");
       const key = line.slice(0, eq).trim();
       if (eq === -1 || !/^[A-Z0-9_]+$/.test(key)) continue;
-      out[key] = line.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
+      out[key] = line
+        .slice(eq + 1)
+        .trim()
+        .replace(/^["']|["']$/g, "");
     }
     return out;
   } catch {
@@ -31,8 +34,7 @@ const file = fromEnvTest();
 /** The database .env.test names, or the local default. The suite runs on
  *  `<that name>_<MIGRATIONS_HASH>` (test-db.ts), unless .env.test sets
  *  TEST_DATABASE_PER_MIGRATIONS=false to use the name exactly as given. */
-export const TEST_DATABASE_BASE_URL =
-  file.DATABASE_URL ?? "postgres://tellfix:tellfix@localhost:5432/tellfix_test";
+export const TEST_DATABASE_BASE_URL = file.DATABASE_URL ?? "postgres://tellfix:tellfix@localhost:5432/tellfix_test";
 export const TEST_DATABASE_PER_MIGRATIONS = file.TEST_DATABASE_PER_MIGRATIONS !== "false";
 /** Hash of this checkout's backend/drizzle migrations. */
 export const MIGRATIONS_HASH = migrationsHash(MIGRATIONS_FOLDER);

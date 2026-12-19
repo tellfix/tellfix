@@ -125,8 +125,8 @@ function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
   if (state.kind === "gone") {
     return (
       <ConsentMessage title="This code isn't waiting for an answer">
-        <code className="text-default">{code}</code> was mistyped, already used, or older than ten
-        minutes. Run <code className="text-default">tellfix login</code> again for a new one.
+        <code className="text-default">{code}</code> was mistyped, already used, or older than ten minutes. Run{" "}
+        <code className="text-default">tellfix login</code> again for a new one.
         <Button variant="secondary" className="mt-6 w-full" onClick={onRetype}>
           Type another code
         </Button>

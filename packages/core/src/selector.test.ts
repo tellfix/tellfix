@@ -91,18 +91,29 @@ describe("componentPath", () => {
       "jsxDEV@http://localhost:3000/_next/static/chunks/node_modules_react_jsx-dev-runtime.js:10:5",
       "Home@webpack-internal:///(app-pages-browser)/./app/page.tsx:12:9",
     ].join("\n");
-    attach(document.querySelector("p")!, { type: "p", _debugOwner: { type: named(() => null, "Home") }, _debugStack: { stack } });
+    attach(document.querySelector("p")!, {
+      type: "p",
+      _debugOwner: { type: named(() => null, "Home") },
+      _debugStack: { stack },
+    });
 
     expect(componentPath(document.querySelector("p"))?.source).toEqual({ file: "app/page.tsx", line: 12, column: 9 });
   });
 
   it("names memo and forwardRef components, and walks up from a node React didn't render", () => {
     document.body.innerHTML = `<div><span><i>icon</i></span></div>`;
-    const memoed = { $$typeof: Symbol.for("react.memo"), type: { $$typeof: Symbol.for("react.forward_ref"), render: SaveButton } };
+    const memoed = {
+      $$typeof: Symbol.for("react.memo"),
+      type: { $$typeof: Symbol.for("react.forward_ref"), render: SaveButton },
+    };
     const withDisplayName = { $$typeof: Symbol.for("react.memo"), type: BillingCard, displayName: "Billing" };
     const outer = { type: withDisplayName, _debugOwner: null };
     // React 16's key, on the parent: the <i> came from innerHTML.
-    attach(document.querySelector("span")!, { type: "span", _debugOwner: { type: memoed, _debugOwner: outer } }, "__reactInternalInstance$x");
+    attach(
+      document.querySelector("span")!,
+      { type: "span", _debugOwner: { type: memoed, _debugOwner: outer } },
+      "__reactInternalInstance$x",
+    );
 
     expect(componentPath(document.querySelector("i"))).toEqual({ stack: ["Billing", "SaveButton"] });
   });
@@ -123,14 +134,20 @@ describe("componentPath", () => {
   it("follows a React 19 server component's owner", () => {
     document.body.innerHTML = `<button>Save</button>`;
     const server = { name: "ServerPage", owner: null };
-    attach(document.querySelector("button")!, { type: "button", _debugOwner: { type: SaveButton, _debugOwner: server } });
+    attach(document.querySelector("button")!, {
+      type: "button",
+      _debugOwner: { type: SaveButton, _debugOwner: server },
+    });
 
     expect(componentPath(document.querySelector("button"))?.stack).toEqual(["ServerPage", "SaveButton"]);
   });
 
   it("keeps the innermost names, and survives a loop in the owner chain", () => {
     document.body.innerHTML = `<button>Save</button>`;
-    const fibers = Array.from({ length: 10 }, (_, i) => ({ type: named(() => null, `C${i}`), _debugOwner: null as unknown }));
+    const fibers = Array.from({ length: 10 }, (_, i) => ({
+      type: named(() => null, `C${i}`),
+      _debugOwner: null as unknown,
+    }));
     fibers.forEach((fiber, i) => (fiber._debugOwner = fibers[i + 1] ?? fibers[0]));
     attach(document.querySelector("button")!, { type: "button", _debugOwner: fibers[0] });
 
@@ -148,7 +165,11 @@ describe("componentPath", () => {
     attach(document.querySelector("button")!, hostile);
     expect(componentPath(document.querySelector("button"))).toBeUndefined();
 
-    attach(document.querySelector("button")!, { type: "button", _debugSource: { fileName: 1 }, _debugStack: { stack: 5 } });
+    attach(document.querySelector("button")!, {
+      type: "button",
+      _debugSource: { fileName: 1 },
+      _debugStack: { stack: 5 },
+    });
     expect(componentPath(document.querySelector("button"))).toBeUndefined();
   });
 });

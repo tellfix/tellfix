@@ -62,9 +62,11 @@ const base: Delivery = {
 
 describe("deliveryLabel", () => {
   it("links a sent delivery by issue number", () => {
-    expect(
-      deliveryLabel({ ...base, externalId: "42", url: "https://github.com/a/b/issues/42" }),
-    ).toEqual({ text: "GitHub #42", tone: "ok", href: "https://github.com/a/b/issues/42" });
+    expect(deliveryLabel({ ...base, externalId: "42", url: "https://github.com/a/b/issues/42" })).toEqual({
+      text: "GitHub #42",
+      tone: "ok",
+      href: "https://github.com/a/b/issues/42",
+    });
   });
 
   it("shows only a GitLab issue's number from its key", () => {
@@ -110,7 +112,9 @@ describe("deliveryLabel", () => {
       text: "Sent to Microsoft Teams",
       tone: "ok",
     });
-    expect(deliveryLabel({ ...base, provider: "discord", externalId: "1", url: "https://discord.com/channels/1/2/3" })).toEqual({
+    expect(
+      deliveryLabel({ ...base, provider: "discord", externalId: "1", url: "https://discord.com/channels/1/2/3" }),
+    ).toEqual({
       text: "Discord message",
       tone: "ok",
       href: "https://discord.com/channels/1/2/3",
@@ -122,9 +126,9 @@ describe("deliveryLabel", () => {
       text: "Sent to webhook",
       tone: "ok",
     });
-    expect(deliveryLabel({ ...base, provider: "webhook", status: "failed", error: "The webhook answered HTTP 404" }).text).toBe(
-      "Webhook: The webhook answered HTTP 404",
-    );
+    expect(
+      deliveryLabel({ ...base, provider: "webhook", status: "failed", error: "The webhook answered HTTP 404" }).text,
+    ).toBe("Webhook: The webhook answered HTTP 404");
   });
 
   it("names the webhook endpoint, of a project's several", () => {
@@ -137,7 +141,12 @@ describe("deliveryLabel", () => {
 
   it("names Azure DevOps work items by id", () => {
     expect(
-      deliveryLabel({ ...base, provider: "azure-devops", externalId: "4821", url: "https://dev.azure.com/a/p/_workitems/edit/4821" }),
+      deliveryLabel({
+        ...base,
+        provider: "azure-devops",
+        externalId: "4821",
+        url: "https://dev.azure.com/a/p/_workitems/edit/4821",
+      }),
     ).toEqual({ text: "Azure DevOps #4821", tone: "ok", href: "https://dev.azure.com/a/p/_workitems/edit/4821" });
   });
 
@@ -148,15 +157,20 @@ describe("deliveryLabel", () => {
       tone: "ok",
       href: url,
     });
-    expect(deliveryLabel({ ...base, provider: "slack", status: "failed", error: "That Slack channel is archived" }).text).toBe(
-      "Slack: That Slack channel is archived",
-    );
+    expect(
+      deliveryLabel({ ...base, provider: "slack", status: "failed", error: "That Slack channel is archived" }).text,
+    ).toBe("Slack: That Slack channel is archived");
     expect(deliveryLabel({ ...base, provider: "slack", status: "pending" }).text).toBe("Sending to Slack…");
   });
 
   it("names Shortcut stories by id", () => {
     expect(
-      deliveryLabel({ ...base, provider: "shortcut", externalId: "128", url: "https://app.shortcut.com/acme/story/128" }),
+      deliveryLabel({
+        ...base,
+        provider: "shortcut",
+        externalId: "128",
+        url: "https://app.shortcut.com/acme/story/128",
+      }),
     ).toEqual({ text: "Shortcut #128", tone: "ok", href: "https://app.shortcut.com/acme/story/128" });
   });
 
@@ -348,9 +362,13 @@ describe("Jira", () => {
       { id: "customfield_3", name: "Area", kind: "text" as const, allowedValues: [] },
     ];
     const values = { customfield_1: "10", customfield_2: "lots", customfield_3: "  " };
-    expect(jiraFieldValues(required, values)).toEqual([{ id: "customfield_1", name: "Team", kind: "option", value: "10" }]);
+    expect(jiraFieldValues(required, values)).toEqual([
+      { id: "customfield_1", name: "Team", kind: "option", value: "10" },
+    ]);
     expect(missingJiraFields(required, values).map((f) => f.name)).toEqual(["Points", "Area"]);
-    expect(jiraFieldValues(required, { customfield_1: "99", customfield_2: "3" }).map((f) => f.id)).toEqual(["customfield_2"]);
+    expect(jiraFieldValues(required, { customfield_1: "99", customfield_2: "3" }).map((f) => f.id)).toEqual([
+      "customfield_2",
+    ]);
   });
 
   it("names a delivered issue by its key", () => {
@@ -449,7 +467,9 @@ describe("GitLab", () => {
     expect(gitlabCanSync({ accessLevel: 50 })).toBe(true);
     expect(gitlabCanSync({ accessLevel: 0 })).toBe(true);
     expect(gitlabCanSync({ accessLevel: 30 })).toBe(false);
-    expect(gitlabProjectLabel({ pathWithNamespace: "acme/web", accessLevel: 30 })).toBe("acme/web (no sync: not a Maintainer)");
+    expect(gitlabProjectLabel({ pathWithNamespace: "acme/web", accessLevel: 30 })).toBe(
+      "acme/web (no sync: not a Maintainer)",
+    );
     expect(gitlabProjectLabel({ pathWithNamespace: "acme/web", accessLevel: 40 })).toBe("acme/web");
   });
 
@@ -518,15 +538,17 @@ describe("ClickUp setup", () => {
   it("finishes tasks in the list's closed status, else its first done one", () => {
     const open = { name: "to do", type: "open" as const };
     const review = { name: "review", type: "custom" as const };
-    expect(clickupDoneStatus([open, review, { name: "shipped", type: "done" }, { name: "complete", type: "closed" }])?.name).toBe(
-      "complete",
-    );
+    expect(
+      clickupDoneStatus([open, review, { name: "shipped", type: "done" }, { name: "complete", type: "closed" }])?.name,
+    ).toBe("complete");
     expect(clickupDoneStatus([open, { name: "shipped", type: "done" }])?.name).toBe("shipped");
     expect(clickupDoneStatus([open, review])).toBeUndefined();
   });
 
   it("shows a list under its folder", () => {
-    expect(clickupListLabel({ id: "1", name: "Bugs", folder: { id: "f", name: "Engineering" } })).toBe("Engineering / Bugs");
+    expect(clickupListLabel({ id: "1", name: "Bugs", folder: { id: "f", name: "Engineering" } })).toBe(
+      "Engineering / Bugs",
+    );
     expect(clickupListLabel({ id: "2", name: "Inbox" })).toBe("Inbox");
   });
 });

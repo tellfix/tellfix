@@ -10,12 +10,6 @@ export async function verifyGithubSignature(
   const hex = signatureHeader.slice("sha256=".length);
   if (!/^[0-9a-f]{64}$/i.test(hex)) return false;
 
-  const key = await crypto.subtle.importKey(
-    "raw",
-    utf8(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
+  const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
   return crypto.subtle.verify("HMAC", key, fromHex(hex), utf8(rawBody));
 }

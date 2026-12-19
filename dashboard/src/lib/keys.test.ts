@@ -26,7 +26,12 @@ describe("notForShortcuts", () => {
   });
 
   it("leaves typing alone", () => {
-    for (const html of ['<input type="text">', "<textarea></textarea>", "<select></select>", '<div contenteditable="true"></div>']) {
+    for (const html of [
+      '<input type="text">',
+      "<textarea></textarea>",
+      "<select></select>",
+      '<div contenteditable="true"></div>',
+    ]) {
       const box = el(html);
       const target = box.firstElementChild as HTMLElement;
       if (target.isContentEditable === undefined) Object.defineProperty(target, "isContentEditable", { value: true });

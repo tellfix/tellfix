@@ -10,7 +10,10 @@ import { seed } from "./seed.ts";
 // screen recording, voice note, host fields) lands there as a work item with
 // all three attached.
 
-test("a report from the app becomes an Azure DevOps work item with its files", async ({ browser, request }, testInfo) => {
+test("a report from the app becomes an Azure DevOps work item with its files", async ({
+  browser,
+  request,
+}, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-azure-devops.ts");
   const grace = await person(browser, testInfo, "Grace", email);
   const { page } = grace;
@@ -40,7 +43,10 @@ test("a report from the app becomes an Azure DevOps work item with its files", a
     await expect(card.getByRole("combobox", { name: "Area", exact: true })).toHaveText("Web Shop\\Checkout");
     await expect(card.getByRole("combobox", { name: "Bugs: work item type" })).toHaveText("Bug");
     await expect(card.getByRole("combobox", { name: "Feature requests: work item type" })).toHaveText("User Story");
-    await card.getByRole("button", { name: /^Current sprint/ }).first().click();
+    await card
+      .getByRole("button", { name: /^Current sprint/ })
+      .first()
+      .click();
     await card.getByRole("button", { name: "Send reports to Azure DevOps" }).click();
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
   });

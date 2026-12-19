@@ -25,7 +25,9 @@ function row(over: Partial<IssueRecord>): IssueRecord {
 
 describe("issueMatches", () => {
   it("finds words a user spoke, even when they also typed something", () => {
-    expect(issueMatches(row({ text: "broken", audioTranscript: "The Checkout button" }), searchWords("checkout"))).toBe(true);
+    expect(issueMatches(row({ text: "broken", audioTranscript: "The Checkout button" }), searchWords("checkout"))).toBe(
+      true,
+    );
     expect(issueMatches(row({ videoTranscript: "checkout" }), searchWords("CHECKOUT"))).toBe(true);
   });
 

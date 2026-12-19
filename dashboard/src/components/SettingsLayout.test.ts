@@ -3,12 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  SettingsListCard,
-  SettingsPage,
-  SettingsSection,
-  StandaloneSettingsShell,
-} from "./SettingsLayout";
+import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "./SettingsLayout";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,11 +55,7 @@ describe("StandaloneSettingsShell", () => {
       createElement(
         MemoryRouter,
         null,
-        createElement(
-          StandaloneSettingsShell,
-          null,
-          createElement("main", null, "Standalone content"),
-        ),
+        createElement(StandaloneSettingsShell, null, createElement("main", null, "Standalone content")),
       ),
     );
 
@@ -139,9 +130,7 @@ describe("SettingsSection", () => {
 
 describe("SettingsListCard", () => {
   it("renders the loading state inside an elevated card", () => {
-    const host = mount(
-      createElement(SettingsListCard, { loading: true }, createElement("li", null, "Hidden")),
-    );
+    const host = mount(createElement(SettingsListCard, { loading: true }, createElement("li", null, "Hidden")));
 
     const card = host.firstElementChild;
     expect(card?.className).toContain("rounded-xl");
@@ -183,11 +172,7 @@ describe("SettingsListCard", () => {
 
   it("renders list items and optional actionError footer outside the card", () => {
     const host = mount(
-      createElement(
-        SettingsListCard,
-        { actionError: "Could not revoke token" },
-        createElement("li", null, "CI token"),
-      ),
+      createElement(SettingsListCard, { actionError: "Could not revoke token" }, createElement("li", null, "CI token")),
     );
 
     const card = host.firstElementChild;

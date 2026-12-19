@@ -78,7 +78,9 @@ export function gitlabOauthServer(settings: GitlabSettings): string {
 }
 
 /** Whether this deployment has an OAuth app to connect `gitlabOauthServer` with. */
-export function hasGitlabOauth(settings: GitlabSettings): settings is GitlabSettings & { clientId: string; clientSecret: string } {
+export function hasGitlabOauth(
+  settings: GitlabSettings,
+): settings is GitlabSettings & { clientId: string; clientSecret: string } {
   return Boolean(settings.clientId && settings.clientSecret);
 }
 
@@ -88,7 +90,10 @@ export function gitlabRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/gitlab/callback`;
 }
 
-export function gitlabAppFor(settings: GitlabSettings & { clientId: string; clientSecret: string }, publicUrl: string): GitlabApp {
+export function gitlabAppFor(
+  settings: GitlabSettings & { clientId: string; clientSecret: string },
+  publicUrl: string,
+): GitlabApp {
   return gitlabApp({
     clientId: settings.clientId,
     clientSecret: settings.clientSecret,
@@ -104,7 +109,9 @@ export function gitlabAppFor(settings: GitlabSettings & { clientId: string; clie
  */
 export async function gitlabPkce(secret: string, state: string): Promise<{ verifier: string; challenge: string }> {
   const verifier = base64url(await hmac(secret, `gitlab-pkce:${state}`));
-  const challenge = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+  const challenge = base64url(
+    new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),
+  );
   return { verifier, challenge };
 }
 
@@ -140,7 +147,10 @@ export async function checkGitlabServer(
     resolveHost: settings.resolveHost ?? dnsResolver,
   });
   if (checked.ok) return { ok: true, url: new URL(checked.url).origin };
-  return { ok: false, error: checked.error === WEBHOOK_NOT_PUBLIC ? GITLAB_NOT_PUBLIC : checked.error.replace(/webhook URL/gi, "address") };
+  return {
+    ok: false,
+    error: checked.error === WEBHOOK_NOT_PUBLIC ? GITLAB_NOT_PUBLIC : checked.error.replace(/webhook URL/gi, "address"),
+  };
 }
 
 /** Big enough for a page of projects. */
@@ -196,7 +206,10 @@ export function sealGitlabCredentials(
 
 async function openGitlabCredentials(settings: GitlabSettings, conn: ConnectionRecord): Promise<StoredGitlab> {
   if (!conn.credentials) throw new UnreadableCredentialsError("the connection has no token");
-  const plain = await openCredentials(conn.credentials, { key: settings.encryptionKey, context: connectionContext(conn) });
+  const plain = await openCredentials(conn.credentials, {
+    key: settings.encryptionKey,
+    context: connectionContext(conn),
+  });
   let parsed: unknown;
   try {
     parsed = JSON.parse(plain);
@@ -244,7 +257,12 @@ export async function gitlabAccess(
   for (let attempt = 0; attempt < 2; attempt++) {
     const stored = await openGitlabCredentials(settings, current);
     const fetch = gitlabFetch(settings, stored.baseUrl);
-    const access = (token: string, credentials: SealedCredentials | null) => ({ token, baseUrl: stored.baseUrl, fetch, credentials });
+    const access = (token: string, credentials: SealedCredentials | null) => ({
+      token,
+      baseUrl: stored.baseUrl,
+      fetch,
+      credentials,
+    });
     if (stored.expiresAt === undefined || stored.expiresAt - REFRESH_MARGIN_MS > now()) {
       return access(stored.accessToken, current.credentials);
     }
@@ -267,7 +285,8 @@ export async function gitlabAccess(
       continue;
     }
     const sealed = await sealGitlabCredentials(settings, current, stored.baseUrl, fresh);
-    if (await store.replaceCredentials(current.id, current.credentials, sealed)) return access(fresh.accessToken, sealed);
+    if (await store.replaceCredentials(current.id, current.credentials, sealed))
+      return access(fresh.accessToken, sealed);
     const latest = await store.getConnection(current.id);
     // Disconnected meanwhile: the token works, and nothing should keep it.
     if (!latest) return access(fresh.accessToken, sealed);
@@ -326,7 +345,11 @@ export function gitlabHookUrl(publicUrl: string, connectionId: string): string {
  * key rather than stored, so it is the same each time it is checked; a hook
  * made with another key (or for another connection or project) won't match.
  */
-export async function gitlabHookSecret(settings: GitlabSettings, connectionId: string, projectId: number): Promise<string> {
+export async function gitlabHookSecret(
+  settings: GitlabSettings,
+  connectionId: string,
+  projectId: number,
+): Promise<string> {
   return base64url(await hmac(settings.encryptionKey, `gitlab-hook:${connectionId}:${projectId}`));
 }
 
@@ -373,7 +396,12 @@ export async function prepareGitlabDestination(
     return failure(conn, err, access?.credentials ?? conn.credentials, "That project");
   }
   if (project.accessLevel > 0 && project.accessLevel < GITLAB_DEVELOPER) {
-    return { ok: false, rejected: false, status: 422, error: `Filing issues in ${project.pathWithNamespace} needs the Developer role or higher. Pick another project.` };
+    return {
+      ok: false,
+      rejected: false,
+      status: 422,
+      error: `Filing issues in ${project.pathWithNamespace} needs the Developer role or higher. Pick another project.`,
+    };
   }
   const base: GitlabDestinationConfig = {
     project: { id: project.id, pathWithNamespace: project.pathWithNamespace },
@@ -388,7 +416,9 @@ export async function prepareGitlabDestination(
 
   const prev = context.previous;
   const kept =
-    prev?.provider === "gitlab" && prev.connectionId === conn.id && prev.config.project.id === project.id ? prev.config.hook : undefined;
+    prev?.provider === "gitlab" && prev.connectionId === conn.id && prev.config.project.id === project.id
+      ? prev.config.hook
+      : undefined;
   const hook = {
     projectId: project.id,
     url: gitlabHookUrl(context.publicUrl, conn.id),
@@ -417,7 +447,12 @@ export async function prepareGitlabDestination(
       return { ok: true, config: { ...base, syncStatus: false }, notice: SYNC_NEEDS_MAINTAINER };
     }
     if (err instanceof GitlabApiError && err.status !== 401) {
-      return { ok: false, rejected: false, status: 502, error: `GitLab wouldn't add the webhook status sync needs: ${err.message}` };
+      return {
+        ok: false,
+        rejected: false,
+        status: 502,
+        error: `GitLab wouldn't add the webhook status sync needs: ${err.message}`,
+      };
     }
     return failure(conn, err, access.credentials, "That project");
   }
@@ -436,9 +471,20 @@ function failure(
   }
   if (!(err instanceof GitlabApiError)) throw err;
   if (err.status === 404) {
-    return { ok: false, rejected: false, status: 422, error: `${what} isn't one Tellfix can see in GitLab. Pick another.` };
+    return {
+      ok: false,
+      rejected: false,
+      status: 422,
+      error: `${what} isn't one Tellfix can see in GitLab. Pick another.`,
+    };
   }
-  return { ok: false, rejected: err.status === 401, status: err.status === 403 ? 422 : 502, error: err.message, credentials };
+  return {
+    ok: false,
+    rejected: err.status === 401,
+    status: err.status === 403 ? 422 : 502,
+    error: err.message,
+    credentials,
+  };
 }
 
 /**
@@ -476,7 +522,13 @@ export async function removeGitlabHook(
 }
 
 async function hmac(key: string, message: string): Promise<Uint8Array> {
-  const k = await crypto.subtle.importKey("raw", new TextEncoder().encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const k = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(key),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
   return new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode(message)));
 }
 

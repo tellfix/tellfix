@@ -52,19 +52,12 @@ describe("createCustomerPortalSession", () => {
       ),
     );
 
-    await expect(createCustomerPortalSession(DODO, { customerId: "cus_1" })).rejects.toThrow(
-      /returned no link/,
-    );
+    await expect(createCustomerPortalSession(DODO, { customerId: "cus_1" })).rejects.toThrow(/returned no link/);
   });
 
   it("throws with status when Dodo responds with an error", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn().mockResolvedValue(new Response("customer not found", { status: 404 })),
-    );
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("customer not found", { status: 404 })));
 
-    await expect(createCustomerPortalSession(DODO, { customerId: "cus_missing" })).rejects.toThrow(
-      /-> 404/,
-    );
+    await expect(createCustomerPortalSession(DODO, { customerId: "cus_missing" })).rejects.toThrow(/-> 404/);
   });
 });

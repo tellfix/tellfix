@@ -99,7 +99,13 @@ export function IssueDeliveries({
               <span className="truncate">{label.text}</span>
             )}
             {d.status === "failed" && (
-              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void send(d.provider, d.destinationId)}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => void send(d.provider, d.destinationId)}
+              >
                 <RotateCw /> {d.nextAttemptAt ? "Retry now" : "Retry"}
               </Button>
             )}

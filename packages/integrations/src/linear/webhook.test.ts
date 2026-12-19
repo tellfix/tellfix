@@ -6,7 +6,8 @@ import { verifyLinearSignature } from "./webhook.ts";
 const SECRET = "lin_wh_secret";
 const NOW = 1_765_000_000_000;
 const sign = (body: string, secret = SECRET) => createHmac("sha256", secret).update(body).digest("hex");
-const body = (ts: unknown) => JSON.stringify({ action: "update", type: "Issue", data: { id: "i" }, webhookTimestamp: ts });
+const body = (ts: unknown) =>
+  JSON.stringify({ action: "update", type: "Issue", data: { id: "i" }, webhookTimestamp: ts });
 
 describe("verifyLinearSignature", () => {
   it("accepts the HMAC of the raw body, sent within a minute", async () => {

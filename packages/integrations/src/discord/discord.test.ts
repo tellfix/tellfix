@@ -41,7 +41,12 @@ function said(e: DiscordEmbed): string {
 }
 
 function embedSize(e: DiscordEmbed): number {
-  return e.title.length + (e.description ?? "").length + e.footer.text.length + e.fields.reduce((n, f) => n + f.name.length + f.value.length, 0);
+  return (
+    e.title.length +
+    (e.description ?? "").length +
+    e.footer.text.length +
+    e.fields.reduce((n, f) => n + f.name.length + f.value.length, 0)
+  );
 }
 
 describe("discordMessages", () => {
@@ -60,9 +65,15 @@ describe("discordMessages", () => {
     expect(embed!.url).toBe("https://app.tellfix.app/i/1");
     expect(embed!.image).toEqual({ url: "https://app.tellfix.app/f/s.png" });
     expect(embed!.description).toContain("I clicked it twice.");
-    expect(embed!.fields).toContainEqual({ name: "Page", value: "[Checkout](https://app.example.com/checkout)", inline: true });
+    expect(embed!.fields).toContainEqual({
+      name: "Page",
+      value: "[Checkout](https://app.example.com/checkout)",
+      inline: true,
+    });
     expect(embed!.fields).toContainEqual(expect.objectContaining({ name: "User", value: "Ada \\<ada@example.com\\>" }));
-    expect(embed!.fields).toContainEqual(expect.objectContaining({ name: "1 console error", value: expect.stringContaining("TypeError") }));
+    expect(embed!.fields).toContainEqual(
+      expect.objectContaining({ name: "1 console error", value: expect.stringContaining("TypeError") }),
+    );
     expect(embed!.fields.at(-1)).toEqual({ name: "Links", value: "[Open in Tellfix](https://app.tellfix.app/i/1)" });
   });
 
@@ -87,10 +98,16 @@ describe("discordMessages", () => {
 
   it("starts a post named after the report in a forum channel", async () => {
     const fetch = fakeFetch(
-      { status: 400, body: { code: 220001, message: "Webhooks posted to forum channels must have a thread_name or thread_id" } },
+      {
+        status: 400,
+        body: { code: 220001, message: "Webhooks posted to forum channels must have a thread_name or thread_id" },
+      },
       { status: 200, body: message },
     );
-    const result = await discordMessages({ url: URL_, fetch, sleep: noSleep }).deliver({ ...ticket, text: "Save *fails*" });
+    const result = await discordMessages({ url: URL_, fetch, sleep: noSleep }).deliver({
+      ...ticket,
+      text: "Save *fails*",
+    });
     expect(result.ok).toBe(true);
     expect((fetch.calls[0]!.body as Sent).thread_name).toBeUndefined();
     expect((fetch.calls[1]!.body as Sent).thread_name).toBe("Save *fails*");
@@ -104,8 +121,13 @@ describe("discordMessages", () => {
 
   it("waits out a short 429 by its retry_after", async () => {
     const waits: number[] = [];
-    const fetch = fakeFetch({ status: 429, body: { message: "You are being rate limited.", retry_after: 0.4 } }, { status: 200, body: message });
-    const result = await discordMessages({ url: URL_, fetch, sleep: async (ms) => void waits.push(ms) }).deliver(ticket);
+    const fetch = fakeFetch(
+      { status: 429, body: { message: "You are being rate limited.", retry_after: 0.4 } },
+      { status: 200, body: message },
+    );
+    const result = await discordMessages({ url: URL_, fetch, sleep: async (ms) => void waits.push(ms) }).deliver(
+      ticket,
+    );
     expect(result.ok).toBe(true);
     expect(waits).toEqual([400]);
   });
@@ -122,7 +144,11 @@ describe("discordMessages", () => {
 
 describe("checkDiscordUrl", () => {
   it("takes a webhook URL on discord.com or discordapp.com, versioned or not", () => {
-    for (const url of [URL_, "https://discordapp.com/api/webhooks/1/abc", "https://ptb.discord.com/api/v10/webhooks/1/abc/"]) {
+    for (const url of [
+      URL_,
+      "https://discordapp.com/api/webhooks/1/abc",
+      "https://ptb.discord.com/api/v10/webhooks/1/abc/",
+    ]) {
       expect(checkDiscordUrl(url).ok).toBe(true);
     }
   });
@@ -141,7 +167,10 @@ describe("checkDiscordUrl", () => {
 
 describe("discordWebhookInfo", () => {
   it("reads the webhook's name, server and channel", async () => {
-    const fetch = fakeFetch({ status: 200, body: { id: "1", name: "Bugs", guild_id: "3333", channel_id: "2222", token: "t" } });
+    const fetch = fakeFetch({
+      status: 200,
+      body: { id: "1", name: "Bugs", guild_id: "3333", channel_id: "2222", token: "t" },
+    });
     expect(await discordWebhookInfo(URL_, { fetch })).toEqual({
       ok: true,
       webhook: { id: "1", name: "Bugs", guildId: "3333", channelId: "2222" },
@@ -190,7 +219,9 @@ describe("renderTicketDiscordEmbed", () => {
   });
 
   it("colours a feature request apart from a bug", () => {
-    expect(renderTicketDiscordEmbed({ ...ticket, kind: "feature" }).color).not.toBe(renderTicketDiscordEmbed(ticket).color);
+    expect(renderTicketDiscordEmbed({ ...ticket, kind: "feature" }).color).not.toBe(
+      renderTicketDiscordEmbed(ticket).color,
+    );
     expect(said(renderTicketDiscordEmbed({ ...ticket, kind: "feature" }))).toContain("Feature request");
   });
 });

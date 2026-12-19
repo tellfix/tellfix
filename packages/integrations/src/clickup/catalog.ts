@@ -1,4 +1,11 @@
-import type { ClickupList, ClickupListDetail, ClickupRef, ClickupStatus, ClickupStatusType, ClickupTag } from "@tellfix/shared";
+import type {
+  ClickupList,
+  ClickupListDetail,
+  ClickupRef,
+  ClickupStatus,
+  ClickupStatusType,
+  ClickupTag,
+} from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
 import { isRecord } from "../github/client.ts";
@@ -48,7 +55,10 @@ export interface ClickupCatalog {
    * Adds a webhook to a Workspace that tells `endpoint` about one list's
    * tasks. ClickUp makes its signing secret: keep it, it isn't shown again.
    */
-  addWebhook(workspaceId: string, hook: { endpoint: string; listId: string; events: readonly string[] }): Promise<{ id: string; secret: string }>;
+  addWebhook(
+    workspaceId: string,
+    hook: { endpoint: string; listId: string; events: readonly string[] },
+  ): Promise<{ id: string; secret: string }>;
   /** Removes a webhook. Resolves false when ClickUp has no such webhook. */
   deleteWebhook(id: string): Promise<boolean>;
   /** The webhooks this token's user made in a Workspace. */

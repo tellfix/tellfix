@@ -134,7 +134,15 @@ describe("normalizeAppId", () => {
   });
 
   it("refuses what the API would", () => {
-    for (const bad of ["", "acme", "com.acme app", "https://acme.com", ".com.acme", "1com.acme", `com.${"a".repeat(252)}`]) {
+    for (const bad of [
+      "",
+      "acme",
+      "com.acme app",
+      "https://acme.com",
+      ".com.acme",
+      "1com.acme",
+      `com.${"a".repeat(252)}`,
+    ]) {
       expect(normalizeAppId(bad)).toBeNull();
     }
   });

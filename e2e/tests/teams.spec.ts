@@ -22,7 +22,10 @@ async function ownerWithProject(owner: Person, project: string, team: string): P
   await owner.say(`opens Team and names it ${team}`);
   await nav(page, "Team").click();
   await expect(page.getByRole("heading", { name: "Team" })).toBeVisible();
-  const name = page.locator("form").filter({ has: page.getByRole("button", { name: "Save" }) }).getByRole("textbox");
+  const name = page
+    .locator("form")
+    .filter({ has: page.getByRole("button", { name: "Save" }) })
+    .getByRole("textbox");
   await name.fill(team);
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText(`Everyone here sees every project in ${team}`)).toBeVisible();

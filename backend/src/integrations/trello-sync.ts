@@ -12,7 +12,14 @@ import type { IssueStatus, TrelloDestinationConfig } from "@tellfix/shared";
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import {
+  isDone,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+  type TrackerSide,
+} from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import { apiUrlOf, appUrlOf, syncs, trelloAccess } from "./trello.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
@@ -41,7 +48,8 @@ async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem)
   const settings = deps.integrations.trello;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || destination.provider !== "trello" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "trello" || connection.status === "needs_reauth")
+    return null;
   if (!syncs(destination.config)) return null;
   const card = externalUrl === null ? null : parseTrelloCardUrl(externalUrl);
   if (card === null) return null;
@@ -103,7 +111,10 @@ export const trelloSync: StatusSync = {
     try {
       o = await opened(deps, target, item);
     } catch (err) {
-      console.error(`[integrations] could not get a Trello token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
+      console.error(
+        `[integrations] could not get a Trello token to sync ${item.externalUrl}:`,
+        err instanceof Error ? err.message : err,
+      );
       return null;
     }
     if (!o) return null;
@@ -168,7 +179,8 @@ export async function cardSync(
   // Sync off still counts here, so look the destination up directly.
   const targets = await store.deliveryTargets(issue.projectId, { includePaused: true });
   const target = targets.find((t) => t.destination.id === delivery.destinationId);
-  if (!target || target.connection.id !== event.connectionId || target.destination.provider !== "trello") return "stopped";
+  if (!target || target.connection.id !== event.connectionId || target.destination.provider !== "trello")
+    return "stopped";
   return syncs(target.destination.config) ? "syncs" : "paused";
 }
 

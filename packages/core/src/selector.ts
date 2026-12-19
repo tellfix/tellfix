@@ -34,9 +34,7 @@ export function cssPath(el: Element | null): string | undefined {
     }
     const parent: HTMLElement | null = current.parentElement;
     if (parent) {
-      const siblings = Array.from(parent.children).filter(
-        (c) => c.nodeName === current.nodeName,
-      );
+      const siblings = Array.from(parent.children).filter((c) => c.nodeName === current.nodeName);
       if (siblings.length > 1) {
         sel += `:nth-of-type(${siblings.indexOf(current) + 1})`;
       }
@@ -128,7 +126,12 @@ function cleanFile(raw: string): string {
     .replaceAll("\\", "/");
   const root = file.search(/\/(?:src|app|pages)\//);
   if (root >= 0) file = file.slice(root + 1);
-  else file = file.split("/").filter((part) => part && part !== ".").slice(-3).join("/");
+  else
+    file = file
+      .split("/")
+      .filter((part) => part && part !== ".")
+      .slice(-3)
+      .join("/");
   return file.replace(/^\.\//, "").slice(0, 300);
 }
 

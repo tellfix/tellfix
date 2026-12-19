@@ -213,9 +213,9 @@ describe("withReadableFonts", () => {
   });
 
   it("removes the stylesheet afterwards, even when the capture throws", async () => {
-    await expect(
-      withReadableFonts(() => Promise.reject(new Error("capture failed")), [crossOrigin]),
-    ).rejects.toThrow("capture failed");
+    await expect(withReadableFonts(() => Promise.reject(new Error("capture failed")), [crossOrigin])).rejects.toThrow(
+      "capture failed",
+    );
     expect(injected()).toBeNull();
   });
 
@@ -312,9 +312,7 @@ describe("captureViewport and bakeMarks", () => {
     drawCalls.length = 0;
     fills.length = 0;
     encoded.length = 0;
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
-      this: HTMLCanvasElement,
-    ) {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (this: HTMLCanvasElement) {
       return makeCtx(this) as never;
     });
     vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (
@@ -417,9 +415,16 @@ describe("captureViewport and bakeMarks", () => {
   it("paints privacy covers onto a source's image at its own scale", async () => {
     const field = document.createElement("input");
     document.body.appendChild(field);
-    vi.spyOn(field, "getBoundingClientRect").mockReturnValue(
-      { left: 10, top: 20, width: 30, height: 40, right: 40, bottom: 60, x: 10, y: 20 } as DOMRect,
-    );
+    vi.spyOn(field, "getBoundingClientRect").mockReturnValue({
+      left: 10,
+      top: 20,
+      width: 30,
+      height: 40,
+      right: 40,
+      bottom: 60,
+      x: 10,
+      y: 20,
+    } as DOMRect);
     try {
       const { loader } = fakeLoader();
       await captureViewport({
@@ -446,7 +451,16 @@ describe("captureViewport and bakeMarks", () => {
         loader,
         // the page scrolls while the picture is taken
         source: async () => {
-          rect.mockReturnValue({ left: 10, top: 120, width: 30, height: 40, right: 40, bottom: 160, x: 10, y: 120 } as DOMRect);
+          rect.mockReturnValue({
+            left: 10,
+            top: 120,
+            width: 30,
+            height: 40,
+            right: 40,
+            bottom: 160,
+            x: 10,
+            y: 120,
+          } as DOMRect);
           return new Blob(["tab"]);
         },
         privacy: { maskScreenshots: true },

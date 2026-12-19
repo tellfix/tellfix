@@ -64,52 +64,52 @@ export default defineConfig(({ command, mode }) => {
           emptyOutDir: false,
         }
       : capture
-      ? {
-          lib: {
-            entry: entry("./src/capture-entry.ts"),
-            name: "TellfixCapture",
-            formats: ["iife"],
-            fileName: () => "widget-capture.js",
-          },
-          emptyOutDir: false,
-        }
-      : lib
-      ? {
-          // One build for every entry, so the screens `./ui` exports and the
-          // chunk `<TellfixWidget />` loads lazily share their modules.
-          lib: {
-            entry: {
-              index: entry("./src/index.ts"),
-              ui: entry("./src/ui.ts"),
-              markup: entry("./src/markup.ts"),
+        ? {
+            lib: {
+              entry: entry("./src/capture-entry.ts"),
+              name: "TellfixCapture",
+              formats: ["iife"],
+              fileName: () => "widget-capture.js",
             },
-            formats: ["es"],
-            fileName: (_format, name) => `${name}.js`,
-          },
-          rollupOptions: {
-            external: externals,
-            // The stylesheet in a chunk of its own, which `src/ui.ts` reaches
-            // last, so it is imported after the screens: the lazy chunk a host
-            // bundles gzips ~0.7 KB smaller with their class names ahead of
-            // the CSS.
-            output: {
-              manualChunks: (id) => (id.includes("/src/lib/stylesheet.ts") ? "stylesheet" : undefined),
+            emptyOutDir: false,
+          }
+        : lib
+          ? {
+              // One build for every entry, so the screens `./ui` exports and the
+              // chunk `<TellfixWidget />` loads lazily share their modules.
+              lib: {
+                entry: {
+                  index: entry("./src/index.ts"),
+                  ui: entry("./src/ui.ts"),
+                  markup: entry("./src/markup.ts"),
+                },
+                formats: ["es"],
+                fileName: (_format, name) => `${name}.js`,
+              },
+              rollupOptions: {
+                external: externals,
+                // The stylesheet in a chunk of its own, which `src/ui.ts` reaches
+                // last, so it is imported after the screens: the lazy chunk a host
+                // bundles gzips ~0.7 KB smaller with their class names ahead of
+                // the CSS.
+                output: {
+                  manualChunks: (id) => (id.includes("/src/lib/stylesheet.ts") ? "stylesheet" : undefined),
+                },
+              },
+              cssCodeSplit: false,
+              // the IIFE build has already emptied dist/
+              emptyOutDir: false,
+            }
+          : {
+              lib: {
+                entry: entry("./src/embed.ts"),
+                name: "Tellfix",
+                formats: ["iife"],
+                fileName: () => "widget.js",
+              },
+              rollupOptions: { external: captureLibs },
+              cssCodeSplit: false,
+              emptyOutDir: true,
             },
-          },
-          cssCodeSplit: false,
-          // the IIFE build has already emptied dist/
-          emptyOutDir: false,
-        }
-      : {
-          lib: {
-            entry: entry("./src/embed.ts"),
-            name: "Tellfix",
-            formats: ["iife"],
-            fileName: () => "widget.js",
-          },
-          rollupOptions: { external: captureLibs },
-          cssCodeSplit: false,
-          emptyOutDir: true,
-        },
   };
 });

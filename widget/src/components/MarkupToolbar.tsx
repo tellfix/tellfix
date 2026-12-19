@@ -1,15 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowUpRight,
-  Grid3x3,
-  MousePointer2,
-  Pencil,
-  Square,
-  Trash2,
-  Type,
-  Undo2,
-  X,
-} from "./icons.tsx";
+import { ArrowUpRight, Grid3x3, MousePointer2, Pencil, Square, Trash2, Type, Undo2, X } from "./icons.tsx";
 import { MARK_COLORS, type Tool } from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
@@ -117,9 +107,7 @@ export function MarkupToolbar({
             aria-pressed={t === tool}
             onClick={() => onTool(t)}
             className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-              t === tool
-                ? "bg-brand text-on-brand"
-                : "text-default hover:bg-interactive-hover hover:text-emphasis"
+              t === tool ? "bg-brand text-on-brand" : "text-default hover:bg-interactive-hover hover:text-emphasis"
             }`}
           >
             <Icon className="h-4 w-4" />
@@ -140,10 +128,7 @@ export function MarkupToolbar({
             onClick={() => setPickerOpen((o) => !o)}
             className="flex h-9 w-9 items-center justify-center rounded-xl hover:bg-interactive-hover"
           >
-            <span
-              className="h-5 w-5 rounded-full border border-default"
-              style={{ background: color }}
-            />
+            <span className="h-5 w-5 rounded-full border border-default" style={{ background: color }} />
           </button>
 
           {pickerOpen && (
@@ -164,10 +149,7 @@ export function MarkupToolbar({
                     c === color ? "bg-interactive-hover" : ""
                   }`}
                 >
-                  <span
-                    className="h-5 w-5 rounded-full border border-default"
-                    style={{ background: c }}
-                  />
+                  <span className="h-5 w-5 rounded-full border border-default" style={{ background: c }} />
                 </button>
               ))}
             </div>

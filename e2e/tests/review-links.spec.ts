@@ -8,7 +8,10 @@ import { seed } from "./seed.ts";
 // a report sent with it names the client in the dashboard, and revoking the
 // link or making the project link-only takes effect on the next request.
 
-test("an agency's client reports through a review link, until it is revoked", async ({ browser, request }, testInfo) => {
+test("an agency's client reports through a review link, until it is revoked", async ({
+  browser,
+  request,
+}, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-review-links.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
