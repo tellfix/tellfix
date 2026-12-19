@@ -1,5 +1,6 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // ClickUp's REST API v2 (https://developer.clickup.com). Tellfix signs in as
 // our OAuth app: a Workspace member approves it for the Workspaces they pick,
@@ -9,9 +10,6 @@ import { isRecord } from "../github/client.ts";
 export const CLICKUP_API_URL = "https://api.clickup.com";
 /** Where people approve the app and open tasks. */
 export const CLICKUP_APP_URL = "https://app.clickup.com";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface ClickupRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
@@ -44,29 +42,17 @@ export class ClickupApiError extends Error {
 
 /** Resolves on any status; throws only when fetch itself fails. */
 export async function clickupRequest(req: ClickupRequest): Promise<ClickupResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const form = req.body instanceof FormData;
-  const res = await doFetch(`${req.apiUrl ?? CLICKUP_API_URL}${req.path}`, {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? CLICKUP_API_URL}${req.path}`,
     headers: {
       accept: "application/json",
       ...(req.token !== undefined && { authorization: `Bearer ${req.token}` }),
-      // A form sets its own, with the boundary.
-      ...(req.body !== undefined && !form ? { "content-type": "application/json" } : {}),
     },
-    body: req.body === undefined ? undefined : form ? (req.body as FormData) : JSON.stringify(req.body),
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    body: req.body,
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 /** GET, throwing `ClickupApiError` on anything but a 200. */
@@ -94,10 +80,6 @@ export function clickupErrorMessage(status: number, body: unknown): string {
   return `ClickUp answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
 /** An id ClickUp sends as a string or a number, as a string. */
 export function idOf(v: unknown): string | undefined {
   if (typeof v === "string" && v) return v;
@@ -105,11 +87,4 @@ export function idOf(v: unknown): string | undefined {
   return undefined;
 }
 
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
-/** A path segment from an id someone else supplied. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, seg, str };

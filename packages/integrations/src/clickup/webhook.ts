@@ -1,5 +1,5 @@
-import { isRecord } from "../github/client.ts";
 import { verifyHmacSha256Hex } from "../hmac.ts";
+import { isRecord } from "../json.ts";
 import { idOf, str } from "./client.ts";
 
 /** What a destination's webhook listens for: a task changing status, and a
