@@ -4,19 +4,21 @@
 #
 #   git tag wordpress-v1.0.1 && git push origin wordpress-v1.0.1
 #
-# The tag's version must match the plugin's `Version:` header and the
-# readme's `Stable tag:`. The job runs the plugin's tests, copies the plugin
-# into SVN's trunk (less what .distignore lists), copies trunk to
-# tags/<version>, and commits both in one go. Directory art (banners, icon,
-# screenshots) goes in integrations/wordpress/.wordpress-org/ and is synced
-# to SVN's assets/ when that folder exists.
+# The tag's version must match the plugin's `Version:` header, `TELLFIX_VERSION`
+# in `tellfix.php`, and the readme's `Stable tag:`. The unprivileged `verify`
+# job checks the tag and runs `php -l` and PHPUnit on PHP 7.4 and 8.4. Once all
+# checks pass, the privileged `publish` job copies the plugin into SVN's trunk
+# (less what .distignore lists), copies trunk to tags/<version>, and commits
+# both in one go. Directory art (banners, icon, screenshots) goes in
+# integrations/wordpress/.wordpress-org/ and is synced to SVN's assets/ when
+# that folder exists.
 #
-# Credentials come from the `wordpress` environment: the WordPress.org
-# username in the SVN_USERNAME variable and its SVN password (Account &
-# Security > Subversion password, not the login password) in the
-# SVN_PASSWORD secret. Until both exist, the job checks the release and
-# stops before SVN. Add them only once WordPress.org has approved the plugin,
-# since its SVN repository does not exist before that.
+# Credentials come from the `wordpress` environment (attached only to `publish`):
+# the WordPress.org username in the SVN_USERNAME variable and its SVN password
+# (Account & Security > Subversion password, not the login password) in the
+# SVN_PASSWORD secret. Until both exist, `publish` logs a notice and stops
+# before SVN. Add them only once WordPress.org has approved the plugin, since
+# its SVN repository does not exist before that.
 name: WordPress plugin release
 
 on:
@@ -31,14 +33,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment:
-      name: wordpress
-      url: https://wordpress.org/plugins/tellfix/
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["7.4", "8.4"]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
-      SLUG: tellfix
       PLUGIN_DIR: integrations/wordpress
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -55,25 +59,45 @@ jobs:
           fi
           version="${GITHUB_REF_NAME#wordpress-v}"
           header="$(sed -n 's/^ \* Version:[[:space:]]*//p' "$PLUGIN_DIR/tellfix.php")"
+          constant="$(sed -n "s/^define([[:space:]]*['\"]TELLFIX_VERSION['\"],[[:space:]]*['\"]\([^'\"]*\)['\"][[:space:]]*);.*/\1/p" "$PLUGIN_DIR/tellfix.php")"
           stable="$(sed -n 's/^Stable tag:[[:space:]]*//p' "$PLUGIN_DIR/readme.txt")"
-          if [ "$version" != "$header" ] || [ "$version" != "$stable" ]; then
-            echo "::error::tag says $version, the plugin header $header, the readme's Stable tag $stable"
+          if [ -z "$version" ] || [ "$version" != "$header" ] || [ "$version" != "$constant" ] || [ "$version" != "$stable" ]; then
+            echo "::error::tag says $version, the plugin header $header, TELLFIX_VERSION $constant, the readme's Stable tag $stable"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
-          php-version: "8.4"
+          php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
-      - name: Test
+
+      - name: Install Composer dependencies
         working-directory: ${{ env.PLUGIN_DIR }}
-        run: |
-          composer install --no-interaction --no-progress
-          vendor/bin/phpunit
-          # what ships must not need composer
-          rm -rf vendor
+        run: composer install --no-interaction --no-progress
+
+      - name: Lint PHP files
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
+
+      - name: Run PHPUnit tests
+        working-directory: ${{ env.PLUGIN_DIR }}
+        run: vendor/bin/phpunit
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: wordpress
+      url: https://wordpress.org/plugins/tellfix/
+    env:
+      SLUG: tellfix
+      PLUGIN_DIR: integrations/wordpress
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Check the credentials exist
         id: ready
@@ -90,9 +114,8 @@ jobs:
 
       - name: Check out the plugin's SVN repository
         if: steps.ready.outputs.ready == 'true'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
+          sudo apt-get update
           sudo apt-get install -y -q subversion rsync
           svn checkout --depth immediates "https://plugins.svn.wordpress.org/$SLUG" "$RUNNER_TEMP/svn"
           cd "$RUNNER_TEMP/svn"
@@ -104,8 +127,6 @@ jobs:
 
       - name: Copy the release into trunk, assets and tags
         if: steps.ready.outputs.ready == 'true'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
         run: |
           svn_dir="$RUNNER_TEMP/svn"
           rsync -a --delete --exclude=.svn --exclude-from="$PLUGIN_DIR/.distignore" "$PLUGIN_DIR/" "$svn_dir/trunk/"
@@ -130,11 +151,10 @@ jobs:
       - name: Commit to WordPress.org
         if: steps.ready.outputs.ready == 'true'
         env:
-          VERSION: ${{ steps.version.outputs.version }}
           SVN_USERNAME: ${{ vars.SVN_USERNAME }}
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
         working-directory: ${{ runner.temp }}/svn
         run: |
-          svn commit -m "Release $VERSION" \
-            --username "$SVN_USERNAME" --password "$SVN_PASSWORD" \
+          printf '%s' "$SVN_PASSWORD" | svn commit -m "Release $VERSION" \
+            --username "$SVN_USERNAME" --password-from-stdin \
             --non-interactive --no-auth-cache
