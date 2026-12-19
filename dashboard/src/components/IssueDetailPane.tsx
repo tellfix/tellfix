@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router-dom";
+import { Link, Outlet, useLocation, useParams } from "react-router";
 import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
