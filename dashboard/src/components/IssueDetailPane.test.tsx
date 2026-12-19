@@ -1,17 +1,23 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CapturedMetadata, Issue } from "@tellfix/shared";
+import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
 
 import { api, ApiError } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { pageLabel } from "../lib/issue";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import type { ProjectOutletContext } from "../lib/useProject";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("@hono/auth-js/react", () => ({
+  authConfigManager: { setConfig: () => {} },
+  useSession: () => ({ data: { user: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" } }, status: "authenticated" }),
+}));
 
 const replayControl = vi.hoisted(() => ({ shouldThrow: false }));
 vi.mock("@tellfix/replay", () => ({
@@ -70,6 +76,25 @@ async function flush() {
   });
 }
 
+const PROJECT: Project = {
+  id: "p1",
+  name: "Acme App",
+  key: "pk_p1",
+  allowedOrigins: [],
+  allowedApps: [],
+  aiKey: false,
+  team: { id: "t1", name: "Team", role: "owner" },
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
+
+const OUTLET: ProjectOutletContext = {
+  project: PROJECT,
+  projects: [PROJECT],
+  setProject: () => {},
+  removeProject: () => {},
+  setTeamName: () => {},
+};
+
 function renderPane(issueId: string) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -79,7 +104,11 @@ function renderPane(issueId: string) {
       <ModulesContext.Provider value={TEST_MODULES}>
         <TooltipProvider>
           <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
-            <IssueDetailPane issueId={issueId} projectId="p1" />
+            <Routes>
+              <Route element={<Outlet context={OUTLET} />}>
+                <Route path="/projects/:projectId/issues/:issueId" element={<IssueDetailPane issueId={issueId} projectId="p1" />} />
+              </Route>
+            </Routes>
           </MemoryRouter>
         </TooltipProvider>
       </ModulesContext.Provider>,
