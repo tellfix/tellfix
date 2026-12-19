@@ -12,6 +12,7 @@ import { fakeAsana, sendAsanaEvent, taskCompleted } from "./asana-fake.ts";
 import { testEnv } from "./env.ts";
 import { fakeGithub, sendGithubEvent } from "./github-fake.ts";
 import { fakeLinear, sendLinearEvent } from "./linear-fake.ts";
+import { fakeMonday, sendMondayEvent, statusChanged } from "./monday-fake.ts";
 import { fakeNotion, propertiesUpdated, sendNotionEvent } from "./notion-fake.ts";
 import { fakeShortcut, sendShortcutEvent, storyMoved } from "./shortcut-fake.ts";
 import { cardMoved, fakeTrello, sendTrelloEvent } from "./trello-fake.ts";
@@ -26,6 +27,8 @@ import {
   makeIssue,
   makeLinearConnection,
   makeLinearDestination,
+  makeMondayConnection,
+  makeMondayDestination,
   makeNotionConnection,
   makeNotionDestination,
   makeProject,
@@ -958,6 +961,33 @@ describe("status change events", () => {
       data: {
         id: issue.id,
         change: { from: "new", to: "resolved", closeReason: null, actor: { type: "notion", id: null, name: "Notion" } },
+      },
+    });
+  });
+
+  it("sends issue.status_changed when monday.com two-way sync moves the report", async () => {
+    const mon = fakeMonday();
+    const s = await setup();
+    const conn = await makeMondayConnection(s.me.id);
+    await makeMondayDestination(s.project.id, conn);
+    const issue = await makeIssue(s.project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({ provider: "monday", status: "sent" });
+    const received = fakeReceiver();
+    await sendingTo(s, HOOK, ["issue.status_changed"]);
+
+    const item = mon.items.get(delivery!.externalId!)!;
+    item.status = 1;
+    const url = `${testEnv.PUBLIC_API_URL}/webhooks/monday/${conn.id}/${s.project.id}`;
+    const res = await sendMondayEvent(url, statusChanged(item.id, { index: 1, text: "Done" }), undefined, app);
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+
+    expect(received[0]!.body).toMatchObject({
+      type: "issue.status_changed",
+      data: {
+        id: issue.id,
+        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "monday", id: null, name: "Monday.com" } },
       },
     });
   });

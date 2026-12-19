@@ -64,6 +64,7 @@ accounts let past the paywall without a subscription).
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
+| Monday.com destinations | `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET`, `MONDAY_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -365,6 +366,72 @@ the local fake: `pnpm -F @tellfix/backend fake:notion`, then
 `NOTION_WEBHOOK_TOKEN=secret_fake-notion-webhook`. Its "Remove connection" page
 is at `http://localhost:8803/connections`, and `FAKE_NOTION_TOKEN_TTL=30` makes
 every call refresh the token first.
+
+## Monday.com
+
+A Team connects monday.com by approving your monday app (Settings →
+Destinations → Connect Monday.com), and each project then files every new
+report as an item on the board it picks: in the group it picks (else the
+board's top group), with feature requests in another group if you like. If a
+status column is picked, with the label that means done and optionally one new
+items start as, new items get that label. The report becomes the item's first
+update (monday's rich text: paragraphs, bold, links and lists), and the
+screenshot and other files are uploaded to that update through monday's file
+endpoint; a file monday won't take is linked in a reply instead. Subitem
+boards aren't offered. Tellfix talks to monday's GraphQL API version
+`2026-10`, pinned in one constant (`MONDAY_API_VERSION` in
+`packages/integrations/src/monday/client.ts`), and sends it as the
+`API-Version` header on every call.
+
+New monday apps sign in with OAuth 2.1, so Tellfix uses PKCE (S256) on every
+sign-in and keeps the access and refresh tokens sealed together with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). monday's refresh tokens work once: each
+refresh stores the new pair. The app asks for `me:read`, `account:read`,
+`boards:read`, `boards:write`, `updates:write`, `webhooks:read` and
+`webhooks:write`. Without all three of `MONDAY_CLIENT_ID`,
+`MONDAY_CLIENT_SECRET` and `MONDAY_SIGNING_SECRET` the dashboard says
+Monday.com isn't set up. When monday rejects the token or the refresh (the app
+was uninstalled or its access revoked), deliveries stop and the dashboard asks
+to connect again; reconnecting keeps the board and what was picked on it.
+
+To set it up:
+
+1. In monday's Developer Center (your avatar → Developers), create an app.
+   Under **OAuth & Permissions**, add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/monday/callback` and the scopes above.
+2. From **Basic Information**, copy the Client ID, the Client Secret and the
+   Signing Secret into `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET` and
+   `MONDAY_SIGNING_SECRET` on the backend, and deploy.
+3. Before accounts other than yours can install it, make the app available
+   to them from the Developer Center (a share link, or a listing; Tellfix
+   needs no marketplace features).
+
+Status syncs both ways while a status column is picked and "Mark items and
+reports done, and not done, on both sides" is on: resolving or closing a report
+sets the item's status to the done label, and reopening it sets the starting
+label (or empties the status if none was picked). For the way back, saving the
+destination adds one webhook to the board, for changes to that status column
+(`change_status_column_value`), sent to
+`<publicUrl>/webhooks/monday/<connection id>/<project id>`, so `publicUrl` must
+be reachable from monday over HTTPS. monday checks the address with a
+challenge when the webhook is made, and signs every event with a JWT in the
+`Authorization` header, keyed with the app's Signing Secret; Tellfix checks it,
+then reads the item's status back, so only the picked column counts and late
+or repeated events are harmless. A status change Tellfix made itself isn't
+bounced back. Changing the board or column, turning sync off, removing the
+destination, deleting the project or disconnecting monday deletes the webhook.
+monday retries a failed event every minute for 30 minutes.
+
+`MONDAY_URL` points the backend at another monday (default: monday's own
+`https://auth.monday.com`, `https://api.monday.com` and each account's
+`https://<slug>.monday.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:monday`, then
+`MONDAY_URL=http://localhost:8804`, `MONDAY_CLIENT_ID=fake-monday-client`,
+`MONDAY_CLIENT_SECRET=fake-monday-secret` and
+`MONDAY_SIGNING_SECRET=fake-monday-signing-secret`. Its board pages change an
+item's status (and send the signed event), its "Revoke access" page is at
+`http://localhost:8804/apps`, and `FAKE_MONDAY_TOKEN_TTL=30` makes every call
+refresh the token first.
 
 ## Slack
 

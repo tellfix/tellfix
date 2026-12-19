@@ -5,6 +5,7 @@ import type {
   AzureDevopsIterationConfig,
   AzureDevopsWorkItemType,
   Delivery,
+  MondayStatusColumn,
   GithubDestinationConfig,
   GitlabProject,
   IntegrationProvider,
@@ -50,6 +51,7 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   trello: "Trello",
   asana: "Asana",
   notion: "Notion",
+  monday: "Monday.com",
 };
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
@@ -105,6 +107,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
       // So is a Notion page's.
       if (d.provider === "notion") return { text: "Sent to Notion", tone: "ok", href: d.url };
+      // And a monday item's: its board is in the link.
+      if (d.provider === "monday") return { text: "Sent to Monday.com", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -230,6 +234,37 @@ export const ASANA_INSTALL_NOTICE: Record<AsanaInstallResult, { text: string; er
  *  says so, if the project has one. */
 export function asanaFeatureSection<T extends { id: string; name: string }>(sections: readonly T[]): T | undefined {
   return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
+}
+
+export type MondayInstallResult = "connected" | "cancelled" | "error";
+
+const MONDAY_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the monday.com sign-in round-trip, from the `?monday=` the backend redirects with. */
+export function mondayInstallResult(search: URLSearchParams): MondayInstallResult | null {
+  const v = search.get("monday");
+  return v !== null && MONDAY_INSTALL_RESULTS.includes(v) ? (v as MondayInstallResult) : null;
+}
+
+/** What to tell someone who came back from monday.com. */
+export const MONDAY_INSTALL_NOTICE: Record<MondayInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Monday.com connected. Pick a board below.", error: false },
+  cancelled: { text: "Monday.com wasn't connected: the request was declined on monday's screen.", error: false },
+  error: { text: "Monday.com didn't connect. Try again.", error: true },
+};
+
+/** The group feature requests go to unless someone picks: one named for
+ *  them, as Asana's sections are. */
+export const mondayFeatureGroup = asanaFeatureSection;
+
+/** What the status step starts from for a column no one has mapped yet: the
+ *  label monday marks done (else one named like it) for done, and the first
+ *  label that isn't it for new items. */
+export function mondaySuggestedStatus(column: MondayStatusColumn | undefined): { doneId: number | null; openId: number | null } {
+  const labels = column?.labels ?? [];
+  const done = labels.find((l) => l.isDone) ?? labels.find((l) => /\b(done|complete|closed|fixed)\b/i.test(l.name));
+  const open = labels.find((l) => l.id !== done?.id);
+  return { doneId: done?.id ?? null, openId: open?.id ?? null };
 }
 
 export type NotionInstallResult = "connected" | "cancelled" | "error";

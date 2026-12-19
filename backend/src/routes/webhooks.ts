@@ -6,6 +6,10 @@ import {
   notionPropertiesEvent,
   notionVerificationToken,
   verifyNotionSignature,
+  mondayChallenge,
+  mondayItemUrl,
+  mondayStatusEvent,
+  verifyMondayJwt,
   clickupTaskEvent,
   clickupTaskUrl,
   shortcutStoriesMoved,
@@ -33,6 +37,8 @@ import {
 import { pullStatusFromAsana } from "../integrations/asana-sync.ts";
 import { appUrlOf as notionAppUrlOf } from "../integrations/notion.ts";
 import { pullStatusFromNotion } from "../integrations/notion-sync.ts";
+import { appUrlOf as mondayAppUrlOf } from "../integrations/monday.ts";
+import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -836,6 +842,77 @@ export const notionWebhook = new Hono<AppEnv>().post("/notion", async (c) => {
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync notion page ${event.pageId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});
+
+// A monday.com destination's board webhook, on its status column: the path
+// names the connection and the project, whose monday destination says which
+// board and column count. Making the webhook starts with a challenge: monday
+// POSTs `{ "challenge": ... }`, which goes back as it came. Every event after
+// it carries a JWT in `Authorization`, signed with our app's signing secret
+// (MONDAY_SIGNING_SECRET) and naming the account, which has to be the
+// connection's. An item Tellfix filed having its status changed moves its
+// report to the side the item is on now, read back from monday
+// (integrations/monday-sync.ts). An event for a board, column or connection
+// the destination no longer has (one whose webhook couldn't be removed) is
+// answered 200 and changes nothing, so monday doesn't retry it. Nothing is
+// recorded: a change is applied as the item is when it is read, so one
+// handled twice changes nothing.
+export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:projectId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.monday;
+  if (!settings) {
+    console.error("[webhooks] monday.com isn't set up (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET, MONDAY_SIGNING_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const { connectionId, projectId } = c.req.param();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const raw = await c.req.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const challenge = mondayChallenge(payload);
+  if (challenge !== null) {
+    // Only for a webhook one of our monday connections is making.
+    const conn = await integrations.getConnection(connectionId);
+    if (!conn || conn.provider !== "monday") return c.json({ error: "Unknown webhook" }, 404);
+    return c.json({ challenge });
+  }
+  const claims = await verifyMondayJwt(c.req.header("authorization"), settings.signingSecret);
+  if (!claims) return c.json({ error: "Invalid signature" }, 401);
+  const event = mondayStatusEvent(payload);
+  if (!event) return c.json({ received: true });
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "monday",
+  );
+  const config = target?.destination.provider === "monday" ? target.destination.config : null;
+  if (
+    !target ||
+    !config?.status ||
+    target.connection.id !== connectionId ||
+    // Signed for another account: not this connection's webhook.
+    claims.accountId !== target.connection.externalId ||
+    config.board.id !== event.boardId ||
+    config.status.column.id !== event.columnId
+  ) {
+    return c.json({ received: true });
+  }
+  try {
+    const moved = await pullStatusFromMonday(deps, {
+      connectionId,
+      itemUrl: mondayItemUrl(mondayAppUrlOf(settings, config.account.slug), event.boardId, event.itemId),
+    });
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "monday"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "monday" }));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync monday.com item ${event.itemId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);
   }
   return c.json({ received: true });

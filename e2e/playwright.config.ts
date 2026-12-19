@@ -15,6 +15,9 @@ import {
   FAKE_NOTION_APP,
   FAKE_NOTION_PORT,
   FAKE_NOTION_URL,
+  FAKE_MONDAY_APP,
+  FAKE_MONDAY_PORT,
+  FAKE_MONDAY_URL,
   FAKE_ADO_PORT,
   FAKE_ADO_URL,
   FAKE_JIRA_URL,
@@ -154,6 +157,21 @@ export default defineConfig({
         FAKE_NOTION_WEBHOOK_URL: `${API_URL}/webhooks/notion`,
         // Under a minute: every call the backend makes refreshes the token first.
         FAKE_NOTION_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-monday.ts",
+      cwd: "../backend",
+      url: `${FAKE_MONDAY_URL}/apps`,
+      env: {
+        FAKE_MONDAY_PORT: String(FAKE_MONDAY_PORT),
+        FAKE_MONDAY_CLIENT_ID: FAKE_MONDAY_APP.clientId,
+        FAKE_MONDAY_CLIENT_SECRET: FAKE_MONDAY_APP.clientSecret,
+        FAKE_MONDAY_SIGNING_SECRET: FAKE_MONDAY_APP.signingSecret,
+        // Under a minute: every call the backend makes refreshes the token first.
+        FAKE_MONDAY_TOKEN_TTL: "30",
       },
       reuseExistingServer: false,
       timeout: 60_000,

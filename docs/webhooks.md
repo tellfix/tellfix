@@ -294,8 +294,9 @@ comments on reports, which Tellfix doesn't have yet.
   `{type: "shortcut", id: null, name: "Shortcut"}`, `{type: "gitlab", id:
   null, name: "GitLab"}`, `{type: "jira", id: null, name: "Jira"}`,
   `{type: "clickup", id: null, name: "ClickUp"}`, `{type: "trello", id:
-  null, name: "Trello"}`, `{type: "asana", id: null, name: "Asana"}` or
-  `{type: "notion", id: null, name: "Notion"}`.
+  null, name: "Trello"}`, `{type: "asana", id: null, name: "Asana"}`,
+  `{type: "notion", id: null, name: "Notion"}` or
+  `{type: "monday", id: null, name: "Monday.com"}`.
 - `change` for a feature is `{from, to, actor}`. The feature is `{id,
   projectId, title, description, status, requestCount, createdAt, updatedAt,
   links: {dashboard}}`.

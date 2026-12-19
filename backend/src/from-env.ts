@@ -235,6 +235,20 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.NOTION_URL && { url: env.NOTION_URL }),
         },
       }),
+    // Tokens are stored (and refreshed), and webhook events are checked with
+    // the signing secret, so monday needs all of them as well as the key.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.MONDAY_CLIENT_ID &&
+      env.MONDAY_CLIENT_SECRET &&
+      env.MONDAY_SIGNING_SECRET && {
+        monday: {
+          clientId: env.MONDAY_CLIENT_ID,
+          clientSecret: env.MONDAY_CLIENT_SECRET,
+          signingSecret: env.MONDAY_SIGNING_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.MONDAY_URL && { url: env.MONDAY_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

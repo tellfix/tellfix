@@ -12,12 +12,13 @@ export type IntegrationProvider =
   | "clickup"
   | "trello"
   | "asana"
-  | "notion";
+  | "notion"
+  | "monday";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion), or, for a webhook,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Monday.com), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -394,6 +395,54 @@ export interface NotionDestinationConfig {
   syncStatus?: boolean;
 }
 
+/** Something on monday.com a destination names (an account, a board, a
+ *  group or a column): monday is called with the id; the name is what it was
+ *  called when picked, for showing. */
+export interface MondayRef {
+  id: string;
+  name: string;
+}
+
+/** A label of a status column, by its id: what monday's API reads and writes
+ *  as the value's `index` (not where the label sits in the list). The id
+ *  stays when the label is renamed or moved. */
+export interface MondayLabelRef {
+  id: number;
+  name: string;
+}
+
+/**
+ * Which status column says an item is done, and with which label. The item
+ * is done while the column holds `done`. A new item starts with `open`, and
+ * a reopened report's item goes back to it; without `open` a reopened item's
+ * status is cleared.
+ */
+export interface MondayStatusMapping {
+  column: MondayRef;
+  done: MondayLabelRef;
+  open?: MondayLabelRef;
+}
+
+export interface MondayDestinationConfig {
+  /** The monday.com account the board is in; `slug` is its subdomain, part
+   *  of every item's link. */
+  account: MondayRef & { slug: string };
+  board: MondayRef;
+  /** The group new items go in. Absent: the board's top group. */
+  group?: MondayRef;
+  /** The group feature requests go in instead. Absent: `group`. */
+  featureGroup?: MondayRef;
+  /** Absent: items are made without a status, and status doesn't sync. */
+  status?: MondayStatusMapping;
+  /** Whether the item's status moving in or out of `done` does the same to
+   *  the report, and the other way round. Absent means on, once there is a
+   *  status column. */
+  syncStatus?: boolean;
+  /** The board webhook monday tells Tellfix about status changes through.
+   *  Absent with sync off, or when monday wouldn't add it. */
+  webhook?: { id: string };
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -410,6 +459,7 @@ export interface DestinationConfigs {
   trello: TrelloDestinationConfig;
   asana: AsanaDestinationConfig;
   notion: NotionDestinationConfig;
+  monday: MondayDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -496,6 +546,16 @@ export interface DestinationInputs {
     importancePropertyId?: string;
     syncStatus?: boolean;
   };
+  /** Ids only: the backend reads the board from monday, names each pick, and
+   *  checks the groups and the status column are the board's and the labels
+   *  the column's. */
+  monday: {
+    boardId: string;
+    groupId?: string;
+    featureGroupId?: string;
+    status?: { columnId: string; doneLabelId: number; openLabelId?: number };
+    syncStatus?: boolean;
+  };
 }
 
 /** Where one project's reports go. One per provider per project, except
@@ -567,6 +627,9 @@ export interface IntegrationsState {
   /** False without our Notion public integration (NOTION_CLIENT_ID and
    *  NOTION_CLIENT_SECRET). Absent from a backend older than Notion. */
   notion?: { available: boolean };
+  /** False without our monday.com app (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET
+   *  and MONDAY_SIGNING_SECRET). Absent from a backend older than monday. */
+  monday?: { available: boolean };
   connections: IntegrationConnection[];
 }
 
@@ -851,4 +914,18 @@ export interface Delivery {
   nextAttemptAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+// What a monday.com connection offers the destination pickers: its boards
+// (each a `MondayRef`), and one board's groups and status columns.
+
+export interface MondayStatusColumn extends MondayRef {
+  /** The column's labels, in monday's order. */
+  labels: Array<MondayLabelRef & { color?: string; isDone?: boolean }>;
+}
+
+/** One board: what the destination step picks from. */
+export interface MondayBoardDetail extends MondayRef {
+  groups: MondayRef[];
+  statusColumns: MondayStatusColumn[];
 }

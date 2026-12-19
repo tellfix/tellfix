@@ -10,6 +10,13 @@ import {
   removeWebhook as removeAsanaWebhook,
   syncWebhook as syncAsanaWebhook,
 } from "../integrations/asana.ts";
+import {
+  isMondayId,
+  prepareMondayDestination,
+  projectWebhookRemover as mondayWebhookRemover,
+  removeWebhook as removeMondayWebhook,
+  syncWebhook as syncMondayWebhook,
+} from "../integrations/monday.ts";
 import { isNotionId, prepareNotionDestination } from "../integrations/notion.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
 import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
@@ -32,7 +39,7 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 export const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion"]);
+const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "monday"]);
 
 const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
 
@@ -202,6 +209,21 @@ const notionConfig = z.object({
   syncStatus: z.boolean().optional(),
 });
 
+/** A monday board's id: digits. */
+const mondayId = z.string().trim().refine(isMondayId, "Not a monday.com id");
+/** A group's or column's id, as monday makes them (`topics`, `status`, `color_mkq1`). */
+const mondayKey = z.string().trim().min(1).max(100);
+/** A status label's id. */
+const mondayLabelId = z.number().int().min(0).max(1000);
+
+const mondayConfig = z.object({
+  boardId: mondayId,
+  groupId: mondayKey.optional(),
+  featureGroupId: mondayKey.optional(),
+  status: z.object({ columnId: mondayKey, doneLabelId: mondayLabelId, openLabelId: mondayLabelId.optional() }).optional(),
+  syncStatus: z.boolean().optional(),
+});
+
 /** A destination to save: the body (`DestinationInputs` for its config) plus
  *  the provider from the path, so `config` narrows on it. */
 
@@ -273,6 +295,12 @@ const destinationSchema = z.discriminatedUnion("provider", [
     enabled: z.boolean().default(true),
   }),
   z.object({
+    provider: z.literal("monday"),
+    connectionId: z.string().min(1),
+    config: mondayConfig,
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
     provider: z.literal("webhook"),
     connectionId: z.string().min(1),
     // The connection is the endpoint; all a project picks is what it's sent.
@@ -318,6 +346,7 @@ const TRELLO_REJECTED = { error: "Trello rejected the connection. Connect Trello
 const CLICKUP_REJECTED = { error: "ClickUp rejected the token. Connect ClickUp again.", code: "needs_reauth" };
 const ASANA_REJECTED = { error: "Asana rejected the connection. Connect Asana again.", code: "needs_reauth" };
 const NOTION_REJECTED = { error: "Notion rejected the connection. Connect Notion again.", code: "needs_reauth" };
+const MONDAY_REJECTED = { error: "monday.com rejected the connection. Connect monday.com again.", code: "needs_reauth" };
 
 /** A project's destinations: /api/projects/:id/destinations. Mounted with the
  *  integrations module. */
@@ -344,7 +373,10 @@ export const destinationsRoute = new Hono<AppEnv>()
   // Asana's project and sections are looked up too, and with sync on, a
   // webhook for the project is added in Asana the same way. Notion's data
   // source schema is read, and each mapped property and option checked
-  // against it.
+  // against it. monday's board is read and the groups, status column and
+  // labels checked against it; with sync on and a status column, a webhook
+  // for the column is added to the board in monday (and the one it replaces
+  // removed).
   .put("/:id/destinations/:provider", async (c) => {
     const prov = provider.safeParse(c.req.param("provider"));
     if (!prov.success) return c.json({ error: "Unknown provider" }, 404);
@@ -469,6 +501,39 @@ export const destinationsRoute = new Hono<AppEnv>()
         return c.json({ error: prepared.error }, prepared.status);
       }
       const row = await integrations.saveDestination({ ...common, provider: "notion", config: prepared.config });
+      return c.json(toDestination(row));
+    }
+    if (input.provider === "monday") {
+      const settings = deps.integrations.monday;
+      if (!settings) return c.json({ error: "monday.com is not configured on this deployment" }, 503);
+      if (conn.status === "needs_reauth") return c.json(MONDAY_REJECTED, 409);
+      const publicUrl = deps.options.publicUrl;
+      const prepared = await prepareMondayDestination(settings, integrations, publicUrl, conn, input.config);
+      if (!prepared.ok) {
+        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        // A rejected token or refresh token has marked the connection already.
+        if (prepared.rejected) return c.json(MONDAY_REJECTED, 409);
+        return c.json({ error: prepared.error }, prepared.status);
+      }
+      const previous = (await integrations.deliveryTargets(access.project.id, { includePaused: true })).find(
+        (t): t is typeof t & { destination: { provider: "monday" } } => t.destination.provider === "monday",
+      );
+      const { config, obsolete } = await syncMondayWebhook(
+        settings,
+        publicUrl,
+        { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
+        previous ?? null,
+      );
+      let row;
+      try {
+        row = await integrations.saveDestination({ ...common, provider: "monday", config });
+      } catch (err) {
+        // A webhook just made, that nothing stored names, would never be removed.
+        const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+        if (made && config.webhook) await removeMondayWebhook(settings, integrations, publicUrl, conn, config.webhook.id);
+        throw err;
+      }
+      if (obsolete) await removeMondayWebhook(settings, integrations, publicUrl, obsolete.conn, obsolete.webhookId);
       return c.json(toDestination(row));
     }
     if (input.provider === "clickup") {
@@ -657,11 +722,17 @@ export const destinationsRoute = new Hono<AppEnv>()
       prov.data === "asana"
         ? await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id, connectionId)
         : null;
+    // And a monday destination's.
+    const removeMondayHook =
+      prov.data === "monday"
+        ? await mondayWebhookRemover(deps.store, deps.integrations.monday, deps.options.publicUrl, access.project.id, connectionId)
+        : null;
     if (connectionId === undefined) {
       const before = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === prov.data);
       await integrations.deleteDestination(access.project.id, prov.data);
       await removeClickupWebhook?.();
       await removeAsanaHook?.();
+      await removeMondayHook?.();
       // Its project leaves the site's webhook.
       if (before?.provider === "jira") await syncJiraWebhook(c.get("deps"), before.connectionId);
       return c.json({ ok: true });
@@ -672,6 +743,7 @@ export const destinationsRoute = new Hono<AppEnv>()
     if (dest) await integrations.deleteDestination(access.project.id, prov.data, dest.id);
     if (dest) await removeClickupWebhook?.();
     if (dest) await removeAsanaHook?.();
+    if (dest) await removeMondayHook?.();
     if (dest?.provider === "jira") await syncJiraWebhook(c.get("deps"), dest.connectionId);
     return c.json({ ok: true });
   });

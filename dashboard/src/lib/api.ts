@@ -44,6 +44,8 @@ import type {
   ClickupTag,
   TrelloLabel,
   AsanaRef,
+  MondayBoardDetail,
+  MondayRef,
   NotionDataSource,
   NotionSchema,
   TrelloRef,
@@ -370,6 +372,16 @@ export const api = {
     req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces/${encodeURIComponent(workspaceId)}/projects`),
   asanaSections: (connectionId: string, projectId: string) =>
     req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-projects/${encodeURIComponent(projectId)}/sections`),
+  /** Returns monday.com's authorize url to send the browser to. */
+  startMondayInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/monday/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a monday.com connection offers the destination pickers.
+  mondayBoards: (connectionId: string) => req<MondayRef[]>(`/api/integrations/connections/${connectionId}/monday-boards`),
+  mondayBoard: (connectionId: string, boardId: string) =>
+    req<MondayBoardDetail>(`/api/integrations/connections/${connectionId}/monday-boards/${encodeURIComponent(boardId)}`),
   /** Returns Notion's authorize url to send the browser to. */
   startNotionInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/notion/install", {

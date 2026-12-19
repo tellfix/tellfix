@@ -12,6 +12,7 @@ import { ClickupDestination } from "../components/ClickupDestination";
 import { TrelloDestination } from "../components/TrelloDestination";
 import { AsanaDestination } from "../components/AsanaDestination";
 import { NotionDestination } from "../components/NotionDestination";
+import { MondayDestination } from "../components/MondayDestination";
 import { GithubDestination } from "../components/GithubDestination";
 import { GitlabDestination } from "../components/GitlabDestination";
 import { JiraDestination } from "../components/JiraDestination";
@@ -332,6 +333,13 @@ export function Settings() {
                 />
                 <NotionDestination
                   key={`notion:${project.id}`}
+                  projectId={project.id}
+                  projectName={project.name}
+                  teamId={project.team.id}
+                  teamName={project.team.name}
+                />
+                <MondayDestination
+                  key={`monday:${project.id}`}
                   projectId={project.id}
                   projectName={project.name}
                   teamId={project.team.id}

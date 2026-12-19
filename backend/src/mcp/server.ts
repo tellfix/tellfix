@@ -42,7 +42,7 @@ export interface ToolContext {
 const STATUSES = ["new", "open", "in_progress", "resolved", "closed"] as const;
 const PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
 const CLOSE_REASONS = ["wont_fix", "duplicate", "not_reproducible", "spam"] as const;
-const PROVIDERS = ["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion"] as const;
+const PROVIDERS = ["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "monday"] as const;
 
 /** The API's limit on one bulk edit, and on one import. */
 const MAX_BULK = 100;
@@ -57,7 +57,7 @@ const SEARCH_RESULTS_MAX = 20;
 // server's instructions, and tool descriptions only say what a tool does.
 const INSTRUCTIONS = `Tellfix collects bug reports and feature requests that users send from a website through the Tellfix widget: what they typed or said, a screenshot, the page, the browser, the page's recent requests and console messages, and a replay of what they did.
 
-Start with list_projects, then list_issues for a project, then get_issue for one report in full. Reports marked forAgent (comments left on the page, unless the site turned that off) are for a coding agent to pick up: when looking for work to do, list those first with list_issues for_agent true. update_issues changes status or priority (close with a reason, or merge duplicates into one report), and send_issue files a report in the project's tracker (GitHub, Azure DevOps, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana, Notion, Slack, Microsoft Teams, Discord, webhook).
+Start with list_projects, then list_issues for a project, then get_issue for one report in full. Reports marked forAgent (comments left on the page, unless the site turned that off) are for a coding agent to pick up: when looking for work to do, list those first with list_issues for_agent true. update_issues changes status or priority (close with a reason, or merge duplicates into one report), and send_issue files a report in the project's tracker (GitHub, Azure DevOps, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Slack, Microsoft Teams, Discord, webhook).
 
 get_issue lists the open reports that look like the same problem. They are suggestions: merge them only when the person you are working for asks, or after checking they are the same problem.
 
@@ -348,7 +348,7 @@ export function createTellfixServer(ctx: ToolContext): McpServer {
       {
         title: "Send a report to a tracker",
         description:
-          "File a report in the trackers its project sends to (GitHub, Azure DevOps, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana, Notion, Slack, Microsoft Teams, Discord, a webhook) now, or retry one that failed. Answers where it landed.",
+          "File a report in the trackers its project sends to (GitHub, Azure DevOps, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Slack, Microsoft Teams, Discord, a webhook) now, or retry one that failed. Answers where it landed.",
         inputSchema: z.object({
           id: z.string().min(1).describe("The report's id."),
           to: z.enum(PROVIDERS).optional().describe("Only this tracker. Leave out for every one the project sends to."),

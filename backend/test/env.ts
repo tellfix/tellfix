@@ -157,4 +157,9 @@ export const testEnv: Record<string, string> = {
   NOTION_CLIENT_ID: "notion-test-client",
   NOTION_CLIENT_SECRET: "notion-client-secret-test",
   NOTION_WEBHOOK_TOKEN: "secret_notion-webhook-test",
+
+  // A monday.com app, against a stubbed fetch (test/monday-fake.ts).
+  MONDAY_CLIENT_ID: "monday-test-client",
+  MONDAY_CLIENT_SECRET: "monday-client-secret-test",
+  MONDAY_SIGNING_SECRET: "monday-signing-secret-test",
 };

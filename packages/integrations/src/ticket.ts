@@ -1042,6 +1042,76 @@ function notionLink(href: string, text: string): NotionRichText {
   return { type: "text", text: { content, link: { url: href } } };
 }
 
+// monday.com updates
+
+/**
+ * The same ticket as the body of a monday.com update, the item's first
+ * comment: items have no description field. monday stores an update's body
+ * as HTML but documents no list of the tags it keeps, so this uses only the
+ * plainest (`p`, `br`, `strong`, `a`, `ul`, `li`): no table, no `img`, no
+ * `pre`. The files go to the update itself (`add_file_to_update`), at its
+ * bottom, so the files in `attached` are named as attached there in place
+ * of their public links; any other file keeps its link. Every value from the
+ * report is escaped, and links are web links only.
+ */
+export function renderTicketMonday(
+  ticket: Ticket,
+  options: { attached?: ReadonlyArray<keyof TicketFiles> } = {},
+): RenderedTicket {
+  const c = contentOf(ticket);
+  // The public links of the files the update holds: each is named, not linked.
+  const attached = new Set(FILE_KEYS.filter((k) => options.attached?.includes(k)).flatMap((k) => ticket.links[k] ?? []));
+  const a = (href: string, text: string) => (attached.has(href) ? `${escapeHtml(text)} (attached below)` : mondayLink(href, text));
+  const parts: string[] = [];
+  if (c.image) {
+    const shown = attached.has(c.image.url) ? "attached below" : mondayLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`);
+    parts.push(`<p><strong>${escapeHtml(c.image.alt)}:</strong> ${shown}</p>`);
+  }
+  if (c.text) parts.push(mondayParagraphs(truncate(c.text, MONDAY_TEXT_MAX)));
+  if (c.transcript) parts.push(`<p><strong>Voice note</strong></p>\n${mondayParagraphs(truncate(c.transcript, MONDAY_TEXT_MAX))}`);
+  else if (c.audio) parts.push(`<p><strong>Voice note:</strong> ${a(c.audio, "Listen to the voice note")}</p>`);
+  if (c.video) parts.push(`<p><strong>Screen recording:</strong> ${a(c.video, "Watch the recording")}</p>`);
+  parts.push(`<ul>${c.details.map(([k, v]) => `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? mondayLink(v.href, v.text) : escapeHtml(v.text)}</li>`).join("")}</ul>`);
+  // No `pre` here, so a stack, a Sentry event and the steps are lists too, a line each.
+  if (c.stack) parts.push(mondayList(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(mondayList("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(mondayList(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(mondayList(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total ? `\n<p>${mondayLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>` : "";
+    parts.push(`${mondayList(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(`<p>${c.links.map((l) => a(l.url, l.label)).join(" · ")}</p>`);
+  return { title: titleFor(ticket), body: parts.join("\n") };
+}
+
+/** What a report's own words may take of the update, as Asana's description. */
+const MONDAY_TEXT_MAX = 20_000;
+
+function mondayParagraphs(s: string): string {
+  return s
+    .split(/\n\s*\n/)
+    .filter((p) => p.trim())
+    .map((p) => `<p>${lines(p.trim())}</p>`)
+    .join("\n");
+}
+
+function mondayList(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const rows = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])];
+  return `<p><strong>${escapeHtml(label)}</strong></p>\n<ul>${rows.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function mondayLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+}
+
 // Slack blocks
 
 /** Block Kit's limits: characters in a header, in a section's text and in

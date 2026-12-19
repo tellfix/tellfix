@@ -7,6 +7,7 @@ import type {
   AzureDevopsDestinationConfig,
   ClickupDestinationConfig,
   TrelloDestinationConfig,
+  MondayDestinationConfig,
   NotionDestinationConfig,
   GithubDestinationConfig,
   GitlabDestinationConfig,
@@ -672,6 +673,49 @@ export function makeNotionDestination(
     connectionId: conn.id,
     provider: "notion",
     config: { ...NOTION_CONFIG, ...over.config },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** A monday.com connection for the Team `userId` owns, its tokens sealed as
+ *  the callback seals them. The defaults are the fake's account and the
+ *  tokens it accepts (test/monday-fake.ts), good for a day. */
+export async function makeMondayConnection(
+  userId: string,
+  tokens: { accessToken?: string; refreshToken?: string; expiresAt?: number } = {},
+  externalId = "9001",
+) {
+  const identity = { teamId: await teamOf(userId), provider: "monday" as const, externalId };
+  return getStore().integrations.saveConnection({
+    ...identity,
+    label: "Fabrikam",
+    auth: "oauth",
+    credentials: await sealStoredTokens(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, identity, {
+      accessToken: tokens.accessToken ?? "mon-access-1",
+      refreshToken: tokens.refreshToken ?? "mon-refresh-1",
+      expiresAt: tokens.expiresAt ?? Date.now() + 86_400_000,
+    }),
+  });
+}
+
+/** The fake's Bugs board, new items in New, done when Status is Done. */
+export const MONDAY_CONFIG: MondayDestinationConfig = {
+  account: { id: "9001", name: "Fabrikam", slug: "fabrikam" },
+  board: { id: "4001", name: "Bugs" },
+  group: { id: "topics", name: "New" },
+  status: { column: { id: "status", name: "Status" }, done: { id: 1, name: "Done" }, open: { id: 0, name: "Working on it" } },
+};
+
+export async function makeMondayDestination(
+  projectId: string,
+  conn: { id: string },
+  over: { config?: Partial<MondayDestinationConfig>; enabled?: boolean } = {},
+) {
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "monday",
+    config: { ...MONDAY_CONFIG, ...over.config },
     enabled: over.enabled ?? true,
   });
 }
