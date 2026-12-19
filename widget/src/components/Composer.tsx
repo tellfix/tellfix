@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
@@ -26,6 +26,12 @@ export interface ComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Whether the form holds something the user typed or said, each time
+   *  that changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 export function Composer({
@@ -38,6 +44,8 @@ export function Composer({
   onCancel,
   onSubmit,
   caption,
+  onDirtyChange,
+  active = true,
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
@@ -56,6 +64,11 @@ export function Composer({
   const dropMicRequest = () => {
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
+
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const canSend =
     !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
@@ -129,6 +142,7 @@ export function Composer({
             onPhaseChange={setVoicePhase}
             onError={() => setTyping(true)}
             autoFocus={!typing}
+            active={active}
           />
         )}
         {typing && (

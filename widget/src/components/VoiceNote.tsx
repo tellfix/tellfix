@@ -34,6 +34,10 @@ export interface VoiceNoteProps {
   autoFocus?: boolean;
   /** Called when starting or stopping a recording fails, so a form can reveal a typing fallback. */
   onError?: (message: string) => void;
+  /** False while the form is put away with its draft (the host closed the
+   *  widget): a recording stops and keeps its clip, a mic prompt still up is
+   *  given up on, and playback pauses. Nothing listens while no one can see. */
+  active?: boolean;
 }
 
 /** Voice capture as the primary way to file a report: one big mic target, bars
@@ -45,6 +49,7 @@ export function VoiceNote({
   onPhaseChange,
   autoFocus,
   onError,
+  active = true,
 }: VoiceNoteProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -165,6 +170,17 @@ export function VoiceNote({
     if (el.paused) void el.play().catch(() => setErr("Playback unavailable"));
     else el.pause();
   };
+
+  // Put away: let go of the mic, keeping what was said so far.
+  useEffect(() => {
+    if (active) return;
+    audioRef.current?.pause();
+    if (recRef.current) void stop();
+    else if (requestRef.current) {
+      requestRef.current = 0;
+      setPhase("idle");
+    }
+  }, [active, stop]);
 
   // Bank each band update into the envelope history. Ref-only, so a talking user
   // doesn't trigger a second render per frame on top of the meter's own.

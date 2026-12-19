@@ -32,8 +32,8 @@ export const REVIEW_STATUS_LABELS: Record<ReviewLinkStatus, string> = {
 
 /**
  * The link to send: the page the reviewer should land on, with the token
- * added to its address. Null when the page isn't an http(s) address. The
- * widget takes the token off the address as the page loads.
+ * added to its address. Null when the page isn't a concrete http(s) address.
+ * The widget takes the token off the address as the page loads.
  */
 export function reviewLinkUrl(page: string, token: string): string | null {
   let url: URL;
@@ -43,15 +43,35 @@ export function reviewLinkUrl(page: string, token: string): string | null {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.hostname.includes("*")) return null;
   url.searchParams.set(REVIEW_LINK_PARAM, token);
   return url.href;
 }
 
 /** The page a new link opens on unless someone picks another: the project's
- *  first allowed site, or nothing for the admin to fill in. */
+ *  first concrete allowed site (skipping wildcards), or nothing for the admin
+ *  to fill in. */
 export function defaultReviewPage(allowedOrigins: readonly string[]): string {
-  const first = allowedOrigins[0];
+  const first = allowedOrigins.find((origin) => origin.length > 0 && !origin.includes("*"));
   return first ? `${first}/` : "";
+}
+
+/** Whether a page address is an http(s) one with a "*" in its host or port,
+ *  as an allowed-origin pattern has (`https://*.myapp.com`,
+ *  `http://localhost:*`). No page lives at one, so it can't take a link. */
+export function hasWildcardHost(page: string): boolean {
+  return /^https?:\/\/[^/?#]*\*/i.test(page.trim());
+}
+
+/** Whether to say why no link shows: the page typed is an origin pattern, or
+ *  it's empty because every allowed site the project has is one. */
+export function showWildcardHint(page: string, allowedOrigins: readonly string[]): boolean {
+  if (hasWildcardHost(page)) return true;
+  return (
+    page.trim() === "" &&
+    defaultReviewPage(allowedOrigins) === "" &&
+    allowedOrigins.some((origin) => origin.includes("*"))
+  );
 }
 
 function day(iso: string): string {

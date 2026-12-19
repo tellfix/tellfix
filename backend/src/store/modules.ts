@@ -5,6 +5,7 @@ export const STORE_MODULES = [
   "auth",
   "teams",
   "triage",
+  "collaboration",
   "features",
   "integrations",
   "billing",

@@ -1,4 +1,7 @@
 @import "tailwindcss";
+/* Scan this package for classes wherever it is built from: the dashboard
+   bundles it from source, and Tailwind would only scan the dashboard. */
+@source "./";
 @import "./styles/primitives.css";
 @import "./styles/tokens.css";
 

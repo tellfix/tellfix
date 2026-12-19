@@ -24,7 +24,7 @@ export async function authorizationHeader(auth: AzureDevopsAuth): Promise<string
 }
 
 interface AdoRequest {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   url: string;
   authorization: string;
   /** JSON, or raw bytes for an attachment upload. */

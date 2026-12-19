@@ -59,6 +59,8 @@ jobs:
       frameworks: ${{ steps.pick.outputs.frameworks }}
       # whether the WordPress plugin's PHP tests run
       wordpress: ${{ steps.pick.outputs.wordpress }}
+      # whether the self-hosted Docker images build and validate
+      docker: ${{ steps.pick.outputs.docker }}
     steps:
       # A push's files come from git (a pull request's come from the API), as
       # in `changes`: against the commit main was at before the push.
@@ -128,6 +130,20 @@ jobs:
             # API's paths to the API, as the Worker's config does
             backend:
               - deploy/Caddyfile
+            # what the self-hosted Docker images package and how they build
+            docker:
+              - Dockerfile
+              - .dockerignore
+              - compose.yaml
+              - compose.behind-proxy.yaml
+              - deploy/Caddyfile
+              - package.json
+              - pnpm-lock.yaml
+              - pnpm-workspace.yaml
+              - backend/**
+              - dashboard/**
+              - widget/**
+              - packages/**
       - id: pick
         env:
           ALL: ${{ github.event_name != 'pull_request' || steps.filter.outputs.everything == 'true' }}
@@ -139,6 +155,7 @@ jobs:
           CLI: ${{ steps.filter.outputs.cli == 'true' }}
           BACKEND: ${{ steps.filter.outputs.backend == 'true' }}
           WORDPRESS: ${{ steps.filter.outputs.wordpress == 'true' }}
+          DOCKER: ${{ steps.filter.outputs.docker == 'true' }}
         run: |
           if [ "$ALL" = true ]; then
             echo "packages=-r" >> "$GITHUB_OUTPUT"
@@ -146,6 +163,7 @@ jobs:
             echo "e2e=true" >> "$GITHUB_OUTPUT"
             echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
             echo "wordpress=true" >> "$GITHUB_OUTPUT"
+            echo "docker=true" >> "$GITHUB_OUTPUT"
           else
             packages="--filter=...[HEAD^1]"
             [ "$WIDGET" = true ] && packages="$packages --filter=@tellfix/widget"
@@ -160,6 +178,7 @@ jobs:
             echo "e2e=$E2E" >> "$GITHUB_OUTPUT"
             echo "frameworks=$FRAMEWORKS" >> "$GITHUB_OUTPUT"
             echo "wordpress=$WORDPRESS" >> "$GITHUB_OUTPUT"
+            echo "docker=$DOCKER" >> "$GITHUB_OUTPUT"
           fi
 
   # The small checks in one job. --no-bail runs every package even after one
@@ -235,6 +254,98 @@ jobs:
           pnpm $PACKAGES $deps --if-present build
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
+
+  # Self-hosted Docker images (production runs on Cloudflare; these are for
+  # self-hosters): validate the Compose configs, build migrate/api/web, and
+  # check the api runs on Node 24 and answers /health through Caddy, which
+  # serves the dashboard and widget.js. bake-action, not a `run:` step, so the
+  # GitHub cache gets its runtime token; one cache scope per target so they
+  # don't overwrite each other. Pull requests (forks too, no secrets) read
+  # main's cache and only main writes it, so PR runs don't fill the repo's
+  # cache quota that every job's node_modules shares.
+  docker:
+    needs: scope
+    if: needs.scope.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Validate Compose configuration
+        run: |
+          cp backend/.env.example backend/.env
+          docker compose config --quiet
+          EDGE_NETWORK=edge docker compose -f compose.yaml -f compose.behind-proxy.yaml config --quiet
+      - name: Build migrate, api, and web images
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          source: .
+          files: compose.yaml
+          provenance: false
+          targets: migrate,api,web
+          set: |
+            migrate.cache-from=type=gha,scope=docker-migrate
+            api.cache-from=type=gha,scope=docker-api
+            web.cache-from=type=gha,scope=docker-web
+            ${{ github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate' || '' }}
+            ${{ github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=max,scope=docker-api' || '' }}
+            ${{ github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=max,scope=docker-web' || '' }}
+            migrate.output=type=cacheonly
+            api.tags=tellfix-ci-api:test
+            api.output=type=docker
+            web.tags=tellfix-ci-web:test
+            web.output=type=docker
+      - name: Verify built images
+        run: |
+          node_version="$(docker run --rm --entrypoint node tellfix-ci-api:test -v)"
+          echo "api image Node version: $node_version"
+          case "$node_version" in
+            v24.*) ;;
+            *)
+              echo "::error::Expected Node v24 in api image, got $node_version"
+              exit 1
+              ;;
+          esac
+          docker run --rm --entrypoint sh tellfix-ci-web:test -c '
+            set -eu
+            for f in /srv/app/widget.js /srv/app/widget-capture.js /srv/app/index.html; do
+              test -s "$f" || { echo "Missing or empty asset: $f" >&2; exit 1; }
+            done
+          '
+          docker run --rm --entrypoint caddy tellfix-ci-web:test validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      # /health needs no database, so the api starts on a throwaway secret and
+      # an unreachable DATABASE_URL; the image's own HEALTHCHECK says when it's up.
+      - name: Start api and web, and probe them
+        run: |
+          docker network create tellfix-ci
+          docker run -d --name api --network tellfix-ci \
+            -e AUTH_SECRET=ci-smoke -e DATABASE_URL=postgres://tellfix:tellfix@db.invalid:5432/tellfix \
+            tellfix-ci-api:test
+          for _ in $(seq 30); do
+            status="$(docker inspect -f '{{.State.Health.Status}}' api)"
+            [ "$status" = starting ] || break
+            sleep 2
+          done
+          if [ "$status" != healthy ]; then
+            echo "::error::api container is $status"
+            docker logs api
+            exit 1
+          fi
+          docker run -d --name web --network tellfix-ci -e APP_HOST=:80 -p 127.0.0.1:8080:80 tellfix-ci-web:test
+          for _ in $(seq 15); do
+            curl -fsS http://127.0.0.1:8080/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"ok":true'
+          curl -fsS -o /dev/null http://127.0.0.1:8080/widget.js
+          curl -fsS http://127.0.0.1:8080/some/dashboard/route | grep -qi '<!doctype html'
+      - name: Container logs
+        if: failure()
+        run: for c in api web; do docker logs "$c" || :; done
 
   # The WordPress plugin (integrations/wordpress) is PHP, outside pnpm: its
   # unit tests run under PHPUnit with Brain Monkey standing in for WordPress,

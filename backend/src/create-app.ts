@@ -10,6 +10,7 @@ import { apiAuth } from "./middleware/apiAuth.ts";
 import { requireSubscription } from "./middleware/requireSubscription.ts";
 import { authError, AUTH_ERROR_PATH } from "./routes/auth-error.ts";
 import { billing } from "./routes/billing.ts";
+import { issueCommentsRoute, projectTagsRoute } from "./routes/collaboration.ts";
 import { dashboardRoute } from "./routes/dashboard.ts";
 import { destinationsRoute } from "./routes/destinations.ts";
 import { createExtensionRoute } from "./routes/extension.ts";
@@ -34,6 +35,7 @@ import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
+  azureDevopsWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
@@ -46,7 +48,7 @@ import {
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
-export type { AppDeps, AppOptions, AuthOptions, BillingOptions } from "./deps.ts";
+export type { AppDeps, AppOptions, AuthOptions, BillingOptions, ProxyTrust } from "./deps.ts";
 
 /** API paths any origin may call: OAuth's, which take no cookie. */
 const OPEN_CORS_PATHS = new Set([
@@ -94,6 +96,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   if (deps.billing) app.route("/webhooks", dodoWebhook);
   if (store.integrations) {
     app.route("/webhooks", githubWebhook);
+    app.route("/webhooks", azureDevopsWebhook);
     app.route("/webhooks", slackWebhook);
     app.route("/webhooks", jiraWebhook);
     app.route("/webhooks", linearWebhook);
@@ -177,6 +180,10 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/api/issues", issuesRoute);
     app.route("/api/files", filesRoute);
     if (store.triage) app.route("/api/issues", triageRoute);
+    if (store.collaboration) {
+      app.route("/api/projects", projectTagsRoute);
+      app.route("/api/issues", issueCommentsRoute);
+    }
     if (store.features) {
       // /api/projects/:projectId/features and /api/features/:id
       app.route("/api", featuresRoute);
