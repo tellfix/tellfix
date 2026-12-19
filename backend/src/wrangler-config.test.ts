@@ -133,4 +133,26 @@ describe("the production Worker config", () => {
     expect(config.triggers?.crons).toContain("30 3 * * *");
     expect(config.vars?.RETENTION_DAYS).toBe("365");
   });
+
+  it("sets trustedProxy to cloudflare in src/worker.ts", async () => {
+    const { createApp } = await import("./create-app.ts");
+    const mockCreateApp = vi.mocked(createApp);
+    mockCreateApp.mockClear();
+    mockCreateApp.mockReturnValueOnce({
+      fetch: vi.fn(async () => new Response("ok")),
+    } as unknown as ReturnType<typeof createApp>);
+
+    const bindings = { HYPERDRIVE: { connectionString: "postgres://stub" }, FILES: {} } as Parameters<
+      typeof worker.fetch
+    >[1];
+    const ctx = {
+      waitUntil: vi.fn(),
+      passThroughOnException: vi.fn(),
+      props: {},
+    } as Parameters<typeof worker.fetch>[2];
+
+    await worker.fetch(new Request("https://app.tellfix.app/health"), bindings, ctx);
+    expect(mockCreateApp).toHaveBeenCalledTimes(1);
+    expect(mockCreateApp.mock.calls[0]?.[0].options.trustedProxy).toBe("cloudflare");
+  });
 });

@@ -55,11 +55,14 @@ function withEmailer(emailer: Emailer | undefined): { emailer?: Emailer } {
 }
 
 function depsFor(bindings: Bindings) {
+  const base = fromEnv();
   return {
-    ...fromEnv(),
+    ...base,
     ...withEmailer(workersEmailer(env.EMAIL_DRIVER, bindings.EMAIL, env.EMAIL_FROM)),
     store: lazyStore(currentStore),
     storage: new R2BucketStorage(bindings.FILES, { publicUrl: env.PUBLIC_API_URL }),
+    // Cloudflare Workers always runs behind Cloudflare's edge, which sets CF-Connecting-IP.
+    options: { ...base.options, trustedProxy: "cloudflare" as const },
   };
 }
 

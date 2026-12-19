@@ -1,4 +1,5 @@
 import { isReviewerCode, isReviewerEmail } from "./auth/reviewer.ts";
+import type { TrustedProxy } from "./lib/rate-limit.ts";
 import { isEncryptionKey } from "./store/credentials.ts";
 import { parseAutoPauseAfter } from "./store/webhook-health.ts";
 
@@ -46,6 +47,22 @@ function wholeDays(name: string, unset = 0): number {
   if (!value) return unset;
   if (!/^\d+$/.test(value)) throw new Error(`${name} must be a whole number of days (0 keeps forever); got "${value}"`);
   return Number(value);
+}
+
+/** How the server trusts reverse-proxy headers: "none" (default, direct socket
+ *  peer IP), "cloudflare" (CF-Connecting-IP), or a positive whole number of
+ *  trusted proxies in front (picks the N-th address from the right of
+ *  X-Forwarded-For). */
+function parseTrustedProxy(name: string): TrustedProxy {
+  const raw = process.env[name];
+  const value = (raw ?? "").trim().toLowerCase();
+  if (!value || value === "none") return "none";
+  if (value === "cloudflare") return "cloudflare";
+  if (/^\d+$/.test(value)) {
+    const hops = Number(value);
+    if (hops >= 1) return hops;
+  }
+  throw new Error(`${name} must be "none", "cloudflare", or a positive whole number of proxy hops; got "${raw}"`);
 }
 
 // Where data and uploaded files live. Each driver needs only its own settings,
@@ -117,6 +134,12 @@ export const env = {
 
   // Public base URL of this API - used to build local file URLs (STORAGE_DRIVER=local).
   PUBLIC_API_URL: process.env.PUBLIC_API_URL ?? "http://localhost:8787",
+
+  // How client IPs are extracted for rate limiting and grant audit logs:
+  // "none" (default, direct socket IP), "cloudflare" (CF-Connecting-IP; set
+  // automatically on Workers in src/worker.ts), or a positive whole number of
+  // trusted reverse proxies in front (N-th entry from the right of X-Forwarded-For).
+  TRUSTED_PROXY: parseTrustedProxy("TRUSTED_PROXY"),
 
   // A built dashboard for this API to serve itself (e.g. "dashboard", relative
   // to the backend package folder). Unset: the dashboard is hosted elsewhere.

@@ -1,12 +1,18 @@
 import type { ApiToken, CreatedApiToken, DeviceAuthorization, DeviceGrant, Project } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { app } from "../src/app.ts";
+import { createApp } from "../src/create-app.ts";
+import { fromEnv } from "../src/from-env.ts";
 import { DEVICE_GRANT_TYPE } from "../src/routes/oauth.ts";
 import { getStore } from "../src/store/index.ts";
 import { CLI_TOKEN_IDLE_MS, DEVICE_CODE_LIFETIME_MS, POLL_INTERVAL_MS } from "../src/store/token-rules.ts";
 import { addMember, authCookie, makeProject, makeToken, makeUser, teamOf } from "./helpers.ts";
 import { testDeps } from "./harness.ts";
+
+// Socketless app.request() tests trust 1 proxy hop so distinct X-Forwarded-For
+// addresses keep each login in its own rate-limit bucket and populate grant.ip.
+const baseDeps = fromEnv();
+const app = createApp({ ...baseDeps, options: { ...baseDeps.options, trustedProxy: 1 } });
 
 // API tokens and `tellfix login`: the device login from the CLI's first
 // request to its first authenticated one, what a token can then reach, and

@@ -136,3 +136,24 @@ describe("INGEST_RATE_LIMIT_*", () => {
     await expect(loadEnv({ INGEST_RATE_LIMIT_PER_PROJECT: "1.5" })).rejects.toThrow(/INGEST_RATE_LIMIT_PER_PROJECT must be/);
   });
 });
+
+describe("TRUSTED_PROXY", () => {
+  it("defaults to none when unset or blank", async () => {
+    expect((await loadEnv({})).TRUSTED_PROXY).toBe("none");
+    expect((await loadEnv({ TRUSTED_PROXY: "  " })).TRUSTED_PROXY).toBe("none");
+    expect((await loadEnv({ TRUSTED_PROXY: "NONE" })).TRUSTED_PROXY).toBe("none");
+  });
+
+  it("accepts cloudflare or a positive hop count", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "Cloudflare" })).TRUSTED_PROXY).toBe("cloudflare");
+    expect((await loadEnv({ TRUSTED_PROXY: "1" })).TRUSTED_PROXY).toBe(1);
+    expect((await loadEnv({ TRUSTED_PROXY: "2" })).TRUSTED_PROXY).toBe(2);
+  });
+
+  it("refuses 0, negative numbers, decimals, and unknown modes", async () => {
+    for (const bad of ["0", "-1", "1.5", "nginx", "true"]) {
+      vi.unstubAllEnvs();
+      await expect(loadEnv({ TRUSTED_PROXY: bad })).rejects.toThrow(/TRUSTED_PROXY must be/);
+    }
+  });
+});

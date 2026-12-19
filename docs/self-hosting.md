@@ -74,7 +74,7 @@ accounts let past the paywall without a subscription).
 | A Reply-To on the email Tellfix sends | `EMAIL_REPLY_TO` |
 | A waitlist form on your own site | `MARKETING_ORIGIN`, the comma-separated origins allowed to POST `/waitlist` |
 | Bigger or smaller uploads | `MAX_SCREENSHOT_BYTES` (5 MB), `MAX_AUDIO_BYTES` (10 MB), `MAX_VIDEO_BYTES` (50 MB), `MAX_SESSION_BYTES` (15 MB) |
-| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas. The client IP comes from `CF-Connecting-IP` or `X-Forwarded-For`, so put a proxy that sets it in front |
+| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas. Set `TRUSTED_PROXY` to `"none"` (default, direct socket IP), `"cloudflare"` (`CF-Connecting-IP`; set automatically on Cloudflare Workers), or a positive whole number of trusted reverse proxies in front (e.g. `1` behind Caddy/nginx, reading the N-th entry from the right of `X-Forwarded-For`) |
 | Another port for the Node server | `PORT` (default 8787) |
 | Delete old reports | `RETENTION_DAYS` (below; default 0, which keeps every report) |
 | Delete old webhook de-duplication ids | `WEBHOOK_EVENTS_RETENTION_DAYS` (below; default 30; 0 keeps them forever) |

@@ -424,7 +424,7 @@ async function startConnect(c: Context<ShopifyEnv>) {
     c.header("Retry-After", String(check.retryAfterSeconds));
     return c.json({ error: "Too many tries: wait a minute" }, 429);
   }
-  const ip = clientIp(c as unknown as Context<AppEnv>);
+  const ip = clientIp(c);
   const deviceCode = newDeviceCode();
   const grant = await newGrant(
     requireModule(c.get("store"), "tokens"),

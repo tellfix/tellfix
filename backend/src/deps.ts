@@ -7,11 +7,13 @@ import type { Emailer } from "./email/types.ts";
 import { createIntegrations, type Integrations, type IntegrationsOptions } from "./integrations/registry.ts";
 import { billingConfigured, type DodoSettings } from "./lib/dodo.ts";
 import { openAiEmbedder, type Embedder } from "./lib/embeddings.ts";
-import { memoryHitCounter, type HitCounter, type RateRule } from "./lib/rate-limit.ts";
+import { memoryHitCounter, type HitCounter, type RateRule, type TrustedProxy } from "./lib/rate-limit.ts";
 import type { ShopifyOptions } from "./lib/shopify.ts";
 import type { Storage } from "./storage/types.ts";
 import type { AuthStore, BillingStore, Store } from "./store/types.ts";
 import type { Transcriber } from "./transcription/index.ts";
+
+export type { TrustedProxy } from "./lib/rate-limit.ts";
 
 /** Settings every deployment has. */
 export interface AppOptions {
@@ -36,6 +38,10 @@ export interface AppOptions {
    *  (in memory, per instance, without one); `null` turns one off.
    *  Default `DEFAULT_INGEST_RATE_LIMIT`. */
   ingestRateLimit?: Partial<IngestRateLimit>;
+  /** How `clientIp` extracts the caller's IP: `"none"` (default, direct socket
+   *  peer IP), `"cloudflare"` (`CF-Connecting-IP`), or a positive integer hop
+   *  count for rightmost `X-Forwarded-For` parsing. */
+  trustedProxy?: TrustedProxy;
 }
 
 /** How many reports `/ingest` takes before it answers 429. */
@@ -171,12 +177,17 @@ export interface ResolvedOptions extends AppOptions {
   limits: IngestLimits;
   transcriptionTimeoutMs: number;
   ingestRateLimit: IngestRateLimit;
+  trustedProxy: TrustedProxy;
 }
 
 /** Fills in defaults and refuses combinations that cannot work. */
 export function resolveDeps(deps: AppDeps): Deps {
   const { store, options } = deps;
   if (!options.secret) throw new Error("createApp needs options.secret");
+  const trustedProxy = options.trustedProxy ?? "none";
+  if (typeof trustedProxy === "number" && (!Number.isInteger(trustedProxy) || trustedProxy < 1)) {
+    throw new Error(`options.trustedProxy must be "none", "cloudflare", or a positive integer; got ${trustedProxy}`);
+  }
 
   let auth: ResolvedAuth | null = null;
   if (deps.auth) {
@@ -267,6 +278,7 @@ export function resolveDeps(deps: AppDeps): Deps {
       limits: { ...DEFAULT_INGEST_LIMITS, ...options.limits },
       transcriptionTimeoutMs: options.transcriptionTimeoutMs ?? DEFAULT_TRANSCRIPTION_TIMEOUT_MS,
       ingestRateLimit: { ...DEFAULT_INGEST_RATE_LIMIT, ...options.ingestRateLimit },
+      trustedProxy,
     },
   };
 }

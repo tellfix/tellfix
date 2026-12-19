@@ -67,3 +67,26 @@ describe("fromEnv: INGEST_RATE_LIMIT_*", () => {
     });
   });
 });
+
+describe("fromEnv: TRUSTED_PROXY", () => {
+  const trustedProxy = async (vars: Record<string, string>) =>
+    resolveDeps((await loadFromEnv({ AUTH_SECRET: "test-secret", ...vars }))()).options.trustedProxy;
+
+  it("defaults to none when unset", async () => {
+    expect(await trustedProxy({})).toBe("none");
+  });
+
+  it("wires cloudflare and positive hop counts", async () => {
+    expect(await trustedProxy({ TRUSTED_PROXY: "cloudflare" })).toBe("cloudflare");
+    expect(await trustedProxy({ TRUSTED_PROXY: "2" })).toBe(2);
+  });
+
+  it("rejects invalid numeric trustedProxy in resolveDeps", async () => {
+    const deps = (await loadFromEnv({ AUTH_SECRET: "test-secret" }))();
+    for (const bad of [0, -1, 1.5, Number.NaN]) {
+      expect(() => resolveDeps({ ...deps, options: { ...deps.options, trustedProxy: bad } })).toThrow(
+        /options\.trustedProxy/,
+      );
+    }
+  });
+});

@@ -46,7 +46,7 @@ import {
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
-export type { AppDeps, AppOptions, AuthOptions, BillingOptions } from "./deps.ts";
+export type { AppDeps, AppOptions, AuthOptions, BillingOptions, TrustedProxy } from "./deps.ts";
 
 /** API paths any origin may call: OAuth's, which take no cookie. */
 const OPEN_CORS_PATHS = new Set([

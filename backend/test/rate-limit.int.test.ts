@@ -1,7 +1,10 @@
+import type { AddressInfo } from "node:net";
+
+import { serve } from "@hono/node-server";
 import { describe, expect, it } from "vitest";
 
 import { createApp } from "../src/create-app.ts";
-import type { IngestRateLimit } from "../src/deps.ts";
+import type { IngestRateLimit, TrustedProxy } from "../src/deps.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { getStore } from "../src/store/index.ts";
 import { makeProject, makeUser } from "./helpers.ts";
@@ -32,9 +35,12 @@ function form(projectKey: string) {
 }
 
 /** The env-built app (its store counts) with these limits. */
-function appWith(ingestRateLimit: Partial<IngestRateLimit>) {
+function appWith(ingestRateLimit: Partial<IngestRateLimit>, trustedProxy?: TrustedProxy) {
   const deps = fromEnv();
-  return createApp({ ...deps, options: { ...deps.options, ingestRateLimit } });
+  return createApp({
+    ...deps,
+    options: { ...deps.options, ingestRateLimit, ...(trustedProxy !== undefined && { trustedProxy }) },
+  });
 }
 
 const minute = 60_000;
@@ -42,7 +48,7 @@ const minute = 60_000;
 describe("POST /ingest rate limits", () => {
   it("answers 429 with Retry-After once one IP has sent its share", async () => {
     const project = await makeProject((await makeUser()).id);
-    const app = appWith({ perIp: { max: 2, windowMs: 10 * minute }, perProject: null });
+    const app = appWith({ perIp: { max: 2, windowMs: 10 * minute }, perProject: null }, "cloudflare");
     const send = (ip: string, headers: Record<string, string> = {}) =>
       app.request("/ingest", {
         method: "POST",
@@ -66,7 +72,7 @@ describe("POST /ingest rate limits", () => {
   });
 
   it("limits an IP before reading what it sent", async () => {
-    const app = appWith({ perIp: { max: 1, windowMs: minute }, perProject: null });
+    const app = appWith({ perIp: { max: 1, windowMs: minute }, perProject: null }, 1);
     const junk = () =>
       app.request("/ingest", { method: "POST", body: new FormData(), headers: { "x-forwarded-for": "198.51.100.7" } });
     expect((await junk()).status).toBe(400);
@@ -81,10 +87,76 @@ describe("POST /ingest rate limits", () => {
     }
   });
 
+  it("ignores spoofed proxy headers in default none mode and rate-limits by socket peer IP", async () => {
+    const project = await makeProject((await makeUser()).id);
+    const app = appWith({ perIp: { max: 2, windowMs: minute }, perProject: null });
+    const server = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+    await new Promise<void>((resolve) => server.once("listening", resolve));
+    const { port } = server.address() as AddressInfo;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const cfStatuses: number[] = [];
+      for (let i = 1; i <= 4; i++) {
+        const res = await fetch(`${baseUrl}/ingest`, {
+          method: "POST",
+          headers: { "cf-connecting-ip": `198.51.100.${i}` },
+          body: form(project.key),
+        });
+        cfStatuses.push(res.status);
+      }
+      expect(cfStatuses).toEqual([201, 201, 429, 429]);
+
+      const xffStatuses: number[] = [];
+      for (let i = 1; i <= 4; i++) {
+        const res = await fetch(`${baseUrl}/ingest`, {
+          method: "POST",
+          headers: { "x-forwarded-for": `203.0.113.${i}, 198.51.100.50` },
+          body: form(project.key),
+        });
+        xffStatuses.push(res.status);
+      }
+      expect(xffStatuses).toEqual([429, 429, 429, 429]);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
+  });
+
+  it("uses the N-th rightmost X-Forwarded-For hop and ignores spoofed leftmost entries and CF-Connecting-IP", async () => {
+    const project = await makeProject((await makeUser()).id);
+    const app = appWith({ perIp: { max: 2, windowMs: minute }, perProject: null }, 1);
+    const statuses: number[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const res = await app.request("/ingest", {
+        method: "POST",
+        body: form(project.key),
+        headers: {
+          "cf-connecting-ip": `192.0.2.${i}`,
+          "x-forwarded-for": `203.0.113.${i}, 198.51.100.50`,
+        },
+      });
+      statuses.push(res.status);
+    }
+    expect(statuses).toEqual([201, 201, 429, 429]);
+  });
+
+  it("in cloudflare mode, ignores X-Forwarded-For when CF-Connecting-IP is absent", async () => {
+    const project = await makeProject((await makeUser()).id);
+    const app = appWith({ perIp: { max: 1, windowMs: minute }, perProject: null }, "cloudflare");
+    for (let i = 0; i < 3; i++) {
+      const res = await app.request("/ingest", {
+        method: "POST",
+        body: form(project.key),
+        headers: { "x-forwarded-for": "198.51.100.7" },
+      });
+      expect(res.status).toBe(201);
+    }
+  });
+
   it("caps one project across every IP, and leaves other projects alone", async () => {
     const user = await makeUser();
     const [busy, quiet] = [await makeProject(user.id), await makeProject(user.id)];
-    const app = appWith({ perIp: null, perProject: { max: 2, windowMs: minute } });
+    const app = appWith({ perIp: null, perProject: { max: 2, windowMs: minute } }, "cloudflare");
     const send = (key: string, ip: string) =>
       app.request("/ingest", { method: "POST", body: form(key), headers: { "cf-connecting-ip": ip } });
 
@@ -110,7 +182,7 @@ describe("POST /ingest rate limits", () => {
     const project = await makeProject((await makeUser()).id);
     // Two apps over one store: two replicas, or two Workers isolates.
     const limit = { perIp: { max: 1, windowMs: minute }, perProject: null };
-    const [one, two] = [appWith(limit), appWith(limit)];
+    const [one, two] = [appWith(limit, "cloudflare"), appWith(limit, "cloudflare")];
     const send = (app: typeof one) =>
       app.request("/ingest", { method: "POST", body: form(project.key), headers: { "cf-connecting-ip": "192.0.2.9" } });
 
@@ -123,7 +195,11 @@ describe("POST /ingest rate limits", () => {
     const { projects, issues } = getStore();
     const limit = { perIp: { max: 1, windowMs: minute }, perProject: null };
     const { storage, options } = fromEnv();
-    const app = createApp({ store: { projects, issues }, storage, options: { ...options, ingestRateLimit: limit } });
+    const app = createApp({
+      store: { projects, issues },
+      storage,
+      options: { ...options, ingestRateLimit: limit, trustedProxy: "cloudflare" },
+    });
     const project = await makeProject((await makeUser()).id);
     const send = () =>
       app.request("/ingest", { method: "POST", body: form(project.key), headers: { "cf-connecting-ip": "192.0.2.10" } });

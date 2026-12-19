@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { app } from "../src/app.ts";
-import { stored } from "./harness.ts";
+import { createApp } from "../src/create-app.ts";
 import * as emailModule from "../src/email/index.ts";
+import { fromEnv } from "../src/from-env.ts";
+import { stored } from "./harness.ts";
 
-// Distinct source IPs keep each request in its own rate-limit bucket (the route
-// keys the in-memory limiter off x-forwarded-for).
+// Socketless app.request() tests trust 1 proxy hop so distinct X-Forwarded-For
+// addresses keep each request in its own rate-limit bucket.
+const deps = fromEnv();
+const app = createApp({ ...deps, options: { ...deps.options, trustedProxy: 1 } });
+
 function post(email: unknown, ip = "10.0.0.1") {
   return app.request("/waitlist", {
     method: "POST",

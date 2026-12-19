@@ -1,3 +1,6 @@
+import { getConnInfo } from "@hono/node-server/conninfo";
+import type { Context } from "hono";
+
 import type { RateLimitStore } from "../store/types.ts";
 
 // Rate limits for public endpoints. Two kinds:
@@ -89,8 +92,62 @@ export async function checkRateLimit(
   };
 }
 
-/** Who is asking, as the proxy in front reports it. */
-export function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
-  const fwd = c.req.header("x-forwarded-for");
-  return c.req.header("cf-connecting-ip") || fwd?.split(",")[0]?.trim() || "unknown";
+/** How `clientIp` extracts the caller's address:
+ *  - `"none"` (default): ignore proxy headers; use the direct socket peer IP.
+ *  - `"cloudflare"`: trust `CF-Connecting-IP` (Cloudflare edge / Workers).
+ *  - positive integer `N`: trust `N` reverse proxies in front and pick the
+ *    `N`-th entry from the right of `X-Forwarded-For` (the address added by
+ *    the outermost trusted proxy), ignoring client-prepended leftmost entries
+ *    and `CF-Connecting-IP`. */
+export type TrustedProxy = "none" | "cloudflare" | number;
+
+/** Minimal Hono-compatible context `clientIp` reads headers, proxy config, and
+ *  (on Node) socket peer info from. */
+export interface ClientIpContext {
+  req: { header: (name: string) => string | undefined };
+  get?: (key: "deps") => { options: { trustedProxy: TrustedProxy } } | undefined;
+  env?: unknown;
+}
+
+const IPV4_MAPPED_IPV6 = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i;
+
+function normalizeIp(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const mapped = IPV4_MAPPED_IPV6.exec(trimmed);
+  return mapped ? mapped[1] : trimmed;
+}
+
+function peerIp(c: ClientIpContext): string | undefined {
+  try {
+    return normalizeIp(getConnInfo(c as Context).remote.address);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Who is asking, according to `options.trustedProxy` (default `"none"`). */
+export function clientIp(c: ClientIpContext, trustedProxy?: TrustedProxy): string {
+  const mode = trustedProxy ?? c.get?.("deps")?.options.trustedProxy ?? "none";
+
+  if (mode === "cloudflare") {
+    return normalizeIp(c.req.header("cf-connecting-ip")) ?? peerIp(c) ?? "unknown";
+  }
+
+  if (typeof mode === "number" && Number.isInteger(mode) && mode >= 1) {
+    const fwd = c.req.header("x-forwarded-for");
+    if (fwd) {
+      const entries = fwd
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (entries.length >= mode) {
+        const ip = normalizeIp(entries[entries.length - mode]);
+        if (ip) return ip;
+      }
+    }
+    return peerIp(c) ?? "unknown";
+  }
+
+  return peerIp(c) ?? "unknown";
 }
