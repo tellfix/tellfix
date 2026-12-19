@@ -425,10 +425,20 @@ describe("a report from a native app", () => {
     expect(environmentMeta({ ...app, component })).toContainEqual(row);
   });
 
-  it("opens only a web address, never a deep link or nothing", () => {
+  it("opens only a valid http or https address, never a deep link, custom scheme, relative path, or unparseable string", () => {
     expect(openableUrl(app)).toBeNull();
     expect(openableUrl({ url: "acme://checkout" })).toBeNull();
+    expect(openableUrl({ url: "custom-handler://example/test" })).toBeNull();
+    expect(openableUrl({ url: "javascript:alert(1)" })).toBeNull();
+    expect(openableUrl({ url: "  javascript:alert(1)  " })).toBeNull();
+    expect(openableUrl({ url: "/api/auth/signout" })).toBeNull();
+    expect(openableUrl({ url: "//example.com/path" })).toBeNull();
+    expect(openableUrl({ url: "http://" })).toBeNull();
+    expect(openableUrl({ url: "not a url" })).toBeNull();
+    expect(openableUrl({ url: "   " })).toBeNull();
+    expect(openableUrl({ url: "http://acme.test/x" })).toBe("http://acme.test/x");
     expect(openableUrl({ url: "https://acme.test/x" })).toBe("https://acme.test/x");
+    expect(openableUrl({ url: "  https://acme.test/x  " })).toBe("https://acme.test/x");
   });
 
   it("puts no empty path under a row, and names the screen when the title is the note", () => {

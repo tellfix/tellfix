@@ -5,7 +5,7 @@ import { componentText } from "@tellfix/cli/src/timeline.ts";
 
 export { isAppReport };
 
-import { cleanIdentity } from "./reporter";
+import { cleanIdentity, fieldHref } from "./reporter";
 
 /** Precomputed display and search fields for a report row, built once per
  *  Issue so keystrokes and row renders avoid repeated URL parsing and string
@@ -169,10 +169,10 @@ export function placeLine(issue: Pick<Issue, "text" | "metadata">): string {
   return isAppReport(metadata) ? metadata.title.trim() : pagePath(metadata.url);
 }
 
-/** The address to open from the report's header: a web page's, never an
- *  app's deep link, which a browser can't open. */
+/** The address to open from the report's header: only a valid http(s) URL,
+ *  never a deep link, custom scheme, relative path, or unparseable value. */
 export function openableUrl(metadata: Pick<CapturedMetadata, "url">): string | null {
-  return /^https?:\/\//i.test(metadata.url) ? metadata.url : null;
+  return fieldHref({ type: "url", value: metadata.url });
 }
 
 /** The report's Environment rows in the side panel: where it was sent from
