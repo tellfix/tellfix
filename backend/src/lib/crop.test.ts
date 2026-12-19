@@ -1,73 +1,8 @@
-import { createDeflate } from "node:zlib";
+import { createDeflate, deflateSync } from "node:zlib";
 import { decode, encode } from "fast-png";
 import { describe, expect, it } from "vitest";
 
-import { cropRegion } from "./crop.ts";
-
-/** CRC32 table for constructing valid PNG chunks in tests. */
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) {
-      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    }
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-function crc32(bytes: Uint8Array): number {
-  let c = 0xffffffff;
-  for (const b of bytes) {
-    c = (CRC_TABLE[(c ^ b) & 0xff] ?? 0) ^ (c >>> 8);
-  }
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-function pngChunk(type: string, data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(12 + data.length);
-  const view = new DataView(out.buffer);
-  view.setUint32(0, data.length, false);
-  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-  out.set(data, 8);
-  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
-  return out;
-}
-
-/** Build a valid solid-zero PNG of arbitrary dimensions without allocating the
- *  full uncompressed frame (e.g. an 8000x8000 bomb compresses to ~249 KB). */
-async function solidPng(width: number, height: number, bitDepth = 8, colorType = 6): Promise<Uint8Array> {
-  const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const ihdr = new Uint8Array(13);
-  const view = new DataView(ihdr.buffer);
-  view.setUint32(0, width, false);
-  view.setUint32(4, height, false);
-  ihdr[8] = bitDepth;
-  ihdr[9] = colorType;
-
-  const bytesPerPixel = colorType === 6 ? (bitDepth === 16 ? 8 : 4) : colorType === 3 ? 1 : 3;
-  const row = new Uint8Array(1 + width * bytesPerPixel);
-  const idat = await new Promise<Uint8Array>((resolve, reject) => {
-    const deflater = createDeflate({ level: 9 });
-    const parts: Buffer[] = [];
-    deflater.on("data", (chunk: Buffer) => parts.push(chunk));
-    deflater.on("error", reject);
-    deflater.on("end", () => resolve(new Uint8Array(Buffer.concat(parts))));
-    for (let y = 0; y < height; y++) deflater.write(row);
-    deflater.end();
-  });
-
-  const chunks = [sig, pngChunk("IHDR", ihdr), pngChunk("IDAT", idat), pngChunk("IEND", new Uint8Array(0))];
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
-}
+import { CROP_LIMITS, cropRegion } from "./crop.ts";
 
 /** An RGBA PNG whose every pixel encodes its own position: R = x, G = y. */
 function png(width: number, height: number): Uint8Array {
@@ -96,7 +31,117 @@ function origin(buf: Uint8Array | null) {
   return [data[0], data[1]];
 }
 
+function chunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  new DataView(out.buffer).setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  // The crop does not check CRCs, and neither does fast-png by default.
+  return out;
+}
+
+function ihdr(width: number, height: number, depth: number, colorType: number, interlace = 0): Uint8Array {
+  const data = new Uint8Array(13);
+  const view = new DataView(data.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  data.set([depth, colorType, 0, 0, interlace], 8);
+  return chunk("IHDR", data);
+}
+
+function file(...chunks: Uint8Array[]): Uint8Array {
+  const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ...chunks, chunk("IEND", new Uint8Array(0))];
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
+
+const SAMPLES: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+
+/** Pack one row of samples at `depth` bits and filter it with `filter`. */
+function filteredRow(samples: number[], depth: number, bpp: number, prev: Uint8Array, filter: number) {
+  const raw = new Uint8Array(Math.ceil((samples.length * depth) / 8));
+  samples.forEach((v, i) => {
+    if (depth === 16) {
+      raw[2 * i] = v >> 8;
+      raw[2 * i + 1] = v & 0xff;
+    } else if (depth === 8) raw[i] = v;
+    else raw[(i * depth) >> 3]! |= v << (8 - depth - ((i * depth) & 7));
+  });
+  const out = new Uint8Array(1 + raw.length);
+  out[0] = filter;
+  for (let i = 0; i < raw.length; i++) {
+    const a = i >= bpp ? raw[i - bpp]! : 0;
+    const b = prev[i] ?? 0;
+    const c = i >= bpp ? (prev[i - bpp] ?? 0) : 0;
+    const p = a + b - c;
+    const pred = [0, a, b, (a + b) >> 1, Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c][filter]!;
+    out[1 + i] = (raw[i]! - pred) & 0xff;
+  }
+  return { out, raw };
+}
+
+const PASSES = [
+  [0, 0, 8, 8],
+  [4, 0, 8, 8],
+  [0, 4, 4, 8],
+  [2, 0, 4, 4],
+  [0, 2, 2, 4],
+  [1, 0, 2, 2],
+  [0, 1, 1, 2],
+];
+
+/** A PNG of `pixels[y][x]` (each a list of samples), every row filtered with
+ *  `filter`, interlaced or not, built by hand so every filter and layout the
+ *  crop must read is covered. */
+function handmade(opts: {
+  pixels: number[][][];
+  depth: number;
+  colorType: number;
+  filter: number;
+  interlace?: boolean;
+  extra?: Uint8Array[];
+}): Uint8Array {
+  const { pixels, depth, colorType, filter, interlace = false, extra = [] } = opts;
+  const H = pixels.length;
+  const W = pixels[0]!.length;
+  const bpp = Math.max(1, (SAMPLES[colorType]! * depth) >> 3);
+  const rows: Uint8Array[] = [];
+  for (const [xs, ys, dx, dy] of interlace ? PASSES : [[0, 0, 1, 1]]) {
+    let prev = new Uint8Array(0);
+    for (let y = ys!; y < H; y += dy!) {
+      const samples: number[] = [];
+      for (let x = xs!; x < W; x += dx!) samples.push(...pixels[y]![x]!);
+      if (samples.length === 0) break;
+      const { out, raw } = filteredRow(samples, depth, bpp, prev, filter);
+      rows.push(out);
+      prev = raw;
+    }
+  }
+  const idat = deflateSync(Buffer.concat(rows));
+  return file(ihdr(W, H, depth, colorType, interlace ? 1 : 0), ...extra, chunk("IDAT", new Uint8Array(idat)));
+}
+
+/** A `w` x `h` image of pseudo-random samples below `max`. */
+function noise(w: number, h: number, channels: number, max: number, seed = 7): number[][][] {
+  let s = seed;
+  const next = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) % max);
+  return Array.from({ length: h }, () => Array.from({ length: w }, () => Array.from({ length: channels }, next)));
+}
+
+/** What the crop should hold: the region's pixels, row by row. */
+function expected(pixels: number[][][], left: number, top: number, w: number, h: number, map = (p: number[]) => p) {
+  const out: number[] = [];
+  for (let y = top; y < top + h; y++) for (let x = left; x < left + w; x++) out.push(...map(pixels[y]![x]!));
+  return out;
+}
+
 const region = { x: 10, y: 20, width: 100, height: 50 };
+const cut = { x: 5, y: 3, width: 17, height: 11 };
 
 describe("cropRegion", () => {
   it("crops CSS pixels 1:1 from a 1x shot", async () => {
@@ -140,60 +185,106 @@ describe("cropRegion", () => {
     expect(Array.from(out?.data.subarray(0, 12) ?? [])).toEqual([255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255]);
   });
 
-  it("crops a normal HiDPI (4K) screenshot", async () => {
-    const shot = await solidPng(3840, 2160);
-    const crop = await cropRegion(shot, { x: 100, y: 100, width: 120, height: 60 }, 1920);
-    expect(size(crop)).toEqual({ width: 240, height: 120 });
+  it("throws on bytes that are not a PNG, for the caller to log and skip", async () => {
+    await expect(cropRegion(new Uint8Array([1, 2, 3]), region, 400)).rejects.toThrow();
+    // The PNG magic alone, then junk.
+    await expect(cropRegion(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]), region, 400)).rejects.toThrow();
+    // A header and no image data.
+    await expect(cropRegion(file(ihdr(400, 300, 8, 6)), region, 400)).rejects.toThrow("no image data");
   });
 
-  it("returns null for non-PNG and malformed PNG headers without decoding", async () => {
-    expect(await cropRegion(new Uint8Array([1, 2, 3]), region, 400)).toBeNull();
-    // JPEG header
-    expect(await cropRegion(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16]), region, 400)).toBeNull();
-    // WebP header
-    expect(await cropRegion(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0]), region, 400)).toBeNull();
-    // Valid PNG signature with truncated IHDR
-    expect(
-      await cropRegion(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), region, 400),
-    ).toBeNull();
+  it.each([false, true].flatMap((interlace) => [0, 1, 2, 3, 4].map((filter) => ({ interlace, filter }))))(
+    "reads filter $filter, interlaced $interlace",
+    async ({ interlace, filter }) => {
+      const pixels = noise(37, 23, 4, 256);
+      const crop = await cropRegion(handmade({ pixels, depth: 8, colorType: 6, filter, interlace }), cut, 37);
+      const out = decode(crop!);
+      expect([out.width, out.height, out.channels]).toEqual([17, 11, 4]);
+      expect(Array.from(out.data)).toEqual(expected(pixels, 5, 3, 17, 11));
+    },
+  );
+
+  it("keeps 16-bit samples", async () => {
+    const pixels = noise(30, 20, 3, 65536);
+    const crop = await cropRegion(handmade({ pixels, depth: 16, colorType: 2, filter: 4 }), cut, 30);
+    const out = decode(crop!);
+    expect([out.depth, out.channels]).toEqual([16, 3]);
+    expect(Array.from(out.data)).toEqual(expected(pixels, 5, 3, 17, 11));
   });
 
-  it("returns null for an 8000x8000 solid PNG bomb without decoding", async () => {
-    const bomb = await solidPng(8000, 8000);
-    expect(bomb.byteLength).toBeLessThan(512 * 1024);
-
-    const beforeRss = process.memoryUsage().rss;
-    const crop = await cropRegion(bomb, { x: 0, y: 0, width: 10, height: 10 }, 1000);
-    const afterRss = process.memoryUsage().rss;
-
-    expect(crop).toBeNull();
-    expect(afterRss - beforeRss).toBeLessThan(32 * 1024 * 1024);
+  it("widens greyscale under 8 bits to 8", async () => {
+    const pixels = noise(30, 20, 1, 16);
+    const crop = await cropRegion(handmade({ pixels, depth: 4, colorType: 0, filter: 1, interlace: true }), cut, 30);
+    const out = decode(crop!);
+    expect([out.depth, out.channels]).toEqual([8, 1]);
+    expect(Array.from(out.data)).toEqual(expected(pixels, 5, 3, 17, 11, ([v]) => [v! * 17]));
   });
 
-  it("enforces decoded byte caps for 16-bit and palette PNGs", async () => {
-    const headerOnly = (width: number, height: number, bitDepth: number, colorType: number) => {
-      const bytes = new Uint8Array(33);
-      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
-      const view = new DataView(bytes.buffer);
-      view.setUint32(8, 13, false);
-      view.setUint32(12, 0x49484452, false);
-      view.setUint32(16, width, false);
-      view.setUint32(20, height, false);
-      view.setUint8(24, bitDepth);
-      view.setUint8(25, colorType);
-      return bytes;
-    };
+  it("crops a 2-bit palette PNG with transparency into RGBA", async () => {
+    const pixels = noise(30, 20, 1, 4);
+    const plte = chunk("PLTE", new Uint8Array([255, 0, 0, 0, 255, 0, 0, 0, 255, 9, 9, 9]));
+    const trns = chunk("tRNS", new Uint8Array([0, 128]));
+    const image = handmade({ pixels, depth: 2, colorType: 3, filter: 2, extra: [plte, trns] });
+    const colours = [
+      [255, 0, 0, 0],
+      [0, 255, 0, 128],
+      [0, 0, 255, 255],
+      [9, 9, 9, 255],
+    ];
+    const out = decode((await cropRegion(image, cut, 30))!);
+    expect(out.channels).toBe(4);
+    expect(Array.from(out.data)).toEqual(expected(pixels, 5, 3, 17, 11, ([i]) => colours[i!]!));
+  });
 
-    // 4000x4000 16-bit RGBA = 128 MB (> 100 MiB default cap), even though pixels < 25M.
-    expect(await cropRegion(headerOnly(4000, 4000, 16, 6), region, 400)).toBeNull();
-    // Palette expands to up to 4 bytes/pixel: 100x100 = 40,000 bytes exceeds a 20,000-byte cap.
-    expect(
-      await cropRegion(headerOnly(100, 100, 8, 3), region, 400, {
-        maxWidth: 7680,
-        maxHeight: 7680,
-        maxPixels: 25_000_000,
-        maxDecodedBytes: 20_000,
-      }),
-    ).toBeNull();
+  it("refuses a second IHDR, which a decoder would read as the real size", async () => {
+    const pixels = noise(16, 16, 4, 256);
+    const image = handmade({ pixels, depth: 8, colorType: 6, filter: 0, extra: [ihdr(8000, 8000, 8, 6)] });
+    await expect(cropRegion(image, { x: 0, y: 0, width: 8, height: 8 }, 16)).rejects.toThrow("more than one IHDR");
+  });
+
+  it("inflates only what the header promises, however much data follows", async () => {
+    // 100x100 RGBA needs 40,100 bytes; the IDAT holds 64 MB of zeros in 64 KB.
+    const bomb = deflateSync(Buffer.alloc(64 * 1024 * 1024));
+    expect(bomb.length).toBeLessThan(100 * 1024);
+    const image = file(ihdr(100, 100, 8, 6), chunk("IDAT", new Uint8Array(bomb)));
+    const started = performance.now();
+    expect(size(await cropRegion(image, { x: 0, y: 0, width: 50, height: 50 }, 100))).toEqual({ width: 50, height: 50 });
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("crops a 6K display's screenshot at 2x without decoding the whole of it", async () => {
+    // 12032x6768 RGBA is 326 MB decoded; it is read two rows at a time.
+    const W = 12032;
+    const H = 6768;
+    const rows = await new Promise<Buffer>((resolve, reject) => {
+      const deflate = createDeflate({ level: 9 });
+      const parts: Buffer[] = [];
+      deflate.on("data", (part: Buffer) => parts.push(part));
+      deflate.on("error", reject);
+      deflate.on("end", () => resolve(Buffer.concat(parts)));
+      const row = Buffer.alloc(1 + W * 4);
+      for (let y = 0; y < H; y++) deflate.write(row);
+      deflate.end();
+    });
+    const image = file(ihdr(W, H, 8, 6), chunk("IDAT", new Uint8Array(rows)));
+    // Well under the 5 MB upload cap, so a real upload can be this big.
+    expect(image.length).toBeLessThan(1024 * 1024);
+    // A region near the bottom, so nearly every row is read.
+    const crop = await cropRegion(image, { x: 2900, y: 3300, width: 100, height: 60 }, W / 2);
+    expect(size(crop)).toEqual({ width: 200, height: 120 });
+  }, 30_000);
+
+  it("throws, for the caller to skip the crop, when a shot is past the limits", async () => {
+    const image = png(400, 300);
+    const tight = { ...CROP_LIMITS };
+    // The region alone is 100x50x4 = 20,000 bytes.
+    await expect(cropRegion(image, region, 400, { ...tight, maxCropBytes: 19_999 })).rejects.toThrow("too large");
+    // Rows down to the region's bottom: 70 x (1 + 1600) bytes.
+    await expect(cropRegion(image, region, 400, { ...tight, maxScanBytes: 70 * 1601 - 1 })).rejects.toThrow("too large");
+    expect(size(await cropRegion(image, region, 400, { ...tight, maxScanBytes: 70 * 1601 }))).toEqual({
+      width: 100,
+      height: 50,
+    });
+    await expect(cropRegion(image, region, 400, { ...tight, maxRowBytes: 1599 })).rejects.toThrow("too wide");
   });
 });
