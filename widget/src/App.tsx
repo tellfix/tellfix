@@ -11,6 +11,7 @@ import {
 import {
   canSessionRecord,
   type CommentTarget,
+  type FixedReports,
   type Tellfix,
   type Mark,
   type Pointed,
@@ -39,6 +40,7 @@ import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
+import { FixedNotice } from "./components/FixedNotice.tsx";
 
 /** The longest a recording runs. Given to `startRecording` and to the
  *  recording bar, so the clock's cap is the one that actually stops it. */
@@ -58,6 +60,8 @@ export function App({
   caption,
   emailCapture = "off",
   reviewerEmail,
+  fixed = null,
+  onFixedClose,
   draftScope,
 }: {
   tellfix: Tellfix;
@@ -81,6 +85,9 @@ export function App({
   emailCapture?: EmailCaptureMode;
   /** Verified email from a review link, when present (suppresses prompt). */
   reviewerEmail?: string;
+  /** Reports of this browser's fixed since, for the notice; null for none. */
+  fixed?: FixedReports | null;
+  onFixedClose?: () => void;
   /** Names the bug or feature draft kept in this tab's `sessionStorage`, so
    *  a reload doesn't lose what the user typed: the project key, so two
    *  projects on one site keep their own. Unset keeps drafts in memory only. */
@@ -308,6 +315,21 @@ export function App({
     });
   }, [draft, dispatch, finishRecording]);
 
+  // The fixed notice counts as told once it is on screen, so the next page
+  // view doesn't repeat it, and it goes once the widget opens over it. One
+  // that never showed (the widget opened first) is kept for a later visit.
+  const fixedShown = fixed !== null && step.name === "idle";
+  const fixedWasShown = useRef(false);
+  useEffect(() => {
+    if (fixedShown) {
+      fixed?.dismiss();
+      fixedWasShown.current = true;
+    } else if (fixed && fixedWasShown.current) {
+      fixedWasShown.current = false;
+      onFixedClose?.();
+    }
+  }, [fixedShown, fixed, onFixedClose]);
+
   // The screen follows the shared open state. `open()` lands on the chooser;
   // a host's `start(mode)` goes straight into a screenshot, a recording or a
   // feature request, unless a report is already under way.
@@ -500,6 +522,15 @@ export function App({
           onMove={movable ? moveLauncher : undefined}
         />
       )}
+      {fixed && step.name === "idle" && (
+        <FixedNotice
+          count={fixed.count}
+          message={fixed.message}
+          position={corner}
+          aboveLauncher={trigger === "floating"}
+          onClose={() => onFixedClose?.()}
+        />
+      )}
       {step.name === "choosing" && (
         <Chooser
           position={corner}
@@ -658,14 +689,14 @@ function DiscardConfirmPanel({
           autoFocus
           data-autofocus=""
           onClick={onKeep}
-          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
         >
           Keep editing
         </button>
         <button
           type="button"
           onClick={onDiscard}
-          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
         >
           Discard
         </button>

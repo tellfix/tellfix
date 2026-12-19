@@ -34,7 +34,7 @@ import {
   webhookEvents,
   rateLimits,
 } from "../db/schema/index.ts";
-import { searchTerms } from "../lib/issue-search.ts";
+import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
@@ -63,6 +63,10 @@ const issueHaystack = sql`lower(concat_ws(' ',
   ${issues.metadata}->>'url', ${issues.metadata}->>'title',
   (select string_agg(e, ' ') from jsonb_array_elements_text(${issues.metadata}->'consoleErrors') as e),
   ${issues.metadata}->'identity'->>'email', ${issues.metadata}->'identity'->>'name',
+  ${issues.metadata}->'identity'->>'phone',
+  case when jsonb_typeof(${issues.metadata}->'fields') = 'array' then (select string_agg(f->>'value', ' ') from jsonb_array_elements(${issues.metadata}->'fields') as f) end,
+  ${issues.crash}->>'exception', ${issues.crash}->>'reason', ${issues.crash}->>'signal',
+  ${issues.metadata}->'app'->>'name',
   ${issues.metadata}->'app'->>'id', ${issues.metadata}->'app'->>'version', ${issues.metadata}->'app'->>'build',
   ${issues.metadata}->'device'->>'manufacturer', ${issues.metadata}->'device'->>'model',
   ${issues.metadata}->'device'->>'osVersion'))`;
@@ -383,6 +387,8 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
             ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
             ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
+            ...(patch.showFixedNotice !== undefined && { showFixedNotice: patch.showFixedNotice }),
+            ...(patch.resolutionMessage !== undefined && { resolutionMessage: patch.resolutionMessage }),
             ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
           })
           .where(eq(projects.id, id))
@@ -443,6 +449,16 @@ export function createPostgresStore(db: DB): FullStore {
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
         return row?.n ?? 0;
+      },
+      async countByStatus(projectId, filter) {
+        const rows = await db
+          .select({ status: issues.status, n: count() })
+          .from(issues)
+          .where(issuesWhere(projectId, filter))
+          .groupBy(issues.status);
+        const counts = noStatusCounts();
+        for (const { status, n } of rows) counts[status] += n;
+        return counts;
       },
       async mergedCounts(projectId, ids) {
         const counts = new Map<string, number>();

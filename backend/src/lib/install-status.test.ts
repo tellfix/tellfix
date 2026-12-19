@@ -24,6 +24,8 @@ function makeProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     createdAt: new Date("2026-01-01T00:00:00Z"),
     ...overrides,

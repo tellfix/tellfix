@@ -115,7 +115,7 @@ export function PreviewCapturePanel({
             type="button"
             aria-label="Open widget preview"
             onClick={() => void openPreview()}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-on-brand hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-on-brand hover:bg-brand-hover focus-ring"
           >
             <Bug aria-hidden className="h-4 w-4" />
           </button>

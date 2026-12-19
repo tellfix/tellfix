@@ -293,7 +293,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search logs and requests"
         aria-label="Search logs and requests"
-        className="w-full rounded-lg bg-background px-3 py-2 text-xs text-emphasis outline-none focus:ring-1 focus:ring-focus"
+        className="w-full rounded-lg bg-background px-3 py-2 text-xs text-emphasis focus-ring [--focus-ring-width:1px]"
       />
 
       <div className="flex items-center gap-5" role="tablist" aria-label="Trail filters">

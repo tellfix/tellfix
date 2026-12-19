@@ -552,14 +552,14 @@ describe("widget keyboard accessibility and live regions", () => {
       btn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
     });
     expect(onMove).toHaveBeenCalledWith("bottom-left");
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("Bottom left");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Bottom left");
 
     renderLauncher();
     act(() => {
       btn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
     });
     expect(onMove).toHaveBeenCalledWith("top-left");
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("Top left");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Top left");
 
     // Single-click corner selector inside Chooser
     const chooserMove = vi.fn();
@@ -581,7 +581,7 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(topRightBtn).not.toBeNull();
     act(() => topRightBtn.click());
     expect(chooserMove).toHaveBeenCalledWith("top-right");
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("Top right");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Top right");
   });
 
   it("supports keyboard annotation in MarkupOverlay and RecordOverlay without pointer events", () => {

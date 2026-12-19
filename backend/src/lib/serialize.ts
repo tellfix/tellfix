@@ -238,6 +238,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     emailCapture: row.emailCapture,
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
+    showFixedNotice: row.showFixedNotice,
+    resolutionMessage: row.resolutionMessage,
     teamAlertEmails: row.teamAlertEmails,
     aiKey: row.aiKey !== null,
     team,

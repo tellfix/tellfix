@@ -138,6 +138,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async countForProject(projectId, filter) {
         return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });
       },
+      async countByStatus(projectId, filter) {
+        return convex.query(api.issues.countByStatus, { projectId, ...issueFilterArgs(filter) });
+      },
       async mergedCounts(projectId, ids) {
         if (ids.length === 0) return new Map();
         const record = await convex.query(api.issues.mergedCounts, { projectId, ids: [...new Set(ids)] });
@@ -720,6 +723,8 @@ function toProject(
       | "emailCapture"
       | "sendReceiptEmail"
       | "sendResolutionEmail"
+      | "showFixedNotice"
+      | "resolutionMessage"
       | "teamAlertEmails"
       | "installOkAt"
       | "installBlockedAt"
@@ -734,6 +739,8 @@ function toProject(
     emailCapture?: ProjectRecord["emailCapture"];
     sendReceiptEmail?: boolean;
     sendResolutionEmail?: boolean;
+    showFixedNotice?: boolean;
+    resolutionMessage?: string | null;
     teamAlertEmails?: string[];
     installOkAt?: number | null;
     installBlockedAt?: number | null;
@@ -751,6 +758,8 @@ function toProject(
     emailCapture: row.emailCapture ?? "off",
     sendReceiptEmail: row.sendReceiptEmail ?? false,
     sendResolutionEmail: row.sendResolutionEmail ?? false,
+    showFixedNotice: row.showFixedNotice ?? false,
+    resolutionMessage: row.resolutionMessage ?? null,
     teamAlertEmails: row.teamAlertEmails ?? [],
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),

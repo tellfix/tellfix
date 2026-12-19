@@ -29,7 +29,7 @@ export function PanelHeader({
         onClick={onClose}
         aria-label={closeLabel}
         autoFocus={closeAutoFocus}
-        className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+        className="rounded-md text-muted focus-ring hover:text-emphasis"
       >
         <X className="h-4 w-4" />
       </button>

@@ -12,12 +12,14 @@ import { GuestOnly, PageLoading, ProtectedRoute } from "./components/ProtectedRo
 import { RequireModule } from "./components/RequireModule";
 import {
   defaultIssueKind,
+  defaultIssueStatuses,
   prefetchBootIssue,
   prefetchInvites,
-  prefetchIssues,
+  prefetchIssuesPage,
   prefetchMe,
   prefetchProjects,
 } from "./lib/boot-cache";
+import { parseReportsParams } from "./lib/reports-params";
 import { ALL_PROJECTS } from "./lib/useProject";
 
 /** Each page is its own chunk, fetched when a route first needs it. Only the
@@ -152,9 +154,14 @@ export const appRoutes: RouteObject[] = [
               {
                 index: true,
                 lazy: () => pages.Reports().then((m) => ({ Component: m.Reports })),
-                loader: ({ params }) => {
+                loader: ({ params, request }) => {
                   if (params.projectId && params.projectId !== ALL_PROJECTS) {
-                    prefetchIssues(params.projectId, defaultIssueKind());
+                    const parsed = parseReportsParams(new URL(request.url).searchParams);
+                    prefetchIssuesPage(params.projectId, {
+                      kind: defaultIssueKind(),
+                      status: defaultIssueStatuses(parsed.tab),
+                      q: parsed.q.trim() || undefined,
+                    });
                   }
                   return null;
                 },
