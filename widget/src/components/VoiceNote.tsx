@@ -288,9 +288,9 @@ export function VoiceNote({
           disabled={effectivePhase === "stopping"}
           data-autofocus={autoFocus ? "" : undefined}
           aria-label={live ? "Stop recording" : label}
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-60 ${
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-ring disabled:opacity-60 ${
             live
-              ? "bg-error text-error ring-2 ring-error"
+              ? "bg-error text-error ring-2 ring-error focus-visible:ring-0"
               : "bg-brand text-on-brand shadow-button hover:bg-brand-hover"
           }`}
         >
@@ -350,7 +350,7 @@ export function VoiceNote({
           <button
             onClick={discard}
             aria-label="Delete voice note"
-            className="shrink-0 rounded-md text-muted outline-none hover:text-error focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="shrink-0 rounded-md text-muted focus-ring hover:text-error"
           >
             <Trash2 className="h-4 w-4" />
           </button>

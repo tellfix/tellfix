@@ -1,4 +1,6 @@
 import {
+  AsanaApiError,
+  type AsanaCatalog,
   AzureDevopsApiError,
   ClickupApiError,
   type ClickupCatalog,
@@ -54,6 +56,16 @@ import {
   type StoredJira,
 } from "../integrations/jira.ts";
 import { linearAccess, linearAppFor, linearCatalogFor, sealLinearTokens } from "../integrations/linear.ts";
+import {
+  asanaAccess,
+  asanaAppFor,
+  asanaCatalogFor,
+  asanaPkce,
+  isAsanaId,
+  removeConnectionWebhooks as removeAsanaWebhooks,
+  resyncConnectionWebhooks as resyncAsanaWebhooks,
+  sealAsanaTokens,
+} from "../integrations/asana.ts";
 import { clickupAppFor, clickupCatalogFor, removeConnectionWebhooks } from "../integrations/clickup.ts";
 import {
   newShortcutSecret,
@@ -377,6 +389,57 @@ async function trelloLookup<T>(c: Context<AppEnv>, run: (catalog: TrelloCatalog)
   }
 }
 
+/** How an Asana sign-in ended, as the dashboard is told in `?asana=`. */
+type AsanaInstallResult = "connected" | "cancelled" | "error";
+
+const ASANA_UNAVAILABLE = "Asana is not configured on this deployment";
+const ASANA_REJECTED = "Asana rejected the connection. Connect Asana again.";
+
+/**
+ * One lookup an Asana connection the caller administers makes, as a
+ * response: its token refreshed first if it has run out, Asana's own message
+ * on failure, and a rejected token (or refresh token) marks the connection.
+ * Never a 401, which the dashboard reads as its own session ending.
+ */
+async function asanaLookup<T>(c: Context<AppEnv>, run: (catalog: AsanaCatalog) => Promise<T>): Promise<Response> {
+  const deps = c.get("deps");
+  const integrations = requireModule(deps.store, "integrations");
+  const conn = await integrations.getConnection(c.req.param("id") ?? "");
+  if (!conn || conn.provider !== "asana") return c.json({ error: "Not found" }, 404);
+  const access = await teamAccess(c, conn.teamId, "admin");
+  if (access instanceof Response) return access;
+  const settings = deps.integrations.asana;
+  if (!settings) return c.json({ error: ASANA_UNAVAILABLE }, 503);
+  // A workspace or project id goes into an API path: nothing that could step out of it.
+  for (const name of ["workspaceId", "projectId"]) {
+    const id = c.req.param(name);
+    if (id !== undefined && !isAsanaId(id)) return c.json({ error: "Not found" }, 404);
+  }
+  if (conn.status === "needs_reauth") return c.json({ error: ASANA_REJECTED, code: "needs_reauth" }, 409);
+  let credentials = conn.credentials;
+  try {
+    // The token first, so an unreadable or refused one is told apart from a lookup failing.
+    const fresh = await asanaAccess(settings, integrations, deps.options.publicUrl, conn);
+    credentials = fresh.credentials;
+    return c.json(await run(asanaCatalogFor(settings, fresh.token)));
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      // Not marked: restoring the right key has to be enough to heal it.
+      reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
+    }
+    // Asana unreachable, or refusing our app: ours to fix, nothing marked.
+    if (err instanceof OAuth2Error) return c.json({ error: err.message }, 502);
+    if (!(err instanceof AsanaApiError)) throw err;
+    if (err.status === 401) {
+      // Only the tokens this request used: a refresh on the way, or a reconnect since, sealed new ones.
+      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials });
+      return c.json({ error: ASANA_REJECTED, code: "needs_reauth" }, 409);
+    }
+    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
+  }
+}
+
 const SLACK_UNAVAILABLE = "Slack is not configured on this deployment";
 const SLACK_REJECTED = "Slack rejected the token. Connect Slack again.";
 
@@ -386,10 +449,10 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana"]).optional(),
 });
 
-type InstallProvider = Extract<IntegrationProvider, "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello">;
+type InstallProvider = Extract<IntegrationProvider, "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana">;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
  *  who started it, for which Team and project, and for which tool. */
@@ -499,7 +562,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -507,7 +570,9 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
     ? SlackInstallResult
     : P extends "linear"
       ? LinearInstallResult
-      : GitlabInstallResult;
+      : P extends "asana"
+        ? AsanaInstallResult
+        : GitlabInstallResult;
 
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
@@ -658,6 +723,7 @@ export const integrationsRoute = new Hono<AppEnv>()
       shortcut: { available: integrations.configured("shortcut") },
       clickup: { available: integrations.configured("clickup") },
       trello: { available: integrations.configured("trello") },
+      asana: { available: integrations.configured("asana") },
       connections: rows.map(toConnection),
     });
   })
@@ -1009,6 +1075,62 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/trello-boards", (c) => trelloLookup(c, (catalog) => catalog.boards()))
   .get("/connections/:id/trello-boards/:boardId/lists", (c) => trelloLookup(c, (catalog) => catalog.lists(c.req.param("boardId"))))
   .get("/connections/:id/trello-boards/:boardId/labels", (c) => trelloLookup(c, (catalog) => catalog.labels(c.req.param("boardId"))))
+  // Where to send the browser to approve our Asana app. The state ties what
+  // comes back to the person, Team and project that started it; the PKCE
+  // challenge is worked out from it (asanaPkce).
+  .post("/asana/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.asana) return c.json({ error: ASANA_UNAVAILABLE }, 503);
+    const state = await installState(c, "asana");
+    if (state instanceof Response) return state;
+    const { challenge } = await asanaPkce(options.secret, state);
+    return c.json({ url: asanaAppFor(integrations.asana, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
+  })
+  // Asana redirects the browser here once someone approves the app. The code
+  // is only worth anything with our client secret and the PKCE verifier,
+  // which only this backend can make from the state. The connection is the
+  // Asana user: approving again (a revoked grant) replaces its tokens and
+  // makes it active.
+  .get("/asana/callback", async (c) => {
+    const cb = await oauthCallback(c, "asana", {
+      settings: (d) => d.integrations.asana,
+      onRefusedLog: "[integrations] Asana sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
+
+    const store = requireModule(deps.store, "integrations");
+    let row;
+    try {
+      const { verifier } = await asanaPkce(deps.options.secret, stateToken);
+      const tokens = await asanaAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
+      const user = await asanaCatalogFor(settings, tokens.accessToken).me();
+      const identity = { teamId: state.teamId, provider: "asana" as const, externalId: user.id };
+      row = await store.saveConnection({
+        ...identity,
+        label: user.name,
+        auth: "oauth",
+        credentials: await sealAsanaTokens(settings, identity, tokens),
+      });
+    } catch (err) {
+      // The tool's message only: never a token or the client secret.
+      const reason = err instanceof OAuth2Error || err instanceof AsanaApiError ? err.message : err;
+      console.error("[integrations] Asana sign-in callback failed:", reason);
+      return back("error");
+    }
+    // Connected again: the old grant's webhooks may have gone with its token.
+    runInBackground(c, resyncAsanaWebhooks(settings, store, deps.options.publicUrl, row));
+    return back("connected");
+  })
+  // What an Asana connection offers the destination pickers: the user's
+  // workspaces, a workspace's projects, and a project's sections.
+  .get("/connections/:id/asana-workspaces", (c) => asanaLookup(c, (catalog) => catalog.workspaces()))
+  .get("/connections/:id/asana-workspaces/:workspaceId/projects", (c) =>
+    asanaLookup(c, (catalog) => catalog.projects(c.req.param("workspaceId"))),
+  )
+  .get("/connections/:id/asana-projects/:projectId/sections", (c) =>
+    asanaLookup(c, (catalog) => catalog.sections(c.req.param("projectId"))),
+  )
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -1410,6 +1532,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     const deps = c.get("deps");
     if (conn.provider === "clickup" && deps.integrations.clickup && conn.status === "active") {
       await removeConnectionWebhooks(deps.integrations.clickup, deps.options.publicUrl, conn);
+    }
+    // So do Asana's.
+    if (conn.provider === "asana" && deps.integrations.asana && conn.status === "active") {
+      await removeAsanaWebhooks(deps.integrations.asana, integrations, deps.options.publicUrl, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });

@@ -223,7 +223,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                       value={url}
                       aria-label="Guest share link URL"
                       onFocus={(e) => e.currentTarget.select()}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
                     />
                     <Button size="sm" onClick={() => copyUrl(url)}>
                       {copied ? (
@@ -283,7 +283,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 disabled={busy}
                 aria-label="Link expires"
                 align="end"
-                className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
                 options={[...EXPIRY_OPTIONS]}
               />
             </div>

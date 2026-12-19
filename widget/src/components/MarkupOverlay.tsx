@@ -5,14 +5,17 @@ import {
   hitTest,
   DEFAULT_COLOR,
   isDegenerate,
+  isTyping,
   nextColor,
   pixelateRegion,
+  shortcutEventKey,
   type Mark,
   type Tool,
 } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
+import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
@@ -96,6 +99,7 @@ export function MarkupOverlay({
 }: MarkupOverlayProps) {
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
+  const [shortcutMode, setShortcutMode] = useShortcutMode();
   const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [initialSnapshot] = useState(marks);
   const [past, setPast] = useState<Mark[][]>([]);
@@ -301,9 +305,10 @@ export function MarkupOverlay({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // While the text box is open every key belongs to it; once the capture
-      // has failed, the drawing and history keys are off with their buttons.
-      if (typing || captureFailed) return;
+      // While the text box is open every key belongs to it, as do keys typed
+      // into any other field; once the capture has failed, the drawing and
+      // history keys are off with their buttons.
+      if (typing || captureFailed || isTyping(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -320,13 +325,14 @@ export function MarkupOverlay({
         removeSelected();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() === "c") {
+      const key = shortcutEventKey(e, shortcutMode);
+      if (!key) return;
+      if (key === "c") {
         e.preventDefault();
         setColor(nextColor);
         return;
       }
-      const next = KEY_TO_TOOL[e.key.toLowerCase()];
+      const next = KEY_TO_TOOL[key];
       if (next) {
         e.preventDefault();
         selectTool(next);
@@ -334,7 +340,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [captureFailed, redo, removeSelected, selectTool, typing, undo]);
+  }, [captureFailed, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     reticle.markPointerInteraction();
@@ -486,7 +492,7 @@ export function MarkupOverlay({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
         tabIndex={0}
         aria-label={canvasAriaLabel(tool)}
-        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus:outline-none ${cursor}`}
+        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus-ring-none ${cursor}`}
         onFocus={reticle.onFocus}
         onBlur={reticle.onBlur}
         onKeyDown={reticle.onKeyDown}
@@ -612,7 +618,7 @@ export function MarkupOverlay({
                     setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
                   }
                 }}
-                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus:outline-none focus:ring-2 focus:ring-focus"
+                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus-ring [--focus-ring-width:2px]"
                 style={{
                   left: Math.max(0, b.x - 4),
                   top: Math.max(0, b.y - 4),
@@ -662,7 +668,7 @@ export function MarkupOverlay({
               type="button"
               autoFocus
               onClick={keepEditing}
-              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               Keep editing
             </button>
@@ -673,7 +679,7 @@ export function MarkupOverlay({
                 setTyping(null);
                 onCancel();
               }}
-              className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+              className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
             >
               Discard
             </button>
@@ -695,7 +701,7 @@ export function MarkupOverlay({
               <button
                 type="button"
                 onClick={onRetryCapture}
-                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
               >
                 Retry capture
               </button>
@@ -703,7 +709,7 @@ export function MarkupOverlay({
             <button
               type="button"
               onClick={done}
-              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
             >
               Continue without screenshot
             </button>
@@ -727,6 +733,8 @@ export function MarkupOverlay({
         canUndo={past.length > 0}
         canRedo={future.length > 0}
         canDelete={!!selected}
+        shortcutMode={shortcutMode}
+        onShortcutMode={setShortcutMode}
         disabled={captureFailed}
         onTool={(t) => {
           commitTyping();

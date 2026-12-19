@@ -1,7 +1,7 @@
 import { StrictMode, act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { optInChoice, tellfixTransport, type Report, type Transport } from "@tellfix/core";
+import { optInChoice, shortcutModePreference, tellfixTransport, type Report, type Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
@@ -128,6 +128,8 @@ describe("TellfixWidget", () => {
     expect(notice?.textContent).toContain("Shipped in 2.4.");
     // dismissed as soon as it shows, so the next page doesn't repeat it
     expect(dismiss).toHaveBeenCalledTimes(1);
+    // keyboard focus shows as an outline, which forced-colors mode keeps
+    expect(findButton("Dismiss")?.className.split(/\s+/)).toContain("focus-ring");
     act(() => findButton("Dismiss")?.click());
     expect(shadow()?.querySelector('[role="status"]')).toBeNull();
   });
@@ -1569,6 +1571,38 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     act(() => findButton("Discard")?.click());
     expect(buttons()).toEqual(["Send feedback"]);
     expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
+  });
+
+  it("asks before discarding on Escape in every keyboard shortcut mode", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    try {
+      for (const mode of ["single", "alt", "off"] as const) {
+        shortcutModePreference().set(mode);
+        await openWidget();
+        act(() => findButton("Suggest a feature")?.click());
+        const textarea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
+        act(() => typeInto(textarea, `Offline mode (${mode})`));
+
+        pressEscape(textarea);
+        expect(shadow()?.textContent).toContain("Discard this draft?");
+        // Escape in the confirmation keeps editing
+        pressEscape(shadow()?.activeElement);
+        expect(shadow()?.textContent).not.toContain("Discard this draft?");
+        expect(shadow()?.querySelector("textarea")?.value).toBe(`Offline mode (${mode})`);
+
+        pressEscape(shadow()!.querySelector("textarea"));
+        act(() => findButton("Discard")?.click());
+        expect(buttons()).toEqual(["Send feedback"]);
+      }
+    } finally {
+      shortcutModePreference().set("single");
+    }
   });
 
   it("prompts before discarding a dirty bug Composer and restores bug draft across remount", async () => {

@@ -213,6 +213,17 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.TRELLO_URL && { url: env.TRELLO_URL }),
         },
       }),
+    // Tokens are stored (and refreshed), so Asana needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ASANA_CLIENT_ID &&
+      env.ASANA_CLIENT_SECRET && {
+        asana: {
+          clientId: env.ASANA_CLIENT_ID,
+          clientSecret: env.ASANA_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ASANA_URL && { url: env.ASANA_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

@@ -31,7 +31,7 @@ export function FixedNotice({ count, message, position, aboveLauncher, onClose }
       <p className="mt-2 whitespace-pre-line text-sm text-default [overflow-wrap:anywhere]">
         {message ?? DEFAULT_FIXED_NOTICE}
       </p>
-      <button onClick={onClose} className="mt-3 text-xs text-muted hover:text-emphasis">
+      <button onClick={onClose} className="mt-3 rounded-md text-xs text-muted hover:text-emphasis focus-ring">
         Dismiss
       </button>
     </div>

@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
+  Check,
   Grid3x3,
+  Keyboard,
+  KeyboardOff,
   MousePointer2,
   Pencil,
   Redo2,
@@ -11,8 +14,17 @@ import {
   Undo2,
   X,
 } from "./icons.tsx";
-import { MARK_COLORS, type Tool } from "@tellfix/core";
+import {
+  MARK_COLORS,
+  SHORTCUT_MODES,
+  SHORTCUT_MODE_LABELS,
+  formatAriaKeyShortcuts,
+  formatShortcutHint,
+  type ShortcutMode,
+  type Tool,
+} from "@tellfix/core";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
+import { useShortcutMode } from "../lib/shortcut-mode.ts";
 
 /** Single-key shortcuts, the way every markup tool does it. Shown in the
  *  tooltip so they're discoverable without a legend. */
@@ -26,8 +38,8 @@ const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] =
 ];
 
 /** The markup step's tools, colour, undo, redo and Next. Controlled: it holds
- *  only whether its colour popover is open. Sits at the bottom of a positioned
- *  drawing surface and keeps its own presses off it. */
+ *  only whether its popovers are open. Sits at the bottom of a positioned drawing
+ *  surface and keeps its own presses off it. */
 export interface MarkupToolbarProps {
   tool: Tool;
   color: string;
@@ -35,6 +47,9 @@ export interface MarkupToolbarProps {
   canRedo?: boolean;
   /** A mark is selected. */
   canDelete: boolean;
+  /** Active keyboard shortcut mode (defaults to the persisted origin preference). */
+  shortcutMode?: ShortcutMode;
+  onShortcutMode?: (mode: ShortcutMode) => void;
   /** Disable drawing, colour, and history controls (e.g. when capture failed). */
   disabled?: boolean;
   onTool: (t: Tool) => void;
@@ -53,6 +68,8 @@ export function MarkupToolbar({
   canUndo,
   canRedo = false,
   canDelete,
+  shortcutMode: controlledShortcutMode,
+  onShortcutMode: controlledOnShortcutMode,
   disabled = false,
   onTool,
   onColor,
@@ -62,9 +79,16 @@ export function MarkupToolbar({
   onCancel,
   onDone,
 }: MarkupToolbarProps) {
+  const [storedMode, setStoredMode] = useShortcutMode();
+  const shortcutMode = controlledShortcutMode ?? storedMode;
+  const onShortcutMode = controlledOnShortcutMode ?? setStoredMode;
+
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const picker = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const shortcutsRef = useRef<HTMLDivElement>(null);
+  const shortcutsToggleRef = useRef<HTMLButtonElement>(null);
   const showPicker = pickerOpen && !disabled;
 
   const dismissPicker = useCallback(() => {
@@ -72,38 +96,72 @@ export function MarkupToolbar({
     toggleRef.current?.focus();
   }, []);
 
-  useDismissLayer(showPicker, dismissPicker, 20);
+  const dismissShortcuts = useCallback(() => {
+    setShortcutsOpen(false);
+    shortcutsToggleRef.current?.focus();
+  }, []);
 
-  // The swatch row is transient - anything else the user reaches for closes it.
+  useDismissLayer(showPicker, dismissPicker, 20);
+  useDismissLayer(shortcutsOpen, dismissShortcuts, 20);
+
+  // A menu: focus goes to the mode in use when it opens, and the arrow keys,
+  // Home and End move between modes; Enter, Space or a click picks one.
+  const shortcutsMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!showPicker) return;
+    if (!shortcutsOpen) return;
+    shortcutsMenuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+  }, [shortcutsOpen]);
+  const moveInShortcutsMenu = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    const at = items.indexOf(e.target as HTMLElement);
+    const to =
+      e.key === "ArrowDown" || e.key === "ArrowRight"
+        ? (at + 1) % items.length
+        : e.key === "ArrowUp" || e.key === "ArrowLeft"
+          ? (at - 1 + items.length) % items.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? items.length - 1
+              : null;
+    if (to === null) return;
+    e.preventDefault();
+    items[to]?.focus();
+  };
+
+  // Popovers are transient - anything else the user reaches for closes them.
+  useEffect(() => {
+    if (!showPicker && !shortcutsOpen) return;
     const close = (e: Event) => {
-      const el = picker.current;
-      if (!el) return;
       const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-      const inside = path.length > 0 ? path.includes(el) : el.contains(e.target as Node);
-      if (!inside) setPickerOpen(false);
+      const isInside = (el: HTMLDivElement | null) =>
+        el ? (path.length > 0 ? path.includes(el) : el.contains(e.target as Node)) : false;
+      if (showPicker && !isInside(picker.current)) setPickerOpen(false);
+      if (shortcutsOpen && !isInside(shortcutsRef.current)) setShortcutsOpen(false);
     };
     window.addEventListener("pointerdown", close, true);
     return () => window.removeEventListener("pointerdown", close, true);
-  }, [showPicker]);
+  }, [showPicker, shortcutsOpen]);
+
+  const colorHint = formatShortcutHint("c", shortcutMode);
+  const shortcutsLabel = `Keyboard shortcuts: ${SHORTCUT_MODE_LABELS[shortcutMode]}`;
 
   return (
     // Centred with flex rather than `left-1/2 -translate-x-1/2`: transforms are
     // the thing that breaks first inside a shadow root (see `shadowCss`), and a
     // centring rule that can silently no-op isn't worth the risk.
     // On a phone the bar is wider than the screen, so under 32rem it breaks
-    // into two rows (drawing, then undo and Next) instead of pushing Cancel
-    // and Next off either edge, and drops the gaps between its groups, which
-    // would otherwise start or end a row. Always two rows there, never one or three: the hint
-    // above it (MarkupOverlay) climbs by exactly one row. Lifted by
-    // the safe area, so it clears the home indicator where the page draws
-    // under it.
+    // into two rows (drawing, then undo, delete, shortcuts and Next) instead of
+    // pushing Cancel and Next off either edge, and drops the gaps between its
+    // groups, which would otherwise start or end a row. Always two rows there,
+    // never one or three: the hint above it (MarkupOverlay) climbs by exactly
+    // one row. Lifted by the safe area, so it clears the home indicator where
+    // the page draws under it.
     <div className="pointer-events-none absolute inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] flex justify-center">
       {/* The toolbar sits inside the drawing surface, so without this a press on
           any button is also a press on the canvas - with Text armed that plants
-          a caret over the toolbar itself. The colour picker's own dismiss
-          listener is capture-phase on `window`, so it still fires. */}
+          a caret over the toolbar itself. The popovers' own dismiss listener is
+          capture-phase on `window`, so it still fires. */}
       <div
         onPointerDown={(e) => e.stopPropagation()}
         className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated p-1.5 shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)] max-[32rem]:flex-wrap max-[32rem]:justify-center"
@@ -117,24 +175,28 @@ export function MarkupToolbar({
 
         <Gap />
 
-        {TOOLS.map(({ tool: t, label, key, Icon }) => (
-          <button
-            key={t}
-            type="button"
-            title={`${label} (${key})`}
-            aria-label={label}
-            aria-pressed={!disabled && t === tool}
-            disabled={disabled}
-            onClick={() => onTool(t)}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
-              !disabled && t === tool
-                ? "bg-brand text-on-brand"
-                : "text-default hover:bg-interactive-hover hover:text-emphasis"
-            }`}
-          >
-            <Icon className="h-4 w-4" />
-          </button>
-        ))}
+        {TOOLS.map(({ tool: t, label, key, Icon }) => {
+          const hint = formatShortcutHint(key, shortcutMode);
+          return (
+            <button
+              key={t}
+              type="button"
+              title={hint ? `${label} (${hint})` : label}
+              aria-label={label}
+              aria-keyshortcuts={formatAriaKeyShortcuts(key, shortcutMode)}
+              aria-pressed={!disabled && t === tool}
+              disabled={disabled}
+              onClick={() => onTool(t)}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
+                !disabled && t === tool
+                  ? "bg-brand text-on-brand"
+                  : "text-default hover:bg-interactive-hover hover:text-emphasis"
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+            </button>
+          );
+        })}
 
         <Gap />
 
@@ -144,12 +206,16 @@ export function MarkupToolbar({
           <button
             ref={toggleRef}
             type="button"
-            title="Colour (c)"
+            title={colorHint ? `Colour (${colorHint})` : "Colour"}
             aria-label="Colour"
+            aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
             aria-expanded={showPicker}
             disabled={disabled}
-            onClick={() => setPickerOpen((o) => !o)}
-            className="flex h-9 w-9 items-center justify-center rounded-xl outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
+            onClick={() => {
+              setShortcutsOpen(false);
+              setPickerOpen((o) => !o);
+            }}
+            className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <span
               className="h-5 w-5 rounded-full border border-default"
@@ -171,7 +237,7 @@ export function MarkupToolbar({
                     onColor(c);
                     setPickerOpen(false);
                   }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus ${
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
                     c === color ? "bg-interactive-hover" : ""
                   }`}
                 >
@@ -202,6 +268,66 @@ export function MarkupToolbar({
           <Trash2 className="h-4 w-4" />
         </IconButton>
 
+        <div ref={shortcutsRef} className="relative">
+          <button
+            ref={shortcutsToggleRef}
+            type="button"
+            title={shortcutsLabel}
+            aria-label={shortcutsLabel}
+            aria-expanded={shortcutsOpen}
+            aria-haspopup="menu"
+            onClick={() => {
+              setPickerOpen(false);
+              setShortcutsOpen((o) => !o);
+            }}
+            className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
+              shortcutsOpen
+                ? "bg-interactive-hover text-emphasis"
+                : shortcutMode === "off"
+                  ? "text-muted"
+                  : "text-default"
+            }`}
+          >
+            {shortcutMode === "off" ? (
+              <KeyboardOff className="h-4 w-4" />
+            ) : (
+              <Keyboard className="h-4 w-4" />
+            )}
+          </button>
+
+          {shortcutsOpen && (
+            <div
+              ref={shortcutsMenuRef}
+              role="menu"
+              tabIndex={-1}
+              aria-label="Keyboard shortcuts"
+              onKeyDown={moveInShortcutsMenu}
+              className="absolute bottom-11 right-0 flex min-w-36 flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
+            >
+              {SHORTCUT_MODES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={m === shortcutMode}
+                  tabIndex={m === shortcutMode ? 0 : -1}
+                  onClick={() => {
+                    onShortcutMode(m);
+                    setShortcutsOpen(false);
+                    shortcutsToggleRef.current?.focus();
+                  }}
+                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
+                    m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
+                  }`}
+                >
+                  <span>{SHORTCUT_MODE_LABELS[m]}</span>
+                  {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         <Gap />
 
         {/* One stable label. It always does the same thing - move on to the
@@ -212,7 +338,7 @@ export function MarkupToolbar({
         <button
           type="button"
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
         >
           Next
         </button>
@@ -245,7 +371,7 @@ function IconButton({
       disabled={disabled}
       data-autofocus={autoFocusTarget ? "" : undefined}
       onClick={onClick}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

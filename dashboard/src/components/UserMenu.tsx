@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
 import { cn, userInitial } from "../lib/utils";
+import { ShortcutModeRadioItems } from "./ShortcutModeMenu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,8 +52,8 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         aria-label="Account menu"
         className={
           compact
-            ? "grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-interactive outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
-            : "flex w-full items-center gap-2.5 rounded-lg p-2 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+            ? "grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-interactive focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+            : "flex w-full items-center gap-2.5 rounded-lg p-2 text-left focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
         }
       >
         {compact ? (
@@ -103,7 +104,8 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
             </Link>
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
+        <ShortcutModeRadioItems className="mt-2" />
+        <DropdownMenuItem className="mt-2" onSelect={() => void logout()}>
           <LogOut />
           Log out
         </DropdownMenuItem>

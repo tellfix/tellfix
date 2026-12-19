@@ -5,6 +5,7 @@ import {
   renderTicket,
   renderTicketAdaptiveCard,
   renderTicketAdf,
+  renderTicketAsana,
   renderTicketBlocks,
   renderTicketDiscordEmbed,
   renderTicketHtml,
@@ -1051,6 +1052,17 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("gives an Asana description the crash's stack and the last steps", () => {
+    const { body } = renderTicketAsana(ticket({ crash: { ...crash, stackHead: "<script>" }, steps }));
+    expect(body).toContain("<strong>Stack (first 1 of 120 lines)</strong>\n<pre>&lt;script&gt;</pre>");
+    expect(body).toContain("<strong>Last 10 of 14 steps</strong>\n<pre>");
+    expect(body).not.toContain("Step 3&quot;");
+    expect(body).toContain('<a href="https://app.tellfix.app/projects/p1/issues/iss_1">All 14 steps in Tellfix</a>');
+    const none = renderTicketAsana(ticket({ text: "x" })).body;
+    expect(none).not.toContain("Stack");
+    expect(none).not.toContain("steps");
+  });
+
   it("says nothing of either on a report without them", () => {
     const { body } = renderTicket(ticket({ text: "x" }));
     expect(body).not.toContain("Crashed");
@@ -1130,5 +1142,61 @@ describe("Sentry", () => {
     expect(renderTicket(ticket()).body).not.toContain("Sentry");
     expect(JSON.stringify(renderTicketAdaptiveCard(ticket()))).not.toContain("Sentry");
     expect(JSON.stringify(renderTicketDiscordEmbed(ticket()))).not.toContain("Sentry");
+  });
+});
+
+describe("renderTicketAsana", () => {
+  it("writes one <body> of Asana's tags, with literal line breaks and the details as a list", () => {
+    const { title, body } = renderTicketAsana(
+      ticket({
+        text: "Total is wrong\n\nIt shows 0 & then <b>NaN</b>",
+        transcript: "Line one\nline two",
+        kind: "feature",
+        importance: "critical",
+        links: { dashboard: "https://app.tellfix.app/i/1", crop: "https://api.tellfix.app/f/crop", screenshot: "https://api.tellfix.app/f/shot" },
+        metadata: { ...metadata, consoleErrors: ["TypeError: x is undefined"] },
+      }),
+    );
+    expect(title).toBe("Total is wrong");
+    expect(body.startsWith("<body>")).toBe(true);
+    expect(body.endsWith("</body>")).toBe(true);
+    expect(body).toContain("Total is wrong\n\nIt shows 0 &amp; then &lt;b&gt;NaN&lt;/b&gt;");
+    expect(body).toContain("<strong>Voice note</strong>\n<blockquote>Line one\nline two</blockquote>");
+    expect(body).toContain('<a href="https://api.tellfix.app/f/crop">Highlighted region</a>');
+    expect(body).toContain("<li><strong>Type:</strong> Feature request</li>");
+    expect(body).toContain("<li><strong>Importance:</strong> Blocking them</li>");
+    expect(body).toContain('<li><strong>Page:</strong> <a href="https://app.example.com/billing">Billing · Example</a></li>');
+    expect(body).toContain("<strong>1 console error</strong>\n<pre>TypeError: x is undefined</pre>");
+    expect(body).toContain('<a href="https://app.tellfix.app/i/1">Open in Tellfix</a> · <a href="https://api.tellfix.app/f/shot">Full screenshot</a>');
+    // Tags Asana refuses in a description.
+    expect(body).not.toMatch(/<(p|br|table|tr|td|th|details|summary)\b/);
+  });
+
+  it("shows an uploaded image inline by its gid, and links the tracker's copies of the rest", () => {
+    const { body } = renderTicketAsana(
+      ticket({ links: { dashboard: "https://app.tellfix.app/i/1", screenshot: "https://api.tellfix.app/f/shot", video: "https://api.tellfix.app/f/v" } }),
+      { uploaded: { screenshot: "https://app.asana.com/a/1", video: "https://app.asana.com/a/2" }, imageGid: "4001" },
+    );
+    expect(body).toContain('<body><img data-asana-gid="4001"/>');
+    expect(body).toContain('<a href="https://app.asana.com/a/2">Watch the recording</a>');
+    expect(body).not.toContain("api.tellfix.app/f/");
+  });
+
+  it("drops characters XML can't hold, and never links anything but a web address", () => {
+    const { body } = renderTicketAsana(
+      ticket({ text: "bell\u0007 here", metadata: { ...metadata, url: "javascript:alert(1)", title: "" } }),
+    );
+    expect(body).toContain("bell here");
+    expect(body).not.toContain("\u0007");
+    // Shown as text, never as a link.
+    expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
+    expect(body).not.toContain('href="javascript:');
+  });
+
+  it("drops half an emoji that a long report's cut leaves, keeping whole ones", () => {
+    // No space to cut at: the cut falls inside the emoji.
+    const { body } = renderTicketAsana(ticket({ text: `${"a".repeat(19_998)}\u{1F600}${"b".repeat(5_000)}` }));
+    expect(renderTicketAsana(ticket({ text: "ok \u{1F44D}" })).body).toContain("ok \u{1F44D}");
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body)).toBe(false);
   });
 });

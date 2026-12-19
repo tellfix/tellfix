@@ -128,7 +128,7 @@ export function Composer({
         <button
           onClick={onCancel}
           aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="rounded-md text-muted focus-ring hover:text-emphasis"
         >
           <X className="h-4 w-4" />
         </button>
@@ -174,7 +174,7 @@ export function Composer({
               <button
                 type="button"
                 onClick={onEditMarkup}
-                className="flex items-center gap-1 rounded-md text-xs font-bold text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+                className="flex items-center gap-1 rounded-md text-xs font-bold text-muted focus-ring hover:text-emphasis"
               >
                 <Pencil className="h-3 w-3" /> Edit markup
               </button>
@@ -210,7 +210,7 @@ export function Composer({
               data-autofocus={focusTyping ? "" : undefined}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
             />
           </div>
         )}
@@ -219,7 +219,7 @@ export function Composer({
       {!typing && (
         <button
           onClick={() => openTyping(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default focus-ring hover:text-emphasis"
         >
           <Pencil className="h-3 w-3" /> Prefer to type?
         </button>
@@ -235,7 +235,7 @@ export function Composer({
           else onSubmit(text, audio);
         }}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send
       </button>
