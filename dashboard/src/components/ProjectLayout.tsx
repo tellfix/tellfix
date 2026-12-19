@@ -9,6 +9,7 @@ import { useModules } from "../lib/modules";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { MobileShortcutModeMenu } from "./ShortcutModeMenu";
 import { Loading } from "./ui/loading";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
@@ -213,6 +214,7 @@ export function ProjectLayout() {
                 <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />
               )}
             </nav>
+            <MobileShortcutModeMenu />
             <button
               type="button"
               onClick={() => void logout()}

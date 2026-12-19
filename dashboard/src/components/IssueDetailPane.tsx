@@ -7,7 +7,7 @@ import { SessionReplay } from "@tellfix/replay";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
-import { notForShortcuts, shortcutKey } from "../lib/keys";
+import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
@@ -82,6 +82,9 @@ function TriageBar({
   onQuick: (patch: IssueTriagePatch) => void;
 }) {
   const done = issue.status === "resolved" || issue.status === "closed";
+  const shortcutMode = useShortcutMode();
+  const acceptHint = formatShortcutHint("A", shortcutMode);
+  const resolveHint = formatShortcutHint("E", shortcutMode);
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <StatusMenu status={issue.status} closeReason={issue.closeReason ?? undefined} onChange={onChange} disabled={busy} shortcut="s" />
@@ -90,13 +93,25 @@ function TriageBar({
         <span className="text-xs text-muted">{closeReasonLabel(issue.closeReason)}</span>
       )}
       {issue.status === "new" && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "open" })}>
-          <Inbox /> Accept <kbd className="text-xs text-muted">A</kbd>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          aria-keyshortcuts={formatAriaKeyShortcuts("A", shortcutMode)}
+          onClick={() => onQuick({ status: "open" })}
+        >
+          <Inbox /> Accept {acceptHint && <kbd className="text-xs text-muted">{acceptHint}</kbd>}
         </Button>
       )}
       {!done && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "resolved" })}>
-          <Check /> Resolve <kbd className="text-xs text-muted">E</kbd>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          aria-keyshortcuts={formatAriaKeyShortcuts("E", shortcutMode)}
+          onClick={() => onQuick({ status: "resolved" })}
+        >
+          <Check /> Resolve {resolveHint && <kbd className="text-xs text-muted">{resolveHint}</kbd>}
         </Button>
       )}
       {done && (
@@ -123,6 +138,7 @@ function Step({
   shortcut: string;
   children: React.ReactNode;
 }) {
+  const shortcutMode = useShortcutMode();
   const box = "grid size-6 place-items-center rounded-md [&_svg]:size-4";
   if (!item) {
     return (
@@ -137,7 +153,7 @@ function Step({
         to={issuePath(item)}
         state={{ queue }}
         aria-label={label}
-        aria-keyshortcuts={shortcut}
+        aria-keyshortcuts={formatAriaKeyShortcuts(shortcut, shortcutMode)}
         className={`${box} hover:bg-interactive-hover hover:text-emphasis`}
       >
         {children}
@@ -375,14 +391,19 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       // j/k step through the list, as in a mail client; no animation, as for any key
       const step = key === "j" ? next : key === "k" ? prev : undefined;
       if (step && queue) {
+        e.preventDefault();
         leaving.current = true;
         navigate(issuePath(step), { state: { queue } });
         return;
       }
       // a backend without triage has no API for these
       if (!issue || !triageOn) return;
-      if (key === "a" && issue.status === "new") quickTriage({ status: "open" });
+      if (key === "a" && issue.status === "new") {
+        e.preventDefault();
+        quickTriage({ status: "open" });
+      }
       if (key === "e" && issue.status !== "resolved" && issue.status !== "closed") {
+        e.preventDefault();
         quickTriage({ status: "resolved" });
       }
     }

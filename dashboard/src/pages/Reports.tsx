@@ -33,7 +33,7 @@ import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
 import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
-import { notForShortcuts, shortcutKey, useShortcut } from "../lib/keys";
+import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcut, useShortcutMode } from "../lib/keys";
 import { readFrom, readTab, stepIndex, type Queue } from "../lib/queue";
 
 /** Evidence readout: what the report captured, as a quiet label. Red only for errors. */
@@ -374,6 +374,8 @@ export function Reports() {
   } | null>(null);
 
   const scope = project?.id ?? ALL_PROJECTS;
+  const shortcutMode = useShortcutMode();
+  const searchShortcutHint = formatShortcutHint("/", shortcutMode);
   const lists = useRef<HTMLDivElement>(null);
   // "/" goes to search, as in most tools that have one; Escape leaves it
   const search = useRef<HTMLInputElement>(null);
@@ -415,6 +417,7 @@ export function Reports() {
       // the row with focus anywhere in it: its link, or its tick box
       const current = rows.findIndex((row) => row.closest("li")?.contains(document.activeElement));
       if (key === "x") {
+        e.preventDefault();
         rows[current]?.closest("li")?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
         return;
       }
@@ -693,11 +696,15 @@ export function Reports() {
                 onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
                 placeholder="Search title, reporter, or page…"
                 aria-label="Search reports"
-                aria-keyshortcuts="/"
+                aria-keyshortcuts={formatAriaKeyShortcuts("/", shortcutMode)}
                 className="peer w-full min-w-0 bg-transparent text-sm text-emphasis outline-none placeholder:text-muted"
               />
               {/* the key that comes here, until it has */}
-              <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">/</Kbd>
+              {searchShortcutHint && (
+                <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">
+                  {searchShortcutHint}
+                </Kbd>
+              )}
             </label>
           )}
           {issues && issues.length > 0 && (

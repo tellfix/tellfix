@@ -7,12 +7,14 @@ import {
   isDegenerate,
   nextColor,
   pixelateRegion,
+  shortcutEventKey,
   type Mark,
   type Tool,
 } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
+import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { isDragTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 import { MarkupToolbar } from "./MarkupToolbar.tsx";
@@ -61,6 +63,7 @@ export function MarkupOverlay({
 }: MarkupOverlayProps) {
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
+  const [shortcutMode, setShortcutMode] = useShortcutMode();
   const [marks, setMarks] = useState<Mark[]>([]);
   const [past, setPast] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -132,13 +135,14 @@ export function MarkupOverlay({
         removeSelected();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() === "c") {
+      const key = shortcutEventKey(e, shortcutMode);
+      if (!key) return;
+      if (key === "c") {
         e.preventDefault();
         setColor(nextColor);
         return;
       }
-      const next = KEY_TO_TOOL[e.key.toLowerCase()];
+      const next = KEY_TO_TOOL[key];
       if (next) {
         e.preventDefault();
         setTool(next);
@@ -146,7 +150,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [removeSelected, typing, undo]);
+  }, [removeSelected, shortcutMode, typing, undo]);
 
   // Committed marks accumulate here (unlike the recording overlay, where they
   // fade into the replay), so the hook hands each finished shape to the undo
@@ -315,6 +319,8 @@ export function MarkupOverlay({
         color={color}
         canUndo={past.length > 0}
         canDelete={!!selected}
+        shortcutMode={shortcutMode}
+        onShortcutMode={setShortcutMode}
         onTool={(t) => {
           commitTyping();
           setTool(t);

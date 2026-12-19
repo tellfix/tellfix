@@ -69,6 +69,35 @@ export const ImageOff = (props: IconProps) => (
   </Svg>
 );
 
+export const Keyboard = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M10 8h.01" />
+    <path d="M12 12h.01" />
+    <path d="M14 8h.01" />
+    <path d="M16 12h.01" />
+    <path d="M18 8h.01" />
+    <path d="M6 8h.01" />
+    <path d="M7 16h10" />
+    <path d="M8 12h.01" />
+    <rect width="20" height="16" x="2" y="4" rx="2" />
+  </Svg>
+);
+
+export const KeyboardOff = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="M20 4a2 2 0 0 1 2 2v10.414" />
+    <path d="M22 22 2 2" />
+    <path d="M7 16h9" />
+    <path d="M9.69 4H20" />
+    <path d="M14 8h.01" />
+    <path d="M18 8h.01" />
+    <path d="M18 12h.01" />
+    <path d="M6 8h.01" />
+    <path d="M8 12h.01" />
+    <path d="M4 4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16" />
+  </Svg>
+);
+
 export const Lightbulb = (props: IconProps) => (
   <Svg {...props}>
     <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
