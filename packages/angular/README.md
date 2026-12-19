@@ -62,7 +62,7 @@ runs in an injection context, so it can read your services. `identity` and
 `fields` also take a signal, or a function that reads signals: the widget
 follows every change.
 
-`injectTellfix()` returns `{ open, start, close, identify, setFields }` for
+`injectTellfix()` returns `{ open, start, close, identify, setFields, enable, disable, isEnabled, setSentry }` for
 the page's widget. It is `inject(TELLFIX)`: the token is provided in root, so
 it works with or without `provideTellfix()`, and a test can provide a
 stand-in.

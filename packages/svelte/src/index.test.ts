@@ -19,6 +19,10 @@ function fakeWeb() {
       close: () => widget.calls.push("close"),
       identify: (identity) => widget.calls.push(`identify ${identity?.name ?? null}`),
       setFields: (fields) => widget.calls.push(`fields ${fields.map((f) => f.value).join(",")}`),
+      enable: () => widget.calls.push("enable"),
+      disable: () => widget.calls.push("disable"),
+      isEnabled: () => widget.calls.includes("enable"),
+      setSentry: () => widget.calls.push("sentry"),
       destroy: () => {
         widget.destroyed = true;
         if (current === handle) current = null;
@@ -33,6 +37,10 @@ function fakeWeb() {
     close: () => current?.close(),
     identify: (identity: Identity | null) => current?.identify(identity),
     setFields: (fields: ReportField[]) => current?.setFields(fields),
+    enable: () => current?.enable(),
+    disable: () => current?.disable(),
+    isEnabled: () => current?.isEnabled() ?? false,
+    setSentry: () => current?.setSentry(true),
   };
   return { widgets, bindings: bindSvelte(init, page) };
 }
@@ -107,6 +115,9 @@ describe("useTellfix()", () => {
     render(web, { user: null, fields: [] });
     tellfix.start("screenshot");
     tellfix.close();
-    expect(web.widgets[0]?.calls).toEqual(["start screenshot", "close"]);
+    tellfix.enable();
+    expect(tellfix.isEnabled()).toBe(true);
+    tellfix.disable();
+    expect(web.widgets[0]?.calls).toEqual(["start screenshot", "close", "enable", "disable"]);
   });
 });

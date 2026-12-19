@@ -53,7 +53,7 @@ npm install @tellfix/web
 `initTellfix()` takes what `init()` takes. `identity` and `fields` also take a
 function that reads your runes (`$props`, `$state`, `$derived`): the widget
 follows every change. It returns the same calls as `useTellfix()`:
-`{ open, start, close, identify, setFields }`, which do nothing until the
+`{ open, start, close, identify, setFields, enable, disable, isEnabled, setSentry }`, which do nothing until the
 widget has started.
 
 ## How it behaves

@@ -9,7 +9,7 @@
 
 import { onMount } from "svelte";
 import { toStore } from "svelte/store";
-import type { Identity, ReportField } from "@tellfix/core";
+import type { Identity, ReportField, SentrySource } from "@tellfix/core";
 
 /** The widget `init()` puts on the page. */
 export interface TellfixHandle<Mode extends string = string> {
@@ -18,6 +18,11 @@ export interface TellfixHandle<Mode extends string = string> {
   close(): void;
   identify(identity: Identity | null): void;
   setFields(fields: ReportField[]): void;
+  /** Opt this user in (with `optIn`, our button shows) or out. */
+  enable(): void;
+  disable(): void;
+  isEnabled(): boolean;
+  setSentry(source: SentrySource): void;
   destroy(): void;
 }
 

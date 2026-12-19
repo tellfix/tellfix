@@ -1,10 +1,18 @@
 import { createApp, defineComponent, h, nextTick, ref, type App } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { afterEach, describe, expect, it } from "vitest";
-import type { Identity, ReportField } from "@tellfix/core";
+import type { Identity, ReportField, SentrySource } from "@tellfix/core";
 import { bindVue, type TellfixHandle } from "./index.ts";
 
-type Options = { projectKey?: string; endpoint?: string; identity?: Identity; fields?: ReportField[]; trigger?: string };
+type Options = {
+  projectKey?: string;
+  endpoint?: string;
+  identity?: Identity;
+  fields?: ReportField[];
+  trigger?: string;
+  optIn?: boolean;
+  sentry?: SentrySource;
+};
 
 /** A stand-in for web's init(): keeps what each widget was given and asked. */
 function fakeWeb() {
@@ -19,6 +27,10 @@ function fakeWeb() {
       close: () => widget.calls.push("close"),
       identify: (identity) => widget.calls.push(`identify ${identity?.name ?? null}`),
       setFields: (fields) => widget.calls.push(`fields ${fields.map((f) => f.value).join(",")}`),
+      enable: () => widget.calls.push("enable"),
+      disable: () => widget.calls.push("disable"),
+      isEnabled: () => widget.calls.includes("enable"),
+      setSentry: (source) => widget.calls.push(`sentry ${typeof source === "object" ? "sdk" : source}`),
       destroy: () => {
         widget.destroyed = true;
         if (current === handle) current = null;
@@ -33,8 +45,21 @@ function fakeWeb() {
     close: () => current?.close(),
     identify: (identity: Identity | null) => current?.identify(identity),
     setFields: (fields: ReportField[]) => current?.setFields(fields),
+    enable: () => current?.enable(),
+    disable: () => current?.disable(),
+    isEnabled: () => current?.isEnabled() ?? false,
+    setSentry: (source: SentrySource) => current?.setSentry(source),
   };
-  return { widgets, ...bindVue(init, page, ["projectKey", "endpoint", "identity", "fields", "trigger"]) };
+  const kinds = {
+    projectKey: "value",
+    endpoint: "value",
+    identity: "value",
+    fields: "value",
+    trigger: "value",
+    optIn: "flag",
+    sentry: "flag",
+  } as const;
+  return { widgets, ...bindVue(init, page, kinds) };
 }
 
 let app: App | null = null;
@@ -91,6 +116,26 @@ describe("<Tellfix>", () => {
     expect(web.widgets[0]?.calls).toEqual(["identify Ana", "fields Team"]);
   });
 
+  it("reads a flag written as a bare attribute as true", () => {
+    const web = fakeWeb();
+    // what the template compiler passes for <Tellfix project-key="pk_1" opt-in trigger="" />
+    const attrs = { projectKey: "pk_1", optIn: "", trigger: "" } as unknown as Options;
+    mount(() => h(web.Tellfix, attrs));
+    expect(web.widgets[0]?.options).toEqual({ projectKey: "pk_1", optIn: true, trigger: "" });
+  });
+
+  it("hands a new sentry to the live widget, without starting a new one", async () => {
+    const web = fakeWeb();
+    const sentry = ref<SentrySource | undefined>(undefined);
+    mount(() => h(web.Tellfix, { projectKey: "pk_1", sentry: sentry.value }));
+    sentry.value = { getReplay: () => undefined } as unknown as SentrySource;
+    await nextTick();
+    sentry.value = undefined;
+    await nextTick();
+    expect(web.widgets).toHaveLength(1);
+    expect(web.widgets[0]?.calls).toEqual(["sentry sdk", "sentry true"]);
+  });
+
   it("starts a new widget for a new project key", async () => {
     const web = fakeWeb();
     const key = ref("pk_1");
@@ -113,6 +158,9 @@ describe("useTellfix()", () => {
     tellfix.open();
     tellfix.start("feature");
     tellfix.close();
-    expect(web.widgets[0]?.calls).toEqual(["open", "start feature", "close"]);
+    tellfix.enable();
+    expect(tellfix.isEnabled()).toBe(true);
+    tellfix.disable();
+    expect(web.widgets[0]?.calls).toEqual(["open", "start feature", "close", "enable", "disable"]);
   });
 });

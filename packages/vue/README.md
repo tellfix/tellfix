@@ -45,10 +45,11 @@ const tellfix = useTellfix();
 `<Tellfix>`'s props are what `init()` takes: `project-key` (or `transport`),
 `endpoint`, `identity`, `fields`, `trigger`, `position`, `theme`,
 `feature-requests`, `privacy`, `console-errors`, `trail`, `recording`,
-`screenshot`, `loader`, `before-send` and `@submitted`. Booleans are bound
-(`:feature-requests="false"`), not written as bare attributes.
+`screenshot`, `loader`, `before-send`, `opt-in`, `sentry` and `@submitted`,
+among others. A bare attribute turns a boolean on (`<Tellfix opt-in />`);
+bind it to turn it off (`:feature-requests="false"`).
 
-`useTellfix()` returns `{ open, start, close, identify, setFields }` for the
+`useTellfix()` returns `{ open, start, close, identify, setFields, enable, disable, isEnabled, setSentry }` for the
 page's widget. It works in any component, under `<Tellfix>` or not, and the
 calls do nothing until a `<Tellfix>` has mounted.
 
@@ -67,18 +68,21 @@ untouched.
   given one leaves alone an identity set with `useTellfix().identify()`. The
   `fields` prop owns the fields: dropping it clears them. An object literal in
   the template that is rebuilt with nothing changed calls nothing.
-- A new `project-key`, `endpoint` or `transport` starts a new widget. The other
-  props are read when the widget starts.
+- A new `sentry` reaches the live widget, as `setSentry()` does.
+- A new `project-key`, `endpoint` or `transport` starts a new widget, so keep
+  a `transport` of your own in a const: an object literal in the template is
+  a new one on every render. The other props are read when the widget starts.
 - A page holds one widget, as with `init()`: a second `<Tellfix>` replaces the
   first.
 
 ## Why it takes `init()` as an argument
 
-`bindVue(init, page, names)` is the whole package. `@tellfix/web` bundles this
+`bindVue(init, page, kinds)` is the whole package. `@tellfix/web` bundles this
 package as its `/vue` entry, so this package cannot import `@tellfix/web`:
 the entry (`packages/web/src/vue.ts`) hands it `init()`, the page's widget and
-the names of `init()`'s options, which become the props. A new option missing
-from that list fails the web package's typecheck.
+`init()`'s options, which become the props, each marked as a flag or a value.
+A new option missing from that list, or a flag marked as a value, fails the
+web package's typecheck.
 
 ## Tests
 

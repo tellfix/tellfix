@@ -9,37 +9,43 @@ import type { StartMode } from "@tellfix/widget";
 import { init, type InitOptions } from "./index.ts";
 import { pageControls } from "./on-page.ts";
 
+/** How `<Tellfix>` reads each of `init()`'s options: one that takes `true`
+ *  is a flag, so a bare attribute (`<Tellfix opt-in />`) turns it on. */
+type Kinds = { [K in keyof InitOptions]-?: true extends InitOptions[K] ? "flag" : "value" };
+
 /** Every option `init()` takes, each a prop of `<Tellfix>`. A new option
- *  that is missing here fails the typecheck. */
-const OPTIONS: Record<keyof InitOptions, true> = {
-  projectKey: true,
-  endpoint: true,
-  transport: true,
-  identity: true,
-  fields: true,
-  trigger: true,
-  position: true,
-  theme: true,
-  featureRequests: true,
-  components: true,
-  privacy: true,
-  consoleErrors: true,
-  trail: true,
-  recording: true,
-  screenshot: true,
-  loader: true,
-  beforeSend: true,
-  onSubmitted: true,
-  caption: true,
-  commentsForAgent: true,
-  draggable: true,
-  optIn: true,
-  optInLink: true,
-  sentry: true,
-  sentryFeedback: true,
+ *  that is missing here, or a flag written as a value, fails the typecheck. */
+const OPTIONS: Kinds = {
+  projectKey: "value",
+  endpoint: "value",
+  transport: "value",
+  identity: "value",
+  fields: "value",
+  trigger: "value",
+  position: "value",
+  theme: "value",
+  featureRequests: "flag",
+  components: "value",
+  privacy: "value",
+  consoleErrors: "flag",
+  trail: "flag",
+  slowInteractions: "flag",
+  recording: "value",
+  screenshot: "value",
+  loader: "value",
+  beforeSend: "value",
+  onSubmitted: "value",
+  caption: "value",
+  emailCapture: "value",
+  commentsForAgent: "flag",
+  draggable: "flag",
+  optIn: "flag",
+  optInLink: "flag",
+  sentry: "flag",
+  sentryFeedback: "flag",
 };
 
-const vue = bindVue(init, pageControls, Object.keys(OPTIONS) as (keyof InitOptions)[]);
+const vue = bindVue(init, pageControls, OPTIONS);
 
 /**
  * The widget, for as long as this component is mounted. Its props are
@@ -50,8 +56,10 @@ const vue = bindVue(init, pageControls, Object.keys(OPTIONS) as (keyof InitOptio
  * It renders nothing, and puts the widget on the page once mounted, so a
  * server render (Nuxt) has nothing to do. `identity` and `fields` follow
  * your props: a change reaches the next report, and dropping `identity` (a
- * sign-out) clears it. A new `project-key`, `endpoint` or `transport`
- * starts a new widget; the other props are read when it starts.
+ * sign-out) clears it, and a new `sentry` reaches the live widget. A new
+ * `project-key`, `endpoint` or `transport` starts a new widget, so keep a
+ * `transport` of your own in a const; the other props are read when it
+ * starts.
  */
 export const Tellfix: TellfixComponent<InitOptions> = vue.Tellfix;
 
