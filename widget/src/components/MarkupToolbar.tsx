@@ -102,7 +102,7 @@ export function MarkupToolbar({
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
-        <IconButton label="Cancel (Esc)" onClick={onCancel} autoFocusTarget>
+        <IconButton label="Cancel (Esc)" autoFocusTarget onClick={onCancel}>
           <X className="h-4 w-4" />
         </IconButton>
 
@@ -227,8 +227,8 @@ function IconButton({
       type="button"
       title={label}
       aria-label={label}
-      data-autofocus={autoFocusTarget ? "" : undefined}
       disabled={disabled}
+      data-autofocus={autoFocusTarget ? "" : undefined}
       onClick={onClick}
       className="flex h-9 w-9 items-center justify-center rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >

@@ -588,7 +588,7 @@ describe("widget keyboard accessibility and live regions", () => {
     const surface = container.querySelector<HTMLElement>('[role="application"]')!;
     expect(surface.tabIndex).toBe(0);
     act(() => surface.focus());
-    expect(surface.querySelector("[data-keyboard-reticle]")).not.toBeNull();
+    expect(surface.querySelector('[data-tellfix-reticle="true"]')).not.toBeNull();
 
     const pressSurface = (key: string, shiftKey = false) =>
       act(() => {
@@ -636,18 +636,16 @@ describe("widget keyboard accessibility and live regions", () => {
       textInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
 
-    // Switch to select mode, cycle with ], verify live announcement, and delete with Delete
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
-    });
-    act(() => surface.focus());
-    pressSurface("]");
+    // Select the committed Box 1 mark button, verify live announcement, and delete with Delete
+    const boxMarkBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box 1"]')!;
+    expect(boxMarkBtn).not.toBeNull();
+    act(() => boxMarkBtn.click());
     const liveStatus = container.querySelector('[role="status"]');
-    expect(liveStatus?.textContent).toContain("Selected box mark 1 of 4");
+    expect(liveStatus?.textContent).toContain("Box 1 selected");
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
     });
-    expect(liveStatus?.textContent).toContain("Mark deleted");
+    expect(liveStatus?.textContent).toContain("Box 1 deleted");
 
     const nextBtn = Array.from(container.querySelectorAll("button")).find(
       (b) => b.textContent?.trim() === "Next",

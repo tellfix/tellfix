@@ -116,7 +116,7 @@ function focusElement(el: HTMLElement | null): boolean {
   return true;
 }
 
-export interface UseModalDialogOptions {
+interface UseModalDialogOptions {
   hostEl: HTMLElement;
   open: boolean;
   modal: boolean;

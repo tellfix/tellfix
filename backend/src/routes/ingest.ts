@@ -1,7 +1,14 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
+import { HTTPException } from "hono/http-exception";
+import {
+  crashSummary,
+  detectRasterImageMime,
+  parseIngest,
+  type IngestResult,
+  type RasterImageMime,
+} from "@tellfix/server";
 import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
@@ -16,13 +23,59 @@ import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type Project
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
 
+const SCREENSHOT_EXT: Record<RasterImageMime, string> = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+};
+
 const AUDIO_EXT: Record<string, string> = {
   "audio/webm": "webm",
   "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
   "audio/mpeg": "mp3",
   "audio/ogg": "ogg",
   "audio/wav": "wav",
+  "audio/wave": "wav",
+  "audio/x-wav": "wav",
 };
+
+function normalizeMime(mime: string): string {
+  return mime.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+/** Detect common audio container formats from their leading magic bytes so
+ *  mislabeled uploads (e.g. Safari MP4 bytes sent as audio/webm) still store
+ *  with the right extension and Content-Type. */
+function sniffAudioMime(bytes: Uint8Array): string | null {
+  // ISO BMFF (MP4 / M4A): "ftyp" at bytes 4..7
+  if (bytes.length >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    return "audio/mp4";
+  }
+  // EBML (WebM / Matroska): 1A 45 DF A3
+  if (bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
+    return "audio/webm";
+  }
+  // Ogg: "OggS"
+  if (bytes.length >= 4 && bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) {
+    return "audio/ogg";
+  }
+  // WAV: "RIFF" at 0..3 and "WAVE" at 8..11
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x41 &&
+    bytes[10] === 0x56 &&
+    bytes[11] === 0x45
+  ) {
+    return "audio/wav";
+  }
+  return null;
+}
 
 const VIDEO_EXT: Record<string, string> = {
   "video/webm": "webm",
@@ -219,11 +272,17 @@ export async function acceptReport(
   let cropKey: string | null = null;
   if (screenshot) {
     const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
-    screenshotKey = `${project.id}/${issueId}/screenshot.png`;
-    await storage.put(screenshotKey, screenshotBytes, screenshot.type);
+    // parseIngest has read the format from the bytes; a caller that built
+    // `parsed` itself is held to the same rule, as a 400.
+    const screenshotMime = parsed.screenshotMime ?? detectRasterImageMime(screenshotBytes);
+    if (!screenshotMime) {
+      throw new HTTPException(400, { message: "screenshot must be a PNG, JPEG, or WebP image" });
+    }
+    screenshotKey = `${project.id}/${issueId}/screenshot.${SCREENSHOT_EXT[screenshotMime]}`;
+    await storage.put(screenshotKey, screenshotBytes, screenshotMime);
 
-    // Auto-crop the highlighted region into a second image (best-effort).
-    if (feedback.region) {
+    // Auto-crop the highlighted region into a second image (best-effort, PNG only).
+    if (feedback.region && screenshotMime === "image/png") {
       try {
         const cropBytes = await cropRegion(
           screenshotBytes,
@@ -244,7 +303,7 @@ export async function acceptReport(
   let videoMime: string | null = null;
   let videoBytes: Uint8Array | null = null;
   if (video) {
-    const ext = VIDEO_EXT[video.type] ?? "webm";
+    const ext = VIDEO_EXT[normalizeMime(video.type)] ?? "webm";
     videoKey = `${project.id}/${issueId}/recording.${ext}`;
     videoMime = video.type;
     videoBytes = new Uint8Array(await video.arrayBuffer());
@@ -278,11 +337,12 @@ export async function acceptReport(
   let audioMime: string | null = null;
   let audioBytes: Uint8Array | null = null;
   if (audio) {
-    const ext = AUDIO_EXT[audio.type] ?? "bin";
-    audioKey = `${project.id}/${issueId}/audio.${ext}`;
-    audioMime = audio.type;
     audioBytes = new Uint8Array(await audio.arrayBuffer());
-    await storage.put(audioKey, audioBytes, audio.type);
+    const resolvedMime = sniffAudioMime(audioBytes) ?? normalizeMime(audio.type);
+    const ext = AUDIO_EXT[resolvedMime] ?? "bin";
+    audioKey = `${project.id}/${issueId}/audio.${ext}`;
+    audioMime = resolvedMime;
+    await storage.put(audioKey, audioBytes, resolvedMime);
   }
 
   const willTranscribeAudio = audioBytes !== null && transcriber !== null;
