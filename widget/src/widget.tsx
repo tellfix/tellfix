@@ -53,7 +53,9 @@ export interface TellfixWidgetProps {
    *  opts the user in or out (default `true`). */
   optInLink?: boolean;
   /** Names the remembered choice, so two projects on one site keep their own.
-   *  `mount()`, the script tag and `@tellfix/web` pass the project key. */
+   *  `mount()`, the script tag and `@tellfix/web` pass the project key. It
+   *  also names the draft kept for this tab, so a reload doesn't lose what
+   *  the user was typing. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`).
    *  Where they drop it is remembered on this site, over `position`; `false`
@@ -194,6 +196,7 @@ export function TellfixWidget({
         reviewerEmail={access.reviewerEmail}
         fixed={notice}
         onFixedClose={clearFixed}
+        draftScope={optInScope ?? "default"}
       />
     </Suspense>,
     host.container,
