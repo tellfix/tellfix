@@ -10,7 +10,7 @@ import { VoiceNote } from "./VoiceNote.tsx";
 const mic = vi.hoisted(() => ({
   calls: 0,
   grant: (() => {}) as () => void,
-  deny: (() => {}) as () => void,
+  deny: (() => {}) as (reason?: Error) => void,
   stop: vi.fn(async () => new Blob(["voice"])),
 }));
 vi.mock("../../../packages/core/src/audio.ts", () => ({
@@ -19,7 +19,8 @@ vi.mock("../../../packages/core/src/audio.ts", () => ({
     return new Promise((resolve, reject) => {
       mic.grant = () =>
         resolve({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop: mic.stop });
-      mic.deny = () => reject(new Error("NotAllowedError"));
+      mic.deny = (reason: Error = new DOMException("Permission denied", "NotAllowedError")) =>
+        reject(reason);
     });
   },
 }));
@@ -163,9 +164,13 @@ describe("VoiceNote", () => {
     await settle();
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toBe("Mic blocked - allow microphone access, or type instead");
-    expect(alert?.className).toContain("leading-snug");
+    // the label row wraps the message instead of cutting it off
+    expect(alert?.parentElement?.className).toContain("leading-snug");
     expect(alert?.parentElement?.className).not.toContain("truncate");
-    expect(onError).toHaveBeenCalledWith("Mic blocked - allow microphone access, or type instead");
+    expect(onError).toHaveBeenCalledWith(
+      "Mic blocked - allow microphone access, or type instead",
+      "mic",
+    );
     expect(button("Record a voice note")?.disabled).toBe(false);
   });
 
@@ -189,7 +194,7 @@ describe("VoiceNote", () => {
     expect(phases).toEqual(["idle", "requesting", "recording", "stopping", "idle"]);
     expect(onChange).toHaveBeenCalledWith(null);
     expect(container.textContent).toContain("No audio recorded - try again");
-    expect(onError).toHaveBeenCalledWith("No audio recorded - try again");
+    expect(onError).toHaveBeenCalledWith("No audio recorded - try again", "clip");
     expect(button("Record a voice note")?.disabled).toBe(false);
     expect(container.querySelector("audio")).toBeNull();
   });
@@ -204,7 +209,7 @@ describe("VoiceNote", () => {
     await act(async () => button("Stop recording")?.click());
     await settle();
     expect(container.textContent).toContain("Recording failed - try again");
-    expect(onError).toHaveBeenCalledWith("Recording failed - try again");
+    expect(onError).toHaveBeenCalledWith("Recording failed - try again", "clip");
   });
 
   it("renders playback errors below the waveform row instead of inside it", async () => {
@@ -226,6 +231,30 @@ describe("VoiceNote", () => {
       expect(alert?.textContent).toBe("Playback unavailable");
       expect(playButton?.parentElement).not.toBe(alert?.parentElement);
       expect(playButton?.parentElement?.parentElement).toBe(alert?.parentElement);
+    } finally {
+      play.mockRestore();
+    }
+  });
+
+  it("drops a playback error once playback works", async () => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockImplementationOnce(() => Promise.reject(new Error("no audio output")))
+      .mockImplementation(() => Promise.resolve());
+    try {
+      act(() => root.render(<VoiceNote onChange={() => {}} />));
+      act(() => button("Record a voice note")?.click());
+      mic.grant();
+      await settle();
+      await act(async () => button("Stop recording")?.click());
+      await settle();
+      await act(async () => button("Play voice note")?.click());
+      await settle();
+      expect(container.textContent).toContain("Playback unavailable");
+
+      await act(async () => button("Play voice note")?.click());
+      await settle();
+      expect(container.textContent).not.toContain("Playback unavailable");
     } finally {
       play.mockRestore();
     }
@@ -257,6 +286,87 @@ describe("Composer mic failure fallback", () => {
     act(() => button("Record a voice note")?.click());
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelector("textarea")?.value).toBe("Checkout button is broken");
+  });
+
+  // Every way the browser refuses the mic lands on the same fallback, and
+  // the mic can still be tried again (Safari can refuse the first gesture).
+  it.each([
+    ["access denied", new DOMException("Permission denied", "NotAllowedError")],
+    ["no microphone", new DOMException("Requested device not found", "NotFoundError")],
+    ["mic in use elsewhere", new DOMException("Could not start audio source", "NotReadableError")],
+    ["iframe without allow=microphone", new DOMException("Permissions policy", "NotAllowedError")],
+    ["insecure page (no mediaDevices)", new TypeError("navigator.mediaDevices is undefined")],
+    ["blocked by the browser", new DOMException("The operation is insecure", "SecurityError")],
+  ])("falls back to typing when the mic fails: %s", async (_case, reason) => {
+    act(() =>
+      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />),
+    );
+    act(() => button("Record a voice note")?.click());
+    mic.deny(reason);
+    await settle();
+
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Mic blocked");
+
+    act(() => button("Record a voice note")?.click());
+    expect(mic.calls).toBe(2);
+    mic.grant();
+    await settle();
+    expect(button("Stop recording")).toBeDefined();
+  });
+
+  it("opens the textarea but keeps focus on the mic when a clip is lost", async () => {
+    mic.stop.mockResolvedValueOnce(new Blob([], { type: "audio/mp4" }));
+    act(() =>
+      root.render(<Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />),
+    );
+    act(() => button("Record a voice note")?.click());
+    mic.grant();
+    await settle();
+    const stopButton = button("Stop recording")!;
+    stopButton.focus();
+    await act(async () => stopButton.click());
+    await settle();
+
+    const textarea = container.querySelector("textarea");
+    expect(textarea).not.toBeNull();
+    expect(container.textContent).toContain("No audio recorded - try again");
+    // the same button is now the mic again: a retry is one keypress away
+    expect(document.activeElement).toBe(button("Record a voice note"));
+    expect(textarea?.hasAttribute("data-autofocus")).toBe(false);
+    expect(button("Record a voice note")?.hasAttribute("data-autofocus")).toBe(true);
+  });
+
+  it("does not take focus from the host page while the form is put away", async () => {
+    mic.stop.mockResolvedValueOnce(new Blob([], { type: "audio/mp4" }));
+    const host = document.createElement("input");
+    document.body.appendChild(host);
+    const render = (active: boolean) =>
+      root.render(
+        <Composer
+          position="bottom-right"
+          onCancel={() => {}}
+          onSubmit={() => {}}
+          active={active}
+        />,
+      );
+    try {
+      act(() => render(true));
+      act(() => button("Record a voice note")?.click());
+      mic.grant();
+      await settle();
+
+      // The host closes the widget mid-recording, and the clip comes back empty.
+      host.focus();
+      act(() => render(false));
+      await settle();
+
+      expect(container.textContent).toContain("No audio recorded - try again");
+      expect(container.querySelector("textarea")).not.toBeNull();
+      expect(document.activeElement).toBe(host);
+    } finally {
+      host.remove();
+    }
   });
 });
 

@@ -19,6 +19,13 @@ const MAX_SECS = 120;
 export type VoiceNotePhase = "idle" | "requesting" | "recording" | "stopping" | "recorded";
 type Phase = VoiceNotePhase;
 
+/** What went wrong, for a form deciding how to fall back. `mic`: the mic
+ *  could not be opened (access denied or blocked by the page, no device, the
+ *  device busy, an insecure page), so typing is the way forward. `clip`: a
+ *  recording was lost (nothing captured, or the recorder failed), and the mic
+ *  is worth another try. */
+export type VoiceNoteErrorKind = "mic" | "clip";
+
 export interface VoiceNoteProps {
   /** The recorded clip once the user stops, or null when they delete it. */
   onChange: (b: Blob | null) => void;
@@ -32,8 +39,10 @@ export interface VoiceNoteProps {
   onPhaseChange?: (phase: VoiceNotePhase) => void;
   /** Mark the primary mic button for initial modal focus when voice leads the form. */
   autoFocus?: boolean;
-  /** Called when starting or stopping a recording fails, so a form can reveal a typing fallback. */
-  onError?: (message: string) => void;
+  /** Called when the mic can't be opened or a recording is lost, with the
+   *  message shown and which of the two it was, so a form can reveal a
+   *  typing fallback. */
+  onError?: (message: string, kind: VoiceNoteErrorKind) => void;
   /** False while the form is put away with its draft (the host closed the
    *  widget): a recording stops and keeps its clip, a mic prompt still up is
    *  given up on, and playback pauses. Nothing listens while no one can see. */
@@ -97,7 +106,7 @@ export function VoiceNote({
         setErr(message);
         setPhase("idle");
         onChange(null);
-        onErrorRef.current?.(message);
+        onErrorRef.current?.(message, "clip");
         return;
       }
       setEnvelope(envelopeRef.current);
@@ -108,7 +117,7 @@ export function VoiceNote({
       const message = "Recording failed - try again";
       setErr(message);
       setPhase("idle");
-      onErrorRef.current?.(message);
+      onErrorRef.current?.(message, "clip");
     }
   }, [onChange]);
 
@@ -141,7 +150,7 @@ export function VoiceNote({
       const message = "Mic blocked - allow microphone access, or type instead";
       setErr(message);
       setPhase("idle");
-      onErrorRef.current?.(message);
+      onErrorRef.current?.(message, "mic");
     }
   };
 
@@ -167,7 +176,11 @@ export function VoiceNote({
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
-    if (el.paused) void el.play().catch(() => setErr("Playback unavailable"));
+    if (el.paused) {
+      // A failure from an earlier try goes once playback works.
+      setErr("");
+      void el.play().catch(() => setErr("Playback unavailable"));
+    }
     else el.pause();
   };
 
@@ -282,14 +295,14 @@ export function VoiceNote({
           // Verb + object, and no gesture verb: "Tap" is wrong on desktop and the
           // mic icon already carries the interaction. Mirrors the textarea's
           // "Describe what went wrong" so both inputs ask for the same thing. A
-          // mic failure takes the label's place rather than adding a second line,
-          // and so does the wait for the permission prompt: static words in place
-          // of a spinner.
+          // mic failure takes the label's place, wrapping rather than being cut
+          // off, and so does the wait for the permission prompt: static words
+          // in place of a spinner.
           <span
             className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
           >
             {err ? (
-              <span role="alert" aria-live="assertive" className="leading-snug text-error">
+              <span role="alert" aria-live="assertive" className="text-error">
                 {err}
               </span>
             ) : phase === "requesting" ? (
