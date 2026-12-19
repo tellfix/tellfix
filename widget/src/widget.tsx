@@ -46,6 +46,9 @@ export interface TellfixWidgetProps {
    *  Where they drop it is remembered on this site, over `position`; `false`
    *  keeps it at `position`. */
   draggable?: boolean;
+  /** Enable global keyboard shortcuts to open the widget or start a capture
+   *  (default `true`). */
+  shortcuts?: boolean;
   /** Your own component for any step, e.g. `{ Composer: MyComposer }`; the
    *  rest stay ours. Typed against the props of the screens exported from
    *  `@tellfix/widget/ui`. */
@@ -70,6 +73,7 @@ export function TellfixWidget({
   optInLink = true,
   optInScope,
   draggable = true,
+  shortcuts = true,
   components,
   caption,
 }: TellfixWidgetProps) {
@@ -118,6 +122,7 @@ export function TellfixWidget({
         featureRequests={featureRequests}
         commentsForAgent={commentsForAgent}
         draggable={draggable}
+        shortcuts={shortcuts}
         components={components}
         caption={caption}
       />

@@ -23,6 +23,11 @@ const startSessionRecording = (options: SessionRecordingOptions = {}) =>
 const startAudio = vi.hoisted(() => vi.fn());
 /** Set to make the mic's stop() never settle. */
 const micStop = vi.hoisted(() => ({ hangs: false }));
+const micControls = vi.hoisted(() => ({
+  pause: vi.fn(),
+  resume: vi.fn(),
+  gate: Promise.resolve() as Promise<void>,
+}));
 
 const track = () => ({ enabled: true, stop: vi.fn() });
 const tracks = [track()];
@@ -30,10 +35,12 @@ const tracks = [track()];
 vi.mock("./audio.ts", () => ({
   startAudioRecording: () => {
     startAudio();
-    return Promise.resolve({
+    return micControls.gate.then(() => ({
       stream: { getAudioTracks: () => tracks, getTracks: () => tracks },
+      pause: micControls.pause,
+      resume: micControls.resume,
       stop: () => (micStop.hangs ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob())),
-    });
+    }));
   },
 }));
 
@@ -329,5 +336,85 @@ describe("options", () => {
     await micUp();
     await rec.stop();
     expect(recordOptions(0)).toMatchObject({ maskTextSelector: EDITABLE });
+  });
+});
+
+describe("pause and resume", () => {
+  it("exposes maxMs, freezes the countdown timer, drops paused events, shifts timestamps, and pauses the mic", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    micControls.pause.mockClear();
+    micControls.resume.mockClear();
+    let emit: ((e: { type: number; timestamp: number }) => void) | undefined;
+    record.mockImplementationOnce(((options: { emit: (e: { type: number; timestamp: number }) => void }) => {
+      emit = options.emit;
+      return stopRecorder;
+    }) as unknown as () => typeof stopRecorder);
+    const onAutoStop = vi.fn();
+    try {
+      const rec = startSessionRecording({ onAutoStop, maxMs: 1_000 });
+      expect(rec.maxMs).toBe(1_000);
+      expect(rec.isPaused()).toBe(false);
+      await vi.advanceTimersByTimeAsync(0);
+
+      emit?.({ type: 4, timestamp: 10_000 });
+      await vi.advanceTimersByTimeAsync(400);
+      emit?.({ type: 3, timestamp: 10_400 });
+
+      rec.pause();
+      expect(rec.isPaused()).toBe(true);
+      expect(micControls.pause).toHaveBeenCalledOnce();
+
+      // Advance well past the original 1_000ms cap while paused: cap must stay frozen
+      // and events emitted while paused must be dropped.
+      await vi.advanceTimersByTimeAsync(2_000);
+      emit?.({ type: 3, timestamp: 12_400 });
+      expect(onAutoStop).not.toHaveBeenCalled();
+
+      rec.resume();
+      expect(rec.isPaused()).toBe(false);
+      expect(micControls.resume).toHaveBeenCalledOnce();
+
+      // Subsequent events have their timestamps shifted back by the 2_000ms pause.
+      await vi.advanceTimersByTimeAsync(300);
+      emit?.({ type: 3, timestamp: 12_700 });
+      expect(onAutoStop).not.toHaveBeenCalled();
+
+      // Remaining budget was 600ms; after 300ms + 300ms more, auto-stop fires.
+      await vi.advanceTimersByTimeAsync(300);
+      expect(onAutoStop).toHaveBeenCalledOnce();
+
+      vi.useRealTimers();
+      const { session, events: count } = await rec.stop();
+      expect(count).toBe(3);
+      const payload = JSON.parse(await readText(session)) as { events: { timestamp: number }[] };
+      expect(payload.events.map((e) => e.timestamp)).toEqual([10_000, 10_400, 10_700]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("pauses the mic immediately when paused before mic permission resolves", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    micControls.pause.mockClear();
+    let releaseMic = () => {};
+    micControls.gate = new Promise((r) => (releaseMic = r));
+    try {
+      const rec = startSessionRecording({ maxMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(200);
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(300);
+      releaseMic();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(micControls.pause).toHaveBeenCalledOnce();
+      vi.useRealTimers();
+      const { session } = await rec.stop();
+      const payload = JSON.parse(await readText(session)) as { audioOffsetMs?: number };
+      expect(payload.audioOffsetMs).toBe(200);
+    } finally {
+      micControls.gate = Promise.resolve();
+      vi.useRealTimers();
+    }
   });
 });

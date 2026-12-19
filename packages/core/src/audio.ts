@@ -4,6 +4,10 @@ export interface AudioRecorder {
    *  its own (the mic went away mid-recording) hands over what it caught, and
    *  one that never reports back is given `STOP_GRACE_MS`. */
   stop: () => Promise<Blob>;
+  /** Pause recording without ending the clip or releasing the mic. */
+  pause: () => void;
+  /** Resume a paused recording. */
+  resume: () => void;
   /** The live mic stream, for a level meter. Analyse this rather than opening
    *  the mic a second time. */
   stream: MediaStream;
@@ -58,6 +62,12 @@ export async function startAudioRecording(): Promise<AudioRecorder> {
   let stopping = false;
   return {
     stream,
+    pause: () => {
+      if (!stopping && rec.state === "recording") rec.pause();
+    },
+    resume: () => {
+      if (!stopping && rec.state === "paused") rec.resume();
+    },
     stop: () => {
       if (!stopping) {
         stopping = true;

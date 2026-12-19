@@ -41,6 +41,13 @@ describe("readConfig", () => {
     expect(readConfig(script({ ...base, "data-draggable": "off" }))?.draggable).toBe(false);
   });
 
+  it("enables global keyboard shortcuts unless data-shortcuts is off", () => {
+    const base = { "data-project": "pk_a", "data-endpoint": "e" };
+    expect(readConfig(script(base))?.shortcuts).toBe(true);
+    expect(readConfig(script({ ...base, "data-shortcuts": "on" }))?.shortcuts).toBe(true);
+    expect(readConfig(script({ ...base, "data-shortcuts": "off" }))?.shortcuts).toBe(false);
+  });
+
   it("keeps requests unless data-network is off, and every console level only with data-console=all", () => {
     const base = { "data-project": "pk_a", "data-endpoint": "e" };
     expect(readConfig(script(base))).toMatchObject({ network: true, console: "warn" });
@@ -127,6 +134,7 @@ describe("readConfig from the script's URL", () => {
       network: false,
       console: "all",
       draggable: true,
+      shortcuts: true,
       optIn: false,
       optInLink: true,
       commentsForAgent: true,
@@ -146,6 +154,7 @@ describe("readConfig from the script's URL", () => {
       network: true,
       console: "warn",
       draggable: true,
+      shortcuts: true,
       optIn: false,
       optInLink: true,
       commentsForAgent: true,

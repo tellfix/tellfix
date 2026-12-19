@@ -14,13 +14,25 @@ class FakeRecorder {
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
   onerror: (() => void) | null = null;
-  state: "inactive" | "recording" = "inactive";
+  state: "inactive" | "recording" | "paused" = "inactive";
   stops = 0;
+  pauses = 0;
+  resumes = 0;
   constructor() {
     if (FakeRecorder.throwOnCreate) throw new Error("NotSupportedError");
     FakeRecorder.last = this;
   }
   start() {
+    this.state = "recording";
+  }
+  pause() {
+    if (this.state !== "recording") return;
+    this.pauses += 1;
+    this.state = "paused";
+  }
+  resume() {
+    if (this.state !== "paused") return;
+    this.resumes += 1;
     this.state = "recording";
   }
   stop() {
@@ -93,6 +105,28 @@ describe("startAudioRecording", () => {
     stubMedia();
     FakeRecorder.throwOnCreate = true;
     await expect(startAudioRecording()).rejects.toThrow("NotSupportedError");
+    expect(trackStop).toHaveBeenCalledOnce();
+  });
+
+  it("pauses and resumes MediaRecorder without ending the clip", async () => {
+    stubMedia();
+    const rec = await startAudioRecording();
+    rec.pause();
+    expect(FakeRecorder.last?.state).toBe("paused");
+    expect(FakeRecorder.last?.pauses).toBe(1);
+    // idempotent when already paused
+    rec.pause();
+    expect(FakeRecorder.last?.pauses).toBe(1);
+
+    rec.resume();
+    expect(FakeRecorder.last?.state).toBe("recording");
+    expect(FakeRecorder.last?.resumes).toBe(1);
+    // idempotent when already recording
+    rec.resume();
+    expect(FakeRecorder.last?.resumes).toBe(1);
+
+    const clip = await rec.stop();
+    expect(clip.size).toBeGreaterThan(0);
     expect(trackStop).toHaveBeenCalledOnce();
   });
 });

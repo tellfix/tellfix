@@ -53,6 +53,7 @@ export function Tellfix({
   optIn,
   optInLink,
   draggable,
+  shortcuts,
   components,
   children,
   ...engine
@@ -84,6 +85,7 @@ export function Tellfix({
             optInLink={optInLink}
             optInScope={optInScope}
             draggable={draggable}
+            shortcuts={shortcuts}
             components={components}
           />
         </>

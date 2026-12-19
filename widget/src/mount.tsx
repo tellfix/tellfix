@@ -34,6 +34,9 @@ export interface MountOptions extends TellfixOptions {
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`). */
   draggable?: boolean;
+  /** Enable global keyboard shortcuts to open the widget or start a capture
+   *  (default `true`). */
+  shortcuts?: boolean;
   /** Your own React components for any step; see `TellfixWidgetProps`. They
    *  must use the same React as this package. */
   components?: WidgetComponents;
@@ -83,6 +86,7 @@ export function mount({
   optInLink,
   optInScope,
   draggable,
+  shortcuts,
   components,
   caption,
   ...options
@@ -115,6 +119,7 @@ export function mount({
         optInLink={optInLink}
         optInScope={optInScope}
         draggable={draggable}
+        shortcuts={shortcuts}
         components={components}
         caption={caption}
       />

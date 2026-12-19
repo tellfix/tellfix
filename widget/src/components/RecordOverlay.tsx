@@ -4,7 +4,9 @@ import {
   Mic,
   MicOff,
   MousePointer2,
+  Pause,
   Pencil,
+  Play,
   Square,
   Trash2,
   Type,
@@ -45,6 +47,14 @@ export interface RecordOverlayProps {
    *  answered seconds in. */
   micActive: () => boolean;
   onMuteChange: (muted: boolean) => void;
+  /** Maximum duration in milliseconds, displayed beside elapsed time when set. */
+  maxMs?: number;
+  /** Whether the recording is currently paused. */
+  paused?: boolean;
+  /** Toggle pause/resume on the recording. */
+  onPauseToggle?: () => void;
+  /** Discard the recording and close without opening the composer. */
+  onCancel?: () => void;
 }
 
 export function RecordOverlay({
@@ -52,6 +62,10 @@ export function RecordOverlay({
   onStop,
   micActive,
   onMuteChange,
+  maxMs,
+  paused = false,
+  onPauseToggle,
+  onCancel,
 }: RecordOverlayProps) {
   const [secs, setSecs] = useState(0);
   const [tool, setTool] = useState<RecordTool>(null);
@@ -82,13 +96,14 @@ export function RecordOverlay({
 
   useEffect(() => {
     setMicOn(micRef.current());
+    if (paused) return;
     const t = setInterval(() => {
       setSecs((s) => s + 1);
       // the mic can arrive seconds in, once the permission prompt is answered
       setMicOn(micRef.current());
     }, 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [paused]);
 
   useEffect(() => {
     muteRef.current(muted);
@@ -256,8 +271,13 @@ export function RecordOverlay({
         {/* A steady red dot: recording is the one state red marks here, and
             the dot holds still, as nothing in the widget moves. */}
         <span className="ml-1 flex items-center gap-2 text-sm text-emphasis">
-          <span className="h-2.5 w-2.5 rounded-full bg-red-9" />
-          <span className="tabular-nums">{fmtDuration(secs)}</span>
+          <span className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`} />
+          <span className="tabular-nums">
+            {fmtDuration(secs)}
+            {maxMs !== undefined && (
+              <span className="text-muted"> / {fmtDuration(Math.floor(maxMs / 1000))}</span>
+            )}
+          </span>
         </span>
 
         {/* Voice is on by default, so this has to *say* so rather than being an
@@ -337,12 +357,37 @@ export function RecordOverlay({
 
         <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
 
+        {onPauseToggle && (
+          <button
+            type="button"
+            onClick={onPauseToggle}
+            aria-label={paused ? "Resume recording" : "Pause recording"}
+            title={paused ? "Resume recording" : "Pause recording"}
+            className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          >
+            {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+            {paused ? "Resume" : "Pause"}
+          </button>
+        )}
+
         <button
           onClick={onStop}
           className="ml-1 flex items-center gap-1.5 rounded-md bg-brand px-3 py-1 text-xs font-bold text-on-brand hover:bg-brand-hover"
         >
           <Square className="h-3 w-3" /> Stop
         </button>
+
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            aria-label="Cancel recording"
+            title="Cancel recording"
+            className="ml-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          >
+            Cancel
+          </button>
+        )}
         </div>
       </div>
     </>

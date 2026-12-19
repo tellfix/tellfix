@@ -31,6 +31,7 @@ import type { Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
+import { isEditableEvent, matchCaptureShortcut } from "./lib/shortcuts.ts";
 import { useDismissLayer } from "./lib/use-dismiss-layer.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
@@ -47,6 +48,7 @@ export function App({
   featureRequests,
   commentsForAgent = true,
   draggable = true,
+  shortcuts = true,
   components = {},
   caption,
 }: {
@@ -63,6 +65,8 @@ export function App({
   commentsForAgent?: boolean;
   /** Whether the end user may drag the launcher to another corner. */
   draggable?: boolean;
+  /** Whether global keyboard shortcuts launch chooser, screenshot, or recording. */
+  shortcuts?: boolean;
   /** The host's own screens, in place of ours, step by step. */
   components?: WidgetComponents;
   /** A line under each panel's title: which project reports go to. */
@@ -126,6 +130,9 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
+  /** The latest screenshot marks, kept so re-editing from Composer restores them. */
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [recordingPaused, setRecordingPaused] = useState(false);
 
   // Closing the store notifies the listener below, which resets: the guard
   // keeps a reset from running itself a second time on the way.
@@ -136,6 +143,8 @@ export function App({
     try {
       draft.cancel();
       pointed.current = null;
+      setMarks([]);
+      setRecordingPaused(false);
       dispatch({ type: "reset" });
       ui.close();
     } finally {
@@ -155,12 +164,26 @@ export function App({
   const modal = open && step.name !== "recording" && step.name !== "commenting";
 
   const startMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) draft.captureScreenshot();
+    if (dispatch({ type: "mark" })) {
+      setMarks([]);
+      draft.captureScreenshot();
+    }
   }, [draft, dispatch]);
 
+  const editMarkup = useCallback(() => {
+    dispatch({ type: "mark" });
+  }, [dispatch]);
+
+  const cancelEditMarkup = useCallback(() => {
+    dispatch({ type: "cancelMark" });
+  }, [dispatch]);
+
   const onMarksDone = useCallback(
-    (marks: Mark[]) => {
-      if (dispatch({ type: "marked" })) draft.markUp(marks);
+    (nextMarks: Mark[]) => {
+      if (dispatch({ type: "marked" })) {
+        setMarks(nextMarks);
+        draft.markUp(nextMarks);
+      }
     },
     [draft, dispatch],
   );
@@ -194,7 +217,10 @@ export function App({
   // Back to the form without the screenshot. The draft holds nothing else of a
   // feature request; its words live in the form.
   const dropScreenshot = useCallback(() => {
-    if (dispatch({ type: "dropScreenshot" })) draft.cancel();
+    if (dispatch({ type: "dropScreenshot" })) {
+      setMarks([]);
+      draft.cancel();
+    }
   }, [draft, dispatch]);
 
   const finishRecording = useCallback(
@@ -202,6 +228,7 @@ export function App({
       const { run } = flowRef.current;
       // Once: the cap and the user's click can both get here.
       if (!dispatch({ type: "stop", recording: rec })) return;
+      setRecordingPaused(false);
       try {
         await rec.stop();
         dispatch({ type: "stopped", run });
@@ -222,6 +249,7 @@ export function App({
       dispatch({ type: "open" });
       return;
     }
+    setRecordingPaused(false);
     dispatch({ type: "record", recording: rec });
     const { run } = flowRef.current;
     // A recorder that never loads says so now, not after a minute of clock.
@@ -229,6 +257,31 @@ export function App({
       dispatch({ type: "failed", run, message: reason(e, "Couldn't start recording"), retry: false });
     });
   }, [draft, dispatch, finishRecording]);
+
+  // Global capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S (screenshot),
+  // Alt+Shift+R (record). Active only from idle or choosing, and never while
+  // typing in an editable field or during IME composition.
+  useEffect(() => {
+    if (!shortcuts) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = matchCaptureShortcut(e);
+      if (!action) return;
+      if (!canStart(flowRef.current) || isEditableEvent(e)) return;
+      if (action === "open") {
+        if (flowRef.current.step.name !== "idle") return;
+        e.preventDefault();
+        ui.open();
+      } else if (action === "screenshot") {
+        e.preventDefault();
+        ui.start("screenshot");
+      } else if (action === "record" && canSessionRecord()) {
+        e.preventDefault();
+        ui.start("record");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [shortcuts, ui]);
 
   // The screen follows the shared open state. `open()` lands on the chooser;
   // a host's `start(mode)` goes straight into a screenshot, a recording or a
@@ -325,7 +378,12 @@ export function App({
     step.name === "done" ||
     step.name === "error" ||
     step.name === "marking";
-  const onModalDismiss = step.name === "marking" && kind === "feature" ? dropScreenshot : reset;
+  const onModalDismiss =
+    step.name === "marking" && kind === "feature"
+      ? dropScreenshot
+      : step.name === "marking" && step.fromComposing
+        ? cancelEditMarkup
+        : reset;
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -355,16 +413,24 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
+          shortcuts={shortcuts}
           caption={caption}
         />
       )}
       {step.name === "marking" && (
         <MarkupOverlay
-          screenshotUrl={report.screenshotUrl ?? undefined}
+          screenshotUrl={report.baseScreenshotUrl ?? report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
+          initialMarks={step.fromComposing ? marks : undefined}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : reset}
+          onCancel={
+            kind === "feature"
+              ? dropScreenshot
+              : step.fromComposing
+                ? cancelEditMarkup
+                : reset
+          }
         />
       )}
       {step.name === "recording" && (
@@ -373,6 +439,18 @@ export function App({
           onStop={() => void finishRecording(step.recording)}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
+          maxMs={step.recording.maxMs}
+          paused={recordingPaused}
+          onPauseToggle={() => {
+            if (step.recording.isPaused()) {
+              step.recording.resume();
+              setRecordingPaused(false);
+            } else {
+              step.recording.pause();
+              setRecordingPaused(true);
+            }
+          }}
+          onCancel={reset}
         />
       )}
       {flow.comment && showForm && (
@@ -398,6 +476,7 @@ export function App({
             captureFailed={report.screenshotFailed}
             position={corner}
             onCancel={reset}
+            onEditMarkup={!report.hasSession ? editMarkup : undefined}
             onSubmit={(text, audio) => void send({ text, audio })}
             caption={caption}
           />

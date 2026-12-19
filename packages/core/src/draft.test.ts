@@ -22,6 +22,9 @@ const recorder = vi.hoisted(() => ({
   start: vi.fn<(options: SessionRecordingOptions) => void>(),
   /** `events` defaults to a few: a log the recorder actually wrote to. */
   stop: vi.fn<() => Promise<{ session: Blob; audio: Blob | null; events?: number }>>(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  paused: false,
   /** What each recording's `ready` is; resolved unless a test says otherwise. */
   ready: { current: Promise.resolve() as Promise<void> },
 }));
@@ -29,11 +32,22 @@ vi.mock("./session.ts", () => ({
   canSessionRecord: () => true,
   startSessionRecording: (options: SessionRecordingOptions) => {
     recorder.start(options);
+    recorder.paused = false;
     return {
+      maxMs: options.maxMs ?? 60_000,
       ready: recorder.ready.current,
       stop: () => recorder.stop().then((c) => ({ events: 3, ...c })),
       micActive: () => true,
       setMicMuted: () => {},
+      pause: () => {
+        recorder.paused = true;
+        recorder.pause();
+      },
+      resume: () => {
+        recorder.paused = false;
+        recorder.resume();
+      },
+      isPaused: () => recorder.paused,
     };
   },
 }));
@@ -1034,5 +1048,54 @@ describe("Draft comments", () => {
     await draft.submit({ text: "second" });
     expect(sent[1]?.metadata.comment).toBeUndefined();
     expect(sent[1]?.region).toBeUndefined();
+  });
+});
+
+describe("Draft markup re-editing and recording controls", () => {
+  it("keeps baseScreenshotUrl unmarked and restores base screenshot + clears region on markUp([])", async () => {
+    const plain = blob("plain");
+    const baked = blob("baked");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockResolvedValue(baked);
+    const draft = bb.draft();
+
+    draft.captureScreenshot();
+    await flush();
+    expect(draft.getState().baseScreenshotUrl).toBe("blob:1");
+    expect(draft.getState().screenshotUrl).toBe("blob:1");
+
+    draft.markUp([box]);
+    await flush();
+    expect(draft.getState().screenshotUrl).not.toBeNull();
+    expect(draft.getState().baseScreenshotUrl).not.toBeNull();
+    expect(draft.getState().baseScreenshotUrl).not.toBe(draft.getState().screenshotUrl);
+
+    // Clearing all marks restores the unmarked base screenshot and clears region.
+    draft.markUp([]);
+    await flush();
+    expect(draft.getState().screenshotUrl).toBe(draft.getState().baseScreenshotUrl);
+
+    await draft.submit({ text: "no marks left" });
+    expect(sent[0]?.screenshot).toBe(plain);
+    expect(sent[0]?.region).toBeUndefined();
+  });
+
+  it("forwards maxMs, pause, resume, and isPaused on Recording", async () => {
+    recorder.pause.mockClear();
+    recorder.resume.mockClear();
+    recorder.stop.mockResolvedValue({ session: blob("s"), audio: null });
+    const draft = bb.draft();
+
+    const rec = draft.startRecording({ maxMs: 30_000 });
+    expect(rec.maxMs).toBe(30_000);
+    expect(rec.isPaused()).toBe(false);
+    rec.pause();
+    expect(rec.isPaused()).toBe(true);
+    expect(recorder.pause).toHaveBeenCalledOnce();
+    rec.resume();
+    expect(rec.isPaused()).toBe(false);
+    expect(recorder.resume).toHaveBeenCalledOnce();
+
+    draft.cancel();
   });
 });

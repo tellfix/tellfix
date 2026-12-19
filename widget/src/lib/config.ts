@@ -37,6 +37,9 @@ export interface WidgetConfig {
   /** Read the page's Sentry ids (`window.Sentry`) for bug reports.
    *  `data-sentry="off"` turns it off. */
   sentry: boolean;
+  /** Enable global keyboard shortcuts to open the widget or start a capture.
+   *  `data-shortcuts="off"` turns them off. */
+  shortcuts: boolean;
 }
 
 export { POSITIONS } from "./position.ts";
@@ -109,6 +112,7 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     optIn: script.dataset.optIn === "on",
     optInLink: script.dataset.optInLink !== "off",
     draggable: script.dataset.draggable !== "off",
+    shortcuts: script.dataset.shortcuts !== "off",
   };
 }
 
