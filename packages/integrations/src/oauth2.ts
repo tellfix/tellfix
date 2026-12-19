@@ -3,8 +3,8 @@ import { base64url, utf8 } from "./encoding.ts";
 import { isRecord } from "./github/client.ts";
 
 // The OAuth 2.0 authorization code grant with PKCE and refresh tokens, as
-// tools with short-lived access tokens use it (Trello through Atlassian;
-// Asana, Notion and monday next). Each tool gives its endpoints, scopes and
+// tools with short-lived access tokens use it (Trello through Atlassian,
+// Asana and Notion; monday next). Each tool gives its endpoints, scopes and
 // whether its token endpoint takes JSON or a form; the rest is the same.
 
 const TIMEOUT_MS = 15_000;
@@ -24,6 +24,17 @@ export interface OAuth2ClientOptions {
   tokenBody?: "json" | "form";
   /** Send `redirect_uri` with a refresh too, for a tool that asks for it there. */
   refreshRedirectUri?: boolean;
+  /** How the client proves itself to the token endpoint: its id and secret
+   *  in the body (the default), or as HTTP Basic (Notion). */
+  clientAuth?: "body" | "basic";
+  /** Whether the tool takes PKCE. On unless set; Notion doesn't. */
+  pkce?: boolean;
+  /** More headers for the token endpoint, such as Notion's `Notion-Version`. */
+  tokenHeaders?: Record<string, string>;
+  /** Hand back the rest of the token endpoint's answer as `details`. */
+  keepDetails?: boolean;
+  /** What a token's lifetime is when the endpoint doesn't say (`expires_in`), in seconds. An hour unless set. */
+  defaultExpiresIn?: number;
   /** The tool's name, for messages. */
   name: string;
   fetch?: FetchLike;
@@ -36,6 +47,9 @@ export interface OAuth2Tokens {
   refreshToken: string;
   /** Epoch milliseconds. */
   expiresAt: number;
+  /** The rest of what the endpoint answered, without the tokens: who signed
+   *  in, as some tools say there (Notion's workspace). */
+  details?: Record<string, unknown>;
 }
 
 /**
@@ -63,10 +77,12 @@ export class OAuth2Error extends Error {
 
 export interface OAuth2Client {
   /** Where to send the browser. `state` comes back on the redirect: sign it,
-   *  and refuse a redirect whose state isn't yours. */
-  authorizeUrl(params: { state: string; codeChallenge: string }): string;
-  /** The tokens for a code, proved with the PKCE verifier it was asked with. */
-  exchangeCode(code: string, codeVerifier: string): Promise<OAuth2Tokens>;
+   *  and refuse a redirect whose state isn't yours. The challenge is left out
+   *  for a tool without PKCE. */
+  authorizeUrl(params: { state: string; codeChallenge?: string }): string;
+  /** The tokens for a code, proved with the PKCE verifier it was asked with
+   *  (none for a tool without PKCE). */
+  exchangeCode(code: string, codeVerifier?: string): Promise<OAuth2Tokens>;
   /** A fresh access token. Refresh tokens may be single-use: store the new
    *  one it returns (the old one is kept when none comes back). */
   refresh(refreshToken: string): Promise<OAuth2Tokens>;
@@ -77,8 +93,9 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
 
   async function token(params: Record<string, string>, previous?: string): Promise<OAuth2Tokens> {
     const doFetch = options.fetch ?? fetch;
-    // The client secret goes in the body, never in a URL or a log of one.
-    const all = { client_id: options.clientId, client_secret: options.clientSecret, ...params };
+    // The client secret goes in the body or a header, never in a URL or a log of one.
+    const basic = options.clientAuth === "basic";
+    const all = basic ? params : { client_id: options.clientId, client_secret: options.clientSecret, ...params };
     const json = options.tokenBody === "json";
     let res: Response;
     try {
@@ -87,6 +104,8 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
         headers: {
           "content-type": json ? "application/json" : "application/x-www-form-urlencoded",
           accept: "application/json",
+          ...(basic && { authorization: `Basic ${btoa(`${options.clientId}:${options.clientSecret}`)}` }),
+          ...options.tokenHeaders,
         },
         body: json ? JSON.stringify(all) : new URLSearchParams(all).toString(),
         signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -104,34 +123,41 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
     }
     const refresh = str(b.refresh_token) ?? previous;
     if (!refresh) throw new OAuth2Error(res.status, "no_refresh_token", `${options.name} returned no refresh token`);
-    const expiresIn = typeof b.expires_in === "number" ? b.expires_in : Number(b.expires_in ?? 3600);
+    const fallback = options.defaultExpiresIn ?? 3600;
+    const expiresIn = typeof b.expires_in === "number" ? b.expires_in : Number(b.expires_in ?? fallback);
+    const { access_token: _a, refresh_token: _r, ...details } = b;
     return {
+      ...(options.keepDetails && { details }),
       accessToken: access,
       refreshToken: refresh,
-      expiresAt: now() + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : 3600) * 1000,
+      expiresAt: now() + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : fallback) * 1000,
     };
   }
 
   return {
     authorizeUrl({ state, codeChallenge }) {
+      const pkce = options.pkce !== false;
+      if (pkce && !codeChallenge) throw new Error(`${options.name} sign-in needs a PKCE challenge`);
       const url = new URL(options.authorizeUrl);
       url.search = new URLSearchParams({
         client_id: options.clientId,
         response_type: "code",
         redirect_uri: options.redirectUri,
-        scope: options.scopes.join(" "),
+        ...(options.scopes.length > 0 && { scope: options.scopes.join(" ") }),
         state,
-        code_challenge: codeChallenge,
-        code_challenge_method: "S256",
+        ...(pkce && codeChallenge && { code_challenge: codeChallenge, code_challenge_method: "S256" }),
         ...options.authorizeParams,
       }).toString();
       return url.toString();
     },
     exchangeCode(code, codeVerifier) {
+      if (options.pkce !== false && !codeVerifier) {
+        return Promise.reject(new Error(`${options.name} sign-in needs the PKCE verifier`));
+      }
       return token({
         grant_type: "authorization_code",
         code,
-        code_verifier: codeVerifier,
+        ...(options.pkce !== false && codeVerifier && { code_verifier: codeVerifier }),
         redirect_uri: options.redirectUri,
       });
     },

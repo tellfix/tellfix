@@ -12,6 +12,9 @@ export {
   renderTicketBlocks,
   renderTicketDiscordEmbed,
   renderTicketAsana,
+  renderTicketNotion,
+  kindLabel,
+  importanceLabel,
   renderTicketHtml,
   teamsMessage,
   type AdaptiveCard,
@@ -32,6 +35,9 @@ export {
   type TicketLinks,
   type TicketStep,
   type UploadedFiles,
+  type NotionBlock,
+  type NotionRichText,
+  type RenderedNotionTicket,
 } from "./ticket.ts";
 
 export {
@@ -233,6 +239,23 @@ export {
 export { asanaApp, ASANA_AUTHORIZE_URL, ASANA_SCOPES, ASANA_TOKEN_URL, type AsanaAppOptions } from "./asana/oauth.ts";
 export { ASANA_WEBHOOK_FILTERS, asanaCompletedTasks, verifyAsanaSignature } from "./asana/webhook.ts";
 export { AsanaApiError, ASANA_API_URL, ASANA_APP_URL } from "./asana/client.ts";
+export {
+  driftIn as notionSchemaDrift,
+  getNotionPageStatus,
+  notionPages,
+  notionPageUrl,
+  pageProperties as notionPageProperties,
+  parseNotionPageUrl,
+  setNotionPageDone,
+  type NotionMapping,
+  type NotionPageRef,
+  type NotionPagesOptions,
+  type NotionResult,
+} from "./notion/pages.ts";
+export { notion, type NotionCatalog, type NotionCatalogOptions } from "./notion/catalog.ts";
+export { notionApp, NOTION_AUTHORIZE_URL, NOTION_TOKEN_URL, type NotionAppOptions } from "./notion/oauth.ts";
+export { notionPropertiesEvent, notionVerificationToken, verifyNotionSignature, type NotionPropertiesEvent } from "./notion/webhook.ts";
+export { NotionApiError, NOTION_API_URL, NOTION_APP_URL, NOTION_VERSION, notionId } from "./notion/client.ts";
 
 export {
   oauth2Client,

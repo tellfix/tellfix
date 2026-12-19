@@ -1,4 +1,4 @@
-import { v, type Infer } from "convex/values";
+import { v, type Infer, type Validator } from "convex/values";
 
 // Validators for the shapes Tellfix stores, mirroring @tellfix/shared.
 // Kept in one place so tables and function arguments agree. A field added to
@@ -162,6 +162,7 @@ export const provider = v.union(
   v.literal("clickup"),
   v.literal("trello"),
   v.literal("asana"),
+  v.literal("notion"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
 export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
@@ -277,6 +278,35 @@ export const asanaConfig = v.object({
   syncStatus: v.optional(v.boolean()),
   webhook: v.optional(v.object({ id: v.string(), secret: v.optional(v.string()), key: v.optional(v.string()) })),
 });
+const notionProperty = <T extends Validator<string>>(type: T) =>
+  v.object({ id: v.string(), name: v.string(), type });
+// As loose as NotionPropertyRef: the backend checks which type each mapping
+// may be before it saves one (prepareNotionDestination).
+const notionAnyProperty = notionProperty(
+  v.union(
+    v.literal("title"),
+    v.literal("status"),
+    v.literal("select"),
+    v.literal("multi_select"),
+    v.literal("checkbox"),
+    v.literal("rich_text"),
+  ),
+);
+export const notionConfig = v.object({
+  workspace: named,
+  dataSource: named,
+  title: notionAnyProperty,
+  status: v.optional(
+    v.union(
+      v.object({ property: notionProperty(v.literal("status")), done: named, open: named }),
+      v.object({ property: notionProperty(v.literal("select")), done: named, open: v.optional(named) }),
+      v.object({ property: notionProperty(v.literal("checkbox")) }),
+    ),
+  ),
+  kind: v.optional(notionAnyProperty),
+  importance: v.optional(notionAnyProperty),
+  syncStatus: v.optional(v.boolean()),
+});
 export const destinationConfig = v.union(
   githubConfig,
   azureDevopsConfig,
@@ -289,6 +319,7 @@ export const destinationConfig = v.union(
   clickupConfig,
   trelloConfig,
   asanaConfig,
+  notionConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });

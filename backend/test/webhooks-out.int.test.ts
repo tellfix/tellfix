@@ -12,6 +12,7 @@ import { fakeAsana, sendAsanaEvent, taskCompleted } from "./asana-fake.ts";
 import { testEnv } from "./env.ts";
 import { fakeGithub, sendGithubEvent } from "./github-fake.ts";
 import { fakeLinear, sendLinearEvent } from "./linear-fake.ts";
+import { fakeNotion, propertiesUpdated, sendNotionEvent } from "./notion-fake.ts";
 import { fakeShortcut, sendShortcutEvent, storyMoved } from "./shortcut-fake.ts";
 import { cardMoved, fakeTrello, sendTrelloEvent } from "./trello-fake.ts";
 import { stored, testDeps } from "./harness.ts";
@@ -25,6 +26,8 @@ import {
   makeIssue,
   makeLinearConnection,
   makeLinearDestination,
+  makeNotionConnection,
+  makeNotionDestination,
   makeProject,
   makeShortcutConnection,
   makeShortcutDestination,
@@ -929,6 +932,32 @@ describe("status change events", () => {
       data: {
         id: issue.id,
         change: { from: "new", to: "resolved", closeReason: null, actor: { type: "asana", id: null, name: "Asana" } },
+      },
+    });
+  });
+
+  it("sends issue.status_changed when Notion two-way sync moves the report", async () => {
+    const no = fakeNotion();
+    const s = await setup();
+    const conn = await makeNotionConnection(s.me.id);
+    await makeNotionDestination(s.project.id, conn);
+    const issue = await makeIssue(s.project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({ provider: "notion", status: "sent" });
+    const received = fakeReceiver();
+    await sendingTo(s, HOOK, ["issue.status_changed"]);
+
+    const page = no.pages.get(delivery!.externalId!)!;
+    no.setStatus(page.id, "o-done");
+    const res = await sendNotionEvent(propertiesUpdated(page.id), undefined, app);
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+
+    expect(received[0]!.body).toMatchObject({
+      type: "issue.status_changed",
+      data: {
+        id: issue.id,
+        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "notion", id: null, name: "Notion" } },
       },
     });
   });

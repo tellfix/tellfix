@@ -223,6 +223,18 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.ASANA_URL && { url: env.ASANA_URL }),
         },
       }),
+    // Tokens are stored (and refreshed), so Notion needs the key as well as its integration.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.NOTION_CLIENT_ID &&
+      env.NOTION_CLIENT_SECRET && {
+        notion: {
+          clientId: env.NOTION_CLIENT_ID,
+          clientSecret: env.NOTION_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.NOTION_WEBHOOK_TOKEN && { webhookToken: env.NOTION_WEBHOOK_TOKEN }),
+          ...(env.NOTION_URL && { url: env.NOTION_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

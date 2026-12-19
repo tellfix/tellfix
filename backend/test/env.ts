@@ -151,4 +151,10 @@ export const testEnv: Record<string, string> = {
   // An Asana OAuth app, against a stubbed fetch (test/asana-fake.ts).
   ASANA_CLIENT_ID: "asana-test-client",
   ASANA_CLIENT_SECRET: "asana-client-secret-test",
+
+  // A Notion public integration and its webhook subscription's verification
+  // token, against a stubbed fetch (test/notion-fake.ts).
+  NOTION_CLIENT_ID: "notion-test-client",
+  NOTION_CLIENT_SECRET: "notion-client-secret-test",
+  NOTION_WEBHOOK_TOKEN: "secret_notion-webhook-test",
 };

@@ -7,6 +7,7 @@ import type {
   AzureDevopsDestinationConfig,
   ClickupDestinationConfig,
   TrelloDestinationConfig,
+  NotionDestinationConfig,
   GithubDestinationConfig,
   GitlabDestinationConfig,
   LinearDestinationConfig,
@@ -621,6 +622,56 @@ export async function makeAsanaDestination(
     connectionId: conn.id,
     provider: "asana",
     config: { ...ASANA_CONFIG, ...over.config, ...(webhook && { webhook }) },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** A Notion connection for the Team `userId` owns, its tokens sealed as the
+ *  callback seals them. The defaults are the fake's workspace and the tokens
+ *  it accepts (test/notion-fake.ts), good for an hour. */
+export async function makeNotionConnection(
+  userId: string,
+  tokens: { accessToken?: string; refreshToken?: string; expiresAt?: number } = {},
+  externalId = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e",
+) {
+  const identity = { teamId: await teamOf(userId), provider: "notion" as const, externalId };
+  return getStore().integrations.saveConnection({
+    ...identity,
+    label: "Fabrikam HQ",
+    auth: "oauth",
+    credentials: await sealStoredTokens(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, identity, {
+      accessToken: tokens.accessToken ?? "no-access-1",
+      refreshToken: tokens.refreshToken ?? "no-refresh-1",
+      expiresAt: tokens.expiresAt ?? Date.now() + 3_600_000,
+    }),
+  });
+}
+
+/** The fake's Bugs data source, mapped: Name, Status (Done is done, new pages
+ *  start Not started), Kind and Importance. */
+export const NOTION_CONFIG: NotionDestinationConfig = {
+  workspace: { id: "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e", name: "Fabrikam HQ" },
+  dataSource: { id: "11111111-2222-4333-8444-555555555555", name: "Bugs" },
+  title: { id: "title", name: "Name", type: "title" },
+  status: {
+    property: { id: "st%3A", name: "Status", type: "status" },
+    done: { id: "o-done", name: "Done" },
+    open: { id: "o-new", name: "Not started" },
+  },
+  kind: { id: "kd", name: "Kind", type: "select" },
+  importance: { id: "im", name: "Importance", type: "multi_select" },
+};
+
+export function makeNotionDestination(
+  projectId: string,
+  conn: { id: string },
+  over: { config?: Partial<NotionDestinationConfig>; enabled?: boolean } = {},
+) {
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "notion",
+    config: { ...NOTION_CONFIG, ...over.config },
     enabled: over.enabled ?? true,
   });
 }

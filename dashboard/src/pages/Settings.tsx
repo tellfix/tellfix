@@ -11,6 +11,7 @@ import { AzureDevopsDestination } from "../components/AzureDevopsDestination";
 import { ClickupDestination } from "../components/ClickupDestination";
 import { TrelloDestination } from "../components/TrelloDestination";
 import { AsanaDestination } from "../components/AsanaDestination";
+import { NotionDestination } from "../components/NotionDestination";
 import { GithubDestination } from "../components/GithubDestination";
 import { GitlabDestination } from "../components/GitlabDestination";
 import { JiraDestination } from "../components/JiraDestination";
@@ -324,6 +325,13 @@ export function Settings() {
                 />
                 <AsanaDestination
                   key={`asana:${project.id}`}
+                  projectId={project.id}
+                  projectName={project.name}
+                  teamId={project.team.id}
+                  teamName={project.team.name}
+                />
+                <NotionDestination
+                  key={`notion:${project.id}`}
                   projectId={project.id}
                   projectName={project.name}
                   teamId={project.team.id}
