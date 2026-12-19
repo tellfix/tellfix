@@ -16,7 +16,7 @@ import { stringify } from "./stringify.ts";
 /** How many of each the trail keeps. */
 export const TRAIL_MAX = 50;
 /** The longest a console message or an address is kept. */
-const TEXT_MAX = 2_000;
+export const TEXT_MAX = 2_000;
 const URL_MAX = 500;
 /** A line logged again within this long (ms) of its first time counts as a
  *  repeat of it rather than a new line. */
