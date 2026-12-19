@@ -63,6 +63,7 @@ accounts let past the paywall without a subscription).
 | ClickUp destinations | `CLICKUP_CLIENT_ID`, `CLICKUP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -297,6 +298,78 @@ one Tellfix could not delete is answered `410 Gone`, and Asana deletes it.
 `ASANA_CLIENT_SECRET=fake-asana-secret`. Its "Revoke access" page is at
 `http://localhost:8802/apps`, and `FAKE_ASANA_TOKEN_TTL=30` makes every call
 refresh the token first.
+
+## Notion
+
+A Team connects Notion by approving your public integration (Settings →
+Destinations → Connect Notion) and sharing a database with it on Notion's
+screen. Each project then picks a database and maps its properties: the title
+(required), optionally a status, select or checkbox property with the value
+that means done and the one a new page starts as, and optionally select or
+multi-select properties for the kind (Bug or Feature request) and the
+importance. Every new report is filed as a page in that database, its body made
+of blocks: the screenshot (sent through Notion's File Upload API, or linked as
+an external image when the upload is refused, such as a free workspace's 5 MiB
+cap), the user's words, the details, failed requests and console errors.
+Tellfix keeps properties and options by id, so renames are fine; a deleted or
+retyped property, or a deleted option, fails the delivery with a message naming
+it. Tellfix talks to Notion's API version `2026-12-01`, pinned in one constant
+(`NOTION_VERSION` in `packages/integrations/src/notion/client.ts`).
+
+Notion's tokens carry no expiry: Tellfix keeps the access and refresh tokens
+sealed together with `INTEGRATIONS_ENCRYPTION_KEY` (above), refreshes them
+daily, and stores the new pair each time (Notion rotates both). A grant that
+comes with no refresh token is kept as it is, and used until Notion rejects it. Without
+`NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` the dashboard says Notion isn't
+set up. When Notion rejects the token or the refresh (the connection was
+removed in Notion), deliveries stop and the dashboard asks to connect again.
+Notion documents no way to revoke a token, so disconnecting in Tellfix forgets
+it; remove the connection in Notion's settings too.
+
+To set it up:
+
+1. At <https://www.notion.so/profile/integrations>, create a **public**
+   integration for any workspace. Add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/notion/callback`, and give it the
+   capabilities Read content, Update content and Insert content, with no user
+   information.
+2. Set `NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` on the backend to its
+   OAuth client id and secret, and deploy.
+3. For status synced back from Notion, add a webhook subscription in the
+   integration's **Webhooks** tab to `<PUBLIC_API_URL>/webhooks/notion`, with
+   the event `page.properties_updated`. Notion sends a verification token to
+   that address; while `NOTION_WEBHOOK_TOKEN` is unset, Tellfix writes it to
+   the backend's log (`Notion sent a webhook subscription's verification
+   token`). Anyone can post to that address, so expect exactly one such line
+   right after you add the subscription; if there are more, delete the
+   subscription and add it again. Paste the token into Notion's **Verify**
+   dialog first: Notion takes only the token it sent, so a token someone else
+   posted is caught there. Then set `NOTION_WEBHOOK_TOKEN` to it and deploy
+   (Notion retries the events it sent in between). Until it is set, the
+   Notion card in Settings says changes made in Notion don't come back yet.
+   To make a new subscription later, unset `NOTION_WEBHOOK_TOKEN` first.
+
+Status syncs both ways while "Mark pages and reports done, and not done, on
+both sides" is on and a status property is mapped: resolving or closing a
+report sets the page's property to the done value, and reopening it sets the
+starting value (or empties a select with none, or unchecks a checkbox).
+Changing the property in Notion resolves or reopens the report. Notion signs
+every event with the verification token (`X-Notion-Signature`, an HMAC-SHA256
+of the body); Tellfix checks it, then reads the page back, so only the mapped
+property counts and late or batched events are harmless. Notion gathers a
+page's edits for about a minute before sending one event (and within five
+minutes at most), so a change made in Notion shows in Tellfix after a minute or
+two. Notion retries failed events for about a day. A page moved to the trash
+leaves its report as it is.
+
+`NOTION_URL` points the backend at another Notion (default: Notion's own
+`https://api.notion.com` and `https://www.notion.so`). Development uses it for
+the local fake: `pnpm -F @tellfix/backend fake:notion`, then
+`NOTION_URL=http://localhost:8803`, `NOTION_CLIENT_ID=fake-notion-client`,
+`NOTION_CLIENT_SECRET=fake-notion-secret` and
+`NOTION_WEBHOOK_TOKEN=secret_fake-notion-webhook`. Its "Remove connection" page
+is at `http://localhost:8803/connections`, and `FAKE_NOTION_TOKEN_TTL=30` makes
+every call refresh the token first.
 
 ## Slack
 

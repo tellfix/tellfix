@@ -28,6 +28,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
   asana: "Asana",
+  notion: "Notion",
 };
 
 type ConnectionIdentity = Pick<ConnectionRecord, "teamId" | "provider" | "externalId">;

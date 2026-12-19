@@ -118,6 +118,15 @@ export function AsanaMark({ className }: { className?: string }) {
   );
 }
 
+/** Notion's mark, drawn as an N in a page, in one colour like the others here. */
+export function NotionMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M5 2h11.5L21 6.2V19a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zm0 2a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1V7.1L15.7 4zm2.5 3.5h2.1l4.4 6.4V7.5h2v9h-2.1L9.5 10.1v6.4h-2z" />
+    </svg>
+  );
+}
+
 /** The logo of the tool a delivery or destination belongs to. */
 export function ProviderMark({ provider, className }: { provider: IntegrationProvider; className?: string }) {
   switch (provider) {
@@ -147,5 +156,7 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <TrelloMark className={className} />;
     case "asana":
       return <AsanaMark className={className} />;
+    case "notion":
+      return <NotionMark className={className} />;
   }
 }

@@ -269,6 +269,19 @@ describe("destinationSummary and oauthCallbackProvider", () => {
         enabled: false,
         createdAt: "2026-01-01T00:00:00.000Z",
       },
+      {
+        id: "d10",
+        projectId: "p1",
+        connectionId: "c-no",
+        provider: "notion",
+        config: {
+          workspace: { id: "nw1", name: "Acme HQ" },
+          dataSource: { id: "ds1", name: "Bugs" },
+          title: { id: "title", name: "Name", type: "title" },
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
 
     expect(destinationSummary("github", destinations, connections)).toEqual({ target: "acme/web-app", status: "Sending" });
@@ -277,6 +290,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(destinationSummary("clickup", destinations, connections)).toEqual({ target: "Product / Engineering / Bugs", status: "Sending" });
     expect(destinationSummary("trello", destinations, connections)).toEqual({ target: "Product / Inbox", status: "Sending" });
     expect(destinationSummary("asana", destinations, connections)).toEqual({ target: "Website / Triage", status: "Paused" });
+    expect(destinationSummary("notion", destinations, connections)).toEqual({ target: "Acme HQ / Bugs", status: "Sending" });
     expect(destinationSummary("discord", destinations, connections)).toEqual({ target: "#triage-alerts", status: "Paused" });
     expect(destinationSummary("webhook", destinations, connections)).toEqual({ target: "2 endpoints", status: "Sending" });
     expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
@@ -291,6 +305,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("clickup=connected"))).toBe("clickup");
     expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
     expect(oauthCallbackProvider(new URLSearchParams("asana=connected"))).toBe("asana");
+    expect(oauthCallbackProvider(new URLSearchParams("notion=connected"))).toBe("notion");
     expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
       "tab=destinations",
@@ -416,7 +431,7 @@ describe("Settings page", () => {
 
     // Expand GitHub
     const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(13);
+    expect(configureButtons.length).toBe(14);
     await act(async () => {
       configureButtons[0]?.click();
     });
@@ -489,7 +504,7 @@ describe("Settings page", () => {
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(14);
 
     // Open Webhook, then Hide: the reload after it fails.
     const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
@@ -506,7 +521,7 @@ describe("Settings page", () => {
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(14);
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {

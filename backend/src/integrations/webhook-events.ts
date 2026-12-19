@@ -43,7 +43,8 @@ type ChangeActor =
   | { type: "jira" }
   | { type: "clickup" }
   | { type: "trello" }
-  | { type: "asana" };
+  | { type: "asana" }
+  | { type: "notion" };
 
 /** A report's status as it was, and the report after the change. */
 export interface IssueStatusMove {
@@ -247,6 +248,7 @@ async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActo
   if (actor.type === "clickup") return { type: "clickup", id: null, name: "ClickUp" };
   if (actor.type === "trello") return { type: "trello", id: null, name: "Trello" };
   if (actor.type === "asana") return { type: "asana", id: null, name: "Asana" };
+  if (actor.type === "notion") return { type: "notion", id: null, name: "Notion" };
   if (!actor.id) return { type: "user", id: null, name: null };
   try {
     const user = await deps.store.auth?.adapter().getUser?.(actor.id);

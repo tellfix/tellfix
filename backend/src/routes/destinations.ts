@@ -16,6 +16,7 @@ import {
   removeWebhook as removeAsanaWebhook,
   syncWebhook as syncAsanaWebhook,
 } from "../integrations/asana.ts";
+import { isNotionId, prepareNotionDestination } from "../integrations/notion.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
 import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
@@ -39,7 +40,7 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana"]);
+const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion"]);
 
 const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
 
@@ -194,6 +195,22 @@ const asanaConfig = z.object({
   syncStatus: z.boolean().optional(),
 });
 
+/** A Notion id: 32 hex digits, with or without dashes. It goes into an API path. */
+const notionId = z.string().trim().refine(isNotionId, "Not a Notion id");
+/** A property's or option's id, as Notion makes them: short, URL-encoded. */
+const notionKey = z.string().min(1).max(200);
+
+const notionConfig = z.object({
+  dataSourceId: notionId,
+  titlePropertyId: notionKey,
+  status: z
+    .object({ propertyId: notionKey, doneOptionId: notionKey.optional(), openOptionId: notionKey.optional() })
+    .optional(),
+  kindPropertyId: notionKey.optional(),
+  importancePropertyId: notionKey.optional(),
+  syncStatus: z.boolean().optional(),
+});
+
 /** A destination to save: the body (`DestinationInputs` for its config) plus
  *  the provider from the path, so `config` narrows on it. */
 
@@ -259,6 +276,12 @@ const destinationSchema = z.discriminatedUnion("provider", [
     enabled: z.boolean().default(true),
   }),
   z.object({
+    provider: z.literal("notion"),
+    connectionId: z.string().min(1),
+    config: notionConfig,
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
     provider: z.literal("webhook"),
     connectionId: z.string().min(1),
     // The connection is the endpoint; all a project picks is what it's sent.
@@ -300,6 +323,7 @@ const JIRA_REJECTED = { error: "Jira no longer accepts Tellfix's access. Connect
 const TRELLO_REJECTED = { error: "Trello rejected the connection. Connect Trello again.", code: "needs_reauth" };
 const CLICKUP_REJECTED = { error: "ClickUp rejected the token. Connect ClickUp again.", code: "needs_reauth" };
 const ASANA_REJECTED = { error: "Asana rejected the connection. Connect Asana again.", code: "needs_reauth" };
+const NOTION_REJECTED = { error: "Notion rejected the connection. Connect Notion again.", code: "needs_reauth" };
 
 function rejectedBody(prov: IntegrationProvider) {
   const name = PROVIDER_NAME[prov];
@@ -373,7 +397,9 @@ export const destinationsRoute = new Hono<AppEnv>()
   // ClickUp's list and statuses are looked up too, and with sync on, a
   // webhook for the list is added in ClickUp (and the one it replaces removed).
   // Asana's project and sections are looked up too, and with sync on, a
-  // webhook for the project is added in Asana the same way.
+  // webhook for the project is added in Asana the same way. Notion's data
+  // source schema is read, and each mapped property and option checked
+  // against it.
   .put("/:id/destinations/:provider", async (c) => {
     const prov = provider.safeParse(c.req.param("provider"));
     if (!prov.success) return c.json({ error: "Unknown provider" }, 404);
@@ -475,6 +501,20 @@ export const destinationsRoute = new Hono<AppEnv>()
         throw err;
       }
       if (obsolete) await removeAsanaWebhook(settings, integrations, publicUrl, obsolete.conn, obsolete.webhookId);
+      return c.json(toDestination(row));
+    }
+    if (input.provider === "notion") {
+      const settings = deps.integrations.notion;
+      if (!settings) return c.json({ error: "Notion is not configured on this deployment" }, 503);
+      if (conn.status === "needs_reauth") return c.json(NOTION_REJECTED, 409);
+      const prepared = await prepareNotionDestination(settings, integrations, conn, input.config);
+      if (!prepared.ok) {
+        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        // A rejected token or refresh token has marked the connection already.
+        if (prepared.rejected) return c.json(NOTION_REJECTED, 409);
+        return c.json({ error: prepared.error }, prepared.status);
+      }
+      const row = await integrations.saveDestination({ ...common, provider: "notion", config: prepared.config });
       return c.json(toDestination(row));
     }
     if (input.provider === "clickup") {

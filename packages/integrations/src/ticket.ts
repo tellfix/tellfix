@@ -220,6 +220,16 @@ const IMPORTANCE_LABEL: Record<Importance, string> = {
   important: "Important",
   critical: "Blocking them",
 };
+/** What a report is, as a tracker's own field shows it: "Bug" or "Feature request". */
+export function kindLabel(kind: IssueKind | undefined): string {
+  return kind === "feature" ? "Feature request" : "Bug";
+}
+
+/** A feature request's importance, as the ticket words it. */
+export function importanceLabel(importance: Importance): string {
+  return IMPORTANCE_LABEL[importance];
+}
+
 const CONSOLE_ERRORS_MAX = 20;
 /** Failed requests a ticket lists; the rest, and every request that went
  *  fine, are in Tellfix. */
@@ -933,6 +943,170 @@ function xml(s: string): string {
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
       .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ""),
   );
+}
+
+// Notion blocks
+
+/** One rich text item, as Notion's API takes it. */
+export interface NotionRichText {
+  type: "text";
+  text: { content: string; link?: { url: string } };
+  annotations?: { bold?: boolean; code?: boolean };
+}
+
+/** The block types `renderTicketNotion()` writes. */
+export type NotionBlock =
+  | { object: "block"; type: "paragraph"; paragraph: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "heading_3"; heading_3: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "quote"; quote: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "bulleted_list_item"; bulleted_list_item: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "code"; code: { rich_text: NotionRichText[]; language: "plain text" } }
+  | {
+      object: "block";
+      type: "image";
+      image: { type: "file_upload"; file_upload: { id: string } } | { type: "external"; external: { url: string } };
+    };
+
+export interface RenderedNotionTicket {
+  title: string;
+  /** The page's body, in order. A request takes 100 at most: send the rest after. */
+  blocks: NotionBlock[];
+}
+
+/** Notion's limits: characters in one rich text item and in a link, rich
+ *  text items in one block. https://developers.notion.com/reference/request-limits */
+const NOTION_TEXT_MAX = 2000;
+const NOTION_URL_MAX = 2000;
+const NOTION_RICH_TEXT_ITEMS = 100;
+/** What a report's own words may take of the page, as Asana's description. */
+const NOTION_WORDS_MAX = 20_000;
+
+/**
+ * The same ticket as Notion blocks, for a page's body. The screenshot (or
+ * the crop) is an image block: Notion's own copy when it went up first
+ * (`imageUpload`, a file upload's id), else the public link. Text is cut
+ * into rich text items Notion takes, links are web links only, and the
+ * details are a bulleted list.
+ */
+export function renderTicketNotion(
+  ticket: Ticket,
+  options: { uploaded?: UploadedFiles; imageUpload?: string } = {},
+): RenderedNotionTicket {
+  const c = contentOf(withUploaded(ticket, options.uploaded ?? {}));
+  const blocks: NotionBlock[] = [];
+  if (options.imageUpload) {
+    blocks.push({ object: "block", type: "image", image: { type: "file_upload", file_upload: { id: options.imageUpload } } });
+  } else if (c.image && isWebUrl(c.image.url) && c.image.url.length <= NOTION_URL_MAX) {
+    blocks.push({ object: "block", type: "image", image: { type: "external", external: { url: c.image.url } } });
+  }
+  if (c.text) {
+    for (const p of truncate(c.text, NOTION_WORDS_MAX).split(/\n\s*\n/)) {
+      if (p.trim()) blocks.push(notionBlock("paragraph", notionText(p.trim())));
+    }
+  }
+  if (c.transcript) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Voice note")),
+      notionBlock("quote", notionText(truncate(c.transcript, NOTION_WORDS_MAX))),
+    );
+  } else if (c.audio) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Voice note")),
+      notionBlock("paragraph", [notionLink(c.audio, "Listen to the voice note")]),
+    );
+  }
+  if (c.video) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Screen recording")),
+      notionBlock("paragraph", [notionLink(c.video, "Watch the recording")]),
+    );
+  }
+  blocks.push(notionBlock("heading_3", notionText("Details")));
+  for (const [label, value] of c.details) {
+    const cellText = value.href
+      ? [notionLink(value.href, value.text)]
+      : notionText(value.text, value.code ? { code: true } : undefined);
+    const name: NotionRichText = { type: "text", text: { content: `${label}: ` }, annotations: { bold: true } };
+    blocks.push(notionBlock("bulleted_list_item", [name, ...cellText].slice(0, NOTION_RICH_TEXT_ITEMS)));
+  }
+  if (c.stack) blocks.push(notionBlock("heading_3", notionText(c.stack.label)), notionCode(c.stack.lines.join("\n")));
+  if (c.sentryEvent) {
+    blocks.push(notionBlock("heading_3", notionText("Sentry event")), notionCode(sentryEventLines(c.sentryEvent).join("\n")));
+  }
+  if (c.failedRequests.total > 0) {
+    const more = c.failedRequests.total - c.failedRequests.shown.length;
+    blocks.push(
+      notionBlock("heading_3", notionText(failedRequestsLabel(c.failedRequests))),
+      notionCode([...c.failedRequests.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
+    );
+  }
+  if (c.consoleErrors.total > 0) {
+    const more = c.consoleErrors.total - c.consoleErrors.shown.length;
+    blocks.push(
+      notionBlock("heading_3", notionText(consoleErrorsLabel(c.consoleErrors))),
+      notionCode([...c.consoleErrors.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
+    );
+  }
+  if (c.steps.total > 0) {
+    blocks.push(notionBlock("heading_3", notionText(stepsLabel(c.steps))), notionCode(c.steps.shown.join("\n")));
+    if (c.steps.shown.length < c.steps.total) {
+      blocks.push(notionBlock("paragraph", [notionLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)]));
+    }
+  }
+  const footer: NotionRichText[] = [];
+  for (const l of c.links) {
+    if (footer.length > 0) footer.push({ type: "text", text: { content: " · " } });
+    footer.push(notionLink(l.url, l.label));
+  }
+  blocks.push(notionBlock("paragraph", footer));
+  return { title: notionClean(titleFor(ticket)), blocks };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut can leave): Notion refuses
+ *  both. */
+function notionClean(raw: string): string {
+  return (
+    raw
+      // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  );
+}
+
+/** At most `max` characters, never between the two halves of a surrogate pair. */
+function notionCut(s: string, max: number): string {
+  if (s.length <= max) return s;
+  return s.slice(0, /[\uD800-\uDBFF]/.test(s.charAt(max - 1)) ? max - 1 : max);
+}
+
+function notionBlock(type: "paragraph" | "heading_3" | "quote" | "bulleted_list_item", richText: NotionRichText[]): NotionBlock {
+  return { object: "block", type, [type]: { rich_text: richText } } as NotionBlock;
+}
+
+function notionCode(text: string): NotionBlock {
+  return { object: "block", type: "code", code: { rich_text: notionText(text), language: "plain text" } };
+}
+
+/** Text as rich text items of at most 2000 characters each, and at most 100
+ *  of them; what doesn't fit is cut. Characters Notion can't hold are dropped. */
+function notionText(raw: string, annotations?: NotionRichText["annotations"]): NotionRichText[] {
+  const s = notionClean(raw);
+  const items: NotionRichText[] = [];
+  let at = 0;
+  while (at < s.length && items.length < NOTION_RICH_TEXT_ITEMS) {
+    const content = notionCut(s.slice(at), NOTION_TEXT_MAX);
+    items.push({ type: "text", text: { content }, ...(annotations && { annotations }) });
+    at += content.length;
+  }
+  return items.length > 0 ? items : [{ type: "text", text: { content: "" } }];
+}
+
+/** A link, or its text alone for anything but a web link Notion will take. */
+function notionLink(href: string, text: string): NotionRichText {
+  const content = notionCut(notionClean(text), NOTION_TEXT_MAX);
+  if (!isWebUrl(href) || href.length > NOTION_URL_MAX) return { type: "text", text: { content } };
+  return { type: "text", text: { content, link: { url: href } } };
 }
 
 // Slack blocks

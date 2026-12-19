@@ -38,7 +38,8 @@
     "fake:jira": "tsx scripts/fake-jira.ts",
     "fake:clickup": "tsx scripts/fake-clickup.ts",
     "fake:trello": "tsx scripts/fake-trello.ts",
-    "fake:asana": "tsx scripts/fake-asana.ts"
+    "fake:asana": "tsx scripts/fake-asana.ts",
+    "fake:notion": "tsx scripts/fake-notion.ts"
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.5",

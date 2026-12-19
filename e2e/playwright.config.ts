@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 import {
+  API_URL,
   DASHBOARD_URL,
   FAKE_CLICKUP_APP,
   FAKE_CLICKUP_PORT,
@@ -11,6 +12,9 @@ import {
   FAKE_ASANA_APP,
   FAKE_ASANA_PORT,
   FAKE_ASANA_URL,
+  FAKE_NOTION_APP,
+  FAKE_NOTION_PORT,
+  FAKE_NOTION_URL,
   FAKE_ADO_PORT,
   FAKE_ADO_URL,
   FAKE_JIRA_URL,
@@ -134,6 +138,22 @@ export default defineConfig({
         FAKE_ASANA_CLIENT_SECRET: FAKE_ASANA_APP.clientSecret,
         // Under a minute: every call the backend makes refreshes the token first.
         FAKE_ASANA_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-notion.ts",
+      cwd: "../backend",
+      url: `${FAKE_NOTION_URL}/connections`,
+      env: {
+        FAKE_NOTION_PORT: String(FAKE_NOTION_PORT),
+        FAKE_NOTION_CLIENT_ID: FAKE_NOTION_APP.clientId,
+        FAKE_NOTION_CLIENT_SECRET: FAKE_NOTION_APP.clientSecret,
+        FAKE_NOTION_WEBHOOK_TOKEN: FAKE_NOTION_APP.webhookToken,
+        FAKE_NOTION_WEBHOOK_URL: `${API_URL}/webhooks/notion`,
+        // Under a minute: every call the backend makes refreshes the token first.
+        FAKE_NOTION_TOKEN_TTL: "30",
       },
       reuseExistingServer: false,
       timeout: 60_000,

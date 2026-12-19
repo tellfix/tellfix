@@ -56,6 +56,8 @@ import type {
   ClickupTag,
   TrelloLabel,
   AsanaRef,
+  NotionDataSource,
+  NotionSchema,
   TrelloRef,
   ReceivedInvite,
   SignInOptions,
@@ -483,6 +485,17 @@ export const api = {
     req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces/${encodeURIComponent(workspaceId)}/projects`),
   asanaSections: (connectionId: string, projectId: string) =>
     req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-projects/${encodeURIComponent(projectId)}/sections`),
+  /** Returns Notion's authorize url to send the browser to. */
+  startNotionInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/notion/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Notion connection offers the destination pickers.
+  notionDataSources: (connectionId: string) =>
+    req<NotionDataSource[]>(`/api/integrations/connections/${connectionId}/notion-data-sources`),
+  notionSchema: (connectionId: string, dataSourceId: string) =>
+    req<NotionSchema>(`/api/integrations/connections/${connectionId}/notion-data-sources/${encodeURIComponent(dataSourceId)}`),
   /** Returns Slack's authorize url to send the browser to. */
   startSlackInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/slack/install", {

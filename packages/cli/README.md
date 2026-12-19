@@ -81,7 +81,7 @@ anything but `localhost`.
 | `tellfix issue update <id>...` | Change status or priority, or close with a reason |
 | `tellfix issue similar <id>` | The open reports that look like the same problem, most alike first |
 | `tellfix issue merge <id>... --into <id>` | Close reports as duplicates of the one you keep |
-| `tellfix issue send <id>` | File the report in the project's GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira, ClickUp, Trello or Asana, or post it in Slack, Microsoft Teams or Discord, now |
+| `tellfix issue send <id>` | File the report in the project's GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira, ClickUp, Trello, Asana or Notion, or post it in Slack, Microsoft Teams or Discord, now |
 | `tellfix issue import <file>` | Bring reports over from BugHerd, Marker.io or a JSON file, each once |
 | `tellfix api <path>` | Any API request as yourself, for what has no command yet |
 | `tellfix skill install` | Teach Claude Code, Codex and other agents to use this CLI |

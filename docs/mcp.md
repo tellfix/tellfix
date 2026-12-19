@@ -167,7 +167,7 @@ Leave out `--header` and `env` to approve in the browser instead.
 | `list_issues` | A project's reports, newest first; filter by status and kind |
 | `get_issue` | One report in full: what was said, page, browser, the page's recent requests and console messages, the steps the user took (from the session replay, with those requests and messages in order among them), reporter, file links, the open reports that look like the same problem, and the screenshot as an image |
 | `update_issues` | Change status or priority of up to 100 reports, close them with a reason, or merge them into another report as duplicates (`duplicate_of`) |
-| `send_issue` | File a report in the project's GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira, ClickUp, Trello, Asana, Slack, Microsoft Teams, Discord or webhook now |
+| `send_issue` | File a report in the project's GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira, ClickUp, Trello, Asana, Notion, Slack, Microsoft Teams, Discord or webhook now |
 | `import_issues` | Add up to 100 reports from BugHerd, Marker.io or another tool, each once ([import.md](import.md)) |
 | `search` | Find reports by words, across every project |
 | `fetch` | One report by an id from `search` |

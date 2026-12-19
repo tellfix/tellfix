@@ -15,6 +15,7 @@ import type {
   LinearRef,
   LinearTeam,
   ProjectDestination,
+  NotionSchema,
   ShortcutGroup,
   ShortcutWorkflow,
   ShortcutWorkflowState,
@@ -48,6 +49,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
   asana: "Asana",
+  notion: "Notion",
 };
 
 /** The destinations a report can still be sent to by hand: each one set up
@@ -118,6 +120,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
       // So is an Asana task's.
       if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
+      // So is a Notion page's.
+      if (d.provider === "notion") return { text: "Sent to Notion", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -243,6 +247,55 @@ export const ASANA_INSTALL_NOTICE: Record<AsanaInstallResult, { text: string; er
  *  says so, if the project has one. */
 export function asanaFeatureSection<T extends { id: string; name: string }>(sections: readonly T[]): T | undefined {
   return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
+}
+
+export type NotionInstallResult = "connected" | "cancelled" | "error";
+
+const NOTION_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Notion sign-in round-trip, from the `?notion=` the backend redirects with. */
+export function notionInstallResult(search: URLSearchParams): NotionInstallResult | null {
+  const v = search.get("notion");
+  return v !== null && NOTION_INSTALL_RESULTS.includes(v) ? (v as NotionInstallResult) : null;
+}
+
+/** What to tell someone who came back from Notion. */
+export const NOTION_INSTALL_NOTICE: Record<NotionInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Notion connected. Pick a database below.", error: false },
+  cancelled: { text: "Notion wasn't connected: the request was cancelled on Notion's screen.", error: false },
+  error: { text: "Notion didn't connect. Try again.", error: true },
+};
+
+/** What the Notion mapping step starts from for a data source no one has
+ *  mapped yet: its title property; its first status property, with the
+ *  option Notion groups as Complete for done and its To-do option (or the
+ *  first) for new pages; and properties named like a kind and an importance
+ *  when they are selects. */
+export function notionSuggestedMapping(schema: NotionSchema): {
+  titleId: string;
+  statusId: string;
+  doneId: string;
+  openId: string;
+  kindId: string;
+  importanceId: string;
+} {
+  const props = schema.properties;
+  const title = props.find((p) => p.type === "title");
+  const status = props.find((p) => p.type === "status");
+  const options = status?.options ?? [];
+  const done = options.find((o) => o.group === "Complete") ?? options.find((o) => /\b(done|complete|closed|fixed)\b/i.test(o.name));
+  const open = options.find((o) => o.group === "To-do") ?? options.find((o) => o.id !== done?.id);
+  const select = (re: RegExp) => props.find((p) => (p.type === "select" || p.type === "multi_select") && re.test(p.name));
+  const kind = select(/\b(kind|type|category)\b/i);
+  const importance = select(/\b(importance|priority|severity)\b/i);
+  return {
+    titleId: title?.id ?? "",
+    statusId: status?.id ?? "",
+    doneId: done?.id ?? "",
+    openId: open?.id ?? "",
+    kindId: kind?.id ?? "",
+    importanceId: importance && importance.id !== kind?.id ? importance.id : "",
+  };
 }
 
 /** A Trello label as a picker shows it: by name, or its colour for one with none. */
