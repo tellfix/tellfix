@@ -82,7 +82,9 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
 
 function defaultDestination(status: Status): OpenTarget {
   if (!status.hasPageWidget || !status.page.ok) return "extension";
-  return status.projectId ? "extension" : "page";
+  // The site's own widget, as before there was a choice, unless the person
+  // chose their own project for this site.
+  return status.destination ?? "page";
 }
 
 function destinationOption(

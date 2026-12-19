@@ -17,6 +17,11 @@ interface Saved {
   account?: Account;
   projects?: ProjectSummary[];
   memory?: ProjectMemory;
+  /** Per site origin: where the person chose to report, when the page has
+   *  its own Tellfix widget. Cleared on sign-out. */
+  destinations?: Record<string, OpenTarget>;
+  /** The dashboard's origin, as the last sign-in's approval page gave it. */
+  dashboard?: string;
 }
 
 /** Kept until the browser closes: a sign-in in progress, and the tabs the
@@ -44,8 +49,12 @@ export interface BackgroundDeps {
   /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
    *  dashboard's list. */
   clientName: string;
-  /** The Tellfix dashboard URL (from API_URL), shown in zero-project onboarding. */
+  /** The Tellfix dashboard, for zero-project onboarding, until a sign-in
+   *  says where it is (a self-hosted API and dashboard can differ). */
   dashboardUrl?: string;
+  /** How long the popup's status waits on the page to say whether it has its
+   *  own widget: a busy or still-loading page must not hold the popup up. */
+  probeTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -65,12 +74,13 @@ export function createBackground({
   api,
   clientName,
   dashboardUrl = "https://app.tellfix.app",
+  probeTimeoutMs = 300,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
 }: BackgroundDeps) {
   const local = ext.storage.local;
   const session = ext.storage.session;
-  const saved = async (): Promise<Saved> => (await local.get(["token", "account", "projects", "memory"])) as Saved;
+  const saved = async (): Promise<Saved> => (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
   const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
@@ -87,7 +97,7 @@ export function createBackground({
   const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
   async function signOutLocally(): Promise<void> {
-    await local.remove(["token", "account", "projects"]);
+    await local.remove(["token", "account", "projects", "destinations"]);
     await session.remove(["opened"]);
   }
 
@@ -148,7 +158,7 @@ export function createBackground({
       if (outcome.kind === "token") {
         // Kept before anything else can fail: a token made and then dropped
         // would sit unused under API tokens.
-        await local.set({ token: outcome.token });
+        await local.set({ token: outcome.token, ...dashboardOf(login.verificationUrl) });
         await loadAccount();
         return;
       }
@@ -182,13 +192,8 @@ export function createBackground({
     const [{ token: t, account, projects = [] }, { login, loginError }] = await Promise.all([saved(), current()]);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
-    let embedded = false;
-    if (page.ok) {
-      const [probed] = await ext.scripting
-        .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [EXTENSION_GLOBAL] })
-        .catch(() => []);
-      embedded = probed?.result === true;
-    }
+    const embedded = page.ok && (await probePageWidget(tabId));
+    const { destinations = {}, dashboard } = await saved();
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
@@ -197,8 +202,27 @@ export function createBackground({
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
       hasPageWidget: embedded,
-      dashboardUrl,
+      destination: t && origin ? (destinations[origin] ?? null) : null,
+      dashboardUrl: dashboard ?? dashboardUrl,
     };
+  }
+
+  /** Whether the tab has its own Tellfix widget; false when the page can't
+   *  be scripted or doesn't answer in time. */
+  async function probePageWidget(tabId: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), probeTimeoutMs);
+    });
+    const probe = ext.scripting
+      .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [EXTENSION_GLOBAL] })
+      .then(([probed]) => probed?.result === true)
+      .catch(() => false);
+    try {
+      return await Promise.race([probe, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function signIn(): Promise<void> {
@@ -222,6 +246,15 @@ export function createBackground({
     if (!projects.some((p) => p.id === projectId)) throw new Error("That project isn't in your list. Reopen the popup.");
     const { origin } = await tabOrigin(tabId);
     await local.set({ memory: rememberPick(memory, origin, projectId) });
+  }
+
+  async function chooseDestination(tabId: number, target: OpenTarget): Promise<void> {
+    if (target !== "page" && target !== "extension") throw new Error("Unknown destination");
+    await token();
+    const { origin } = await tabOrigin(tabId);
+    if (!origin) return;
+    const { destinations = {} } = await saved();
+    await local.set({ destinations: { ...destinations, [origin]: target } });
   }
 
   /** Put the widget on the tab and open it; or, when requested (or when no
@@ -249,7 +282,12 @@ export function createBackground({
       );
       if (own?.result === true) return { opened: "page" };
       if (destination === "page") {
-        throw new Error("This page's Tellfix widget isn't available anymore. Refresh the page or report to your project.");
+        const { token: t } = await saved();
+        throw new Error(
+          t
+            ? "This page's Tellfix widget isn't available anymore. Refresh the page or report to your project."
+            : "This page's Tellfix widget isn't available anymore. Refresh the page and try again.",
+        );
       }
     }
 
@@ -342,6 +380,8 @@ export function createBackground({
           return refreshProjects();
         case "choose-project":
           return chooseProject(m.tabId, m.projectId);
+        case "choose-destination":
+          return chooseDestination(m.tabId, m.target);
         case "open":
           return open(m.tabId, m.target);
         default:
@@ -355,6 +395,12 @@ export function createBackground({
       if (login) await finishLogin(login);
     },
   };
+}
+
+/** The dashboard origin from a sign-in's approval page, to keep. */
+function dashboardOf(verificationUrl: string): { dashboard?: string } {
+  const origin = originOf(verificationUrl);
+  return origin ? { dashboard: origin } : {};
 }
 
 /** The upload, as /ingest takes it, for the project with `projectKey`. */

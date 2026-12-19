@@ -10,6 +10,7 @@ const signedOut: Status = {
   projectId: null,
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
+  destination: null,
   dashboardUrl: "https://app.tellfix.test",
 };
 
@@ -116,6 +117,22 @@ describe("the popup", () => {
     expect(siteBtn.disabled).toBe(false);
     siteBtn.click();
     expect(siteView.actions.open).toHaveBeenCalledWith("page");
+  });
+
+  it("starts on the site's own widget unless a choice is remembered for the site", () => {
+    const embedded: Status = { ...signedIn, projectId: "p1", hasPageWidget: true };
+    const fresh = draw(embedded);
+    expect(fresh.root.querySelector<HTMLInputElement>('input[value="page"]')!.checked).toBe(true);
+    expect(fresh.buttonNamed("Report to this site's widget")).toBeDefined();
+
+    const remembered = draw({ ...embedded, destination: "extension" });
+    expect(remembered.root.querySelector<HTMLInputElement>('input[value="extension"]')!.checked).toBe(true);
+    expect(remembered.buttonNamed("Report to Shop")!.disabled).toBe(false);
+
+    // a remembered "page" means nothing on a page whose widget is gone
+    const gone = draw({ ...signedIn, projectId: "p1", destination: "page" });
+    expect(gone.root.querySelector('[role="radiogroup"]')).toBeNull();
+    expect(gone.buttonNamed("Report a bug on this page")!.disabled).toBe(false);
   });
 
   it("says why a page can't be reported on", () => {

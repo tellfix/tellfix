@@ -16,6 +16,7 @@ export type PopupMessage =
   | { type: "sign-out" }
   | { type: "refresh-projects" }
   | { type: "choose-project"; tabId: number; projectId: string }
+  | { type: "choose-destination"; tabId: number; target: OpenTarget }
   | { type: "open"; tabId: number; target?: OpenTarget };
 
 /** A report as the content script passes it on: runtime messages carry
@@ -49,6 +50,9 @@ export interface Status {
   page: { ok: true; origin: string | null } | { ok: false; reason: string };
   /** Whether the tab already embeds its own Tellfix widget. */
   hasPageWidget: boolean;
+  /** Where the person chose to report on this site, when it has its own
+   *  widget; null when they haven't chosen (or are signed out). */
+  destination: OpenTarget | null;
   /** The Tellfix dashboard URL, for onboarding when the account has no projects. */
   dashboardUrl: string;
 }

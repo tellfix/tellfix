@@ -34,6 +34,9 @@ export function createPopupController({
   let destination: OpenTarget | undefined;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Counts status requests, so an answer to an older one that arrives late
+   *  can't draw over a newer one. */
+  let asked = 0;
 
   function render(): void {
     if (!status) return;
@@ -60,6 +63,13 @@ export function createPopupController({
         destination = next;
         error = null;
         render();
+        // The redraw replaced the radios: keep the keyboard on the chosen one.
+        root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
+        // Kept for this site, so the next popup starts on the same choice.
+        send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
+          error = err instanceof Error ? err.message : "Couldn't save that choice";
+          render();
+        });
       },
       openDashboard: () =>
         void run(
@@ -82,18 +92,27 @@ export function createPopupController({
   function schedulePoll(): void {
     clearTimeout(waiting);
     if (status?.login && pending === null) {
-      waiting = setTimeout(() => void refresh(), pollIntervalMs);
+      waiting = setTimeout(() => {
+        // A notice is about the last action; by the next check it is stale.
+        notice = null;
+        void refresh();
+      }, pollIntervalMs);
     }
   }
 
   async function refresh(): Promise<void> {
     clearTimeout(waiting);
+    const ask = ++asked;
+    let next: Status;
     try {
-      status = await send<Status>({ type: "status", tabId });
+      next = await send<Status>({ type: "status", tabId });
     } catch (err) {
+      if (ask !== asked) return;
       root.textContent = err instanceof Error ? err.message : "The Tellfix extension didn't answer. Try again.";
       return;
     }
+    if (ask !== asked) return;
+    status = next;
     if (!status.hasPageWidget || !status.page.ok) {
       destination = undefined;
     }
@@ -110,6 +129,8 @@ export function createPopupController({
     if (pending !== null) return;
     const { reload = true, closeAfter = false } = options;
     clearTimeout(waiting);
+    // A status request still out from before this action is stale now.
+    asked++;
     pending = action;
     error = null;
     notice = null;

@@ -227,6 +227,43 @@ describe("the project for a site", () => {
     expect(fallback.hasPageWidget).toBe(false);
   });
 
+  it("answers without the page's word when the page doesn't say in time", async () => {
+    const t = setup({ tabs: [tab(1, "https://busy.test/")] });
+    t.ext.scripting.executeScript = () => new Promise(() => {});
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status.page).toEqual({ ok: true, origin: "https://busy.test" });
+    expect(status.hasPageWidget).toBe(false);
+  });
+
+  it("opens the dashboard the sign-in came from", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+      dashboardUrl: "https://api.selfhosted.test",
+    });
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).dashboardUrl).toBe("https://api.selfhosted.test");
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).dashboardUrl).toBe("https://app.tellfix.test");
+  });
+
+  it("remembers where reports go on a site with its own widget, until sign-out", async () => {
+    const t = setup({ tabs: [tab(1, "https://has-widget.test/a"), tab(2, "https://has-widget.test/b"), tab(3, "https://other.test/")] });
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).destination).toBeNull();
+    await t.popup({ type: "choose-destination", tabId: 1, target: "extension" });
+    expect(((await t.popup({ type: "status", tabId: 2 })) as Status).destination).toBe("extension");
+    expect(((await t.popup({ type: "status", tabId: 3 })) as Status).destination).toBeNull();
+    // kept on disk, so a restarted extension starts on the same choice
+    expect(t.local.data.get("destinations")).toEqual({ "https://has-widget.test": "extension" });
+    await expect(t.popup({ type: "choose-destination", tabId: 1, target: "elsewhere" })).rejects.toThrow(/Unknown destination/);
+
+    await t.popup({ type: "sign-out" });
+    expect(t.local.data.has("destinations")).toBe(false);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).destination).toBeNull();
+    await expect(t.popup({ type: "choose-destination", tabId: 1, target: "page" })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+  });
+
   it("keeps the token when the account can't be read yet, and reads it later", async () => {
     const t = setup({ signedIn: false, tabs: [tab(1, "https://shop.acme.test/")], polls: [{ ok: true, token: "tfx_new" }] });
     t.api.account.mockRejectedValueOnce(new Error("Failed to fetch"));
@@ -307,6 +344,11 @@ describe("opening the widget", () => {
     const missing = setup({ tabs: [tab(1, "https://shop.acme.test/")], page: { pageWidgetOpened: false } });
     await expect(missing.popup({ type: "open", tabId: 1, target: "page" })).rejects.toThrow(/widget isn't available anymore/);
     expect(missing.injected).toHaveLength(1);
+
+    // signed out, there is no project to fall back on
+    const out = setup({ signedIn: false, tabs: [tab(1, "https://shop.acme.test/")], page: { pageWidgetOpened: false } });
+    const error = await out.popup({ type: "open", tabId: 1, target: "page" }).catch((err: Error) => err.message);
+    expect(error).toBe("This page's Tellfix widget isn't available anymore. Refresh the page and try again.");
   });
 
   it("needs a sign-in and a project", async () => {
