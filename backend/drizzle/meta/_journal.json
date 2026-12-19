@@ -229,8 +229,15 @@
     {
       "idx": 32,
       "version": "7",
-      "when": 1797520915000,
-      "tag": "0032_email_capture_and_lifecycle",
+      "when": 1797698554781,
+      "tag": "0032_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797707981652,
+      "tag": "0033_email_capture_and_lifecycle",
       "breakpoints": true
     }
   ]

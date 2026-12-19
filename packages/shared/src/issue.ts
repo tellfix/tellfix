@@ -1,4 +1,5 @@
 import type { CrashSummary } from "./app-events.ts";
+import type { IssueAssignee, ProjectTag } from "./collaboration.ts";
 import type { Importance, IssueKind } from "./feedback.ts";
 import type { Delivery } from "./integrations.ts";
 import type { CapturedMetadata } from "./metadata.ts";
@@ -39,6 +40,14 @@ export interface IssueTriagePatch {
    *  resolution email to the reporter if enabled on the project. Defaults to
    *  `true`. */
   notifyReporter?: boolean;
+  /** Teammate assigned to this report; null unassigns. */
+  assigneeId?: string | null;
+  /** Replace the report's governed tags with this exact set of project tag ids. */
+  tagIds?: string[];
+  /** Attach these project tag ids (for single or bulk updates). */
+  addTagIds?: string[];
+  /** Detach these project tag ids (for single or bulk updates). */
+  removeTagIds?: string[];
 }
 
 /** Delivery timestamps for automated transactional emails sent to the reporter. */
@@ -62,16 +71,26 @@ export interface SimilarIssue {
   reasons: SimilarityReason[];
 }
 
+/** Summary of the report an issue was merged into (`Issue.duplicateTarget`). */
+export interface DuplicateTarget {
+  id: string;
+  title: string;
+  status: IssueStatus;
+}
+
 /** One change on an issue's activity log. `actor` is absent for changes the
  *  system made. `from`/`to` are the field's values; null is "none" (a close
  *  reason being set or cleared). */
 export interface IssueEvent {
   id: string;
   issueId: string;
-  /** `duplicate_of`'s `from`/`to` are report ids. */
-  kind: "status" | "priority" | "close_reason" | "duplicate_of";
+  /** `duplicate_of`'s `from`/`to` are report ids. `assignee`'s are user ids or
+   *  display names; `tags`'s are comma-separated tag names or ids. */
+  kind: "status" | "priority" | "close_reason" | "duplicate_of" | "assignee" | "tags";
   from: string | null;
   to: string | null;
+  /** Display title of `to` on a `duplicate_of` event, when the target still exists. */
+  targetTitle?: string;
   actor?: { id: string; name?: string };
   createdAt: string;
 }
@@ -97,9 +116,22 @@ export interface Issue {
   /** The report this one was merged into: only when it is closed as a
    *  `duplicate`, and only if one was named. */
   duplicateOf?: string;
+  /** Summary of `duplicateOf` (its title and status), when it still exists. */
+  duplicateTarget?: DuplicateTarget;
+  /** Teammate assigned to this report, when one is set. */
+  assigneeId?: string;
+  /** Resolved assignee profile for display. */
+  assignee?: IssueAssignee;
+  /** Normalized project tags attached to this report. */
+  tags?: ProjectTag[];
+  /** Number of unresolved root discussion threads on this report. */
+  unresolvedThreadCount?: number;
   /** How many open reports look like the same problem (`SimilarIssue`), when
    *  any do. On the project's issue list, for its newest 200 open reports. */
   similarCount?: number;
+  /** How many reports have been merged into this one, when any have.
+   *  On the project's issue list. */
+  mergedCount?: number;
   /** When `status` last changed; absent until it first does. */
   statusChangedAt?: string;
   /** A bug report or a feature request. */

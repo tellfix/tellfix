@@ -26,6 +26,7 @@ function report(over: Partial<IssueRecord> & { url?: string; errors?: string[]; 
     closeReason: null,
     statusChangedAt: null,
     duplicateOf: null,
+    assigneeId: null,
     embedding: null,
     importSource: null,
     importId: null,

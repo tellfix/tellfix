@@ -3,7 +3,7 @@
 
 import type { IssueKind } from "@tellfix/shared";
 
-import type { RenderedEmail } from "./early-access.ts";
+import { escapeHtml, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
 export interface ReporterResolvedEmailInput {
   projectName: string;
@@ -29,16 +29,8 @@ export function reporterResolvedEmail(input: ReporterResolvedEmailInput): Render
     `Unsubscribe from automated updates for ${projectName}: ${unsubscribeUrl}`,
   ].join("\n");
 
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#0a0a0a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0a0a;padding:40px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#111111;border:1px solid #262626;border-radius:16px;padding:32px;">
-            <tr>
-              <td>
-                <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:600;color:#fafafa;letter-spacing:-0.02em;">
+  const html = renderEmailLayout({
+    body: `<h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:600;color:#fafafa;letter-spacing:-0.02em;">
                   Your ${escapeHtml(kindLabel)} has been resolved
                 </h1>
                 <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#a3a3a3;">
@@ -52,28 +44,12 @@ export function reporterResolvedEmail(input: ReporterResolvedEmailInput): Render
                 <p style="margin:24px 0 0;font-size:12px;line-height:1.6;color:#737373;">
                   Thanks for helping improve ${escapeHtml(projectName)}.
                   <a href="${escapeHtml(unsubscribeUrl)}" style="color:#a3a3a3;text-decoration:underline;">Unsubscribe</a>
-                </p>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
+                </p>`,
+  });
 
   return { subject, html, text };
 }
 
 function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

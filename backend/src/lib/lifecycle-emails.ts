@@ -1,10 +1,24 @@
+import { hashToken } from "../auth/tokens.ts";
 import type { Deps, ResolvedOptions } from "../deps.ts";
 import { reporterReceiptEmail } from "../email/templates/reporter-receipt.ts";
 import { reporterResolvedEmail } from "../email/templates/reporter-resolved.ts";
 import { teamAlertEmail } from "../email/templates/team-alert.ts";
+import type { IssueStatusMove } from "../integrations/webhook-events.ts";
 import type { IssueRecord, ProjectRecord } from "../store/types.ts";
 import { isValidEmail, normalizeEmail } from "./email-validation.ts";
+import { checkRateLimit, type RateRule } from "./rate-limit.ts";
 import { sign, verify } from "./signed.ts";
+
+/** Caps on receipt emails. `/ingest` is public and a project's key sits in
+ *  every page's snippet, so whoever has it can name any address: these keep
+ *  that from turning into a mailing list. Counted in `deps.hitCounter`, shared
+ *  by every instance when the store keeps rate limits. */
+export const RECEIPT_EMAIL_LIMITS: { perProject: RateRule; perRecipient: RateRule } = {
+  /** All receipts from one project. */
+  perProject: { max: 100, windowMs: 60 * 60_000 },
+  /** One address on one project: a person files a few reports, not dozens. */
+  perRecipient: { max: 3, windowMs: 24 * 60 * 60_000 },
+};
 
 const UNSUB_PREFIX = "unsub:";
 
@@ -83,12 +97,16 @@ async function sendReporterReceipt(
   email: string,
 ): Promise<void> {
   if (await deps.store.projects.isEmailUnsubscribed(project.id, email)) return;
+  if (await receiptLimited(deps, project.id, email)) {
+    console.warn(`[email] receipt for issue ${issue.id} skipped: receipt rate limit reached`);
+    return;
+  }
+  // Only what the project wrote goes in: the report's words and page come
+  // from whoever called /ingest, and must not ride along to an inbox.
   const rendered = reporterReceiptEmail({
     projectName: project.name,
     issueId: issue.id,
     kind: issue.kind,
-    summary: issue.text,
-    pageUrl: issue.metadata.url || null,
     unsubscribeUrl: unsubscribeUrl(deps.options, project.id, email),
   });
   await deps.emailer.send({
@@ -97,6 +115,26 @@ async function sendReporterReceipt(
     ...(deps.options.replyTo && { replyTo: deps.options.replyTo }),
   });
   await deps.store.issues.markEmailSent(issue.id, "receipt", new Date());
+}
+
+/** Counts this receipt against both caps; true when either is spent. */
+async function receiptLimited(deps: Deps, projectId: string, email: string): Promise<boolean> {
+  const now = new Date();
+  const project = await checkRateLimit(
+    deps.hitCounter,
+    `email:receipt:project:${projectId}`,
+    RECEIPT_EMAIL_LIMITS.perProject,
+    now,
+  );
+  if (project.limited) return true;
+  // Hashed: the counter's keys are stored, and an address is personal data.
+  const recipient = await checkRateLimit(
+    deps.hitCounter,
+    `email:receipt:to:${projectId}:${await hashToken(email)}`,
+    RECEIPT_EMAIL_LIMITS.perRecipient,
+    now,
+  );
+  return recipient.limited;
 }
 
 async function sendTeamAlerts(
@@ -136,14 +174,15 @@ async function sendTeamAlerts(
   );
 }
 
-/** Sends the reporter resolution email when an issue transitions to `resolved`.
+/** Sends the reporter resolution email when an issue transitions to `resolved`,
+ *  once per report: resolving it again after a reopen sends nothing more.
  *  Runs in the background and never throws. */
 export async function sendResolutionEmail(
   deps: Deps,
   project: ProjectRecord,
-  issue: Pick<IssueRecord, "id" | "kind" | "text" | "metadata">,
+  issue: Pick<IssueRecord, "id" | "kind" | "text" | "metadata" | "resolutionEmailSentAt">,
 ): Promise<void> {
-  if (!project.sendResolutionEmail) return;
+  if (!project.sendResolutionEmail || issue.resolutionEmailSentAt) return;
   const reporterEmail = issue.metadata.identity?.email?.trim();
   if (!reporterEmail || !isValidEmail(reporterEmail)) return;
   const normalized = normalizeEmail(reporterEmail);
@@ -165,4 +204,21 @@ export async function sendResolutionEmail(
   } catch (err) {
     console.error(`[email] resolution email failed for issue ${issue.id}:`, err);
   }
+}
+
+/** Resolution emails for status moves made elsewhere, such as a linked
+ *  tracker closing its ticket: each move into `resolved` emails its reporter
+ *  as a dashboard Resolve does. Never throws. */
+export async function sendResolutionEmailsForMoves(deps: Deps, moves: readonly IssueStatusMove[]): Promise<void> {
+  const resolved = moves.filter((m) => m.from !== "resolved" && m.issue.status === "resolved");
+  await Promise.all(
+    resolved.map(async ({ issue }) => {
+      try {
+        const project = await deps.store.projects.get(issue.projectId);
+        if (project) await sendResolutionEmail(deps, project, issue);
+      } catch (err) {
+        console.error(`[email] resolution email failed for issue ${issue.id}:`, err);
+      }
+    }),
+  );
 }

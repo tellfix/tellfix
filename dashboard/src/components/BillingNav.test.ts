@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import type { BackendModule, Project } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -32,6 +32,7 @@ vi.mock("../lib/api", () => ({
 
 import { ProjectLayout } from "./ProjectLayout";
 import { UserMenu } from "./UserMenu";
+import { clearBootCache } from "../lib/boot-cache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -60,6 +61,8 @@ beforeEach(() => {
 
 const roots: Root[] = [];
 afterEach(() => {
+  // ProjectLayout keeps the project list it loaded for a few seconds
+  clearBootCache();
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
 });

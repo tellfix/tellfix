@@ -10,7 +10,7 @@ import type { ProjectRecord, ReviewLinkRecord, Store } from "../store/types.ts";
 
 /** Every review link's token starts with this, so a leaked one is
  *  recognisable. */
-export const REVIEW_TOKEN_PREFIX = "tfr_";
+const REVIEW_TOKEN_PREFIX = "tfr_";
 
 /** The query parameter a review link adds to a page's address
  *  (packages/core/src/review.ts). */
@@ -27,12 +27,12 @@ export function newReviewToken(): string {
 }
 
 /** Whether the link works at `now`: not revoked, not expired. */
-export function linkWorks(link: Pick<ReviewLinkRecord, "revokedAt" | "expiresAt">, now: Date): boolean {
+function linkWorks(link: Pick<ReviewLinkRecord, "revokedAt" | "expiresAt">, now: Date): boolean {
   return link.revokedAt === null && (link.expiresAt === null || now < link.expiresAt);
 }
 
 /** What a request with this project and (maybe) review token comes to. */
-export interface ReviewCheck {
+interface ReviewCheck {
   /** The project shows its widget only to visitors with a working link. */
   required: boolean;
   /** The link, when the token is one of this project's and works. */
@@ -66,7 +66,8 @@ export function widgetAccess({ required, link, sent }: ReviewCheck, emailCapture
     show: !required || link !== null,
     review: link ? "valid" : sent ? "invalid" : "none",
     ...(link && { reviewer: { name: link.name, ...(link.email && { email: link.email }) } }),
-    ...(emailCapture && { emailCapture }),
+    // "off" is what a widget assumes when it isn't told
+    ...(emailCapture && emailCapture !== "off" && { emailCapture }),
   };
 }
 

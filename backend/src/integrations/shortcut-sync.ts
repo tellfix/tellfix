@@ -10,9 +10,9 @@ import type { IssueStatus, ShortcutDestinationConfig } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord, IssueRecord } from "../store/types.ts";
+import type { ConnectionRecord } from "../store/types.ts";
 import { apiUrlOf, openShortcut, shortcutCatalogFor, type ShortcutCredentials } from "./shortcut.ts";
-import { isDone, pullStatus, pushStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
+import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 
@@ -113,12 +113,6 @@ export const shortcutSync: StatusSync = {
     throw new Error(`could not read story ${o.ref.storyId}: ${now.error}`);
   },
 };
-
-/** After a triage change: move each Shortcut story `issue` was sent as in or
- *  out of done (`pushStatus`). Never throws. */
-export function pushStatusToShortcut(deps: Deps, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  return pushStatus(deps, shortcutSync, before, issue);
-}
 
 /** A story Tellfix filed moved, as the workspace of `connectionId` says:
  *  move its report to the side the story is on now (`pullStatus`).

@@ -17,7 +17,11 @@
 
 	@api path /api/* /ingest /ingest/* /health /health/* /waitlist /waitlist/* /webhooks/* /f/* /unsubscribe/* /auth-error /mcp /mcp/* /.well-known/oauth-* /shopify/*
 	handle @api {
-		reverse_proxy api:8787
+		reverse_proxy api:8787 {
+			# Caddy is the internet edge here: drop any client-supplied
+			# CF-Connecting-IP so upstream cannot mistake it for Cloudflare.
+			header_up -CF-Connecting-IP
+		}
 	}
 
 	handle {

@@ -1,9 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { CommentTarget, PageComment } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { isEmailReady } from "../lib/email.ts";
+import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
+import { deepActiveElement } from "../lib/modal-focus.ts";
+import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField } from "./EmailField.tsx";
@@ -60,23 +63,57 @@ export function CommentOverlay({
   emailMode = "off",
   defaultEmail = "",
 }: CommentOverlayProps) {
+  const hidden = useContext(FormHiddenContext);
   const [picked, setPicked] = useState<{ target: CommentTarget; comment: PageComment } | null>(null);
   const [hover, setHover] = useState<Element | null>(null);
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
+  const lastPickedRef = useRef<CommentTarget | null>(null);
+  const pickBarButtonRef = useRef<HTMLButtonElement>(null);
   useViewportTick();
 
+  const unpick = () => {
+    if (picked) lastPickedRef.current = picked.target;
+    setPicked(null);
+    // The voice note was about what was picked; the words can stay.
+    setAudio(null);
+    onUnpick();
+  };
+
   // App passes inline arrows: keep them out of the listeners' deps.
-  const handlers = useRef({ onPick, onCancel });
+  const handlers = useRef({ onPick, onCancel, unpick });
   useEffect(() => {
-    handlers.current = { onPick, onCancel };
-  }, [onPick, onCancel]);
+    handlers.current = { onPick, onCancel, unpick };
+  });
 
   // Picking. Listening on window in the capture phase, ahead of anything the
   // page listens with, so the page's handlers don't act on what is a pick.
   useEffect(() => {
-    if (picked) return;
+    if (hidden) return;
+    if (picked) {
+      // Backstop for clicks that reach host elements past the backdrop while
+      // the popover is open: absorb them. Only a click the user made goes
+      // back to picking; one the page's own script fires must not throw away
+      // what the user picked and said.
+      const hold = (e: Event) => {
+        if (isTellfixEvent(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+      const onClick = (e: MouseEvent) => {
+        if (isTellfixEvent(e)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.isTrusted) handlers.current.unpick();
+      };
+      for (const type of HELD) window.addEventListener(type, hold, true);
+      window.addEventListener("click", onClick, true);
+      return () => {
+        for (const type of HELD) window.removeEventListener(type, hold, true);
+        window.removeEventListener("click", onClick, true);
+      };
+    }
     const pick = (target: CommentTarget) => {
       const comment = handlers.current.onPick(target);
       if (!comment) return;
@@ -99,12 +136,6 @@ export function CommentOverlay({
       setHover(e.target instanceof Element && e.target !== document.documentElement ? e.target : null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        handlers.current.onCancel();
-        return;
-      }
       if (e.key !== "Enter" || isTellfixEvent(e)) return;
       // Tab to an element, or select text with the keyboard, then Enter.
       const target = pageSelection() ?? focusedElement();
@@ -125,19 +156,28 @@ export function CommentOverlay({
       window.removeEventListener("focusin", onMove, true);
       window.removeEventListener("keydown", onKey, true);
     };
-  }, [picked]);
+  }, [picked, hidden]);
 
-  const unpick = () => {
-    setPicked(null);
-    // The voice note was about what was picked; the words can stay.
-    setAudio(null);
-    onUnpick();
-  };
+  // Restore focus when returning from Popover to picking: target the previously
+  // picked host element if focusable, otherwise the pick bar control.
+  useLayoutEffect(() => {
+    if (picked || hidden) return;
+    const prev = lastPickedRef.current;
+    if (!prev) return;
+    lastPickedRef.current = null;
+    if ("nodeType" in prev && prev instanceof HTMLElement && prev.isConnected) {
+      prev.focus({ preventScroll: true });
+      if (deepActiveElement() === prev) return;
+    }
+    pickBarButtonRef.current?.focus();
+  }, [picked, hidden]);
 
   const outlined = picked ? boxOf(picked.target) : hover ? boxOf(hover) : null;
 
   return (
-    <>
+    <EnsureDismissLayerProvider>
+      {/* Picking is page-wide, so Escape pressed on the page stops it too. */}
+      <CommentDismissLayer active={!hidden} onDismiss={onCancel} priority={10} />
       {outlined && <Outline rect={outlined} />}
       {picked ? (
         <Popover
@@ -147,6 +187,7 @@ export function CommentOverlay({
           audio={audio}
           emailMode={emailMode}
           email={email}
+          hidden={hidden}
           onText={setText}
           onAudio={setAudio}
           onEmail={setEmail}
@@ -160,10 +201,23 @@ export function CommentOverlay({
           }}
         />
       ) : (
-        <PickBar sent={sent} onCancel={onCancel} />
+        <PickBar sent={sent} onCancel={onCancel} buttonRef={pickBarButtonRef} />
       )}
-    </>
+    </EnsureDismissLayerProvider>
   );
+}
+
+function CommentDismissLayer({
+  active,
+  onDismiss,
+  priority,
+}: {
+  active: boolean;
+  onDismiss: () => void;
+  priority: number;
+}) {
+  useDismissLayer(active, onDismiss, priority, { claimsPage: true });
+  return null;
 }
 
 /** The red frame around what is under the pointer, or what was picked. */
@@ -179,7 +233,15 @@ function Outline({ rect }: { rect: Rect }) {
 }
 
 /** What to do, while picking. Bottom-centre, where the drawing bars sit. */
-function PickBar({ sent, onCancel }: { sent: number; onCancel: () => void }) {
+function PickBar({
+  sent,
+  onCancel,
+  buttonRef,
+}: {
+  sent: number;
+  onCancel: () => void;
+  buttonRef: RefObject<HTMLButtonElement | null>;
+}) {
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex justify-center">
       <div
@@ -202,20 +264,22 @@ function PickBar({ sent, onCancel }: { sent: number; onCancel: () => void }) {
         )}
         {sent > 0 ? (
           <button
+            ref={buttonRef}
             type="button"
             onClick={onCancel}
             aria-label="Stop commenting"
-            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover"
+            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
           >
             Done
           </button>
         ) : (
           <button
+            ref={buttonRef}
             type="button"
             onClick={onCancel}
             aria-label="Stop commenting"
             title="Stop commenting"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default hover:bg-interactive-hover hover:text-emphasis"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
           >
             <X className="h-4 w-4" />
           </button>
@@ -232,6 +296,7 @@ function Popover({
   audio,
   emailMode,
   email,
+  hidden,
   onText,
   onAudio,
   onEmail,
@@ -244,6 +309,7 @@ function Popover({
   audio: Blob | null;
   emailMode: EmailCaptureMode;
   email: string;
+  hidden: boolean;
   onText: (text: string) => void;
   onAudio: (audio: Blob | null) => void;
   onEmail: (email: string) => void;
@@ -261,72 +327,109 @@ function Popover({
   const { left, top } = placePopover(anchor, size, { width: window.innerWidth, height: window.innerHeight });
   const title = useId();
   // Send waits while the voice note is recording or handing over its clip,
-  // or what the user is still saying would be left out.
+  // or what the user is still saying would be left out. Not while the mic
+  // prompt is up: Send gives up on it by remounting the voice note.
   const [voice, setVoice] = useState<VoiceNotePhase>("idle");
+  const [voiceKey, setVoiceKey] = useState(0);
   const voiceBusy = voice === "recording" || voice === "stopping";
   const ready = (!!text.trim() || !!audio) && !voiceBusy && isEmailReady(emailMode, email);
+  const dropMicRequest = () => {
+    if (voice === "requesting") setVoiceKey((k) => k + 1);
+  };
+  const submit = () => {
+    if (!ready) return;
+    dropMicRequest();
+    onSubmit();
+  };
+
+  useDismissLayer(!hidden, onBack, 20);
+
+  const absorb = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
 
   return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-labelledby={title}
-      className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
-      style={{ left, top }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          onBack();
-        } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-          e.preventDefault();
-          if (ready) onSubmit();
-        }
-      }}
-    >
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <span id={title} className="text-sm font-bold text-emphasis">
-          Comment
-        </span>
-        <button type="button" onClick={onBack} aria-label="Pick something else" className="text-muted hover:text-emphasis">
-          <X className="h-4 w-4" />
+    <>
+      <div
+        aria-hidden="true"
+        data-tellfix-backdrop=""
+        className="fixed inset-0 z-[2147483646]"
+        onPointerDown={absorb}
+        onPointerUp={absorb}
+        onMouseDown={absorb}
+        onMouseUp={absorb}
+        // Not touchstart/touchend: cancelling touchend cancels the click the
+        // tap makes, and the host element already stops both at its edge.
+        onClick={(e) => {
+          absorb(e);
+          // The rest of a double or triple click whose first click picked:
+          // the user meant the word or line, not "go back".
+          if (e.detail <= 1) onBack();
+        }}
+      />
+      <div
+        ref={ref}
+        role="dialog"
+        aria-labelledby={title}
+        className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
+        style={{ left, top }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      >
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span id={title} className="text-sm font-bold text-emphasis">
+            Comment
+          </span>
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label="Pick something else"
+            className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {comment.quote ? (
+          <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
+            &ldquo;{comment.quote}&rdquo;
+          </blockquote>
+        ) : (
+          visibleName(comment.element) && (
+            <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
+          )
+        )}
+
+        <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+          <textarea
+            value={text}
+            maxLength={10000}
+            autoFocus
+            aria-label="Your comment"
+            onChange={(e) => onText(e.target.value)}
+            placeholder="What should change here?"
+            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+          />
+          {/* Saying it instead of typing it, or as well. */}
+          <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
+        </div>
+
+        {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
+
+        <button
+          type="button"
+          onClick={submit}
+          disabled={!ready}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        >
+          <Send className="h-4 w-4" /> Send comment
         </button>
       </div>
-
-      {comment.quote ? (
-        <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
-          &ldquo;{comment.quote}&rdquo;
-        </blockquote>
-      ) : (
-        visibleName(comment.element) && (
-          <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
-        )
-      )}
-
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-        <textarea
-          value={text}
-          maxLength={10000}
-          autoFocus
-          aria-label="Your comment"
-          onChange={(e) => onText(e.target.value)}
-          placeholder="What should change here?"
-          className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
-        />
-        {/* Saying it instead of typing it, or as well. */}
-        <VoiceNote onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
-      </div>
-
-      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
-
-      <button
-        type="button"
-        onClick={onSubmit}
-        disabled={!ready}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover disabled:opacity-40"
-      >
-        <Send className="h-4 w-4" /> Send comment
-      </button>
-    </div>
+    </>
   );
 }

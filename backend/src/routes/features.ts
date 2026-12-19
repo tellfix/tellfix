@@ -8,7 +8,7 @@ import { projectAccess } from "../lib/access.ts";
 import { toFeature, toIssue } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
-import type { FeatureRecord, FeatureStore } from "../store/types.ts";
+import type { FeatureRecord, IssueStore } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // A project's features: the things its users want built, each collecting the
@@ -51,9 +51,9 @@ async function featureAccess(c: Context<AppEnv>, id: string): Promise<FeatureRec
 }
 
 /** The feature as the API shows it, with its current request count. */
-async function present(features: FeatureStore, feature: FeatureRecord): Promise<Feature> {
-  const listed = await features.listForProject(feature.projectId);
-  return toFeature(feature, listed.find((f) => f.id === feature.id)?.requestCount ?? 0);
+async function present(issues: IssueStore, feature: FeatureRecord): Promise<Feature> {
+  const requestCount = await issues.countForProject(feature.projectId, { featureId: feature.id });
+  return toFeature(feature, requestCount);
 }
 
 export const featuresRoute = new Hono<AppEnv>()
@@ -75,9 +75,12 @@ export const featuresRoute = new Hono<AppEnv>()
     // Check every request before creating anything, so a bad id leaves no
     // half-made feature behind.
     const requestIds = [...new Set(parsed.data.requestIds ?? [])];
-    for (const id of requestIds) {
-      const issue = await store.issues.get(id);
-      if (!issue || issue.projectId !== project.id || issue.kind !== "feature") {
+    if (requestIds.length > 0) {
+      const issues = await store.issues.getMany(requestIds);
+      if (
+        issues.length !== requestIds.length ||
+        issues.some((issue) => issue.projectId !== project.id || issue.kind !== "feature")
+      ) {
         return c.json({ error: "Not a feature request in this project" }, 400);
       }
     }
@@ -88,8 +91,10 @@ export const featuresRoute = new Hono<AppEnv>()
       description: parsed.data.description ?? null,
       status: parsed.data.status,
     });
-    for (const id of requestIds) await features.attach(id, feature.id);
-    return c.json(toFeature(feature, requestIds.length), 201);
+    if (requestIds.length === 0) return c.json(toFeature(feature, 0), 201);
+    await features.attachMany(requestIds, feature.id);
+    // Counted, not assumed: a request deleted since the check isn't attached.
+    return c.json(await present(store.issues, feature), 201);
   })
   .get("/features/:id", async (c) => {
     const store = c.get("store");
@@ -106,12 +111,13 @@ export const featuresRoute = new Hono<AppEnv>()
   .patch("/features/:id", async (c) => {
     const parsed = updateSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
-    const features = requireModule(c.get("store"), "features");
+    const store = c.get("store");
+    const features = requireModule(store, "features");
     const feature = await featureAccess(c, c.req.param("id"));
     if (feature instanceof Response) return feature;
     const updated = await features.update(feature.id, parsed.data);
     if (!updated) return c.json({ error: "Not found" }, 404);
-    const shown = await present(features, updated);
+    const shown = await present(store.issues, updated);
     if (updated.status !== feature.status) {
       const uid = c.get("authUser").token?.sub ?? null;
       runInBackground(c, sendFeatureStatusEvent(c.get("deps"), feature.status, shown, { type: "user", id: uid }));
@@ -127,7 +133,8 @@ export const featuresRoute = new Hono<AppEnv>()
   .post("/features/:id/merge", async (c) => {
     const parsed = mergeSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
-    const features = requireModule(c.get("store"), "features");
+    const store = c.get("store");
+    const features = requireModule(store, "features");
     const from = await featureAccess(c, c.req.param("id"));
     if (from instanceof Response) return from;
     const into = await featureAccess(c, parsed.data.into);
@@ -138,5 +145,5 @@ export const featuresRoute = new Hono<AppEnv>()
     await features.merge(from.id, into.id);
     const merged = await features.get(into.id);
     if (!merged) return c.json({ error: "Not found" }, 404);
-    return c.json(await present(features, merged));
+    return c.json(await present(store.issues, merged));
   });
