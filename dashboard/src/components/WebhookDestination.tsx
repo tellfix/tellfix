@@ -120,7 +120,7 @@ function AddWebhook({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function add(e: React.FormEvent) {
+  async function add(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);

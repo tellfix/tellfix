@@ -44,7 +44,7 @@ function DangerZone({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function destroy(e: React.FormEvent) {
+  async function destroy(e: React.SubmitEvent) {
     e.preventDefault();
     if (name !== project.name) return;
     setBusy(true);

@@ -190,7 +190,7 @@ function TokenForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function connect(e: React.FormEvent) {
+  async function connect(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
