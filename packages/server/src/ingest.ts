@@ -1,11 +1,27 @@
 import type { AppEventLog, CrashContext, FeedbackPayload } from "@tellfix/shared";
 import type { z } from "zod";
 import { appEventLogSchema, crashSchema, withoutTypedText } from "./app-events.ts";
+import {
+  DEFAULT_PNG_BOUNDS,
+  PNG_HEADER_BYTES,
+  hasPngSignature,
+  isPngWithinBounds,
+  parsePngIhdr,
+  type PngBounds,
+} from "./png.ts";
 import { feedbackSchema } from "./schema.ts";
 
-/** Upload caps in bytes, one per file part. */
+/** Upload caps in bytes, one per file part, plus PNG screenshot dimension bounds. */
 export interface IngestLimits {
   screenshotBytes: number;
+  /** Maximum PNG screenshot width in pixels. */
+  screenshotMaxWidth: number;
+  /** Maximum PNG screenshot height in pixels. */
+  screenshotMaxHeight: number;
+  /** Maximum PNG screenshot total pixels (`width * height`). */
+  screenshotMaxPixels: number;
+  /** Maximum estimated uncompressed PNG decoded byte size. */
+  screenshotMaxDecodedBytes: number;
   videoBytes: number;
   sessionBytes: number;
   audioBytes: number;
@@ -15,10 +31,14 @@ export interface IngestLimits {
   crashBytes: number;
 }
 
-/** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash
- *  1MB each. */
+/** Screenshot 5MB (up to 7680x7680, 25M pixels, 100 MiB decoded), video 50MB,
+ *  session 15MB, audio 10MB, events and crash 1MB each. */
 export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   screenshotBytes: 5 * 1024 * 1024,
+  screenshotMaxWidth: DEFAULT_PNG_BOUNDS.maxWidth,
+  screenshotMaxHeight: DEFAULT_PNG_BOUNDS.maxHeight,
+  screenshotMaxPixels: DEFAULT_PNG_BOUNDS.maxPixels,
+  screenshotMaxDecodedBytes: DEFAULT_PNG_BOUNDS.maxDecodedBytes,
   videoBytes: 50 * 1024 * 1024,
   sessionBytes: 15 * 1024 * 1024,
   audioBytes: 10 * 1024 * 1024,
@@ -103,6 +123,18 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   if (screenshot) {
     if (!screenshot.type.startsWith("image/")) return reject(400, "screenshot must be an image");
     if (screenshot.size > limits.screenshotBytes) return reject(413, "screenshot too large");
+    const header = new Uint8Array(await screenshot.slice(0, PNG_HEADER_BYTES).arrayBuffer());
+    if (hasPngSignature(header)) {
+      const ihdr = parsePngIhdr(header);
+      if (!ihdr) return reject(400, "Invalid PNG screenshot");
+      const bounds: PngBounds = {
+        maxWidth: limits.screenshotMaxWidth,
+        maxHeight: limits.screenshotMaxHeight,
+        maxPixels: limits.screenshotMaxPixels,
+        maxDecodedBytes: limits.screenshotMaxDecodedBytes,
+      };
+      if (!isPngWithinBounds(ihdr, bounds)) return reject(413, "screenshot dimensions too large");
+    }
   }
 
   const video = file(form, "video");

@@ -9,6 +9,15 @@ export {
   type IngestResult,
 } from "./ingest.ts";
 export {
+  DEFAULT_PNG_BOUNDS,
+  PNG_HEADER_BYTES,
+  hasPngSignature,
+  isPngWithinBounds,
+  parsePngIhdr,
+  type PngBounds,
+  type PngIhdr,
+} from "./png.ts";
+export {
   APP_LIMITS,
   appInfoSchema,
   deviceInfoSchema,

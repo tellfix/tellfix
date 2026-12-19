@@ -1,5 +1,6 @@
-import { convertIndexedToRgb, decode, encode } from "fast-png";
+import { DEFAULT_PNG_BOUNDS, isPngWithinBounds, parsePngIhdr, type PngBounds } from "@tellfix/server";
 import type { Region } from "@tellfix/shared";
+import { convertIndexedToRgb, decode, encode } from "fast-png";
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(v, max));
@@ -7,14 +8,19 @@ function clamp(v: number, min: number, max: number): number {
 
 /** Crop the highlighted region out of a screenshot into its own PNG. The region is
  *  in CSS pixels, scaled by the shot's width over the viewport width.
- *  Best-effort: returns null for a degenerate/out-of-bounds region; callers ignore
+ *  Best-effort: returns null when the PNG header is missing, malformed, or
+ *  exceeds bounds, or for a degenerate/out-of-bounds region; callers ignore
  *  errors so a crop failure never blocks ingest. The widget sends PNG, so this
  *  only reads PNG; it is plain JavaScript, so it runs on Workers as well as Node. */
 export async function cropRegion(
   image: Uint8Array,
   region: Region,
   viewportWidth: number,
+  bounds: PngBounds = DEFAULT_PNG_BOUNDS,
 ): Promise<Uint8Array | null> {
+  const ihdr = parsePngIhdr(image);
+  if (!ihdr || !isPngWithinBounds(ihdr, bounds)) return null;
+
   const png = decode(image);
   const W = png.width;
   const H = png.height;

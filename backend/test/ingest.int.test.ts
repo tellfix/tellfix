@@ -398,6 +398,30 @@ describe("POST /ingest", () => {
     fd.append("screenshot", pngFile());
     expect((await post(fd)).status).toBe(400);
   });
+
+  it("rejects an 8000x8000 PNG bomb with 413 before decoding or storing", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+
+    // Valid PNG signature + IHDR declaring 8000x8000 8-bit RGBA (256 MB uncompressed).
+    const bombHeader = new Uint8Array(33);
+    bombHeader.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const view = new DataView(bombHeader.buffer);
+    view.setUint32(8, 13, false);
+    view.setUint32(12, 0x49484452, false);
+    view.setUint32(16, 8000, false);
+    view.setUint32(20, 8000, false);
+    view.setUint8(24, 8);
+    view.setUint8(25, 6);
+
+    const beforeRss = process.memoryUsage().rss;
+    const res = await post(form(payload(project.key), new File([bombHeader], "bomb.png", { type: "image/png" })));
+    const afterRss = process.memoryUsage().rss;
+
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "screenshot dimensions too large" });
+    expect(afterRss - beforeRss).toBeLessThan(32 * 1024 * 1024);
+  });
 });
 
 describe("POST /ingest — voice note transcription", () => {

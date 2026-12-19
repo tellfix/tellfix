@@ -229,6 +229,12 @@ export async function acceptReport(
           screenshotBytes,
           feedback.region,
           feedback.metadata.viewport.width,
+          {
+            maxWidth: deps.options.limits.screenshotMaxWidth,
+            maxHeight: deps.options.limits.screenshotMaxHeight,
+            maxPixels: deps.options.limits.screenshotMaxPixels,
+            maxDecodedBytes: deps.options.limits.screenshotMaxDecodedBytes,
+          },
         );
         if (cropBytes) {
           cropKey = `${project.id}/${issueId}/crop.png`;

@@ -135,6 +135,65 @@ describe("parseIngest", () => {
     expect((await parse(upload(payload, { screenshot: png(3) }), small)).ok).toBe(true);
   });
 
+  it("rejects oversized PNG dimensions with 413 while allowing valid PNGs and non-PNG images", async () => {
+    const makePngHeader = (width: number, height: number, bitDepth = 8, colorType = 6) => {
+      const bytes = new Uint8Array(33);
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+      const view = new DataView(bytes.buffer);
+      view.setUint32(8, 13, false);
+      view.setUint32(12, 0x49484452, false);
+      view.setUint32(16, width, false);
+      view.setUint32(20, height, false);
+      view.setUint8(24, bitDepth);
+      view.setUint8(25, colorType);
+      return bytes;
+    };
+
+    const okPng = new File([makePngHeader(3840, 2160)], "hidpi.png", { type: "image/png" });
+    expect((await parse(upload(payload, { screenshot: okPng }))).ok).toBe(true);
+
+    // 8000x8000 PNG bomb is rejected even when compressed size is tiny.
+    const bombPng = new File([makePngHeader(8000, 8000)], "bomb.png", { type: "image/png" });
+    expect(await parse(upload(payload, { screenshot: bombPng }))).toMatchObject({
+      status: 413,
+      body: { error: "screenshot dimensions too large" },
+    });
+
+    // Spoofed MIME type carrying a PNG bomb is also caught via signature inspection.
+    const spoofed = new File([makePngHeader(8000, 8000)], "bomb.jpg", { type: "image/jpeg" });
+    expect(await parse(upload(payload, { screenshot: spoofed }))).toMatchObject({
+      status: 413,
+      body: { error: "screenshot dimensions too large" },
+    });
+
+    // 16-bit RGBA 4000x4000 is under 25M pixels but 128 MB decoded (> 100 MiB cap).
+    const rgba16 = new File([makePngHeader(4000, 4000, 16, 6)], "deep.png", { type: "image/png" });
+    expect(await parse(upload(payload, { screenshot: rgba16 }))).toMatchObject({
+      status: 413,
+      body: { error: "screenshot dimensions too large" },
+    });
+
+    // Truncated PNG with valid 8-byte signature fails with 400.
+    const truncated = new File([makePngHeader(100, 100).subarray(0, 16)], "bad.png", { type: "image/png" });
+    expect(await parse(upload(payload, { screenshot: truncated }))).toMatchObject({
+      status: 400,
+      body: { error: "Invalid PNG screenshot" },
+    });
+
+    // Non-PNG image/* uploads (JPEG, WebP) pass without triggering PNG header checks.
+    const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 16])], "s.jpg", { type: "image/jpeg" });
+    expect((await parse(upload(payload, { screenshot: jpeg }))).ok).toBe(true);
+    const webp = new File([new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0])], "s.webp", { type: "image/webp" });
+    expect((await parse(upload(payload, { screenshot: webp }))).ok).toBe(true);
+
+    // Custom IngestLimits are enforced.
+    const tight: IngestLimits = { ...DEFAULT_INGEST_LIMITS, screenshotMaxWidth: 1000 };
+    expect(await parse(upload(payload, { screenshot: okPng }), tight)).toMatchObject({
+      status: 413,
+      body: { error: "screenshot dimensions too large" },
+    });
+  });
+
   it("accepts a feature request with only text, and keeps its kind and importance", async () => {
     const feature = { ...payload, region: undefined, kind: "feature", importance: "important" };
     const result = await parse(upload(feature, {}));
