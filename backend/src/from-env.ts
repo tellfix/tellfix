@@ -87,6 +87,7 @@ export function fromEnv(): AppDeps {
       },
       ...(env.EMAIL_REPLY_TO && { replyTo: env.EMAIL_REPLY_TO }),
       ingestRateLimit: ingestRateLimitFromEnv(),
+      proxyTrust: env.TRUSTED_PROXY,
     },
   };
 }

@@ -1,4 +1,5 @@
 import { isReviewerCode, isReviewerEmail } from "./auth/reviewer.ts";
+import type { ProxyTrust } from "./lib/rate-limit.ts";
 import { isEncryptionKey } from "./store/credentials.ts";
 import { parseAutoPauseAfter } from "./store/webhook-health.ts";
 
@@ -46,6 +47,21 @@ function wholeDays(name: string, unset = 0): number {
   if (!value) return unset;
   if (!/^\d+$/.test(value)) throw new Error(`${name} must be a whole number of days (0 keeps forever); got "${value}"`);
   return Number(value);
+}
+
+/** How client IPs are extracted from proxy headers: "none" / "0" (default,
+ *  ignore headers and use the socket peer), "cloudflare" (trust
+ *  CF-Connecting-IP), or a positive whole number of trusted reverse proxies
+ *  appending to X-Forwarded-For (e.g. "1" behind Caddy). */
+function parseTrustedProxy(name: string): ProxyTrust {
+  const value = (process.env[name] ?? "").trim().toLowerCase();
+  if (!value || value === "none" || value === "0") return { mode: "none" };
+  if (value === "cloudflare") return { mode: "cloudflare" };
+  if (/^\d+$/.test(value)) {
+    const hops = Number(value);
+    if (hops >= 1) return { mode: "forwarded", hops };
+  }
+  throw new Error(`${name} must be "none", "cloudflare", or a whole number of trusted proxy hops; got "${value}"`);
 }
 
 // Where data and uploaded files live. Each driver needs only its own settings,
@@ -198,6 +214,12 @@ export const env = {
   MAX_VIDEO_BYTES: Number(process.env.MAX_VIDEO_BYTES ?? 50 * 1024 * 1024),
   // Session replay (gzipped rrweb events) - 15MB.
   MAX_SESSION_BYTES: Number(process.env.MAX_SESSION_BYTES ?? 15 * 1024 * 1024),
+
+  // How client IPs are extracted for rate limits and CLI approval screens.
+  // "none" (default) ignores proxy headers and uses the socket peer address;
+  // "cloudflare" trusts CF-Connecting-IP; a positive whole number (e.g. "1"
+  // behind Caddy) reads that many hops from the right of X-Forwarded-For.
+  TRUSTED_PROXY: parseTrustedProxy("TRUSTED_PROXY"),
 
   // Reports POST /ingest takes per window before it answers 429: from one
   // client IP, and into one project. 0 turns that limit off. Counted in

@@ -27,6 +27,7 @@ x-app-env: &app-env
   environment:
     DATABASE_URL: ${DATABASE_URL:-postgres://tellfix:${POSTGRES_PASSWORD:-tellfix}@db:5432/tellfix}
     PORT: "8787"
+    TRUSTED_PROXY: ${TRUSTED_PROXY:-1}
 
 services:
   db:
