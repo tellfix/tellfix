@@ -9,7 +9,19 @@ export interface AudioRecorder {
   stream: MediaStream;
 }
 
-const MIME = "audio/webm";
+const PREFERRED_MIMES = [
+  "audio/webm",
+  "audio/webm;codecs=opus",
+  "audio/mp4",
+  "audio/mp4;codecs=mp4a.40.2",
+  "audio/ogg;codecs=opus",
+  "audio/ogg",
+] as const;
+
+function pickAudioMime(): string | undefined {
+  if (typeof MediaRecorder.isTypeSupported !== "function") return undefined;
+  return PREFERRED_MIMES.find((mime) => MediaRecorder.isTypeSupported(mime));
+}
 
 /** How long stop() waits for the recorder's last chunk before settling with
  *  what it has. */
@@ -19,7 +31,9 @@ export const STOP_GRACE_MS = 2_000;
 export async function startAudioRecording(): Promise<AudioRecorder> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const release = () => stream.getTracks().forEach((t) => t.stop());
-  const chunks: BlobPart[] = [];
+  const chunks: Blob[] = [];
+  let chosenMime: string | undefined;
+  let rec: MediaRecorder | undefined;
 
   // Handled from the start, not only from stop(): a recorder whose track ends
   // (a Bluetooth headset dropping out) stops itself, fires `stop` once, and
@@ -34,14 +48,19 @@ export async function startAudioRecording(): Promise<AudioRecorder> {
       done = true;
       clearTimeout(grace);
       release();
-      resolve(new Blob(chunks, { type: MIME }));
+      // The recorder's own type first, but only an audio one: some recorders
+      // report "" or a video type for an audio-only stream, which the server
+      // would refuse. It reads the bytes for the real container anyway.
+      const type =
+        [rec?.mimeType, ...chunks.map((c) => c.type), chosenMime].find((t) => t?.startsWith("audio/")) ??
+        "audio/webm";
+      resolve(new Blob(chunks, { type }));
     };
   });
 
-  let rec: MediaRecorder;
   try {
-    const supported = MediaRecorder.isTypeSupported(MIME);
-    rec = new MediaRecorder(stream, supported ? { mimeType: MIME } : undefined);
+    chosenMime = pickAudioMime();
+    rec = new MediaRecorder(stream, chosenMime ? { mimeType: chosenMime } : undefined);
     rec.ondataavailable = (e) => {
       if (e.data.size > 0) chunks.push(e.data);
     };
@@ -55,13 +74,14 @@ export async function startAudioRecording(): Promise<AudioRecorder> {
     throw err;
   }
 
+  const recorder = rec;
   let stopping = false;
   return {
     stream,
     stop: () => {
       if (!stopping) {
         stopping = true;
-        if (rec.state !== "inactive") rec.stop();
+        if (recorder.state !== "inactive") recorder.stop();
         // The `stop` event normally follows within a frame; don't let one
         // that never comes hold up the upload.
         grace = setTimeout(settle, STOP_GRACE_MS);

@@ -30,6 +30,9 @@ export const filesRoute = new Hono<AppEnv>().get("/*", async (c) => {
   body.set(bytes);
   return new Response(body, {
     status: 200,
-    headers: { "Content-Type": mimeForKey(key) },
+    headers: {
+      "Content-Type": mimeForKey(key),
+      "X-Content-Type-Options": "nosniff",
+    },
   });
 });
