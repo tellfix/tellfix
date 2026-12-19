@@ -541,11 +541,13 @@ describe("destination card inline confirmations and per-action busy state", () =
     );
     await flush();
 
-    // Clicking Disconnect opens inline confirmation without calling API
+    // Clicking Disconnect opens inline confirmation without calling API, and
+    // hides the settings below it (the logo's svg is aria-hidden throughout)
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
-    expect(host.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
 
     // Switching workspace closes the inline confirmation
     await act(async () => {
@@ -644,5 +646,49 @@ describe("destination card inline confirmations and per-action busy state", () =
     await click("Reconnect Linear");
     expect(startInstall).toHaveBeenCalledWith("p1");
     expect(findButton("Connecting…")).not.toBeNull();
+  });
+
+  it("SlackDestination shows needs_reauth reconnect UI with Needs reconnecting badge and hides Add workspace", async () => {
+    const conn: IntegrationConnection = {
+      id: "sl-expired",
+      provider: "slack",
+      externalId: "T1",
+      label: "Acme Workspace",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-sl",
+      projectId: "p1",
+      connectionId: "sl-expired",
+      provider: "slack",
+      config: { channel: { id: "C1", name: "bug-reports" } },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    const listChannels = vi.spyOn(api, "listSlackChannels").mockResolvedValue([]);
+
+    const { host, findButton } = mount(
+      createElement(SlackDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain(
+      "Slack no longer accepts Tellfix in Acme Workspace: the app was removed, or its access was revoked. Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.",
+    );
+    expect(findButton("Add workspace")).toBeNull();
+    expect(findButton("Reconnect Slack")).not.toBeNull();
+    expect(listChannels).not.toHaveBeenCalled();
   });
 });
