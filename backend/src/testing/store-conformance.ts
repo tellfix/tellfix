@@ -17,7 +17,7 @@ import type { NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts"
 // contract for this repo's stores; this is the part a store of your own can
 // run without them.
 
-export interface ConformanceOptions {
+interface ConformanceOptions {
   /** The store under test. Called while the suite is collected, to see which
    *  modules it has, and again in every test. */
   store: () => Store;

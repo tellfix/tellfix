@@ -34,7 +34,7 @@ export function fromBrowserExtension(clientName: string): boolean {
 
 /** The name the Shopify app's connect step gives its login
  *  (backend/src/routes/shopify.ts). */
-export const SHOPIFY_CLIENT_PREFIX = "Shopify: ";
+const SHOPIFY_CLIENT_PREFIX = "Shopify: ";
 
 /** The store a login asking under the Shopify app's name says it is for, or
  *  null for any other login. Like every client name it is what the asker

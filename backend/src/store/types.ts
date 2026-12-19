@@ -111,7 +111,7 @@ export interface ProjectRecord {
 /** A new project. `allowedApps` defaults to none (any app). */
 /** A new project starts with no `sentryOrg` and no AI key, and with any app
  *  unless `allowedApps` says otherwise. */
-export type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
+type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
   allowedApps?: string[];
 };
 
@@ -268,7 +268,7 @@ export type DestinationRecord = {
 type DestinationHealthFields = "failureStreak" | "autoPaused" | "failureAlertAt";
 
 /** A destination to save: a record without what the store assigns. */
-export type NewDestination = {
+type NewDestination = {
   [P in IntegrationProvider]: Omit<
     Extract<DestinationRecord, { provider: P }>,
     "id" | "createdAt" | "updatedAt" | DestinationHealthFields
@@ -312,7 +312,7 @@ export interface SubscriptionRecord {
   updatedAt: Date;
 }
 
-export type WaitlistEmailStatus = "pending" | "sent" | "failed";
+type WaitlistEmailStatus = "pending" | "sent" | "failed";
 
 export interface WaitlistSignupRecord {
   id: string;
@@ -324,10 +324,10 @@ export interface WaitlistSignupRecord {
 }
 
 /** Which attempt at a delivery is finishing: the row `claimDelivery` returned. */
-export type DeliveryClaim = Pick<DeliveryRecord, "id" | "attempts">;
+type DeliveryClaim = Pick<DeliveryRecord, "id" | "attempts">;
 
 /** What a destination reported back, recorded by `integrations.finishDelivery`. */
-export type DeliveryOutcome =
+type DeliveryOutcome =
   | { ok: true; externalId: string; url?: string }
   | { ok: false; error: string; retryAt?: Date | null };
 
@@ -337,12 +337,12 @@ export interface DueDelivery {
   destinationId: string;
 }
 
-export type TranscriptOutcome = { status: "done"; text: string } | { status: "failed" };
+type TranscriptOutcome = { status: "done"; text: string } | { status: "failed" };
 
 /** A Dodo subscription webhook, already validated and mapped by the route.
  *  `change` is null for events that only need recording (not about a
  *  subscription, or a status we do not map). */
-export interface SubscriptionEvent {
+interface SubscriptionEvent {
   eventId: string;
   eventType: string;
   change: SubscriptionChange | null;
@@ -380,7 +380,7 @@ export interface NewSubscription {
  * id), or our Linear app's access to a workspace was revoked (its
  * organization id). Every Team's connection to it goes, since the tool has ended them all.
  */
-export interface ConnectionEvent {
+interface ConnectionEvent {
   eventId: string;
   eventType: string;
   provider: IntegrationProvider;
@@ -388,12 +388,12 @@ export interface ConnectionEvent {
 }
 
 /** "duplicate" means the event id was already recorded and nothing changed. */
-export type WebhookResult = "applied" | "duplicate";
+type WebhookResult = "applied" | "duplicate";
 
 /** Projects: the core of every store. `listForTeams` is how the dashboard
  *  finds them, so a store without the teams module still keeps each
  *  project's `teamId` as given. */
-export interface ProjectStore {
+interface ProjectStore {
   /** Newest first, each with its issue count and how many of those are
    *  feature requests. */
   listForTeams(
@@ -441,7 +441,7 @@ export interface IssueFilter {
 }
 
 /** Where a page of a project's issues starts and how long it is. */
-export interface IssuePage {
+interface IssuePage {
   limit?: number;
   /** The last issue of the page before, as it was listed. Its `createdAt`
    *  places the page when that issue has since been deleted; a store that
@@ -457,7 +457,7 @@ export interface IssueCursor {
 
 /** Issues: the core of every store. Triage and features change an issue
  *  through their own modules; without them an issue stays as created. */
-export interface IssueStore {
+interface IssueStore {
   /** Newest first, and of two created at once, the higher id first. With a
    *  filter, only the issues that match it; with a limit (a positive
    *  integer), only the first that many; with `after`, only those listed
@@ -542,7 +542,7 @@ export interface TeamStore {
 }
 
 /** An issue's status, priority and close reason, and its activity log. */
-export interface TriageStore {
+interface TriageStore {
   /** Applies one triage patch to every listed issue as `planTriageWrite`
    *  decides, atomically: the issues and their activity events are all
    *  written, or (when the patch is rejected for any of them) none are.
@@ -582,7 +582,7 @@ export interface FeatureStore {
   attach(issueId: string, featureId: string | null): Promise<void>;
 }
 
-export interface ConnectionProjectRef {
+interface ConnectionProjectRef {
   id: string;
   name: string;
 }
@@ -728,7 +728,7 @@ export interface BillingStore {
 }
 
 /** The marketing site's early-access list. */
-export interface WaitlistStore {
+interface WaitlistStore {
   /** Null when the email is already on the list. */
   add(email: string, source: string): Promise<WaitlistSignupRecord | null>;
   setEmailStatus(id: string, outcome: { status: "sent" } | { status: "failed"; error: string }): Promise<void>;
@@ -749,9 +749,9 @@ export interface ApiTokenRecord {
 }
 
 /** A token with whose it is, as the bearer gate needs it on every request. */
-export type ApiTokenOwner = ApiTokenRecord & { email: string; userName: string | null };
+type ApiTokenOwner = ApiTokenRecord & { email: string; userName: string | null };
 
-export type NewApiToken = Pick<ApiTokenRecord, "userId" | "kind" | "name" | "tokenHash" | "expiresAt">;
+type NewApiToken = Pick<ApiTokenRecord, "userId" | "kind" | "name" | "tokenHash" | "expiresAt">;
 
 /** One `tellfix login` in progress (RFC 8628). The CLI holds the device code
  *  and polls with it; its owner types or opens the user code in the
@@ -771,12 +771,12 @@ export interface DeviceGrantRecord {
   lastPolledAt: Date | null;
 }
 
-export type NewDeviceGrant = Pick<
+type NewDeviceGrant = Pick<
   DeviceGrantRecord,
   "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt"
 >;
 
-export type GrantDecision = { status: "approved"; userId: string } | { status: "denied" };
+type GrantDecision = { status: "approved"; userId: string } | { status: "denied" };
 
 /** API tokens and the CLI logins that mint them. Tokens belong to Auth.js
  *  users, so a store with tokens also has auth. When a token has expired,
@@ -889,7 +889,7 @@ export interface ReviewLinkRecord {
   lastUsedAt: Date | null;
 }
 
-export type NewReviewLink = Pick<ReviewLinkRecord, "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt">;
+type NewReviewLink = Pick<ReviewLinkRecord, "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt">;
 
 /** Review links and the project setting that shows the widget only to
  *  visitors who came through one. Whether a link still works is decided
@@ -949,7 +949,7 @@ export interface RetentionStore {
 
 /** What every store implements: enough to receive reports and read them
  *  back. Files are not here; they go to `Storage`. */
-export interface CoreStore {
+interface CoreStore {
   readonly projects: ProjectStore;
   readonly issues: IssueStore;
 }
