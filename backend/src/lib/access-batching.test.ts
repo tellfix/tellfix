@@ -88,6 +88,8 @@ function makeIssue(id: string, projectId: string): IssueRecord {
     },
     importSource: null,
     importId: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
   };
 }
 
@@ -160,6 +162,10 @@ function seedMultiTeamFixture(opts: {
       allowedApps: [],
       sentryOrg: null,
       aiKey: null,
+      emailCapture: "off",
+      sendReceiptEmail: false,
+      sendResolutionEmail: false,
+      teamAlertEmails: [],
       createdAt: new Date(2000 + t),
     });
 

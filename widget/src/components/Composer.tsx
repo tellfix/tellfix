@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
+import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
+import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
@@ -22,12 +25,16 @@ export interface ComposerProps {
   onCancel: () => void;
   /** Return to the markup overlay to adjust screenshot annotations. */
   onEditMarkup?: () => void;
-  /** Send the report with what the user typed and the voice note, if any.
-   *  Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null) => void;
+  /** Send the report with what the user typed, the voice note, and their
+   *  optional email. Send is held while a voice note is still recording. */
+  onSubmit: (text: string, audio: Blob | null, email?: string) => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Whether to collect the reporter's email address in this composer. */
+  emailMode?: EmailCaptureMode;
+  /** Prefilled email remembered from an earlier report in this session. */
+  defaultEmail?: string;
   /** Whether the form holds something the user typed or said, each time
    *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
@@ -47,11 +54,14 @@ export function Composer({
   onEditMarkup,
   onSubmit,
   caption,
+  emailMode = "off",
+  defaultEmail = "",
   onDirtyChange,
   active = true,
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
+  const [email, setEmail] = useState(defaultEmail);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
@@ -74,12 +84,16 @@ export function Composer({
   }, [dirty, onDirtyChange]);
 
   const canSend =
-    !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
+    !voiceBusy &&
+    (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
+    isEmailReady(emailMode, email);
 
   const submit = () => {
     if (!canSend) return;
     dropMicRequest();
-    onSubmit(text, audio);
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+    else onSubmit(text, audio);
   };
 
   return (
@@ -193,6 +207,8 @@ export function Composer({
           <Pencil className="h-3 w-3" /> Prefer to type?
         </button>
       )}
+
+      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
 
       <button
         onClick={submit}

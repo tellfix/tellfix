@@ -5,6 +5,7 @@ import type {
   IssueCommentRecord,
   IssueCursor,
   IssueRecord,
+  IssueShareRecord,
   ProjectRecord,
   ProjectTagRecord,
   Store,
@@ -20,11 +21,15 @@ export function createMemoryStore(): Store {
   // Newest first, as the lists return them.
   const projects: ProjectRecord[] = [];
   const issues: IssueRecord[] = [];
+  const shares: IssueShareRecord[] = [];
   const projectTags: ProjectTagRecord[] = [];
   const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
   const issueComments: IssueCommentRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
+  // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
+  const unsubscribes = new Set<string>();
+  const unsubKey = (projectId: string, email: string) => `${projectId} ${email.trim().toLowerCase()}`;
   const keyOf = (projectId: string, key: string) => `${projectId} ${key}`;
   const earlier = (projectId: string, once: IdempotencyKey) => {
     const used = keys.get(keyOf(projectId, once.key));
@@ -54,6 +59,10 @@ export function createMemoryStore(): Store {
           allowedApps: [...(input.allowedApps ?? [])],
           sentryOrg: null,
           aiKey: null,
+          emailCapture: input.emailCapture ?? "off",
+          sendReceiptEmail: input.sendReceiptEmail ?? false,
+          sendResolutionEmail: input.sendResolutionEmail ?? false,
+          teamAlertEmails: [...(input.teamAlertEmails ?? [])],
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -77,7 +86,17 @@ export function createMemoryStore(): Store {
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
+        if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
+        if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
+        if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
         return copyProject(row);
+      },
+      async isEmailUnsubscribed(projectId, email) {
+        return unsubscribes.has(unsubKey(projectId, email));
+      },
+      async unsubscribeEmail(projectId, email) {
+        unsubscribes.add(unsubKey(projectId, email));
       },
       async recordInstallSignal(id, signal) {
         const row = projects.find((p) => p.id === id);
@@ -98,7 +117,9 @@ export function createMemoryStore(): Store {
         remove(projectTags, (t) => t.projectId === id);
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
+        remove(shares, (s) => deletedIssueIds.has(s.issueId));
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
+        for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
       },
     },
 
@@ -202,6 +223,8 @@ export function createMemoryStore(): Store {
           featureId: null,
           audioTranscript: null,
           videoTranscript: null,
+          receiptEmailSentAt: null,
+          resolutionEmailSentAt: null,
         };
         // Kept newest first, wherever an imported createdAt puts it; the id
         // settles a tie, as in every store.
@@ -220,6 +243,58 @@ export function createMemoryStore(): Store {
           row.videoTranscriptStatus = outcome.status;
           if (text !== undefined) row.videoTranscript = text;
         }
+      },
+      async markEmailSent(id, kind, at) {
+        const row = issues.find((i) => i.id === id);
+        if (!row) return;
+        if (kind === "receipt") row.receiptEmailSentAt = new Date(at);
+        else row.resolutionEmailSentAt = new Date(at);
+      },
+    },
+
+    shares: {
+      async create(input, now) {
+        if (!issues.some((i) => i.id === input.issueId)) throw new Error(`no issue ${input.issueId}`);
+        if (shares.some((s) => s.tokenHash === input.tokenHash)) throw new Error("share token hash already in use");
+        for (const existing of shares) {
+          if (existing.issueId === input.issueId && existing.revokedAt === null) {
+            existing.revokedAt = new Date(now);
+          }
+        }
+        const row: IssueShareRecord = {
+          ...input,
+          id: crypto.randomUUID(),
+          createdAt: new Date(now),
+          expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+          revokedAt: null,
+        };
+        shares.unshift(row);
+        return copyShare(row);
+      },
+      async getForIssue(issueId) {
+        return maybe(
+          shares.find((s) => s.issueId === issueId && s.revokedAt === null),
+          copyShare,
+        );
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(
+          shares.find((s) => s.tokenHash === tokenHash),
+          copyShare,
+        );
+      },
+      async updateForIssue(issueId, patch) {
+        const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
+        if (!row) return null;
+        if (patch.includeReporter !== undefined) row.includeReporter = patch.includeReporter;
+        if (patch.expiresAt !== undefined) row.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
+        return copyShare(row);
+      },
+      async revokeForIssue(issueId, at) {
+        const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
+        if (!row) return null;
+        row.revokedAt = new Date(at);
+        return copyShare(row);
       },
     },
 
@@ -390,11 +465,25 @@ function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
 }
 
 function copyProject(row: ProjectRecord): ProjectRecord {
-  return { ...row, allowedOrigins: [...row.allowedOrigins], allowedApps: [...row.allowedApps] };
+  return {
+    ...row,
+    allowedOrigins: [...row.allowedOrigins],
+    allowedApps: [...row.allowedApps],
+    teamAlertEmails: [...row.teamAlertEmails],
+  };
 }
 
 function copyIssue(row: IssueRecord): IssueRecord {
   return structuredClone(row);
+}
+
+function copyShare(row: IssueShareRecord): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: row.expiresAt ? new Date(row.expiresAt) : null,
+    revokedAt: row.revokedAt ? new Date(row.revokedAt) : null,
+  };
 }
 
 function copyTag(row: ProjectTagRecord): ProjectTagRecord {

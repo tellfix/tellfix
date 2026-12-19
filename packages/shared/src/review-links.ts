@@ -1,3 +1,5 @@
+import type { EmailCaptureMode } from "./project.ts";
+
 // Review links: a project's way to let someone without an account, such as an
 // agency's client, send reports as themselves. Each link is a secret made for
 // one named reviewer. Opening the site through it tells the widget who is
@@ -56,4 +58,6 @@ export interface WidgetAccess {
   review: "valid" | "invalid" | "none";
   /** The link's reviewer, when it works. */
   reviewer?: { name: string; email?: string };
+  /** The project's widget email capture mode (`off`, `optional`, or `required`). */
+  emailCapture?: EmailCaptureMode;
 }

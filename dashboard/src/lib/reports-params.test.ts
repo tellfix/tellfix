@@ -23,6 +23,13 @@ describe("reports-params", () => {
     expect(invalid.hide.size).toBe(0);
   });
 
+  it("keeps the Failed delivery filter in the URL", () => {
+    expect(parseReportsParams(new URLSearchParams("filter=failed_delivery")).filter).toBe("failed_delivery");
+    expect(updateReportsParams(new URLSearchParams(), { filter: "failed_delivery" }).toString()).toBe(
+      "filter=failed_delivery",
+    );
+  });
+
   it("serializes active filters in canonical order and omits default values", () => {
     let params = new URLSearchParams();
     params = updateReportsParams(params, {

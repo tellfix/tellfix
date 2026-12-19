@@ -1,4 +1,4 @@
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import { isPosition, type Position } from "./position.ts";
 import type { StartMode } from "./widget-store.ts";
 
@@ -40,6 +40,9 @@ export interface WidgetConfig {
   /** Enable global keyboard shortcuts to open the widget or start a capture.
    *  `data-shortcuts="off"` turns them off. */
   shortcuts: boolean;
+  /** Optional embed-level override for reporter email capture (`data-email="off" | "optional" | "required"`).
+   *  When omitted, follows the project's setting returned by `/ingest/access`. */
+  emailCapture?: EmailCaptureMode;
 }
 
 export { POSITIONS } from "./position.ts";
@@ -96,6 +99,9 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
 
   const position = get("position");
   const theme = get("theme") as WidgetTheme | undefined;
+  const rawEmail = script.dataset.email;
+  const emailCapture: EmailCaptureMode | undefined =
+    rawEmail === "off" || rawEmail === "optional" || rawEmail === "required" ? rawEmail : undefined;
   return {
     projectKey,
     endpoint,
@@ -113,6 +119,7 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     optInLink: script.dataset.optInLink !== "off",
     draggable: script.dataset.draggable !== "off",
     shortcuts: script.dataset.shortcuts !== "off",
+    emailCapture,
   };
 }
 
