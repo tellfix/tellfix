@@ -1,7 +1,15 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Readable } from "node:stream";
 
-import type { Storage } from "./types.ts";
+import {
+  type ByteRange,
+  RangeNotSatisfiableError,
+  resolveByteRange,
+  type Storage,
+  type StorageStream,
+} from "./types.ts";
 
 export interface LocalStorageOptions {
   /** Where this API is reachable: files are served from `<publicUrl>/api/files/`. */
@@ -35,6 +43,28 @@ export class LocalStorage implements Storage {
 
   async read(key: string): Promise<Uint8Array> {
     return readFile(join(this.dir, key));
+  }
+
+  async readStream(key: string, range?: ByteRange): Promise<StorageStream> {
+    const full = join(this.dir, key);
+    const { size } = await stat(full);
+    if (!range) {
+      const body =
+        size === 0
+          ? new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.close();
+              },
+            })
+          : (Readable.toWeb(createReadStream(full)) as ReadableStream<Uint8Array>);
+      return { body, size };
+    }
+    const resolved = resolveByteRange(size, range);
+    if (!resolved) throw new RangeNotSatisfiableError(size);
+    const body = Readable.toWeb(
+      createReadStream(full, { start: resolved.start, end: resolved.end }),
+    ) as ReadableStream<Uint8Array>;
+    return { body, size, range: resolved };
   }
 
   async delete(keys: readonly string[]): Promise<void> {
