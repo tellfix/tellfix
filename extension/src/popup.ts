@@ -1,6 +1,6 @@
 import { browserApi } from "./browser-api.ts";
-import { ask, type PopupMessage, type Status } from "./messages.ts";
-import { drawPopup } from "./popup-view.ts";
+import { ask, type PopupMessage } from "./messages.ts";
+import { createPopupController } from "./popup-controller.ts";
 
 // The toolbar button's popup. Opening it is the click that lets the
 // extension work on the tab (activeTab); everything it does goes through the
@@ -19,46 +19,17 @@ async function targetTab(): Promise<number | undefined> {
   return tab?.id;
 }
 
-let error: string | null = null;
-let waiting: ReturnType<typeof setTimeout> | undefined;
-
-async function refresh(tabId: number): Promise<void> {
-  clearTimeout(waiting);
-  let status: Status;
-  try {
-    status = await send<Status>({ type: "status", tabId });
-  } catch (err) {
-    root.textContent = err instanceof Error ? err.message : "The Tellfix extension didn't answer. Try again.";
+void targetTab().then((tabId) => {
+  if (tabId === undefined) {
+    root.textContent = "Open a page to report on, then click the Tellfix button.";
     return;
   }
-  const act = (message: PopupMessage, after?: (result: unknown) => void) => () => {
-    error = null;
-    send(message).then(
-      (result) => (after ? after(result) : refresh(tabId)),
-      (err: unknown) => {
-        error = err instanceof Error ? err.message : "Something went wrong";
-        void refresh(tabId);
-      },
-    );
-  };
-  drawPopup(
+  const controller = createPopupController({
     root,
-    status,
-    {
-      signIn: act({ type: "sign-in" }),
-      cancelSignIn: act({ type: "cancel-sign-in" }),
-      signOut: act({ type: "sign-out" }),
-      refreshProjects: act({ type: "refresh-projects" }),
-      chooseProject: (projectId) => act({ type: "choose-project", tabId, projectId })(),
-      open: act({ type: "open", tabId }, () => window.close()),
-    },
-    error,
-  );
-  // While a sign-in waits on the dashboard, check on it.
-  if (status.login) waiting = setTimeout(() => void refresh(tabId), 1500);
-}
-
-void targetTab().then((tabId) => {
-  if (tabId === undefined) root.textContent = "Open a page to report on, then click the Tellfix button.";
-  else void refresh(tabId);
+    tabId,
+    send,
+    openTab: (url) => ext.tabs.create({ url }),
+    close: () => window.close(),
+  });
+  void controller.refresh();
 });

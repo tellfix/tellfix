@@ -2,7 +2,7 @@ import { dataUrlToBlob, EXTENSION_GLOBAL, type ExtensionOpenConfig } from "@tell
 import { ApiError, type Account, type Api, type ProjectSummary } from "./api.ts";
 import type { ExtensionApi, MessageSender, Tab } from "./browser-api.ts";
 import { startLogin, waitForApproval, type PendingLogin } from "./login.ts";
-import type { ContentMessage, PopupMessage, Status, WireReport } from "./messages.ts";
+import type { ContentMessage, OpenTarget, PopupMessage, Status, WireReport } from "./messages.ts";
 import { EMPTY_MEMORY, originOf, pickProject, rememberPick, reportable, type ProjectMemory } from "./projects.ts";
 
 // The extension's background: the one part that holds the token and talks to
@@ -44,6 +44,8 @@ export interface BackgroundDeps {
   /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
    *  dashboard's list. */
   clientName: string;
+  /** The Tellfix dashboard URL (from API_URL), shown in zero-project onboarding. */
+  dashboardUrl?: string;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -62,6 +64,7 @@ export function createBackground({
   ext,
   api,
   clientName,
+  dashboardUrl = "https://app.tellfix.app",
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
 }: BackgroundDeps) {
@@ -179,6 +182,13 @@ export function createBackground({
     const [{ token: t, account, projects = [] }, { login, loginError }] = await Promise.all([saved(), current()]);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
+    let embedded = false;
+    if (page.ok) {
+      const [probed] = await ext.scripting
+        .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [EXTENSION_GLOBAL] })
+        .catch(() => []);
+      embedded = probed?.result === true;
+    }
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
@@ -186,6 +196,8 @@ export function createBackground({
       projects,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
+      hasPageWidget: embedded,
+      dashboardUrl,
     };
   }
 
@@ -212,9 +224,10 @@ export function createBackground({
     await local.set({ memory: rememberPick(memory, origin, projectId) });
   }
 
-  /** Put the widget on the tab and open it; or, when the page has its own
-   *  Tellfix widget, open that one. */
-  async function open(tabId: number): Promise<{ opened: "extension" | "page" }> {
+  /** Put the widget on the tab and open it; or, when requested (or when no
+   *  target is specified and the page has its own widget), open the page's
+   *  Tellfix widget instead. */
+  async function open(tabId: number, destination?: OpenTarget): Promise<{ opened: OpenTarget }> {
     const { url, origin } = await tabOrigin(tabId);
     const page = reportable(url);
     if (!page.ok) throw new Error(page.reason);
@@ -229,11 +242,16 @@ export function createBackground({
       }
     };
 
-    // A page with its own widget reports to its own project, signed in or not.
-    const [own] = await inject(() =>
-      ext.scripting.executeScript({ target, world: "MAIN", func: pageWidgetOpened, args: [EXTENSION_GLOBAL] }),
-    );
-    if (own?.result === true) return { opened: "page" };
+    if (destination !== "extension") {
+      // A page with its own widget reports to its own project, signed in or not.
+      const [own] = await inject(() =>
+        ext.scripting.executeScript({ target, world: "MAIN", func: pageWidgetOpened, args: [EXTENSION_GLOBAL] }),
+      );
+      if (own?.result === true) return { opened: "page" };
+      if (destination === "page") {
+        throw new Error("This page's Tellfix widget isn't available anymore. Refresh the page or report to your project.");
+      }
+    }
 
     await token();
     const project = await projectFor(origin);
@@ -325,7 +343,7 @@ export function createBackground({
         case "choose-project":
           return chooseProject(m.tabId, m.projectId);
         case "open":
-          return open(m.tabId);
+          return open(m.tabId, m.target);
         default:
           throw new Error("Unknown message");
       }
@@ -364,6 +382,14 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
 
 // Run in the page's own world by scripting.executeScript, which sends each as
 // source text: they can use nothing from this file, only their arguments.
+
+/** Checks whether the page has its own mounted Tellfix widget (that isn't
+ *  ours) without opening it. */
+function hasPageWidget(key: string): boolean {
+  const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
+  if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
+  return Boolean(document.getElementById("tellfix-widget"));
+}
 
 /** Opens the page's own Tellfix widget, when it has one that isn't ours and
  *  that is on the page (a snippet missing its settings publishes

@@ -31,10 +31,11 @@ interface Setup {
   page?: Record<string, unknown>;
   polls?: PollResult[];
   signedIn?: boolean;
+  dashboardUrl?: string;
   now?: () => number;
 }
 
-function setup({ tabs = [], page = {}, polls = [], signedIn = true, now }: Setup = {}) {
+function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl, now }: Setup = {}) {
   const local = storage();
   const session = storage();
   const injected: InjectionTarget[] = [];
@@ -92,7 +93,14 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, now }: Setup
   }
   // A poll waits a turn of the event loop, not its seconds.
   const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-  const background = createBackground({ ext, api, clientName: "Tellfix for Chrome", sleep, ...(now && { now }) });
+  const background = createBackground({
+    ext,
+    api,
+    clientName: "Tellfix for Chrome",
+    ...(dashboardUrl && { dashboardUrl }),
+    sleep,
+    ...(now && { now }),
+  });
   const popup = (message: unknown) => background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
   const fromTab = (tab: Tab, message: unknown) =>
     background.handle(message, { id: "ext-id", tab, url: tab.url } satisfies MessageSender);
@@ -193,9 +201,30 @@ describe("the project for a site", () => {
 
   it("says when a page can't be reported on", async () => {
     const t = setup({ tabs: [tab(1, "chrome://settings/")] });
-    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).page).toMatchObject({ ok: false });
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status.page).toMatchObject({ ok: false });
+    expect(status.hasPageWidget).toBe(false);
     await expect(t.popup({ type: "open", tabId: 1 })).rejects.toThrow(/their own pages/);
     expect(t.injected).toEqual([]);
+  });
+
+  it("probes reportable tabs for an embedded widget and returns dashboardUrl", async () => {
+    const withWidget = setup({
+      tabs: [tab(1, "https://has-widget.test/")],
+      page: { hasPageWidget: true },
+      dashboardUrl: "https://selfhosted.tellfix.test",
+    });
+    const found = (await withWidget.popup({ type: "status", tabId: 1 })) as Status;
+    expect(found.hasPageWidget).toBe(true);
+    expect(found.dashboardUrl).toBe("https://selfhosted.tellfix.test");
+
+    const restricted = setup({ tabs: [tab(1, "https://a.test/doc.pdf")] });
+    restricted.ext.scripting.executeScript = async () => {
+      throw new Error("Cannot access contents of the page");
+    };
+    const fallback = (await restricted.popup({ type: "status", tabId: 1 })) as Status;
+    expect(fallback.page).toEqual({ ok: true, origin: "https://a.test" });
+    expect(fallback.hasPageWidget).toBe(false);
   });
 
   it("keeps the token when the account can't be read yet, and reads it later", async () => {
@@ -254,6 +283,30 @@ describe("opening the widget", () => {
     const t = setup({ signedIn: false, tabs: [tab(1, "https://has-widget.test/")], page: { pageWidgetOpened: true } });
     expect(await t.popup({ type: "open", tabId: 1 })).toEqual({ opened: "page" });
     expect(t.injected).toHaveLength(1);
+  });
+
+  it("opens the extension widget when target is 'extension', even if the page has its own widget", async () => {
+    const t = setup({
+      tabs: [tab(1, "https://shop.acme.test/")],
+      page: { pageWidgetOpened: true, hasExtensionWidget: false },
+    });
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension" })).toEqual({ opened: "extension" });
+    expect(t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`))).toEqual([
+      "ISOLATED content.js",
+      "MAIN hasExtensionWidget",
+      "MAIN widget-ext.js",
+      "MAIN openExtensionWidget",
+    ]);
+  });
+
+  it("opens only the page widget when target is 'page', and errors if none is present", async () => {
+    const present = setup({ signedIn: false, tabs: [tab(1, "https://has-widget.test/")], page: { pageWidgetOpened: true } });
+    expect(await present.popup({ type: "open", tabId: 1, target: "page" })).toEqual({ opened: "page" });
+    expect(present.injected).toHaveLength(1);
+
+    const missing = setup({ tabs: [tab(1, "https://shop.acme.test/")], page: { pageWidgetOpened: false } });
+    await expect(missing.popup({ type: "open", tabId: 1, target: "page" })).rejects.toThrow(/widget isn't available anymore/);
+    expect(missing.injected).toHaveLength(1);
   });
 
   it("needs a sign-in and a project", async () => {
