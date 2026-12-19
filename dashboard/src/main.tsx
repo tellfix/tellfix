@@ -4,10 +4,9 @@ import { SessionProvider } from "@hono/auth-js/react";
 import { RouterProvider } from "react-router/dom";
 import { Toaster } from "sonner";
 
-import "@tellfix/replay/styles.css";
 import "./index.css";
 import "./lib/authConfig";
-import { router } from "./App";
+import { createAppRouter, preloadPages } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initAnalytics, trackPageview } from "./lib/analytics";
 import { movedTo } from "./lib/moved-host";
@@ -18,10 +17,21 @@ if (moved) {
   // Don't render: the page is leaving, and its API calls would go out unsigned.
   window.location.replace(moved);
 } else {
+  const router = createAppRouter();
   initAnalytics();
   trackPageview();
   let path = window.location.pathname;
-  router.subscribe(({ location }) => {
+  let preloaded = false;
+  const preloadWhenIdle = () => {
+    preloaded = true;
+    // After the first page is up, so its code and data go first.
+    const preload = () => void preloadPages();
+    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(preload);
+    else window.setTimeout(preload, 1000);
+  };
+  if (router.state.initialized) preloadWhenIdle();
+  router.subscribe(({ location, initialized }) => {
+    if (initialized && !preloaded) preloadWhenIdle();
     if (location.pathname === path) return;
     path = location.pathname;
     trackPageview();

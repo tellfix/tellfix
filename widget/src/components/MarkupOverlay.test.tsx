@@ -312,6 +312,76 @@ describe("MarkupOverlay", () => {
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
   });
 
+  it("closes at once with nothing drawn, and asks before throwing marks away", () => {
+    const onCancel = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={onCancel} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const button = (name: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
+      );
+    const escape = () =>
+      act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+        );
+      });
+    const question = () => container.querySelector('[role="alertdialog"]');
+
+    // Nothing drawn: Cancel closes.
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+
+    // A box drawn: Cancel asks, and Keep editing keeps it.
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 10, 10);
+    pointerAs(surface, "pointermove", mouse, 80, 60);
+    pointerAs(surface, "pointerup", mouse, 80, 60);
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()?.textContent).toContain("Discard your marks?");
+    act(() => button("Keep editing")?.click());
+    expect(question()).toBeNull();
+    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+
+    // Escape asks too; Escape at the question keeps editing.
+    escape();
+    expect(question()).not.toBeNull();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    escape();
+    expect(question()).toBeNull();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Discard does close.
+    escape();
+    act(() => button("Discard")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops only the note on Escape in an open text box", () => {
+    const onCancel = vi.fn();
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={onCancel} />);
+    });
+    typeNote("oops");
+    const input = container.querySelector("input");
+    act(() => {
+      input?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+      );
+    });
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([]);
+  });
+
   it("blocks drawing when captureFailed is true and exposes Retry capture and Continue without screenshot", () => {
     const onDone = vi.fn<(marks: Mark[]) => void>();
     const onRetryCapture = vi.fn();

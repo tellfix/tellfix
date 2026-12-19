@@ -3,7 +3,12 @@ import type { IntegrationProvider } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
-import { isValidAdoSegment, prepareDestination } from "../integrations/azure-devops.ts";
+import {
+  adoWebhookSetup,
+  isValidAdoSegment,
+  prepareDestination,
+  removeAzureDevopsHook,
+} from "../integrations/azure-devops.ts";
 import { isTrelloId, prepareTrelloDestination } from "../integrations/trello.ts";
 import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
@@ -14,9 +19,10 @@ import { prepareSlackDestination } from "../integrations/slack.ts";
 import { sendTicket, sendWebhookMessage, testTicket } from "../integrations/dispatch.ts";
 import { testWebhookMessage } from "../integrations/webhook-events.ts";
 import { PROVIDER_NAME } from "../integrations/registry.ts";
-import type { PreparedDestination } from "../integrations/tokens.ts";
+import { reportUnreadableToken, unreadableToken, type PreparedDestination } from "../integrations/tokens.ts";
 import { projectAccess } from "../lib/access.ts";
 import { toDestination } from "../lib/serialize.ts";
+import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { requireModule } from "../store/modules.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, NewDestination } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -65,6 +71,7 @@ const azureDevopsConfig = z.object({
   assignedTo: z.string().trim().min(1).max(256).optional(),
   bug: adoWorkItem,
   feature: adoWorkItem,
+  syncStatus: z.boolean().optional(),
 });
 
 /** A public channel (C...) or a private one (G..., or C... for newer ones).
@@ -274,14 +281,21 @@ function rejectedBody(prov: IntegrationProvider) {
   return { error: `${name} rejected the token. Connect ${name} again.`, code: "needs_reauth" } as const;
 }
 
-async function saveValidatedDestination<P extends ValidatedProvider, TSettings>(
+async function saveValidatedDestination<
+  P extends ValidatedProvider,
+  TSettings,
+  TConfig extends Extract<NewDestination, { provider: P }>["config"],
+>(
   c: Context<AppEnv>,
   integrations: IntegrationStore,
   conn: ConnectionRecord,
   common: { projectId: string; connectionId: string; enabled: boolean },
   prov: P,
   settings: TSettings | null,
-  prepare: (settings: TSettings) => Promise<PreparedDestination<Extract<NewDestination, { provider: P }>["config"]>>,
+  prepare: (settings: TSettings) => Promise<PreparedDestination<TConfig>>,
+  /** What to do with what `prepare` made outside Tellfix (a hook) once the
+   *  destination is saved, or when saving it failed. */
+  after?: { saved(config: TConfig): Promise<void>; unsaved(config: TConfig): Promise<void> },
 ): Promise<Response> {
   if (!settings) return c.json({ error: `${PROVIDER_NAME[prov]} is not configured on this deployment` }, 503);
   if (conn.status === "needs_reauth") return c.json(rejectedBody(prov), 409);
@@ -296,11 +310,18 @@ async function saveValidatedDestination<P extends ValidatedProvider, TSettings>(
   }
   // The cast only bridges TypeScript not narrowing `NewDestination` by a
   // generic `P`: `prepare`'s type already ties the config to `prov`.
-  const row = await integrations.saveDestination({
-    ...common,
-    provider: prov,
-    config: prepared.config,
-  } as NewDestination);
+  let row;
+  try {
+    row = await integrations.saveDestination({
+      ...common,
+      provider: prov,
+      config: prepared.config,
+    } as NewDestination);
+  } catch (err) {
+    await after?.unsaved(prepared.config);
+    throw err;
+  }
+  await after?.saved(prepared.config);
   return c.json(toDestination(row));
 }
 
@@ -485,9 +506,59 @@ export const destinationsRoute = new Hono<AppEnv>()
       await removeGitlabHook(gitlab, integrations, previous, sameHook ? prepared.config.hook?.id : undefined);
       return c.json({ ...toDestination(row), ...(prepared.notice && { notice: prepared.notice }) });
     }
-    return saveValidatedDestination(c, integrations, conn, common, "azure-devops", deps.integrations.azureDevops, (s) =>
-      prepareDestination(s, conn, input.config),
+    // With sync on, a Service Hook is made (or kept, when the project stays
+    // the same): the one it replaces goes once the destination is saved, and
+    // a new one goes again when the save fails, so none is left posting
+    // with a secret nothing stores.
+    const previous = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === "azure-devops");
+    const ado = deps.integrations.azureDevops;
+    return saveValidatedDestination(
+      c,
+      integrations,
+      conn,
+      common,
+      "azure-devops",
+      ado,
+      (s) => prepareDestination(s, conn, input.config, { projectId: access.project.id, publicUrl: deps.options.publicUrl, previous }),
+      {
+        saved: (config) => {
+          const sameHook =
+            previous?.provider === "azure-devops" &&
+            previous.connectionId === conn.id &&
+            previous.config.project.id === config.project.id;
+          return removeAzureDevopsHook(ado, integrations, previous, sameHook ? config.hook?.id : undefined);
+        },
+        unsaved: async (config) => {
+          const made = config.hook?.id;
+          if (!made || (previous?.provider === "azure-devops" && previous.config.hook?.id === made)) return;
+          await removeAzureDevopsHook(ado, integrations, { provider: "azure-devops", connectionId: conn.id, config });
+        },
+      },
     );
+  })
+  // Admin-only: the Service Hook URL, per-destination secret, and whether
+  // Tellfix registered it automatically in Azure DevOps.
+  .get("/:id/destinations/azure-devops/webhook", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const deps = c.get("deps");
+    const ado = deps.integrations.azureDevops;
+    if (!ado) return c.json({ error: "Azure DevOps is not configured on this deployment" }, 503);
+    const integrations = requireModule(deps.store, "integrations");
+    const dest = (await integrations.listDestinations(access.project.id)).find(
+      (d): d is Extract<DestinationRecord, { provider: "azure-devops" }> => d.provider === "azure-devops",
+    );
+    if (!dest) return c.json({ error: "Not found" }, 404);
+    try {
+      const setup = await adoWebhookSetup(deps.options.publicUrl, ado, dest);
+      if (!setup) return c.json({ error: "Not found" }, 404);
+      return c.json(setup);
+    } catch (err) {
+      if (!(err instanceof UnreadableCredentialsError)) throw err;
+      const conn = await integrations.getConnection(dest.connectionId);
+      if (conn) reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken("azure-devops"), code: "credentials_unreadable" }, 409);
+    }
   })
   // Sends a made-up report through the saved destination, paused or not, and
   // links to what it made (a webhook keeps no page: its message id only).
@@ -535,6 +606,12 @@ export const destinationsRoute = new Hono<AppEnv>()
         (d) => d.provider === "gitlab" && (connectionId === undefined || d.connectionId === connectionId),
       );
       await removeGitlabHook(deps.integrations.gitlab, integrations, dest);
+    }
+    if (prov.data === "azure-devops") {
+      const dest = (await integrations.listDestinations(access.project.id)).find(
+        (d) => d.provider === "azure-devops" && (connectionId === undefined || d.connectionId === connectionId),
+      );
+      await removeAzureDevopsHook(deps.integrations.azureDevops, integrations, dest);
     }
     // A ClickUp destination's webhook goes with it: read now, while the row
     // that names it is there, and only for the destination that goes.

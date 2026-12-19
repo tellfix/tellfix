@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent,
+  type Ref,
+} from "react";
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Replayer } from "@rrweb/replay";
 
@@ -7,11 +16,27 @@ import { parseSessionPayload } from "./session.ts";
 
 type ReplayerEvents = ConstructorParameters<typeof Replayer>[0];
 
+export type ReplaySpeed = 1 | 1.5 | 2;
+
+const SPEEDS: readonly ReplaySpeed[] = [1, 1.5, 2];
+/** Arrow keys on the player jump 5 s; on the focused scrubber they nudge 1 s. */
+const SEEK_STEP_MS = 5000;
+const SCRUB_STEP_MS = 1000;
+/** The frame's height bounds; between them it keeps the recorded aspect ratio
+ *  (set in styles.css as min/max-height, mirrored here for the scale). */
+const MIN_FRAME_H = 240;
+const MAX_FRAME_H = 560;
+
+/** A speed from outside the list (plain JS, a stale value) plays at 1x. */
+const toSpeed = (value: number | undefined): ReplaySpeed =>
+  SPEEDS.find((s) => s === value) ?? 1;
+
 // The mic starts `offsetMs` into the session (permission-prompt lag), so the
 // voice track's zero sits at replay time `offsetMs`. Called every frame while
 // playing: starts/stops the audio at its window edges and corrects drift.
-function syncVoice(a: HTMLAudioElement | null, replayMs: number, offsetMs: number): void {
+function syncVoice(a: HTMLAudioElement | null, replayMs: number, offsetMs: number, speed: ReplaySpeed): void {
   if (!a) return;
+  if (a.playbackRate !== speed) a.playbackRate = speed;
   const at = (replayMs - offsetMs) / 1000;
   const dur = Number.isFinite(a.duration) ? a.duration : Infinity;
   if (at >= 0 && at < dur) {
@@ -38,6 +63,33 @@ function isGzipUrl(url: string): boolean {
   }
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return true;
+  return target instanceof HTMLInputElement && target.type !== "range";
+}
+
+export interface SessionReplayMeta {
+  /** Recording start epoch in milliseconds (from the first rrweb event). */
+  startTime: number;
+  /** Total recording duration in milliseconds. */
+  totalTime: number;
+}
+
+export interface SessionReplayMarker {
+  /** Offset in ms from recording start. */
+  at: number;
+  /** Optional tooltip and accessible label. */
+  label?: string;
+  /** Visual tone; defaults to "error" (red failure tick). */
+  tone?: "error" | "default";
+}
+
+export interface SessionReplayHandle {
+  /** Jump playback to `ms` from the start of the recording. */
+  seek(ms: number): void;
+}
+
 export interface SessionReplayProps {
   /** The rrweb log the widget uploaded as the `session` part. */
   url: string;
@@ -50,6 +102,17 @@ export interface SessionReplayProps {
    *  a session cookie. */
   credentials?: RequestCredentials;
   className?: string;
+  /** Imperative handle for seeking from an external timeline. */
+  ref?: Ref<SessionReplayHandle>;
+  /** Called once the recording metadata (start epoch and total duration) is ready. */
+  onMeta?: (meta: SessionReplayMeta) => void;
+  /** Called as the playback clock advances or seeks. */
+  onTimeChange?: (ms: number) => void;
+  /** Clickable ticks drawn along the scrubber track (e.g. failed requests, console errors). */
+  markers?: readonly SessionReplayMarker[];
+  /** Playback speed to start at: 1, 1.5 or 2 (default 1). Read once, on
+   *  mount; after that the viewer's choice holds, across recordings too. */
+  defaultSpeed?: ReplaySpeed;
 }
 
 // rrweb-player's shipped dist is broken (its Player never constructs a Replayer),
@@ -61,11 +124,25 @@ export function SessionReplay({
   vh,
   credentials = "same-origin",
   className,
+  ref,
+  onMeta,
+  onTimeChange,
+  markers,
+  defaultSpeed = 1,
 }: SessionReplayProps) {
   const frameRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const replayerRef = useRef<Replayer | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioOffsetRef = useRef(0);
+  const onMetaRef = useRef(onMeta);
+  const onTimeChangeRef = useRef(onTimeChange);
+  useEffect(() => {
+    onMetaRef.current = onMeta;
+  }, [onMeta]);
+  useEffect(() => {
+    onTimeChangeRef.current = onTimeChange;
+  }, [onTimeChange]);
   // One load per recording. What a load found (it failed, or the replayer is
   // up) is kept with the recording it belongs to, so handing over another
   // `url` starts clean instead of staying stuck on the last one's error.
@@ -75,6 +152,9 @@ export function SessionReplay({
   // the problem, not the fetch.
   const [failure, setFailure] = useState<{ load: string; message: string; retry: boolean } | null>(null);
   const [readyFor, setReadyFor] = useState<string | null>(null);
+  const [speed, setSpeed] = useState<ReplaySpeed>(() => toSpeed(defaultSpeed));
+  const speedRef = useRef<ReplaySpeed>(speed);
+  const [skipInactive, setSkipInactive] = useState(!audioUrl);
   // A new recording forgets the last one's outcome, including a failure of
   // this same url from an earlier visit: it is about to be loaded again.
   const [shown, setShown] = useState(load);
@@ -82,6 +162,7 @@ export function SessionReplay({
     setShown(load);
     setFailure(null);
     setReadyFor(null);
+    setSkipInactive(!audioUrl);
   }
   const error = failure?.load === load ? failure.message : null;
   const retryable = failure?.load === load && failure.retry;
@@ -99,14 +180,49 @@ export function SessionReplay({
   const [total, setTotal] = useState(0);
 
   useEffect(() => {
-    let cancelled = false;
-    let cleanup: (() => void) | undefined;
-    const el = frameRef.current;
-    if (!el) return;
+    speedRef.current = speed;
+    if (audioRef.current) audioRef.current.playbackRate = speed;
+  }, [speed, audioUrl]);
 
-    // fit the frame to the recorded viewport's aspect ratio
-    const width = el.clientWidth || 640;
-    el.style.height = `${Math.min(560, Math.max(240, Math.round(width * (vh / Math.max(vw, 1)))))}px`;
+  useEffect(() => {
+    let cancelled = false;
+    const el = frameRef.current;
+    const stageEl = stageRef.current;
+    if (!el || !stageEl) return;
+
+    // The frame's height comes from CSS (aspect-ratio, clamped), never from
+    // here: writing the size of the element being observed would set off
+    // "ResizeObserver loop completed with undelivered notifications".
+    const syncLayout = () => {
+      const width = el.clientWidth || 640;
+      const height =
+        el.clientHeight ||
+        Math.min(MAX_FRAME_H, Math.max(MIN_FRAME_H, Math.round(width * (vh / Math.max(vw, 1)))));
+
+      const r = replayerRef.current;
+      if (!r) return;
+      const { wrapper, iframe } = r;
+      const fw = iframe.offsetWidth || vw;
+      const fh = iframe.offsetHeight || vh;
+      const scale = Math.min(width / Math.max(fw, 1), height / Math.max(fh, 1));
+      wrapper.style.position = "absolute";
+      wrapper.style.left = "50%";
+      wrapper.style.top = "50%";
+      wrapper.style.transformOrigin = "0 0";
+      wrapper.style.transform = `scale(${scale}) translate(-50%, -50%)`;
+    };
+
+    syncLayout();
+
+    let disconnectObserver: () => void;
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(syncLayout);
+      observer.observe(el);
+      disconnectObserver = () => observer.disconnect();
+    } else {
+      window.addEventListener("resize", syncLayout);
+      disconnectObserver = () => window.removeEventListener("resize", syncLayout);
+    }
 
     // Never rejects: every failure lands in the catch below.
     void (async () => {
@@ -122,7 +238,6 @@ export function SessionReplay({
           text = new TextDecoder().decode(buf);
         }
         const { events, audioOffsetMs } = parseSessionPayload(text);
-        audioOffsetRef.current = audioOffsetMs;
         if (cancelled) return;
         if (events.length < 2) {
           setFailure({ load, message: "Recording too short to replay", retry: false });
@@ -131,35 +246,25 @@ export function SessionReplay({
 
         const { Replayer: ReplayerCtor } = await import("@rrweb/replay");
         if (cancelled) return;
+        // only once this load is still the one shown: a superseded one
+        // finishing late would shift the next recording's voice
+        audioOffsetRef.current = audioOffsetMs;
         const replayer = new ReplayerCtor(events as ReplayerEvents, {
-          root: el,
+          root: stageEl,
+          speed: speedRef.current,
           // fast-forwarding idle stretches would run ahead of the voice track
           skipInactive: !audioUrl,
           showWarning: false,
         });
         replayerRef.current = replayer;
-        setTotal(replayer.getMetaData().totalTime);
+        const meta = replayer.getMetaData();
+        setTotal(meta.totalTime);
+        onMetaRef.current?.({ startTime: meta.startTime, totalTime: meta.totalTime });
         replayer.pause(0); // render the first frame
 
-        const applyScale = () => {
-          const { wrapper, iframe } = replayer;
-          const fw = iframe.offsetWidth || vw;
-          const fh = iframe.offsetHeight || vh;
-          const scale = Math.min(
-            el.clientWidth / Math.max(fw, 1),
-            el.clientHeight / Math.max(fh, 1),
-          );
-          wrapper.style.position = "absolute";
-          wrapper.style.left = "50%";
-          wrapper.style.top = "50%";
-          wrapper.style.transformOrigin = "0 0";
-          wrapper.style.transform = `scale(${scale}) translate(-50%, -50%)`;
-        };
-        applyScale();
-        replayer.on("resize", applyScale);
+        syncLayout();
+        replayer.on("resize", syncLayout);
         replayer.on("finish", () => setPlaying(false));
-        window.addEventListener("resize", applyScale);
-        cleanup = () => window.removeEventListener("resize", applyScale);
         setFailure(null);
         setReadyFor(load);
       } catch (e) {
@@ -171,20 +276,26 @@ export function SessionReplay({
 
     return () => {
       cancelled = true;
-      cleanup?.();
+      disconnectObserver();
       try {
         replayerRef.current?.pause();
       } catch {
         /* replayer may never have initialized */
       }
       replayerRef.current = null;
-      el.innerHTML = "";
+      stageEl.innerHTML = "";
       scrubRef.current = null;
       setScrubbing(false);
       setPlaying(false);
       setTime(0);
+      onTimeChangeRef.current?.(0);
     };
   }, [load, url, audioUrl, vw, vh, credentials]);
+
+  const updateTime = useCallback((ms: number) => {
+    setTime(ms);
+    onTimeChangeRef.current?.(ms);
+  }, []);
 
   // progress clock while playing; keeps the voice track glued to the replay
   useEffect(() => {
@@ -195,8 +306,11 @@ export function SessionReplay({
       const r = replayerRef.current;
       if (r) {
         const t = Math.min(r.getCurrentTime(), r.getMetaData().totalTime);
-        setTime(t);
-        syncVoice(voice, t, audioOffsetRef.current);
+        updateTime(t);
+        // Skip idle fast-forwards far past the voice's 2x: hold the voice
+        // through the skip and pick it up where the replay lands.
+        if (r.speedService.state.matches("skipping")) voice?.pause();
+        else syncVoice(voice, t, audioOffsetRef.current, speedRef.current);
       }
       raf = requestAnimationFrame(tick);
     };
@@ -205,7 +319,7 @@ export function SessionReplay({
       cancelAnimationFrame(raf);
       voice?.pause();
     };
-  }, [running]);
+  }, [running, updateTime]);
 
   const toggle = useCallback(() => {
     const r = replayerRef.current;
@@ -215,27 +329,109 @@ export function SessionReplay({
     setScrubbing(false);
     if (playing) {
       r.pause();
-      setTime(r.getCurrentTime());
+      updateTime(r.getCurrentTime());
       setPlaying(false);
     } else {
       r.play(time >= total ? 0 : time);
       setPlaying(true);
     }
-  }, [playing, time, total]);
+  }, [playing, time, total, updateTime]);
 
   const seek = useCallback(
     (ms: number) => {
       const r = replayerRef.current;
       if (!r) return;
-      setTime(ms);
+      const clamped = total > 0 ? Math.max(0, Math.min(ms, total)) : Math.max(0, ms);
+      updateTime(clamped);
       const scrub = scrubRef.current;
       if (scrub) {
-        scrub.at = ms;
-        r.pause(ms);
-      } else if (playing) r.play(ms);
-      else r.pause(ms);
+        scrub.at = clamped;
+        r.pause(clamped);
+      } else if (playing) r.play(clamped);
+      else r.pause(clamped);
     },
-    [playing],
+    [playing, total, updateTime],
+  );
+
+  useImperativeHandle(ref, () => ({ seek }), [seek]);
+
+  const applySpeed = useCallback((next: ReplaySpeed) => {
+    setSpeed(next);
+    speedRef.current = next;
+    replayerRef.current?.setConfig({ speed: next });
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  }, []);
+
+  const cycleSpeed = useCallback(() => {
+    const idx = SPEEDS.indexOf(speed);
+    const next = SPEEDS[(idx + 1) % SPEEDS.length] ?? 1;
+    applySpeed(next);
+  }, [speed, applySpeed]);
+
+  const stepSpeed = useCallback(
+    (delta: -1 | 1) => {
+      const idx = SPEEDS.indexOf(speed);
+      const nextIdx = Math.min(SPEEDS.length - 1, Math.max(0, idx + delta));
+      const next = SPEEDS[nextIdx] ?? 1;
+      if (next !== speed) applySpeed(next);
+    },
+    [speed, applySpeed],
+  );
+
+  const toggleSkipInactive = useCallback(() => {
+    const next = !skipInactive;
+    setSkipInactive(next);
+    replayerRef.current?.setConfig({ skipInactive: next });
+  }, [skipInactive]);
+
+  const toggleMute = useCallback(() => {
+    const next = !muted;
+    setMuted(next);
+    if (audioRef.current) audioRef.current.muted = next;
+  }, [muted]);
+
+  const onKeyDown = useCallback(
+    (e: ReactKeyboardEvent<HTMLDivElement>) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      if (isEditableTarget(e.target)) return;
+
+      const isRange = e.target instanceof HTMLInputElement && e.target.type === "range";
+      const isButton = e.target instanceof HTMLElement && e.target.closest("button") !== null;
+
+      if (e.key === " ") {
+        if (isButton) return;
+        e.preventDefault();
+        if (ready) toggle();
+        return;
+      }
+      // The scrubber steps by 1 ms so the thumb glides and reaches the end;
+      // its arrow keys are taken over here to move a usable second instead.
+      const back = e.key === "ArrowLeft" || (isRange && e.key === "ArrowDown");
+      const forward = e.key === "ArrowRight" || (isRange && e.key === "ArrowUp");
+      if (back || forward) {
+        e.preventDefault();
+        if (!ready) return;
+        const stepMs = (isRange ? SCRUB_STEP_MS : SEEK_STEP_MS) * (back ? -1 : 1);
+        seek(Math.min(total, Math.max(0, time + stepMs)));
+        return;
+      }
+      if (e.key.toLowerCase() === "m") {
+        if (!audioUrl) return;
+        e.preventDefault();
+        toggleMute();
+        return;
+      }
+      if (e.key === "[") {
+        e.preventDefault();
+        if (ready) stepSpeed(-1);
+        return;
+      }
+      if (e.key === "]") {
+        e.preventDefault();
+        if (ready) stepSpeed(1);
+      }
+    },
+    [ready, toggle, seek, time, total, audioUrl, toggleMute, stepSpeed],
   );
 
   const startScrub = useCallback(
@@ -294,8 +490,28 @@ export function SessionReplay({
           )}
         </div>
       )}
-      <div className={classes} hidden={error !== null}>
-        <div ref={frameRef} className="bb-replay__frame" aria-busy={!ready} />
+      <div
+        className={classes}
+        hidden={error !== null}
+        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focusable media player region for scoped keyboard shortcuts
+        tabIndex={0}
+        role="region"
+        aria-label="Session replay"
+        onKeyDown={onKeyDown}
+      >
+        <div
+          ref={frameRef}
+          className="bb-replay__frame"
+          style={{ aspectRatio: `${Math.max(vw, 1)} / ${Math.max(vh, 1)}` }}
+          aria-busy={!ready}
+        >
+          <div ref={stageRef} className="bb-replay__stage" />
+          {!ready && !error && (
+            <span className="bb-replay__status" role="status" aria-live="polite">
+              Loading recording
+            </span>
+          )}
+        </div>
         <div className="bb-replay__bar">
           {/* Nothing to play until the replayer is up: a Play that flips to
               Pause over a frame still loading would say it is playing. */}
@@ -308,28 +524,70 @@ export function SessionReplay({
           >
             {playing ? <Pause size={14} /> : <Play size={14} />}
           </button>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(total, 1)}
-            value={Math.min(time, total)}
-            disabled={!ready}
-            onChange={(e) => seek(Number(e.target.value))}
-            onPointerDown={startScrub}
-            className="bb-replay__range"
-          />
+          <div className="bb-replay__scrubber">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(total, 1)}
+              step={1}
+              value={Math.min(time, total)}
+              disabled={!ready}
+              aria-label="Session timeline"
+              aria-valuetext={`${formatClock(time)} of ${formatClock(total)}`}
+              onChange={(e) => seek(Number(e.target.value))}
+              onPointerDown={startScrub}
+              className="bb-replay__range"
+            />
+            {ready && total > 0 && markers && markers.length > 0 && (
+              <div className="bb-replay__markers" aria-label="Timeline markers">
+                {markers.map((marker, i) => {
+                  const pct = (Math.max(0, Math.min(marker.at, total)) / total) * 100;
+                  const tone = marker.tone ?? "error";
+                  return (
+                    <button
+                      key={`${marker.at}-${i}`}
+                      type="button"
+                      onClick={() => seek(marker.at)}
+                      title={marker.label}
+                      aria-label={marker.label ?? `Jump to ${formatClock(marker.at)}`}
+                      style={{ left: `${pct}%` }}
+                      className={
+                        tone === "error"
+                          ? "bb-replay__marker bb-replay__marker--error"
+                          : "bb-replay__marker"
+                      }
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <span className="bb-replay__clock">
             {formatClock(time)} / {formatClock(total)}
           </span>
+          <button
+            type="button"
+            onClick={cycleSpeed}
+            disabled={!ready}
+            aria-label={`Playback speed ${speed}x`}
+            className="bb-replay__text-btn bb-replay__text-btn--speed"
+          >
+            {speed}x
+          </button>
+          <button
+            type="button"
+            onClick={toggleSkipInactive}
+            disabled={!ready}
+            aria-pressed={skipInactive}
+            className="bb-replay__text-btn"
+          >
+            Skip idle
+          </button>
           {audioUrl && (
             <>
               <button
                 type="button"
-                onClick={() => {
-                  const next = !muted;
-                  setMuted(next);
-                  if (audioRef.current) audioRef.current.muted = next;
-                }}
+                onClick={toggleMute}
                 aria-label={muted ? "Unmute voice" : "Mute voice"}
                 className="bb-replay__btn"
               >

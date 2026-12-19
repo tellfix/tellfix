@@ -52,7 +52,7 @@ const tellfix = init({
 
 tellfix.open();                                // the chooser
 tellfix.start("feature");                      // or "screenshot", "record", "comment": skips the chooser
-tellfix.close();
+tellfix.close();                               // a report the user has written in waits for the next open()
 tellfix.identify({ id, email, name, phone });  // after sign-in
 tellfix.identify(null);                        // after sign-out
 tellfix.setFields([{ label: "Plan", value: "Team" }]);

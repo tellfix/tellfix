@@ -24,7 +24,8 @@ export interface IngestLimits {
 /** The `json` part's cap when `IngestLimits.jsonBytes` is absent. The web
  *  widget's largest is a few hundred KB (50 console lines of 2,000
  *  characters, 50 requests, 20 errors, 10,000 characters of text, escaped and
- *  UTF-8 encoded); this leaves room above that. */
+ *  UTF-8 encoded), plus at most 512 KB of opt-in request payloads (the
+ *  widget's `PAYLOAD_BUDGET_BYTES`); this leaves room above that. */
 const DEFAULT_JSON_BYTES = 2 * 1024 * 1024;
 
 /** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash

@@ -11,6 +11,7 @@ import type {
   DeviceGrantStatus,
   FeatureStatus,
   Importance,
+  InstallSignalOutcome,
   IntegrationProvider,
   InviteRole,
   IssueCloseReason,
@@ -61,6 +62,13 @@ export type TeamMemberProfile = TeamMemberRecord & {
   image: string | null;
 };
 
+/** Minimal Owner identity needed for batched billing access checks. */
+export interface TeamOwnerRecord {
+  teamId: string;
+  userId: string;
+  email: string;
+}
+
 export interface TeamInviteRecord {
   id: string;
   teamId: string;
@@ -106,12 +114,29 @@ export interface ProjectRecord {
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
   reviewLinksOnly?: boolean;
+  /** The latest widget access ping (POST /ingest/access) let in, and the
+   *  latest turned away by `allowedOrigins`: its origin (null when it wasn't
+   *  an http(s) one) and when. Absent or null before the first. */
+  installOkOrigin?: string | null;
+  installOkAt?: Date | null;
+  installBlockedOrigin?: string | null;
+  installBlockedAt?: Date | null;
+}
+
+/** A widget access ping, kept for live install verification. */
+export interface InstallSignalWrite {
+  origin: string | null;
+  outcome: InstallSignalOutcome;
+  seenAt: Date;
 }
 
 /** A new project. `allowedApps` defaults to none (any app). */
 /** A new project starts with no `sentryOrg` and no AI key, and with any app
  *  unless `allowedApps` says otherwise. */
-export type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
+export type NewProject = Omit<
+  ProjectRecord,
+  "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey" | "installOkOrigin" | "installOkAt" | "installBlockedOrigin" | "installBlockedAt"
+> & {
   allowedApps?: string[];
 };
 
@@ -416,6 +441,8 @@ export interface ProjectStore {
       aiKey?: SealedCredentials | null;
     },
   ): Promise<ProjectRecord | null>;
+  /** Keeps a widget access ping as the project's latest of its outcome. */
+  recordInstallSignal(id: string, signal: InstallSignalWrite): Promise<void>;
   /** Also removes its issues, and whatever the store's other modules keep
    *  for them (features, destinations, deliveries, activity). */
   delete(id: string): Promise<void>;
@@ -476,6 +503,9 @@ export interface IssueStore {
   listForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueRecord[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
+  /** How many of the project's issues are merged into each of `ids`
+   *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
+  mergedCounts(projectId: string, ids: readonly string[]): Promise<Map<string, number>>;
   get(id: string): Promise<IssueRecord | null>;
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
@@ -529,6 +559,9 @@ export interface TeamStore {
   membership(teamId: string, userId: string): Promise<TeamMemberRecord | null>;
   /** Oldest first. */
   members(teamId: string): Promise<TeamMemberProfile[]>;
+  /** Every Owner of the listed Teams, with their email. Empty for no teams;
+   *  teams with no owners and repeated team ids are harmless. */
+  ownersForTeams(teamIds: readonly string[]): Promise<TeamOwnerRecord[]>;
   /** With `actorId`, made by that member: their role and the target's are
    *  checked with `mayManage` in the same atomic step as the change. */
   setRole(teamId: string, userId: string, role: TeamRole, actorId?: string): Promise<MembershipChange>;
@@ -664,8 +697,14 @@ export interface IntegrationStore {
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
   /** The same, by the id the tool gave the ticket (a Linear issue's id, which
-   *  outlives its URL when it is renamed or moves team). */
-  findSentDeliveryByExternalId(provider: IntegrationProvider, externalId: string): Promise<DeliveryRecord | null>;
+   *  outlives its URL when it is renamed or moves team). `destinationId`
+   *  keeps to one destination's, for a tool whose ids are only unique within
+   *  one organization (an Azure DevOps work item's number). */
+  findSentDeliveryByExternalId(
+    provider: IntegrationProvider,
+    externalId: string,
+    destinationId?: string,
+  ): Promise<DeliveryRecord | null>;
   /**
    * Start one attempt at a delivery: `pending`, counted in `attempts`, and
    * stamped `now`. Returns null when this (issue, destination) already has
@@ -734,6 +773,9 @@ export interface IntegrationStore {
 /** Subscriptions, as Dodo's webhooks report them. */
 export interface BillingStore {
   subscriptionFor(userId: string): Promise<SubscriptionRecord | null>;
+  /** Subscriptions for the listed Accounts, in no particular order; accounts
+   *  with no subscription are left out and a repeated user id comes back once. */
+  subscriptionsForUsers(userIds: readonly string[]): Promise<SubscriptionRecord[]>;
   /** Counts tickets created in `[since, until)` across every project in a team
    *  owned by `userId`. */
   countUsageForUser(userId: string, since: Date, until?: Date): Promise<number>;
