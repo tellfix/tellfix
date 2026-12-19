@@ -106,7 +106,7 @@ export default defineConfig(({ command, mode }) => {
             formats: ["iife"],
             fileName: () => "widget-app.js",
           },
-          rollupOptions: { external: captureLibs },
+          rolldownOptions: { external: captureLibs },
           cssCodeSplit: false,
           // the first build (package.json)
           emptyOutDir: true,
@@ -154,14 +154,21 @@ export default defineConfig(({ command, mode }) => {
             formats: ["es"],
             fileName: (_format, name) => `${name}.js`,
           },
-          rollupOptions: {
+          rolldownOptions: {
             external: externals,
             // The stylesheet in a chunk of its own, which `src/ui.ts` reaches
             // last, so it is imported after the screens: the lazy chunk a host
             // bundles gzips ~0.7 KB smaller with their class names ahead of
             // the CSS.
             output: {
-              manualChunks: (id) => (id.includes("/src/lib/stylesheet.ts") ? "stylesheet" : undefined),
+              codeSplitting: {
+                groups: [
+                  {
+                    name: "stylesheet",
+                    test: /[\\/]src[\\/]lib[\\/]stylesheet\.ts$/,
+                  },
+                ],
+              },
             },
           },
           cssCodeSplit: false,
@@ -175,7 +182,7 @@ export default defineConfig(({ command, mode }) => {
             formats: ["iife"],
             fileName: () => "widget.js",
           },
-          rollupOptions: { external: captureLibs },
+          rolldownOptions: { external: captureLibs },
           cssCodeSplit: false,
           // beside the siblings built before it
           emptyOutDir: false,

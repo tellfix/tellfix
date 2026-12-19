@@ -1,8 +1,9 @@
 import type { FetchLike } from "../destination.ts";
+import { jsonRequest } from "../http.ts";
+import { isRecord } from "../json.ts";
 
 const GITHUB_API = "https://api.github.com";
 const API_VERSION = "2022-11-28";
-const TIMEOUT_MS = 15_000;
 
 interface GithubRequest {
   method: "GET" | "POST" | "PATCH";
@@ -31,29 +32,18 @@ export class GithubApiError extends Error {
 
 /** Resolves on any status; throws only when fetch itself fails. */
 export async function githubRequest(req: GithubRequest): Promise<GithubResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const res = await doFetch(`${req.apiUrl ?? GITHUB_API}${req.path}`, {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? GITHUB_API}${req.path}`,
     headers: {
       accept: "application/vnd.github+json",
       authorization: `Bearer ${req.token}`,
       "x-github-api-version": API_VERSION,
       "user-agent": "tellfix-integrations",
-      ...(req.body !== undefined ? { "content-type": "application/json" } : {}),
     },
-    body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    body: req.body,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 export function githubErrorMessage(status: number, body: unknown): string {
@@ -73,8 +63,4 @@ function describeError(e: unknown): string | null {
   const code = typeof e.code === "string" ? e.code : null;
   if (field && code) return `${field} ${code}`;
   return code ?? field;
-}
-
-export function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
