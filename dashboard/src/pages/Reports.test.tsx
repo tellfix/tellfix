@@ -1,6 +1,6 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project } from "@tellfix/shared";
@@ -79,7 +79,7 @@ async function mountReports(
   initialEntry?: string | { pathname: string; search?: string; state?: unknown },
   modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
 ) {
-  vi.spyOn(api, "listIssues").mockResolvedValue(issues);
+  vi.spyOn(api, "listIssues").mockImplementation(async (projectId) => issues.filter((i) => i.projectId === projectId));
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -661,6 +661,59 @@ describe("Reports", () => {
     expect(forgetSpy).toHaveBeenCalledWith("a");
     expect(forgetSpy).toHaveBeenCalledWith("b");
   });
+  it("undoes a bulk Assign by putting back each report's own assignee", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      { userId: "u1", email: "ada@example.com", name: "Ada", image: null, role: "owner", joinedAt: "2026-07-01T00:00:00.000Z" },
+      { userId: "u2", email: "alex@example.com", name: "Alex", image: null, role: "member", joinedAt: "2026-07-01T00:00:00.000Z" },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    const issues = [makeIssue(0, { id: "a", assigneeId: "u1" }), makeIssue(1, { id: "b" })];
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockResolvedValueOnce([
+        { ...issues[0]!, assigneeId: "u2" },
+        { ...issues[1]!, assigneeId: "u2" },
+      ])
+      .mockResolvedValueOnce([issues[0]!])
+      .mockResolvedValueOnce([issues[1]!]);
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=all");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    act(() => {
+      checkboxes[0]!.click();
+      checkboxes[1]!.click();
+    });
+    const assignBtn = [...host.querySelectorAll('[role="toolbar"] button')].find((b) =>
+      b.textContent.includes("Assign"),
+    );
+    expect(assignBtn).toBeDefined();
+    act(() => {
+      assignBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const alex = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes("Alex"));
+    await act(async () => {
+      alex?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenNthCalledWith(1, ["a", "b"], { assigneeId: "u2" });
+
+    const toasts = toast.getToasts();
+    const last = toasts[toasts.length - 1] as
+      | { title?: string; action?: { label: string; onClick: () => void } }
+      | undefined;
+    expect(last?.title).toBe("Assigned 2 reports");
+    await act(async () => {
+      last?.action?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenNthCalledWith(2, ["a"], { assigneeId: "u1" });
+    expect(triageSpy).toHaveBeenNthCalledWith(3, ["b"], { assigneeId: null });
+  });
+
   it("keeps search typing local and writes ?q= once typing rests", async () => {
     const issues = [
       makeIssue(0, { id: "c", text: "Checkout fails" }),
@@ -839,5 +892,34 @@ describe("Reports", () => {
       "a",
       "b",
     ]);
+  });
+
+  it("drops back to All when the picked filter's button isn't shown for this list", async () => {
+    // no report here has a recording, so ?filter=video would leave an empty
+    // list behind a button nobody can see to turn off
+    const issues = [makeIssue(1, { id: "a" }), makeIssue(2, { id: "b" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?filter=video");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(false);
+  });
+
+  it("drops unticked projects in the all view before the filter and search", async () => {
+    const issues = [
+      makeIssue(1, { id: "a1", projectId: "p1", text: "save button dead" }),
+      makeIssue(2, { id: "b1", projectId: "p2", text: "save fails" }),
+      makeIssue(3, { id: "b2", projectId: "p2", text: "other" }),
+    ];
+    const rendered = (host: HTMLElement) =>
+      [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+
+    const hidden = await mountReports(issues, null, "/projects/all?hide=p2");
+    expect(rendered(hidden.host)).toEqual(["a1"]);
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    hidden.host.remove();
+
+    const searched = await mountReports(issues, null, "/projects/all?hide=p1&q=save");
+    expect(rendered(searched.host)).toEqual(["b1"]);
   });
 });

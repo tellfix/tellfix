@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 

@@ -1,7 +1,7 @@
 import { type CSSProperties, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { SessionProvider } from "@hono/auth-js/react";
-import { RouterProvider } from "react-router-dom";
+import { RouterProvider } from "react-router/dom";
 import { Toaster } from "sonner";
 
 import "@tellfix/replay/styles.css";

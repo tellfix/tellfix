@@ -1,5 +1,5 @@
 import { PureComponent, useState, type ReactNode } from "react";
-import { isRouteErrorResponse, useLocation, useNavigate, useRouteError } from "react-router-dom";
+import { isRouteErrorResponse, useLocation, useNavigate, useRouteError } from "react-router";
 
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";

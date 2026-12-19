@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState, type SubmitEvent } from "react";
 import { signIn } from "@hono/auth-js/react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";

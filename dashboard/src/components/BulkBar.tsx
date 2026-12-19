@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { IssueTriagePatch } from "@tellfix/shared";
+import type { IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { cn } from "../lib/utils";
-import { PriorityMenu, StatusMenu } from "./TriageControls";
+import { AssigneeMenu, BulkTagMenu, PriorityMenu, StatusMenu } from "./TriageControls";
 
 /**
  * Shown while rows are ticked: one change for all of them.
@@ -19,6 +19,8 @@ export function BulkBar({
   total,
   busy,
   error,
+  members,
+  tags,
   onApply,
   onSelectAll,
   onClear,
@@ -30,6 +32,8 @@ export function BulkBar({
   total?: number;
   busy: boolean;
   error: string | null;
+  members?: readonly TeamMember[];
+  tags?: readonly ProjectTag[];
   onApply: (patch: IssueTriagePatch) => void;
   onSelectAll?: () => void;
   onClear: () => void;
@@ -87,6 +91,12 @@ export function BulkBar({
         )}
         <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
         <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
+        {members && members.length > 0 && (
+          <AssigneeMenu label="Assign" members={members} onChange={onApply} disabled={busy || !open} />
+        )}
+        {tags && tags.length > 0 && (
+          <BulkTagMenu label="Tags" tags={tags} onChange={onApply} disabled={busy || !open} />
+        )}
         {error && (
           <span title={error} className="min-w-0 truncate text-xs text-error">
             {error}
