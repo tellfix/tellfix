@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { appEventLogSchema, crashSchema, withoutTypedText } from "./app-events.ts";
 import { feedbackSchema } from "./schema.ts";
 
-/** Upload caps in bytes, one per file part. */
+/** Upload caps in bytes, one per part. */
 export interface IngestLimits {
   screenshotBytes: number;
   videoBytes: number;
@@ -13,10 +13,22 @@ export interface IngestLimits {
   eventsBytes: number;
   /** A native app's crash context (`crash`). */
   crashBytes: number;
+  /** The structured `json` part. Optional so a full set of limits written
+   *  before it existed still type-checks; absent means 2MB. */
+  jsonBytes?: number;
+  /** Optional ceiling on the entire multipart request body; when omitted,
+   *  derived from the sum of part limits plus modest framing overhead. */
+  totalBytes?: number;
 }
 
+/** The `json` part's cap when `IngestLimits.jsonBytes` is absent. The web
+ *  widget's largest is a few hundred KB (50 console lines of 2,000
+ *  characters, 50 requests, 20 errors, 10,000 characters of text, escaped and
+ *  UTF-8 encoded); this leaves room above that. */
+const DEFAULT_JSON_BYTES = 2 * 1024 * 1024;
+
 /** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash
- *  1MB each. */
+ *  1MB each, structured `json` part 2MB. */
 export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   screenshotBytes: 5 * 1024 * 1024,
   videoBytes: 50 * 1024 * 1024,
@@ -24,7 +36,31 @@ export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   audioBytes: 10 * 1024 * 1024,
   eventsBytes: 1024 * 1024,
   crashBytes: 1024 * 1024,
+  jsonBytes: DEFAULT_JSON_BYTES,
 };
+
+/** Modest multipart framing overhead (boundaries, part headers, and small
+ *  host-defined parts such as `context`). */
+const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+
+const utf8 = new TextEncoder();
+
+/** Maximum total multipart request body size in bytes for `limits`:
+ *  `limits.totalBytes` when set, otherwise the sum of all part limits plus
+ *  modest multipart framing overhead. */
+export function maxIngestBodyBytes(limits: IngestLimits): number {
+  if (limits.totalBytes !== undefined) return limits.totalBytes;
+  return (
+    limits.screenshotBytes +
+    limits.videoBytes +
+    limits.sessionBytes +
+    limits.audioBytes +
+    limits.eventsBytes +
+    limits.crashBytes +
+    (limits.jsonBytes ?? DEFAULT_JSON_BYTES) +
+    MULTIPART_OVERHEAD_BYTES
+  );
+}
 
 /** The file parts of an upload. A bug report needs at least one of a
  *  capture (screenshot, session recording, video, or an app's crash),
@@ -49,11 +85,48 @@ export interface IngestRejection {
   body: { error: string; issues?: z.core.$ZodIssue[] };
 }
 
+/** The raster image MIME types accepted for screenshots. SVG is excluded
+ *  because it can carry executable script. */
+export type RasterImageMime = "image/png" | "image/jpeg" | "image/webp";
+
+/** Detect a supported raster image format from its leading magic bytes, or
+ *  return null for anything else (including SVG, HTML, or truncated files). */
+export function detectRasterImageMime(bytes: Uint8Array): RasterImageMime | null {
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
 export type IngestResult =
   | {
       ok: true;
       payload: FeedbackPayload;
       files: IngestFiles;
+      /** The server-verified raster MIME type of `files.screenshot`, when present. */
+      screenshotMime?: RasterImageMime;
       /** The `events` part, read and checked: its envelope, and each
        *  event's `at` and `type`. An `input` event keeps only its `field`
        *  (never what was typed); other fields are as sent. Store this, not
@@ -75,6 +148,18 @@ export type IngestResult =
  * decision once it knows the payload.
  */
 export async function parseIngest(request: Request, limits: IngestLimits): Promise<IngestResult> {
+  // Fast-reject declared oversized bodies before buffering multipart data.
+  // Hosts behind Hono also enforce actual streamed bytes via `bodyLimit` for
+  // chunked requests without a `Content-Length` header.
+  const maxBodyBytes = maxIngestBodyBytes(limits);
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBodyBytes) {
+      return reject(413, "Body too large");
+    }
+  }
+
   let form: FormData;
   try {
     form = await request.formData();
@@ -85,6 +170,8 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   // --- structured json part ---
   const jsonRaw = form.get("json");
   if (typeof jsonRaw !== "string") return reject(400, "Missing json part");
+  const jsonLimit = limits.jsonBytes ?? DEFAULT_JSON_BYTES;
+  if (exceedsUtf8Bytes(jsonRaw, jsonLimit)) return reject(413, "json too large");
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonRaw);
@@ -100,9 +187,19 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
 
   // --- capture: a screenshot, a session recording, or a video ---
   const screenshot = file(form, "screenshot");
+  let screenshotMime: RasterImageMime | undefined;
   if (screenshot) {
-    if (!screenshot.type.startsWith("image/")) return reject(400, "screenshot must be an image");
+    // The bytes decide the format, not the declared type: a client that says
+    // image/jpg, or labels a JPEG image/png, still gets its report through,
+    // and an SVG or HTML page calling itself image/png does not.
+    if (!screenshot.type.toLowerCase().startsWith("image/")) {
+      return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
+    }
     if (screenshot.size > limits.screenshotBytes) return reject(413, "screenshot too large");
+    const header = new Uint8Array(await screenshot.slice(0, 12).arrayBuffer());
+    const detectedMime = detectRasterImageMime(header);
+    if (!detectedMime) return reject(400, "screenshot must be a PNG, JPEG, or WebP image");
+    screenshotMime = detectedMime;
   }
 
   const video = file(form, "video");
@@ -115,7 +212,11 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   if (session && session.size > limits.sessionBytes) return reject(413, "session too large");
 
   // --- audio (optional) ---
-  const audio = file(form, "audio");
+  // An empty clip (a recorder that handed over nothing) is no clip: the rest
+  // of the report still goes through, and one with nothing else is refused
+  // below like any report without content.
+  const audioPart = file(form, "audio");
+  const audio = audioPart && audioPart.size > 0 ? audioPart : undefined;
   if (audio) {
     if (!audio.type.startsWith("audio/")) return reject(400, "audio must be an audio file");
     if (audio.size > limits.audioBytes) return reject(413, "audio too large");
@@ -158,6 +259,7 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
     ok: true,
     payload: feedback,
     files: { screenshot, video, session, audio, events, crash: crashFile },
+    ...(screenshotMime && { screenshotMime }),
     ...(eventLog && { events: eventLog }),
     ...(crash && { crash }),
     form,
@@ -187,6 +289,12 @@ async function readJson<T>(
 function file(form: FormData, name: string): File | undefined {
   const value = form.get(name);
   return value instanceof File ? value : undefined;
+}
+
+function exceedsUtf8Bytes(text: string, maxBytes: number): boolean {
+  if (text.length > maxBytes) return true;
+  if (text.length * 3 <= maxBytes) return false;
+  return utf8.encode(text).byteLength > maxBytes;
 }
 
 function reject(status: 400 | 413, error: string): IngestRejection {

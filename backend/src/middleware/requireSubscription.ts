@@ -1,5 +1,6 @@
 import { createMiddleware } from "hono/factory";
 
+import { cachedTeamsWithAccess, teamsOf } from "../lib/access.ts";
 import { accountHasAccess, userCoveredByTeam } from "../lib/billing.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -29,6 +30,11 @@ export const requireSubscription = createMiddleware<AppEnv>(async (c, next) => {
   const { billing } = deps;
   if (!billing) return next();
   if (await accountHasAccess(billing, uid, token?.email)) return next();
-  if (await userCoveredByTeam(deps, uid)) return next();
+  // Request-memoized, so the route behind this reuses the Teams and answers.
+  const covered = await userCoveredByTeam(deps, uid, {
+    teamIdsOf: async (id) => (await teamsOf(c, id)).map((t) => t.id),
+    teamsWithAccess: (ids) => cachedTeamsWithAccess(c, ids),
+  });
+  if (covered) return next();
   return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
 });

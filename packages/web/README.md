@@ -9,6 +9,7 @@ fits your app; every entry is the same version of the same code.
 | `@tellfix/web/react` | React, Next.js (App and Pages Router), React Router | `<Tellfix />` and `useTellfix()` |
 | `@tellfix/web/core` | a feedback UI of your own | the capture engine: screenshots, marks, recording, the `Transport` |
 | `@tellfix/web/ui`, `/markup` | your own flow from our screens | every screen, and the markup step on its own |
+| `@tellfix/web/build`, `/names-loader` | your build config (Vite, Next.js, webpack) | keeps React component names in a production build: see [Component names in production builds](#component-names-in-production-builds) |
 
 A page with no build step uses the script tag instead, which needs no
 install: see the [install guides](https://tellfix.app/install). All of them open the same widget
@@ -227,6 +228,67 @@ components too.
 
 On the Pages Router, `<Tellfix />` goes in `pages/_app.tsx` beside
 `<Component />`.
+
+### Component names in production builds
+
+A report names the React components under what the user marked, such as
+`SettingsPage › BillingCard › SaveButton`. React knows a component only by
+its function's name, and a production build's minifier renames functions, so
+without help a production report says `a › b`. `@tellfix/web/build` keeps
+the names. It runs in your build, never in the page. It adds
+`Component.displayName = "Component"` after each component that one of your
+`.jsx` or `.tsx` files declares at its top level. A minifier leaves strings
+alone, so the names survive. Files in `node_modules` and `"use server"`
+files are left out, and a `displayName` you set yourself is kept.
+
+Vite (`vite build` only; `vite dev` keeps names anyway):
+
+```ts
+// vite.config.ts
+import react from "@vitejs/plugin-react";
+import { tellfixNames } from "@tellfix/web/build";
+import { defineConfig } from "vite";
+
+export default defineConfig({ plugins: [react(), tellfixNames()] });
+```
+
+Next.js 16 or later, with Turbopack (the default) or `next build --webpack`.
+It wraps your config, an object or a function of the phase, and adds a
+loader for your own files in the browser bundle of a production build. On a
+Pages Router page with `getServerSideProps`, `getStaticProps` or
+`getStaticPaths`, only the components the page exports are named, so nothing
+those functions use alone is pulled into the browser bundle:
+
+```ts
+// next.config.ts
+import type { NextConfig } from "next";
+import { withTellfixNames } from "@tellfix/web/build";
+
+const nextConfig: NextConfig = {
+  // your config
+};
+
+export default withTellfixNames(nextConfig);
+```
+
+webpack, or anything else that runs webpack loaders:
+
+```js
+// webpack.config.js, in module.rules
+{ test: /\.[jt]sx$/, exclude: /node_modules/, enforce: "pre", use: ["@tellfix/web/names-loader"] }
+```
+
+`tellfixNames({ include: /\.(jsx|tsx|js)$/ })` also names components in other
+files, such as `.js` files that contain JSX. Only components declared at the
+top level of a module are named: one made inside a function, or written by a
+factory such as `styled.div`, keeps whatever name the minifier gives it.
+Name those by hand: `Card.displayName = "Card"`.
+
+You can also keep names with your bundler's own settings and no plugin. This
+keeps every function's name, your dependencies' too, so the bundle grows more:
+in Vite 8, `build.rolldownOptions.output.keepNames: true`; in Vite 7 or
+earlier and esbuild, `keepNames: true`; with Terser, `keep_fnames: true` and
+`keep_classnames: true`.
 
 ## A UI of your own
 

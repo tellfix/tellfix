@@ -143,7 +143,8 @@ export default defineSchema({
     // an imported issue by where it came from: one per (source, id)
     .index("by_project_import", ["projectId", "importSource", "importId"])
     .index("by_feature", ["featureId"])
-    .index("by_duplicate_of", ["duplicateOf"]),
+    .index("by_duplicate_of", ["duplicateOf"])
+    .index("by_assignee", ["assigneeId"]),
 
   // An upload's Idempotency-Key and the issue it made (src/store/types.ts,
   // IssueStore.create). Removed with the project (projects.remove).
@@ -168,6 +169,59 @@ export default defineSchema({
     to: nullable(v.string()),
     createdAt: v.number(),
   }).index("by_issue", ["issueId", "createdAt"]),
+
+  // Normalized project-level tags governed by team admins.
+  projectTags: defineTable({
+    id: v.string(),
+    projectId: v.string(),
+    name: v.string(),
+    slug: v.string(),
+    description: nullable(v.string()),
+    createdAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_project", ["projectId"])
+    .index("by_project_slug", ["projectId", "slug"]),
+
+  // Join table linking issues to normalized project tags.
+  issueTags: defineTable({
+    issueId: v.string(),
+    tagId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_issue", ["issueId"])
+    .index("by_tag", ["tagId"])
+    .index("by_issue_tag", ["issueId", "tagId"]),
+
+  // One-level threaded internal discussions on issues.
+  issueComments: defineTable({
+    id: v.string(),
+    issueId: v.string(),
+    // the issue's project, so the "unresolved" filter reads a project's open
+    // threads in one index range instead of one query per issue
+    projectId: v.string(),
+    authorId: nullable(v.string()),
+    parentCommentId: nullable(v.string()),
+    body: v.string(),
+    resolvedAt: nullable(v.number()),
+    resolvedBy: nullable(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_issue", ["issueId", "createdAt"])
+    .index("by_parent", ["parentCommentId"])
+    .index("by_project_open_root", ["projectId", "parentCommentId", "resolvedAt"]),
+
+  // Teammates @mentioned in comments.
+  commentMentions: defineTable({
+    commentId: v.string(),
+    mentionedUserId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_comment", ["commentId"])
+    .index("by_user", ["mentionedUserId"])
+    .index("by_comment_user", ["commentId", "mentionedUserId"]),
 
   connections: defineTable({
     id: v.string(),

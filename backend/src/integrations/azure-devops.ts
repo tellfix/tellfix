@@ -16,7 +16,7 @@ import type {
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Azure DevOps: a connection's token, sealed at rest,
 // and a stored destination turned into what @tellfix/integrations
@@ -117,11 +117,6 @@ function shapeOf(item: AzureDevopsWorkItemConfig, team: string): AzureDevopsWork
   };
 }
 
-type PreparedDestination =
-  | { ok: true; config: AzureDevopsDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };
-
 /**
  * What the dashboard picked, completed with what only Azure DevOps knows
  * (where each type's report goes, whether it has a Priority) and proved by a
@@ -132,14 +127,13 @@ export async function prepareDestination(
   settings: AzureDevopsSettings,
   conn: ConnectionRecord,
   input: DestinationInputs["azure-devops"],
-): Promise<PreparedDestination> {
+): Promise<PreparedDestination<AzureDevopsDestinationConfig>> {
   let auth: AzureDevopsAuth;
   try {
     auth = await authFor(settings, conn);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
+    return unreadableDestination(conn, err);
   }
   const organization = organizationOf(conn);
   let types: [AzureDevopsWorkItemTypeInfo, AzureDevopsWorkItemTypeInfo];
