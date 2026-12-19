@@ -127,6 +127,9 @@ export interface SubmitInput {
   /** The user asked for a coding agent to take this report: sent as
    *  `metadata.forAgent`, which the CLI and MCP tools filter on. */
   forAgent?: boolean;
+  /** Reporter email captured by the widget when the host app did not identify
+   *  the visitor with an email. Never overwrites a host identity email. */
+  email?: string;
 }
 
 /** What a draft borrows from its `Tellfix` instance. */
@@ -272,7 +275,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
   /** Build the report and hand it to the transport, for the run `r`. */
   const send = async (
-    { text, audio, kind = "bug", importance, forAgent }: SubmitInput,
+    { text, audio, kind = "bug", importance, forAgent, email }: SubmitInput,
     r: number,
   ): Promise<SubmitResult> => {
     const screenshot = await pickScreenshot(pending, shot);
@@ -288,6 +291,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           : "Nothing to send - record a note or add a description",
       );
     }
+    const hostIdentity = ctx.identity();
+    const hostEmail = hostIdentity?.email?.trim();
+    const capturedEmail = email?.trim();
+    const identity = !hostEmail && capturedEmail ? { ...hostIdentity, email: capturedEmail } : hostIdentity;
     const report: Report = {
       ...(feature && { kind, importance }),
       text: body,
@@ -296,7 +303,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
         trail: feature ? undefined : (held === null ? ctx.trail?.() : held)?.(),
-        identity: ctx.identity(),
+        identity,
         fields: ctx.fields(),
         selector: region?.selector,
         comment: comment ?? undefined,

@@ -6,8 +6,10 @@ import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
+import { isValidEmail } from "../lib/email-validation.ts";
 import { embedIssue } from "../lib/embeddings.ts";
 import { cropRegion } from "../lib/crop.ts";
+import { sendIngestEmails } from "../lib/lifecycle-emails.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
 import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
@@ -67,9 +69,14 @@ function originAllowed(project: ProjectRecord, origin: string | undefined): bool
   return !origin || project.allowedOrigins.length === 0 || isOriginAllowed(origin, project.allowedOrigins);
 }
 
-/** Whether the host app said who is reporting. */
-function hasIdentity(identity: CapturedMetadata["identity"]): boolean {
-  return !!identity && Object.values(identity).some((value) => typeof value === "string" && value.trim() !== "");
+/** Whether the host app identified the reporter (id or name, not just a
+ *  widget-captured email). */
+function hasHostIdentity(identity: CapturedMetadata["identity"]): boolean {
+  if (!identity) return false;
+  return (
+    (typeof identity.id === "string" && identity.id.trim() !== "") ||
+    (typeof identity.name === "string" && identity.name.trim() !== "")
+  );
 }
 
 // Asked by the widget as it loads: should it show on this page view, and does
@@ -95,7 +102,7 @@ ingest.post(
   const now = new Date();
   const review = await checkReview(store, project, parsed.data.reviewToken, now);
   if (review.link) await touchLink(store, review.link, now);
-  return c.json<WidgetAccess>(widgetAccess(review));
+  return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
   },
 );
 
@@ -134,20 +141,37 @@ ingest.post("/", async (c) => {
       403,
     );
   }
+  // Validate reporter email syntax when provided.
+  const rawEmail = feedback.metadata.identity?.email?.trim();
+  if (rawEmail && !isValidEmail(rawEmail)) {
+    return c.json({ error: "Invalid reporter email address" }, 400);
+  }
+
   // A review link's token left in the page address (a widget that didn't
   // take it off) would hand a working link to everyone who reads the report
   // or its tickets: it never gets stored.
   const page: CapturedMetadata = { ...feedback.metadata, url: stripReviewToken(feedback.metadata.url) };
   // The schema already drops a `reviewLink` the widget sent; only a link that
   // works here puts one on the report. A reviewer the host app hasn't
-  // identified is named by their link.
+  // identified is named by their link, and a verified link's email is never
+  // overwritten by an unverified widget-captured email.
   const metadata = review.link
     ? {
         ...page,
         reviewLink: reportReviewLink(review.link),
-        identity: hasIdentity(page.identity)
-          ? page.identity
-          : { name: review.link.name, ...(review.link.email && { email: review.link.email }) },
+        identity: hasHostIdentity(page.identity)
+          ? {
+              ...page.identity,
+              ...(!page.identity?.email?.trim() && review.link.email ? { email: review.link.email } : {}),
+            }
+          : {
+              name: review.link.name,
+              ...(review.link.email
+                ? { email: review.link.email }
+                : rawEmail
+                  ? { email: rawEmail }
+                  : {}),
+            },
       }
     : page;
 
@@ -342,6 +366,10 @@ export async function acceptReport(
         ]),
       ),
     );
+  }
+
+  if (project.sendReceiptEmail || project.teamAlertEmails.length > 0) {
+    runInBackground(c, sendIngestEmails(deps, project, record));
   }
 
   return { id: issueId, created: true };

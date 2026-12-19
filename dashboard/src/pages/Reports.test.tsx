@@ -33,6 +33,10 @@ function makeProject(id = "p1", name = "Acme App"): Project {
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
   };

@@ -17,7 +17,8 @@ import {
   type SubmitInput,
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
-import type { TriggerMode } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
+import { loadReporterEmail, saveReporterEmail } from "./lib/email.ts";
 import {
   canStart,
   formMounted,
@@ -49,6 +50,8 @@ export function App({
   draggable = true,
   components = {},
   caption,
+  emailCapture = "off",
+  reviewerEmail,
 }: {
   tellfix: Tellfix;
   /** The shadow host: left out of screenshots. */
@@ -67,6 +70,10 @@ export function App({
   components?: WidgetComponents;
   /** A line under each panel's title: which project reports go to. */
   caption?: string;
+  /** Whether to ask unauthenticated visitors for an email address. */
+  emailCapture?: EmailCaptureMode;
+  /** Verified email from a review link, when present (suppresses prompt). */
+  reviewerEmail?: string;
 }) {
   const Launcher = components.Launcher ?? builtIn.Launcher;
   const Chooser = components.Chooser ?? builtIn.Chooser;
@@ -259,12 +266,32 @@ export function App({
     };
   }, [ui, reset, dispatch, startMarkup, startRecord, startFeature, startComment]);
 
+  // Track whether the host app has identified the visitor with an email.
+  // When either `Tellfix.identify({ email })` or a verified review link email
+  // is present, the widget hides its own email input.
+  const subscribeIdentity = useCallback(
+    (cb: () => void) => tellfix.subscribeIdentity?.(cb) ?? noopUnsubscribe,
+    [tellfix],
+  );
+  const getHostEmail = useCallback(() => tellfix.getIdentity?.()?.email?.trim() || undefined, [tellfix]);
+  const hostEmail = useSyncExternalStore(subscribeIdentity, getHostEmail, getNoEmailOnServer);
+  const effectiveEmailMode: EmailCaptureMode = hostEmail || reviewerEmail?.trim() ? "off" : emailCapture;
+  const [savedEmail, setSavedEmail] = useState<string>(loadReporterEmail);
+
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
       const { run } = flowRef.current;
       if (!dispatch({ type: "submit" })) return;
+      const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
       try {
-        const { id } = await draft.submit(input);
+        const { id } = await draft.submit({
+          ...input,
+          ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
+        });
+        if (trimmedEmail) {
+          saveReporterEmail(trimmedEmail);
+          setSavedEmail(trimmedEmail);
+        }
         onSent?.(id ?? "");
         dispatch({ type: "sent", run, issueId: id ?? "" });
       } catch (e) {
@@ -272,15 +299,15 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch],
+    [draft, dispatch, effectiveEmailMode],
   );
 
   const sendComment = useCallback(
-    (text: string, audio: Blob | null) => {
+    (text: string, audio: Blob | null, email?: string) => {
       const at = pointed.current;
       const page = pageOf();
       // The site's call, not the visitor's: they may not know an agent exists.
-      void send({ text, audio, forAgent: commentsForAgent }, (id) => {
+      void send({ text, audio, forAgent: commentsForAgent, email }, (id) => {
         // Sent: a fresh draft for the next comment, which the user picks now.
         draft.cancel();
         pointed.current = null;
@@ -385,6 +412,8 @@ export function App({
             onUnpick={unpickComment}
             onSubmit={sendComment}
             onCancel={reset}
+            emailMode={effectiveEmailMode}
+            defaultEmail={savedEmail}
           />
         </div>
       )}
@@ -398,8 +427,10 @@ export function App({
             captureFailed={report.screenshotFailed}
             position={corner}
             onCancel={reset}
-            onSubmit={(text, audio) => void send({ text, audio })}
+            onSubmit={(text, audio, email) => void send({ text, audio, email })}
             caption={caption}
+            emailMode={effectiveEmailMode}
+            defaultEmail={savedEmail}
           />
         </div>
       )}
@@ -413,10 +444,12 @@ export function App({
             onScreenshot={startMarkup}
             onRemoveScreenshot={dropScreenshot}
             onCancel={reset}
-            onSubmit={(text, audio, importance) =>
-              void send({ text, audio, kind: "feature", importance })
+            onSubmit={(text, audio, importance, email) =>
+              void send({ text, audio, kind: "feature", importance, email })
             }
             caption={caption}
+            emailMode={effectiveEmailMode}
+            defaultEmail={savedEmail}
           />
         </div>
       )}
@@ -452,6 +485,9 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
   useDismissLayer(active, onDismiss, 0);
   return null;
 }
+
+const noopUnsubscribe = () => {};
+const getNoEmailOnServer = () => undefined;
 
 /**
  * While a panel is up the widget is a dialog over the page, and says so on the

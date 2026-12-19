@@ -7,6 +7,7 @@ import {
   apiTokens,
   deliveries,
   deviceGrants,
+  emailUnsubscribes,
   features,
   ingestKeys,
   integrationConnections,
@@ -353,10 +354,33 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
             ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
             ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
+            ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
+            ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
+            ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
+            ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
           })
           .where(eq(projects.id, id))
           .returning();
         return row ?? null;
+      },
+      async isEmailUnsubscribed(projectId, email) {
+        const [row] = await db
+          .select({ email: emailUnsubscribes.email })
+          .from(emailUnsubscribes)
+          .where(
+            and(
+              eq(emailUnsubscribes.projectId, projectId),
+              eq(emailUnsubscribes.email, email.trim().toLowerCase()),
+            ),
+          )
+          .limit(1);
+        return row !== undefined;
+      },
+      async unsubscribeEmail(projectId, email) {
+        await db
+          .insert(emailUnsubscribes)
+          .values({ projectId, email: email.trim().toLowerCase() })
+          .onConflictDoNothing();
       },
       async delete(id) {
         await db.delete(projects).where(eq(projects.id, id));
@@ -462,6 +486,12 @@ export function createPostgresStore(db: DB): FullStore {
               ? { audioTranscriptStatus: outcome.status, ...(text !== undefined && { audioTranscript: text }) }
               : { videoTranscriptStatus: outcome.status, ...(text !== undefined && { videoTranscript: text }) },
           )
+          .where(eq(issues.id, id));
+      },
+      async markEmailSent(id, kind, at) {
+        await db
+          .update(issues)
+          .set(kind === "receipt" ? { receiptEmailSentAt: at } : { resolutionEmailSentAt: at })
           .where(eq(issues.id, id));
       },
     },

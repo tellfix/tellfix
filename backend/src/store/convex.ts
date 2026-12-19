@@ -98,6 +98,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async update(id, patch) {
         return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
       },
+      async isEmailUnsubscribed(projectId, email) {
+        return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
+      },
+      async unsubscribeEmail(projectId, email) {
+        await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
+      },
       async delete(id) {
         await convex.mutation(api.projects.remove, { id });
       },
@@ -143,6 +149,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           status: outcome.status,
           ...(outcome.status === "done" && { text: outcome.text }),
         });
+      },
+      async markEmailSent(id, kind, at) {
+        await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },
     },
 
@@ -546,12 +555,30 @@ function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): Te
 }
 
 function toProject(
-  row: Stamped<Omit<ProjectRecord, "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey">, "createdAt"> & {
+  row: Stamped<
+    Omit<
+      ProjectRecord,
+      | "key"
+      | "teamId"
+      | "allowedApps"
+      | "sentryOrg"
+      | "aiKey"
+      | "emailCapture"
+      | "sendReceiptEmail"
+      | "sendResolutionEmail"
+      | "teamAlertEmails"
+    >,
+    "createdAt"
+  > & {
     key: string;
     teamId?: string;
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
+    emailCapture?: ProjectRecord["emailCapture"];
+    sendReceiptEmail?: boolean;
+    sendResolutionEmail?: boolean;
+    teamAlertEmails?: string[];
   },
 ): ProjectRecord {
   return {
@@ -563,6 +590,10 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    emailCapture: row.emailCapture ?? "off",
+    sendReceiptEmail: row.sendReceiptEmail ?? false,
+    sendResolutionEmail: row.sendResolutionEmail ?? false,
+    teamAlertEmails: row.teamAlertEmails ?? [],
     createdAt: new Date(row.createdAt),
   };
 }
@@ -586,6 +617,8 @@ type IssueDoc = Omit<
   | "embedding"
   | "importSource"
   | "importId"
+  | "receiptEmailSentAt"
+  | "resolutionEmailSentAt"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
@@ -595,9 +628,23 @@ type IssueDoc = Omit<
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    receiptEmailSentAt?: number | null;
+    resolutionEmailSentAt?: number | null;
   };
 
-function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, embedding, importSource, importId, ...row }: IssueDoc): IssueRecord {
+function toIssue({
+  status,
+  priority,
+  closeReason,
+  statusChangedAt,
+  duplicateOf,
+  embedding,
+  importSource,
+  importId,
+  receiptEmailSentAt,
+  resolutionEmailSentAt,
+  ...row
+}: IssueDoc): IssueRecord {
   return {
     ...row,
     duplicateOf: duplicateOf ?? null,
@@ -615,6 +662,8 @@ function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, 
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
     statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
+    receiptEmailSentAt: receiptEmailSentAt == null ? null : new Date(receiptEmailSentAt),
+    resolutionEmailSentAt: resolutionEmailSentAt == null ? null : new Date(resolutionEmailSentAt),
   };
 }
 

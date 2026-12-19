@@ -225,6 +225,13 @@
       "when": 1797520914066,
       "tag": "0031_webhook_auto_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797520915000,
+      "tag": "0032_email_capture_and_lifecycle",
+      "breakpoints": true
     }
   ]
 }

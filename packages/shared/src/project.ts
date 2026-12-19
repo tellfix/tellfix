@@ -11,6 +11,9 @@ export type TriggerMode = "floating" | "manual";
 /** The widget's colours: `system` follows the visitor's OS setting. */
 export type WidgetTheme = "dark" | "light" | "system";
 
+/** Whether the widget asks unauthenticated visitors for an email address. */
+export type EmailCaptureMode = "off" | "optional" | "required";
+
 /** A customer's project as rendered in the dashboard. */
 export interface Project {
   id: string;
@@ -26,6 +29,16 @@ export interface Project {
    *  from a report to its Sentry event, replay and trace. Set in Settings, or
    *  by connecting Sentry. */
   sentryOrg?: string;
+  /** Whether the widget asks unauthenticated visitors for their email before
+   *  sending. Default `"off"`. */
+  emailCapture: EmailCaptureMode;
+  /** Send an automated confirmation email to reporters who supply an email. */
+  sendReceiptEmail: boolean;
+  /** Send an automated update email to reporters when their issue is resolved. */
+  sendResolutionEmail: boolean;
+  /** Team email addresses that receive an alert when a new report arrives
+   *  (capped at 20 addresses per project). */
+  teamAlertEmails: string[];
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601

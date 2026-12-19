@@ -19,6 +19,7 @@ import { SlackDestination } from "../components/SlackDestination";
 import { WebhookDestination } from "../components/WebhookDestination";
 import { DiscordDestination, TeamsDestination } from "../components/ChatDestination";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { NotificationsEditor } from "../components/NotificationsEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
@@ -259,6 +260,19 @@ export function Settings() {
 
           {has("reviewLinks") && <ReviewLinksSection project={project} admin />}
 
+          <SettingsSection
+            variant="heading"
+            label="Notifications"
+            hint="Capture visitor emails in the widget and send automated updates."
+          >
+            <NotificationsEditor
+              key={`notifications:${project.id}`}
+              project={project}
+              admin
+              onChange={setProject}
+            />
+          </SettingsSection>
+
           {has("integrations") && (
             <SettingsSection variant="heading" label="Destinations" hint="Where every new report is filed, as soon as it arrives.">
               <div className="space-y-2.5">
@@ -373,6 +387,20 @@ export function Settings() {
         </SettingsSection>
       )}
       {!admin && has("reviewLinks") && <ReviewLinksSection project={project} admin={false} />}
+      {!admin && (
+        <SettingsSection
+          variant="heading"
+          label="Notifications"
+          hint="Capture visitor emails in the widget and send automated updates. Team admins change notification settings."
+        >
+          <NotificationsEditor
+            key={`notifications:${project.id}`}
+            project={project}
+            admin={false}
+            onChange={setProject}
+          />
+        </SettingsSection>
+      )}
     </SettingsPage>
   );
 }

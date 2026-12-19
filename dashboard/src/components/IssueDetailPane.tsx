@@ -71,20 +71,35 @@ function TriageBar({
   issue,
   busy,
   error,
+  notifyReporter,
+  onNotifyReporterChange,
   onChange,
   onQuick,
 }: {
   issue: Issue;
   busy: boolean;
   error: string | null;
+  notifyReporter: boolean;
+  onNotifyReporterChange: (next: boolean) => void;
   onChange: (patch: IssueTriagePatch) => void;
   /** Accept and Resolve: the triage decisions, which move on to the next report. */
   onQuick: (patch: IssueTriagePatch) => void;
 }) {
   const done = issue.status === "resolved" || issue.status === "closed";
+  const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
+  const withNotify = (patch: IssueTriagePatch): IssueTriagePatch =>
+    patch.status === "resolved" && hasReporterEmail && !notifyReporter
+      ? { ...patch, notifyReporter: false }
+      : patch;
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      <StatusMenu status={issue.status} closeReason={issue.closeReason ?? undefined} onChange={onChange} disabled={busy} shortcut="s" />
+      <StatusMenu
+        status={issue.status}
+        closeReason={issue.closeReason ?? undefined}
+        onChange={(patch) => onChange(withNotify(patch))}
+        disabled={busy}
+        shortcut="s"
+      />
       <PriorityMenu priority={issue.priority} onChange={onChange} disabled={busy} shortcut="p" />
       {issue.status === "closed" && issue.closeReason && (
         <span className="text-xs text-muted">{closeReasonLabel(issue.closeReason)}</span>
@@ -95,9 +110,26 @@ function TriageBar({
         </Button>
       )}
       {!done && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "resolved" })}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => onQuick(withNotify({ status: "resolved" }))}
+        >
           <Check /> Resolve <kbd className="text-xs text-muted">E</kbd>
         </Button>
+      )}
+      {!done && hasReporterEmail && (
+        <label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted select-none hover:text-default">
+          <input
+            type="checkbox"
+            checked={notifyReporter}
+            disabled={busy}
+            onChange={(e) => onNotifyReporterChange(e.target.checked)}
+            className="size-3.5 accent-[var(--bg-brand)]"
+          />
+          Notify reporter
+        </label>
       )}
       {done && (
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onChange({ status: "open" })}>
@@ -184,6 +216,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [notifyReporter, setNotifyReporter] = useState(true);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -383,12 +416,16 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       if (!issue || !triageOn) return;
       if (key === "a" && issue.status === "new") quickTriage({ status: "open" });
       if (key === "e" && issue.status !== "resolved" && issue.status !== "closed") {
-        quickTriage({ status: "resolved" });
+        const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
+        quickTriage({
+          status: "resolved",
+          ...(hasReporterEmail && !notifyReporter ? { notifyReporter: false } : {}),
+        });
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [issue, triageOn, quickTriage, next, prev, queue, navigate]);
+  }, [issue, triageOn, quickTriage, notifyReporter, next, prev, queue, navigate]);
 
   // Fetched fresh even when the cache painted it: it may have changed since.
   // Gated like the poll, so a change made here in the meantime isn't undone.
@@ -530,6 +567,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             issue={issue}
             busy={triage.busy}
             error={triage.error}
+            notifyReporter={notifyReporter}
+            onNotifyReporterChange={setNotifyReporter}
             onChange={(patch) => void changeTriage(patch)}
             onQuick={quickTriage}
           />
@@ -624,7 +663,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         </div>
 
         <aside className="min-w-0">
-          <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} />
+          <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} emails={issue.emails} />
 
           {/* status is only set when transcription ran; "done" implies text */}
           {transcript && (

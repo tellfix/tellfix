@@ -6,6 +6,7 @@ import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
+import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
@@ -34,6 +35,8 @@ const triageSchema = z
     closeReason: z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"]).nullable().optional(),
     /** Merge into this report: closes as a duplicate pointing there. */
     duplicateOf: z.string().min(1).nullable().optional(),
+    /** When resolving, set false to suppress the automated resolution email. */
+    notifyReporter: z.boolean().optional(),
   })
   .refine(
     (p) =>
@@ -124,9 +127,10 @@ export const triageRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const parsed = triageSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
-    const error = triageError(access.issue, parsed.data);
+    const { notifyReporter, ...triageInput } = parsed.data;
+    const error = triageError(access.issue, triageInput);
     if (error) return c.json({ error }, 400);
-    const patch = await mergeTarget(c, [access.issue], parsed.data);
+    const patch = await mergeTarget(c, [access.issue], triageInput);
     if (patch instanceof Response) return patch;
     const triage = requireModule(c.get("store"), "triage");
     const [row] = await triage.apply([access.issue.id], patch, access.uid);
@@ -137,6 +141,9 @@ export const triageRoute = new Hono<AppEnv>()
       c,
       sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
     );
+    if (access.issue.status !== "resolved" && row.status === "resolved" && notifyReporter !== false) {
+      runInBackground(c, sendResolutionEmail(deps, access.project, row));
+    }
     return c.json(await toIssue(row, deps.storage, undefined, access.project.sentryOrg));
   })
   .patch("/", async (c) => {
@@ -153,16 +160,17 @@ export const triageRoute = new Hono<AppEnv>()
     const before = new Map<string, IssueStatus>();
     const sentryOrgs = new Map<string, string | null>();
     const found: IssueRecord[] = [];
+    const { notifyReporter, ...triageInput } = parsed.data.patch;
     for (const id of unique) {
       const issue = access.issues.get(id);
       if (!issue) return c.json({ error: "Not found" }, 404);
-      const error = triageError(issue, parsed.data.patch);
+      const error = triageError(issue, triageInput);
       if (error) return c.json({ error, id }, 400);
       before.set(id, issue.status);
       sentryOrgs.set(id, access.projects.get(issue.projectId)?.sentryOrg ?? null);
       found.push(issue);
     }
-    const patch = await mergeTarget(c, found, parsed.data.patch);
+    const patch = await mergeTarget(c, found, triageInput);
     if (patch instanceof Response) return patch;
     const updated = await requireModule(c.get("store"), "triage").apply(unique, patch, access.uid);
     const deps = c.get("deps");
@@ -178,6 +186,20 @@ export const triageRoute = new Hono<AppEnv>()
         { type: "user", id: uid },
       ),
     );
+    if (notifyReporter !== false) {
+      const newlyResolved = updated.filter((row) => before.get(row.id) !== "resolved" && row.status === "resolved");
+      if (newlyResolved.length > 0) {
+        runInBackground(
+          c,
+          Promise.all(
+            newlyResolved.map((row) => {
+              const project = access.projects.get(row.projectId);
+              return project ? sendResolutionEmail(deps, project, row) : Promise.resolve();
+            }),
+          ),
+        );
+      }
+    }
     return c.json(
       await Promise.all(updated.map((row) => toIssue(row, deps.storage, undefined, sentryOrgs.get(row.id)))),
     );

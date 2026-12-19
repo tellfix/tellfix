@@ -9,6 +9,7 @@ import {
   deliveryStatus,
   destinationConfig,
   deviceGrantStatus,
+  emailCaptureMode,
   inviteRole,
   issueEventKind,
   featureFields,
@@ -115,6 +116,10 @@ export default defineSchema({
     // The project's own OpenAI key, sealed by the backend, for duplicate
     // detection. Absent or null without one.
     aiKey: v.optional(nullable(v.string())),
+    emailCapture: v.optional(emailCaptureMode),
+    sendReceiptEmail: v.optional(v.boolean()),
+    sendResolutionEmail: v.optional(v.boolean()),
+    teamAlertEmails: v.optional(v.array(v.string())),
     createdAt: v.number(),
     // Kept up to date by issues.create and project deletion, so listing
     // projects never reads every issue.
@@ -341,4 +346,11 @@ export default defineSchema({
     key: v.string(),
     storageId: v.id("_storage"),
   }).index("by_key", ["key"]),
+
+  // Reporters who clicked a one-click unsubscribe link for a project.
+  emailUnsubscribes: defineTable({
+    projectId: v.string(),
+    email: v.string(),
+    createdAt: v.number(),
+  }).index("by_project_email", ["projectId", "email"]),
 });

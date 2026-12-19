@@ -34,6 +34,10 @@ describe("toProject", () => {
       allowedApps: ["com.acme.app"],
       sentryOrg: null,
       aiKey: null,
+      emailCapture: "off",
+      sendReceiptEmail: false,
+      sendResolutionEmail: false,
+      teamAlertEmails: [],
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
     const team = { id: "t1", name: "Acme", role: "member" as const };
@@ -44,6 +48,10 @@ describe("toProject", () => {
       allowedOrigins: ["a.com"],
       allowedApps: ["com.acme.app"],
       aiKey: false,
+      emailCapture: "off",
+      sendReceiptEmail: false,
+      sendResolutionEmail: false,
+      teamAlertEmails: [],
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });
@@ -83,6 +91,8 @@ describe("toIssue", () => {
     metadata,
     importSource: null,
     importId: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
   };
 
   it("says where an imported issue came from, and nothing for one the widget sent", async () => {

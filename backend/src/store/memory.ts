@@ -13,6 +13,9 @@ export function createMemoryStore(): Store {
   const issues: IssueRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
+  // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
+  const unsubscribes = new Set<string>();
+  const unsubKey = (projectId: string, email: string) => `${projectId} ${email.trim().toLowerCase()}`;
   const keyOf = (projectId: string, key: string) => `${projectId} ${key}`;
   const earlier = (projectId: string, once: IdempotencyKey) => {
     const used = keys.get(keyOf(projectId, once.key));
@@ -42,6 +45,10 @@ export function createMemoryStore(): Store {
           allowedApps: [...(input.allowedApps ?? [])],
           sentryOrg: null,
           aiKey: null,
+          emailCapture: input.emailCapture ?? "off",
+          sendReceiptEmail: input.sendReceiptEmail ?? false,
+          sendResolutionEmail: input.sendResolutionEmail ?? false,
+          teamAlertEmails: [...(input.teamAlertEmails ?? [])],
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -65,12 +72,23 @@ export function createMemoryStore(): Store {
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
+        if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
+        if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
+        if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
         return copyProject(row);
+      },
+      async isEmailUnsubscribed(projectId, email) {
+        return unsubscribes.has(unsubKey(projectId, email));
+      },
+      async unsubscribeEmail(projectId, email) {
+        unsubscribes.add(unsubKey(projectId, email));
       },
       async delete(id) {
         remove(projects, (p) => p.id === id);
         remove(issues, (i) => i.projectId === id);
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
+        for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
       },
     },
 
@@ -137,6 +155,8 @@ export function createMemoryStore(): Store {
           featureId: null,
           audioTranscript: null,
           videoTranscript: null,
+          receiptEmailSentAt: null,
+          resolutionEmailSentAt: null,
         };
         // Kept newest first, wherever an imported createdAt puts it; the id
         // settles a tie, as in every store.
@@ -156,6 +176,12 @@ export function createMemoryStore(): Store {
           if (text !== undefined) row.videoTranscript = text;
         }
       },
+      async markEmailSent(id, kind, at) {
+        const row = issues.find((i) => i.id === id);
+        if (!row) return;
+        if (kind === "receipt") row.receiptEmailSentAt = new Date(at);
+        else row.resolutionEmailSentAt = new Date(at);
+      },
     },
   };
 }
@@ -171,7 +197,12 @@ function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
 }
 
 function copyProject(row: ProjectRecord): ProjectRecord {
-  return { ...row, allowedOrigins: [...row.allowedOrigins], allowedApps: [...row.allowedApps] };
+  return {
+    ...row,
+    allowedOrigins: [...row.allowedOrigins],
+    allowedApps: [...row.allowedApps],
+    teamAlertEmails: [...row.teamAlertEmails],
+  };
 }
 
 function copyIssue(row: IssueRecord): IssueRecord {

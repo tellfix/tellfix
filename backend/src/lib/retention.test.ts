@@ -41,6 +41,8 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     importId: null,
     metadata: {} as IssueRecord["metadata"],
     embedding: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
     ...over,
   };
 }

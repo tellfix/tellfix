@@ -6,6 +6,7 @@ import { projectWebhookRemover } from "../integrations/clickup.ts";
 import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
 import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
+import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
@@ -38,6 +39,12 @@ export const createSchema = z.object({
   allowedApps: z.array(appId).max(20).optional(),
 });
 
+const alertEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine(isValidEmail, "must be a valid email address");
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -57,6 +64,14 @@ const updateSchema = z
       .optional(),
     /** The project's own OpenAI key, for duplicate detection; null removes it. */
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
+    emailCapture: z.enum(["off", "optional", "required"]).optional(),
+    sendReceiptEmail: z.boolean().optional(),
+    sendResolutionEmail: z.boolean().optional(),
+    teamAlertEmails: z
+      .array(alertEmail)
+      .max(MAX_TEAM_ALERT_EMAILS)
+      .transform((list) => [...new Set(list)])
+      .optional(),
   })
   .refine(
     (b) =>
@@ -64,7 +79,11 @@ const updateSchema = z
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
       b.sentryOrg !== undefined ||
-      b.aiKey !== undefined,
+      b.aiKey !== undefined ||
+      b.emailCapture !== undefined ||
+      b.sendReceiptEmail !== undefined ||
+      b.sendResolutionEmail !== undefined ||
+      b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );
 

@@ -13,6 +13,7 @@ import type {
   Delivery,
   DestinationInputs,
   DeviceGrant,
+  EmailCaptureMode,
   Feature,
   FeatureDetail,
   FeatureStatus,
@@ -225,6 +226,10 @@ export const api = {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: string | null;
+      emailCapture?: EmailCaptureMode;
+      sendReceiptEmail?: boolean;
+      sendResolutionEmail?: boolean;
+      teamAlertEmails?: string[];
     },
   ) =>
     req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),

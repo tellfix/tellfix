@@ -118,6 +118,7 @@ export const issueStatus = v.union(
   v.literal("resolved"),
   v.literal("closed"),
 );
+export const emailCaptureMode = v.union(v.literal("off"), v.literal("optional"), v.literal("required"));
 export const issuePriority = v.union(
   v.literal("none"),
   v.literal("low"),
@@ -356,6 +357,8 @@ export const issueFields = {
   // before imports have neither, and read as not imported.
   importSource: v.optional(nullable(v.string())),
   importId: v.optional(nullable(v.string())),
+  receiptEmailSentAt: v.optional(nullable(v.number())),
+  resolutionEmailSentAt: v.optional(nullable(v.number())),
 };
 
 export const featureFields = {

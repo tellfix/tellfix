@@ -202,10 +202,15 @@ async function askAccess(
     if (!res.ok) return null;
     const answer: Partial<WidgetAccess> = await res.json();
     if (typeof answer.show !== "boolean") return null;
+    const emailCapture =
+      answer.emailCapture === "off" || answer.emailCapture === "optional" || answer.emailCapture === "required"
+        ? answer.emailCapture
+        : undefined;
     return {
       show: answer.show,
       review: answer.review === "valid" || answer.review === "invalid" ? answer.review : "none",
       ...(answer.reviewer && { reviewer: answer.reviewer }),
+      ...(emailCapture && { emailCapture }),
     };
   } catch {
     return null;

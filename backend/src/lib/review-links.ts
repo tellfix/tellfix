@@ -1,4 +1,4 @@
-import type { ReportReviewLink, WidgetAccess } from "@tellfix/shared";
+import type { EmailCaptureMode, ReportReviewLink, WidgetAccess } from "@tellfix/shared";
 
 import { hashToken, randomBase64Url } from "../auth/tokens.ts";
 import type { ProjectRecord, ReviewLinkRecord, Store } from "../store/types.ts";
@@ -61,11 +61,12 @@ export async function checkReview(
 }
 
 /** The answer to the widget's access check. */
-export function widgetAccess({ required, link, sent }: ReviewCheck): WidgetAccess {
+export function widgetAccess({ required, link, sent }: ReviewCheck, emailCapture?: EmailCaptureMode): WidgetAccess {
   return {
     show: !required || link !== null,
     review: link ? "valid" : sent ? "invalid" : "none",
     ...(link && { reviewer: { name: link.name, ...(link.email && { email: link.email }) } }),
+    ...(emailCapture && { emailCapture }),
   };
 }
 

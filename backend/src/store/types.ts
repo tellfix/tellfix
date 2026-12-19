@@ -9,6 +9,7 @@ import type {
   DeliveryStatus,
   DestinationConfigs,
   DeviceGrantStatus,
+  EmailCaptureMode,
   FeatureStatus,
   Importance,
   IntegrationProvider,
@@ -102,17 +103,39 @@ export interface ProjectRecord {
    *  only to embed reports for duplicate detection. Null without one: then
    *  duplicates are found by heuristics alone. */
   aiKey: SealedCredentials | null;
+  /** Whether the widget asks unauthenticated visitors for an email address. */
+  emailCapture: EmailCaptureMode;
+  /** Send an automated confirmation email to reporters who supply an email. */
+  sendReceiptEmail: boolean;
+  /** Send an automated update email to reporters when their issue resolves. */
+  sendResolutionEmail: boolean;
+  /** Team email addresses alerted when a new report arrives (max 20). */
+  teamAlertEmails: string[];
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
   reviewLinksOnly?: boolean;
 }
 
-/** A new project. `allowedApps` defaults to none (any app). */
-/** A new project starts with no `sentryOrg` and no AI key, and with any app
- *  unless `allowedApps` says otherwise. */
-export type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
+/** A new project starts with no `sentryOrg`, no AI key, email capture off,
+ *  and with any app unless `allowedApps` says otherwise. */
+export type NewProject = Omit<
+  ProjectRecord,
+  | "id"
+  | "createdAt"
+  | "allowedApps"
+  | "sentryOrg"
+  | "aiKey"
+  | "emailCapture"
+  | "sendReceiptEmail"
+  | "sendResolutionEmail"
+  | "teamAlertEmails"
+> & {
   allowedApps?: string[];
+  emailCapture?: EmailCaptureMode;
+  sendReceiptEmail?: boolean;
+  sendResolutionEmail?: boolean;
+  teamAlertEmails?: string[];
 };
 
 export interface IssueRecord {
@@ -158,6 +181,10 @@ export interface IssueRecord {
    *  there. Both or neither; a project has one issue per pair. */
   importSource: string | null;
   importId: string | null;
+  /** When the automated reporter receipt email was sent, if ever. */
+  receiptEmailSentAt: Date | null;
+  /** When the automated reporter resolution email was sent, if ever. */
+  resolutionEmailSentAt: Date | null;
 }
 
 /** A new issue. Transcripts arrive later through `issues.setTranscript`, and
@@ -183,6 +210,8 @@ export type NewIssue = Omit<
   | "embedding"
   | "importSource"
   | "importId"
+  | "receiptEmailSentAt"
+  | "resolutionEmailSentAt"
 > &
   Partial<
     Pick<IssueRecord, "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash">
@@ -411,8 +440,18 @@ export interface ProjectStore {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
+      emailCapture?: EmailCaptureMode;
+      sendReceiptEmail?: boolean;
+      sendResolutionEmail?: boolean;
+      teamAlertEmails?: string[];
     },
   ): Promise<ProjectRecord | null>;
+  /** Whether `email` (matched case-insensitively) unsubscribed from automated
+   *  reporter emails for this project. */
+  isEmailUnsubscribed(projectId: string, email: string): Promise<boolean>;
+  /** Records that `email` unsubscribed from automated reporter emails for this
+   *  project. Idempotent. */
+  unsubscribeEmail(projectId: string, email: string): Promise<void>;
   /** Also removes its issues, and whatever the store's other modules keep
    *  for them (features, destinations, deliveries, activity). */
   delete(id: string): Promise<void>;
@@ -486,6 +525,8 @@ export interface IssueStore {
    *  read before the files are stored, so a retry stores nothing again. */
   findByIdempotencyKey(projectId: string, once: IdempotencyKey): Promise<string | null>;
   setTranscript(id: string, kind: "audio" | "video", outcome: TranscriptOutcome): Promise<void>;
+  /** Records when an automated reporter email was sent for this issue. */
+  markEmailSent(id: string, kind: "receipt" | "resolution", at: Date): Promise<void>;
 }
 
 /** Accounts and sign-in: Auth.js persistence (users, OAuth account links,
