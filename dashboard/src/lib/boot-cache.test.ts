@@ -11,6 +11,7 @@ import {
   consumeIssues,
   consumeMe,
   defaultIssueKind,
+  forgetProjects,
   loadProjects,
   prefetchBootIssue,
   prefetchInvites,
@@ -19,6 +20,7 @@ import {
   prefetchProjects,
   setCachedProjects,
 } from "./boot-cache";
+import { forgetIssue } from "./issue-cache";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -174,5 +176,95 @@ describe("boot-cache", () => {
     } finally {
       Object.defineProperty(window, "location", { value: realLocation, writable: true, configurable: true });
     }
+  });
+  it("stops paging a prefetched list once every screen that took it over has gone", async () => {
+    let stopped: (() => boolean) | undefined;
+    vi.spyOn(api, "listIssues").mockImplementation((_id, opts) => {
+      stopped = opts?.stopped;
+      return new Promise<Issue[]>(() => undefined);
+    });
+
+    prefetchIssues("p1", "bug", Date.now());
+    let firstGone = false;
+    let secondGone = false;
+    void consumeIssues("p1", { kind: "bug", stopped: () => firstGone });
+    void consumeIssues("p1", { kind: "bug", stopped: () => secondGone });
+    expect(stopped?.()).toBe(false);
+
+    firstGone = true;
+    expect(stopped?.()).toBe(false);
+    secondGone = true;
+    expect(stopped?.()).toBe(true);
+  });
+
+  it("stops an untaken prefetch for a kind the backend turns out not to list", async () => {
+    let stopped: (() => boolean) | undefined;
+    vi.spyOn(api, "listIssues").mockImplementation((_id, opts) => {
+      stopped = opts?.stopped;
+      return new Promise<Issue[]>(() => undefined);
+    });
+    vi.spyOn(api, "getMe").mockResolvedValue({ id: "u1", modules: ["triage"] } as Partial<Me>);
+
+    prefetchIssues("p1", "bug", Date.now());
+    expect(stopped?.()).toBe(false);
+    prefetchMe();
+    await consumeMe();
+    expect(stopped?.()).toBe(true);
+  });
+
+  it("replaces an answered prefetch nobody took instead of handing it out later", async () => {
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce({ ...sampleIssue("i2"), status: "new" } as Issue)
+      .mockResolvedValueOnce({ ...sampleIssue("i2"), status: "resolved" } as Issue);
+    const listIssues = vi
+      .spyOn(api, "listIssues")
+      .mockResolvedValueOnce([sampleIssue("old")])
+      .mockResolvedValueOnce([sampleIssue("new")]);
+
+    prefetchBootIssue("i2", 0);
+    prefetchIssues("p1", "bug", 0);
+    await settle();
+    prefetchBootIssue("i2", 10);
+    prefetchIssues("p1", "bug", 10);
+    expect(getIssue).toHaveBeenCalledTimes(2);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect((await consumeBootIssue("i2", 20)).status).toBe("resolved");
+    expect(await consumeIssues("p1", { kind: "bug" }, 20)).toEqual([sampleIssue("new")]);
+  });
+
+  it("drops a prefetched report when it is changed here", async () => {
+    const getIssue = vi.spyOn(api, "getIssue").mockResolvedValue(sampleIssue("i1"));
+
+    prefetchBootIssue("i1", 0);
+    forgetIssue("i1");
+    await consumeBootIssue("i1", 1);
+    expect(getIssue).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgetProjects makes the next reader fetch the list again", async () => {
+    const listProjects = vi.spyOn(api, "listProjects").mockResolvedValue([sampleProject("p1")]);
+
+    setCachedProjects([sampleProject("old")], 0);
+    forgetProjects();
+    expect(cachedProjects(1)).toBeNull();
+    expect(await loadProjects(1)).toEqual([sampleProject("p1")]);
+    expect(listProjects).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a sign-out's cleared modules when an older /api/me answers after it", async () => {
+    let answer: ((me: Partial<Me>) => void) | undefined;
+    vi.spyOn(api, "getMe").mockImplementation(
+      () =>
+        new Promise<Partial<Me>>((resolve) => {
+          answer = resolve;
+        }),
+    );
+
+    prefetchMe(0);
+    clearBootCache();
+    answer?.({ id: "u1", modules: ["triage"] } as Partial<Me>);
+    await settle();
+    expect(defaultIssueKind()).toBe("bug");
   });
 });

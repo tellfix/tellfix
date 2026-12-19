@@ -15,17 +15,24 @@ interface CacheEntry<T> {
   at: number;
   promise: Promise<T>;
   value?: T;
+  /** Set once the request has answered, either way. */
+  settled?: boolean;
 }
 
 interface IssueListEntry extends CacheEntry<Issue[]> {
   sofar?: Issue[];
   listeners: Set<(sofar: Issue[]) => void>;
+  /** One per screen that took this read over: whether it has gone away. */
+  consumers: Set<() => boolean>;
 }
 
 let meEntry: CacheEntry<Partial<Me>> | undefined;
 let invitesEntry: CacheEntry<ReceivedInvite[]> | undefined;
 let projectsEntry: CacheEntry<Project[]> | undefined;
 let knownModules: ReadonlySet<BackendModule> | null = null;
+/** Bumped by `clearBootCache`, so a request from before a sign-out that
+ *  answers after it can't put the old Account's modules back. */
+let generation = 0;
 
 const issueListEntries = new Map<string, IssueListEntry>();
 const issueDetailEntries = new Map<string, CacheEntry<Issue>>();
@@ -66,10 +73,11 @@ export function prefetchMe(now = Date.now()): void {
     promise: api.getMe({ redirects: false }),
   };
   meEntry = entry;
+  const gen = generation;
   entry.promise.then(
     (me) => {
       if (meEntry === entry) entry.value = me;
-      knownModules = modulesFrom(me);
+      if (gen === generation) knownModules = modulesFrom(me);
     },
     () => {
       if (meEntry === entry) meEntry = undefined;
@@ -88,8 +96,9 @@ export function consumeMe(now = Date.now()): Promise<Partial<Me>> {
     return entry.promise.catch(rethrowWithRedirects);
   }
   meEntry = undefined;
+  const gen = generation;
   return api.getMe().then((me) => {
-    knownModules = modulesFrom(me);
+    if (gen === generation) knownModules = modulesFrom(me);
     return me;
   });
 }
@@ -193,20 +202,37 @@ function issueListKey(projectId: string, kind?: Issue["kind"]): string {
   return `${projectId}:${kind ?? "all"}`;
 }
 
-/** Starts a non-redirecting `api.listIssues` prefetch unless one is already fresh. */
+/** Starts a non-redirecting `api.listIssues` prefetch unless one for the same
+ *  list is still on its way. One that already answered is replaced, not
+ *  reused: nobody took it, so it may be from before a change. */
 export function prefetchIssues(projectId: string, kind?: Issue["kind"], now = Date.now()): void {
   sweepMap(issueListEntries, now);
   const key = issueListKey(projectId, kind);
   const existing = issueListEntries.get(key);
-  if (existing && isFresh(existing.at, now)) return;
+  if (existing && !existing.settled && isFresh(existing.at, now)) return;
 
   const listeners = new Set<(sofar: Issue[]) => void>();
+  const consumers = new Set<() => boolean>();
+  // Stops paging between pages, as the screen's own read did: once every
+  // screen that took this read over has gone, or, before any has, once the
+  // read can't be taken any more or is for a kind the screen won't ask for.
+  // A read cut short is dropped, so nobody is handed half a list.
+  const stopped = () => {
+    const done =
+      consumers.size > 0
+        ? [...consumers].every((gone) => gone())
+        : !isFresh(entry.at, Date.now()) || (knownModules !== null && kind !== defaultIssueKind());
+    if (done && issueListEntries.get(key) === entry) issueListEntries.delete(key);
+    return done;
+  };
   const entry: IssueListEntry = {
     at: now,
     listeners,
+    consumers,
     promise: api.listIssues(projectId, {
       kind,
       redirects: false,
+      stopped,
       onPage: (sofar) => {
         entry.sofar = sofar;
         for (const fn of listeners) fn(sofar);
@@ -216,10 +242,12 @@ export function prefetchIssues(projectId: string, kind?: Issue["kind"], now = Da
   issueListEntries.set(key, entry);
   entry.promise.then(
     (issues) => {
+      entry.settled = true;
       if (issueListEntries.get(key) === entry) entry.value = issues;
       listeners.clear();
     },
     () => {
+      entry.settled = true;
       if (issueListEntries.get(key) === entry) issueListEntries.delete(key);
       listeners.clear();
     },
@@ -241,6 +269,7 @@ export function consumeIssues(
     queueMicrotask(() => {
       if (issueListEntries.get(key) === entry) issueListEntries.delete(key);
     });
+    entry.consumers.add(opts.stopped ?? (() => false));
     if (opts.onPage) {
       const notify = opts.onPage;
       const stopped = opts.stopped;
@@ -259,11 +288,13 @@ export function consumeIssues(
   return api.listIssues(projectId, opts);
 }
 
-/** Starts a non-redirecting `api.getIssue` prefetch unless one is already fresh. */
+/** Starts a non-redirecting `api.getIssue` prefetch unless one for the same
+ *  report is still on its way. One that already answered is replaced: nobody
+ *  took it, and the report may have been triaged since. */
 export function prefetchBootIssue(id: string, now = Date.now()): void {
   sweepMap(issueDetailEntries, now);
   const existing = issueDetailEntries.get(id);
-  if (existing && isFresh(existing.at, now)) return;
+  if (existing && !existing.settled && isFresh(existing.at, now)) return;
 
   const entry: CacheEntry<Issue> = {
     at: now,
@@ -272,9 +303,11 @@ export function prefetchBootIssue(id: string, now = Date.now()): void {
   issueDetailEntries.set(id, entry);
   entry.promise.then(
     (issue) => {
+      entry.settled = true;
       if (issueDetailEntries.get(id) === entry) entry.value = issue;
     },
     () => {
+      entry.settled = true;
       if (issueDetailEntries.get(id) === entry) issueDetailEntries.delete(id);
     },
   );
@@ -296,8 +329,21 @@ export function consumeBootIssue(id: string, now = Date.now()): Promise<Issue> {
   return api.getIssue(id);
 }
 
+/** Drops a prefetched report, so the next screen to open it fetches it again:
+ *  for when it has just been changed here. */
+export function forgetBootIssue(id: string): void {
+  issueDetailEntries.delete(id);
+}
+
+/** Drops the project list, so the next screen to need it fetches it again: for
+ *  a change made where no `ProjectLayout` is mounted to update it. */
+export function forgetProjects(): void {
+  projectsEntry = undefined;
+}
+
 /** Clears every cached boot entry and remembered module set (e.g. on logout). */
 export function clearBootCache(): void {
+  generation += 1;
   meEntry = undefined;
   invitesEntry = undefined;
   projectsEntry = undefined;

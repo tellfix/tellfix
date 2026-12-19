@@ -53,6 +53,9 @@ export const appRoutes: RouteObject[] = [
   {
     element: <ProtectedRoute />,
     errorElement: <RouteErrorFallback />,
+    // The loaders below only start requests and answer at once, so the first
+    // render waits a tick at most: nothing to show for it.
+    HydrateFallback: () => null,
     loader: () => {
       prefetchMe();
       return null;

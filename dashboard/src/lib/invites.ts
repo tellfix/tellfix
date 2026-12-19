@@ -1,5 +1,5 @@
 import { api, isAuthRedirect } from "./api";
-import { setCachedProjects } from "./boot-cache";
+import { forgetProjects, setCachedProjects } from "./boot-cache";
 import { LAST_PROJECT_KEY } from "./useProject";
 
 /** Where the dashboard goes after joining a Team: its newest project, or the
@@ -11,6 +11,8 @@ import { LAST_PROJECT_KEY } from "./useProject";
  *  button that could only fail. A sign-in or paywall redirect still throws -
  *  the browser is leaving either way. */
 export async function landingFor(teamId: string): Promise<string> {
+  // The list from before the join is out of date whether or not this read works.
+  forgetProjects();
   let projects;
   try {
     projects = await api.listProjects();

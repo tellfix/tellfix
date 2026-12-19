@@ -18,6 +18,7 @@ vi.mock("@hono/auth-js/react", () => ({
 
 import { appRoutes } from "./App";
 import { TooltipProvider } from "./components/ui/tooltip";
+import * as bootCache from "./lib/boot-cache";
 import { clearBootCache } from "./lib/boot-cache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -256,6 +257,34 @@ describe("dashboard boot parallelization", () => {
     expect(requested.filter((p) => p === "/api/projects")).toHaveLength(1);
     expect(requested.filter((p) => p === "/api/me")).toHaveLength(1);
     expect(requested.filter((p) => p === "/api/projects/p1/issues")).toHaveLength(1);
+  });
+
+  it("shows the projects when the prefetch lands between ProjectLayout's first render and its effect", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const url = new URL(String(input), "http://localhost");
+        if (url.pathname === "/api/me") {
+          return jsonResponse({ id: "u1", modules: ["teams", "triage", "features"] });
+        }
+        if (url.pathname === "/api/projects") return jsonResponse([PROJECT_1]);
+        if (url.pathname === "/api/projects/p1/issues") return jsonResponse([ISSUE_1]);
+        return jsonResponse([]);
+      }),
+    );
+    // The first render reads the cache before the list is in; by the time
+    // its effect runs, it is.
+    const real = bootCache.cachedProjects;
+    let calls = 0;
+    vi.spyOn(bootCache, "cachedProjects").mockImplementation((now?: number) => {
+      calls += 1;
+      return calls === 1 ? null : real(now);
+    });
+
+    const { host } = await bootAt("/projects/p1");
+
+    expect(calls).toBeGreaterThan(0);
+    expect(host.textContent).toContain("Checkout button disabled after coupon");
   });
 
   it("displays ProjectLayout error UI when /api/projects returns 500", async () => {

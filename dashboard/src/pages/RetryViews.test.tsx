@@ -14,6 +14,7 @@ import { Features } from "./Features";
 import { Home } from "./Home";
 import { StandaloneTeam, Team } from "./Team";
 import { Tokens } from "./Tokens";
+import { clearBootCache } from "../lib/boot-cache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,6 +31,8 @@ const TEST_MODULES = new Set(ALL_MODULES);
 const roots: Root[] = [];
 
 afterEach(() => {
+  // ProjectLayout keeps the project list it loaded for a few seconds
+  clearBootCache();
   act(() => {
     for (const r of roots.splice(0)) r.unmount();
   });

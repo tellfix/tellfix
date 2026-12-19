@@ -74,8 +74,11 @@ export function ProjectLayout() {
   const { has } = useModules();
 
   useEffect(() => {
-    if (cachedProjects()) return;
     let cancelled = false;
+    // Joins the loader's prefetch, or reuses a list that already landed, so
+    // this costs no second request. Not skipped when the first render found
+    // nothing cached: the prefetch can land between that render and this
+    // effect, and skipping then would leave the spinner up for good.
     loadProjects()
       .then((next) => {
         if (!cancelled) setProjects(next);
