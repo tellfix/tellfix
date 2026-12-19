@@ -531,6 +531,11 @@ export const removeMany = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const shares = await ctx.db
+        .query("issueShares")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const share of shares) await ctx.db.delete(share._id);
       const tags = await ctx.db
         .query("issueTags")
         .withIndex("by_issue", (q) => q.eq("issueId", id))

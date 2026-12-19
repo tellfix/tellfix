@@ -6,7 +6,7 @@ import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
-import { enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { issueTitle, toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
@@ -253,7 +253,9 @@ export const triageRoute = new Hono<AppEnv>()
     if (access.issue.status !== "resolved" && row.status === "resolved" && notifyReporter !== false) {
       runInBackground(c, sendResolutionEmail(deps, access.project, row));
     }
+    // The reply replaces the report in the list, so it keeps its deliveries.
     const [enriched] = await enrichIssues(deps, [row], {
+      deliveriesByIssue: await deliveriesForIssues(deps.store, [row.id]),
       sentryOrgByIssue: new Map([[row.id, access.project.sentryOrg]]),
       duplicateTargets: true,
       teamIds: [access.project.teamId],
@@ -339,6 +341,10 @@ export const triageRoute = new Hono<AppEnv>()
     }
     return c.json(
       await enrichIssues(deps, updated, {
+        deliveriesByIssue: await deliveriesForIssues(
+          deps.store,
+          updated.map((r) => r.id),
+        ),
         sentryOrgByIssue: sentryOrgs,
         duplicateTargets: true,
         teamIds: affectedProjects.map((p) => p.teamId),

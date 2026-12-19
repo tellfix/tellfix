@@ -46,6 +46,7 @@ import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
 import { IssueTrail } from "./IssueTrail";
 import { ReporterCard } from "./IssueReporter";
 import { IssueSentry } from "./IssueSentry";
+import { ShareLinkPopover } from "./ShareLinkPopover";
 import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
@@ -131,7 +132,7 @@ function TriageBar({
   const done = issue.status === "resolved" || issue.status === "closed";
   const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {issue.status === "new" && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "open" })}>
           <Inbox /> Accept <kbd className="text-xs text-muted">A</kbd>
@@ -890,16 +891,23 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {triageOn && (
-          <TriageBar
-            issue={issue}
-            busy={triage.busy}
-            error={triage.error}
-            notifyReporter={notifyReporter}
-            onNotifyReporterChange={setNotifyReporter}
-            onChange={(patch) => void changeTriage(patch)}
-            onQuick={quickTriage}
-          />
+        {(triageOn || has("shares")) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            {triageOn ? (
+              <TriageBar
+                issue={issue}
+                busy={triage.busy}
+                error={triage.error}
+                notifyReporter={notifyReporter}
+                onNotifyReporterChange={setNotifyReporter}
+                onChange={(patch) => void changeTriage(patch)}
+                onQuick={quickTriage}
+              />
+            ) : (
+              <div />
+            )}
+            {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
+          </div>
         )}
         {issue.duplicateOf && (
           <div
@@ -1107,6 +1115,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <IssueTrail
             metadata={m}
+            reportedAt={issue.createdAt}
             replayStart={replayMeta?.startTime}
             replayTime={replayMeta ? replayTime : undefined}
             onSeek={replayMeta ? seekReplayTo : undefined}

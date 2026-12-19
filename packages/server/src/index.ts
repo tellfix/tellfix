@@ -27,6 +27,8 @@ export {
   consoleEntrySchema,
   requestEntrySchema,
   reportFieldSchema,
+  SLOW_INTERACTION_LIMITS,
+  slowInteractionSchema,
 } from "./schema.ts";
 export {
   APP_EVENT_LIMITS,

@@ -8,6 +8,7 @@ import {
   othersLabel,
   relativeClock,
   requestRows,
+  slowInteractionRows,
   trailCursor,
   trailTimes,
 } from "./trail";
@@ -174,5 +175,40 @@ describe("trailCursor", () => {
     expect(trailCursor(times, T0, 2_999)).toBe(1_000);
     expect(trailCursor(times, T0, 60_000)).toBe(3_000);
     expect(trailCursor([], T0, 60_000)).toBe(Number.NEGATIVE_INFINITY);
+  });
+});
+
+describe("slowInteractionRows", () => {
+  it("lists them oldest first, with how slow and how long before the report", () => {
+    const rows = slowInteractionRows(
+      metadata({
+        slowInteractions: [
+          { at: T0, type: "keypress", ms: 240 },
+          { at: T0 + 50_000, type: "click", target: "button#save", ms: 1_480 },
+        ],
+      }),
+      new Date(T0 + 62_000).toISOString(),
+    );
+    expect(rows).toEqual([
+      { at: T0, kind: "Key press", took: "240 ms", before: "1 min before" },
+      { at: T0 + 50_000, kind: "Click", target: "button#save", took: "1.5 s", before: "12 s before" },
+    ]);
+  });
+
+  it("leaves out when for no report time, and is empty for a report without them", () => {
+    expect(slowInteractionRows(metadata({ slowInteractions: [{ at: T0, type: "click", ms: 300 }] }))).toEqual([
+      { at: T0, kind: "Click", took: "300 ms" },
+    ]);
+    expect(slowInteractionRows(metadata())).toEqual([]);
+  });
+
+  it("puts them on the replay's cursor with the rest of the trail", () => {
+    const times = trailTimes(
+      metadata({
+        console: [{ at: T0 + 3_000, level: "error", text: "boom" }],
+        slowInteractions: [{ at: T0 + 1_000, type: "click", ms: 300 }],
+      }),
+    );
+    expect(times).toEqual([T0 + 1_000, T0 + 3_000]);
   });
 });

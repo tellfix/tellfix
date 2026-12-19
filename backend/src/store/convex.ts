@@ -16,6 +16,7 @@ import type {
   FeatureRecord,
   IssueFilter,
   IssueRecord,
+  IssueShareRecord,
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
@@ -403,6 +404,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listDeliveries(issueId) {
         return (await convex.query(api.integrations.listDeliveries, { issueId })).map(toDelivery);
       },
+      async listDeliveriesForIssues(issueIds) {
+        if (issueIds.length === 0) return [];
+        return (
+          await convex.query(api.integrations.listDeliveriesForIssues, { issueIds: [...issueIds] })
+        ).map(toDelivery);
+      },
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
@@ -586,6 +593,34 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async setRequired(projectId, required) {
         await convex.mutation(api.reviewLinks.setRequired, { projectId, required });
+      },
+    },
+    shares: {
+      async create({ expiresAt, ...input }, now) {
+        return toIssueShare(
+          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+        );
+      },
+      async getForIssue(issueId) {
+        return maybe(await convex.query(api.shares.getForIssue, { issueId }), toIssueShare);
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
+      },
+      async updateForIssue(issueId, patch) {
+        const hasExpiresAt = patch.expiresAt !== undefined;
+        return maybe(
+          await convex.mutation(api.shares.updateForIssue, {
+            issueId,
+            ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            hasExpiresAt,
+            expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
+          }),
+          toIssueShare,
+        );
+      },
+      async revokeForIssue(issueId, at) {
+        return maybe(await convex.mutation(api.shares.revokeForIssue, { issueId, at: at.getTime() }), toIssueShare);
       },
     },
 
@@ -910,6 +945,15 @@ function toReviewLink(
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
     lastUsedAt: date(row.lastUsedAt),
+  };
+}
+
+function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: date(row.expiresAt),
+    revokedAt: date(row.revokedAt),
   };
 }
 
