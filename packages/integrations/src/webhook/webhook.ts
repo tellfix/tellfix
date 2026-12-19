@@ -12,6 +12,7 @@ import type {
   ReportPlatform,
   RequestEntry,
   SentryEventSummary,
+  SlowInteraction,
   WebhookEventType,
 } from "@tellfix/shared";
 
@@ -162,6 +163,11 @@ export interface WebhookIssue {
    *  first. Empty for a report from a widget older than it, or with request
    *  capture turned off. */
   requests: RequestEntry[];
+  /** The clicks and key presses the page took 200 ms or more to answer
+   *  (kind, element's CSS path, ms, epoch `at`), oldest first. Empty for a
+   *  report from a widget older than it, a browser that can't time them
+   *  (Safari), or with it turned off. */
+  slowInteractions: SlowInteraction[];
   /** What the user did before the report, from a native app, oldest first:
    *  `at` in ms from the first step, `text` as `tellfix issue view` says it.
    *  Empty on a web report. */
@@ -404,6 +410,7 @@ export function webhookPayload(ticket: Ticket, projectId: string, sentAt: Date):
       consoleErrors: m.consoleErrors,
       console: m.console ?? [],
       requests: m.requests ?? [],
+      slowInteractions: m.slowInteractions ?? [],
       steps: ticket.steps ?? [],
       crash: ticket.crash ?? null,
       sentry: webhookSentry(ticket),
