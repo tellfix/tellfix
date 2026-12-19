@@ -50,6 +50,9 @@ const FIELDS = `${VALUE_INPUT}, textarea, select, ${EDITABLE}`;
  *  like text, since that is what they show. */
 const LABEL_INPUT = 'input[type="button"], input[type="submit"], input[type="reset"]';
 
+/** Subtrees whose text is already covered by a single box (or dropped outright). */
+const SKIP_SUBTREE = `.${BLOCK_CLASS}, textarea, select, ${EDITABLE}`;
+
 /**
  * What a screenshot has to cover to match the recording's rules: blocked
  * elements, form fields and rich-text editors, and the text of masked elements (every text node,
@@ -62,15 +65,25 @@ const LABEL_INPUT = 'input[type="button"], input[type="submit"], input[type="res
  */
 export function screenshotCovers(privacy: PrivacyOptions = {}, exclude?: HTMLElement): Cover[] {
   if (!privacy.maskScreenshots) return [];
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
   const covers: Cover[] = [];
   const outside = (el: Element) => !exclude?.contains(el);
+  const inViewport = (r: DOMRect) =>
+    r.width > 0 &&
+    r.height > 0 &&
+    r.top + r.height > 0 &&
+    r.top < vh &&
+    r.left + r.width > 0 &&
+    r.left < vw;
   const add = (r: DOMRect) => {
-    if (r.width > 0 && r.height > 0) covers.push({ x: r.left, y: r.top, width: r.width, height: r.height });
+    if (inViewport(r)) covers.push({ x: r.left, y: r.top, width: r.width, height: r.height });
   };
+  const isBlocked = (el: Element) => el.closest(`.${BLOCK_CLASS}`) !== null;
 
-  const blocked = Array.from(document.querySelectorAll(`.${BLOCK_CLASS}`)).filter(outside);
-  const isBlocked = (el: Element) => blocked.some((b) => b.contains(el));
-  for (const el of blocked) add(el.getBoundingClientRect());
+  for (const el of Array.from(document.querySelectorAll(`.${BLOCK_CLASS}`))) {
+    if (outside(el)) add(el.getBoundingClientRect());
+  }
   for (const el of Array.from(document.querySelectorAll(FIELDS))) {
     if (outside(el) && !isBlocked(el)) add(el.getBoundingClientRect());
   }
@@ -80,16 +93,53 @@ export function screenshotCovers(privacy: PrivacyOptions = {}, exclude?: HTMLEle
   for (const el of Array.from(document.querySelectorAll(LABEL_INPUT))) {
     if (outside(el) && !isBlocked(el) && isMasked(el)) add(el.getBoundingClientRect());
   }
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+
+  const roots: Element[] = privacy.maskAllText
+    ? document.body
+      ? [document.body]
+      : []
+    : Array.from(document.querySelectorAll(masked)).filter(
+        (el) => !el.parentElement?.closest(masked),
+      );
+
+  const parentVisible = new Map<Element, boolean>();
+  const isParentVisible = (el: Element): boolean => {
+    const cached = parentVisible.get(el);
+    if (cached !== undefined) return cached;
+    const r = el.getBoundingClientRect();
+    const visible =
+      (r.width === 0 && r.height === 0) ||
+      (r.top + r.height > 0 && r.top < vh && r.left + r.width > 0 && r.left < vw);
+    parentVisible.set(el, visible);
+    return visible;
+  };
+
   const range = document.createRange();
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (!parent || !node.textContent?.trim() || !outside(parent) || isBlocked(parent)) continue;
-    // a textarea's, select's or editor's text is already under the field's box
-    if (parent.closest(`textarea, select, ${EDITABLE}`)) continue;
-    if (!isMasked(parent)) continue;
-    range.selectNodeContents(node);
-    for (const r of Array.from(range.getClientRects())) add(r);
+  const walkerFilter: NodeFilter = {
+    acceptNode(node) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        const el = node as Element;
+        if (el === exclude || el.matches(SKIP_SUBTREE)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  };
+
+  for (const root of roots) {
+    if (!outside(root) || root.closest(SKIP_SUBTREE)) continue;
+    const walker = document.createTreeWalker(
+      root,
+      NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+      walkerFilter,
+    );
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const parent = node.parentElement;
+      if (!parent || !node.textContent?.trim()) continue;
+      if (!isParentVisible(parent)) continue;
+      range.selectNodeContents(node);
+      for (const r of Array.from(range.getClientRects())) add(r);
+    }
   }
   return covers;
 }

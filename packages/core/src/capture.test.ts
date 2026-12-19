@@ -251,6 +251,73 @@ describe("viewportFilter", () => {
       page.remove();
     }
   });
+
+  it("never calls getComputedStyle and preserves document.head stylesheets", () => {
+    const style = document.createElement("style");
+    const link = document.createElement("link");
+    const headScript = document.createElement("script");
+    const visible = document.createElement("div");
+    const offscreen = document.createElement("section");
+    const offscreenChild = document.createElement("div");
+    offscreen.append(offscreenChild);
+    document.head.append(style, link, headScript);
+    document.body.append(visible, offscreen);
+
+    vi.spyOn(visible, "getBoundingClientRect").mockReturnValue(box(0, 50, 200, 100) as DOMRect);
+    vi.spyOn(offscreen, "getBoundingClientRect").mockReturnValue(box(0, 2000, 200, 100) as DOMRect);
+    vi.spyOn(offscreenChild, "getBoundingClientRect").mockReturnValue(box(0, 2010, 100, 50) as DOMRect);
+    const gcs = vi.spyOn(window, "getComputedStyle");
+
+    try {
+      const filter = viewportFilter();
+      expect(gcs).not.toHaveBeenCalled();
+      expect(filter(document.head)).toBe(true);
+      expect(filter(style)).toBe(true);
+      expect(filter(link)).toBe(true);
+      expect(filter(headScript)).toBe(false);
+      expect(filter(visible)).toBe(true);
+      expect(filter(offscreen)).toBe(false);
+      expect(filter(offscreenChild)).toBe(false);
+      expect(gcs).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      style.remove();
+      link.remove();
+      headScript.remove();
+      visible.remove();
+      offscreen.remove();
+    }
+  });
+
+  it("keeps zero-size wrappers with visible descendants and keeps above-viewport siblings as empty shells", () => {
+    const above = document.createElement("section");
+    const aboveChild = document.createElement("p");
+    above.append(aboveChild);
+    const wrapper = document.createElement("div");
+    const visibleChild = document.createElement("span");
+    wrapper.append(visibleChild);
+    document.body.append(above, wrapper);
+
+    vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(box(0, -500, 1000, 2000) as DOMRect);
+    vi.spyOn(above, "getBoundingClientRect").mockReturnValue(box(0, -500, 1000, 400) as DOMRect);
+    vi.spyOn(aboveChild, "getBoundingClientRect").mockReturnValue(box(0, -450, 900, 100) as DOMRect);
+    vi.spyOn(wrapper, "getBoundingClientRect").mockReturnValue(box(0, 0, 0, 0) as DOMRect);
+    vi.spyOn(visibleChild, "getBoundingClientRect").mockReturnValue(box(10, 20, 100, 40) as DOMRect);
+
+    try {
+      const filter = viewportFilter();
+      expect(filter(wrapper)).toBe(true);
+      expect(filter(visibleChild)).toBe(true);
+      // Above-viewport sibling stays as an empty shell to preserve scroll offset,
+      // while its descendants are dropped.
+      expect(filter(above)).toBe(true);
+      expect(filter(aboveChild)).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+      above.remove();
+      wrapper.remove();
+    }
+  });
 });
 
 // jsdom has no canvas. These stand in for one just far enough to follow the
@@ -335,7 +402,15 @@ describe("captureViewport and bakeMarks", () => {
   });
 
   const fakeLoader = () => {
-    const domToCanvas = vi.fn(async () => document.createElement("canvas"));
+    const domToCanvas = vi.fn(
+      async (_node: Node, opts?: { width?: number; height?: number; scale?: number }) => {
+        const canvas = document.createElement("canvas");
+        const scale = opts?.scale ?? 1;
+        canvas.width = Math.floor((opts?.width ?? window.innerWidth) * scale);
+        canvas.height = Math.floor((opts?.height ?? window.innerHeight) * scale);
+        return canvas;
+      },
+    );
     const loader: CaptureLoader = {
       recorder: () => Promise.reject(new Error("not here")),
       rasteriser: async () => ({ domToCanvas: domToCanvas as never }),
@@ -348,12 +423,62 @@ describe("captureViewport and bakeMarks", () => {
     const shot = await captureViewport({ loader });
     expect(domToCanvas).toHaveBeenCalledWith(
       document.documentElement,
-      expect.objectContaining({ scale: 2, timeout: 6000 }),
+      expect.objectContaining({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scale: 2,
+        timeout: 6000,
+        onCreateForeignObjectSvg: expect.any(Function),
+      }),
     );
     expect(shot.size).toBe(window.innerWidth * 2);
   });
 
-  it("fills the whole viewport with the page's background before the page is drawn", async () => {
+  it("scales from viewport area rather than full document area and sets SVG viewBox to scroll offset", async () => {
+    const origScrollX = window.scrollX;
+    const origScrollY = window.scrollY;
+    Object.defineProperty(window, "scrollX", { value: 40, configurable: true });
+    Object.defineProperty(window, "scrollY", { value: 2400, configurable: true });
+    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue(
+      { left: 0, top: -2400, width: 1440, height: 20000, right: 1440, bottom: 17600 } as DOMRect,
+    );
+
+    try {
+      const { loader, domToCanvas } = fakeLoader();
+      await captureViewport({ loader });
+      const opts = domToCanvas.mock.calls[0]?.[1] as {
+        width?: number;
+        height?: number;
+        scale?: number;
+        onCreateForeignObjectSvg?: (svg: SVGSVGElement) => void;
+      };
+      // A 1440x20000 document would have scaled down to 1x under document-area
+      // capping, but viewport area stays at full 2x Retina density.
+      expect(opts.width).toBe(window.innerWidth);
+      expect(opts.height).toBe(window.innerHeight);
+      expect(opts.scale).toBe(2);
+
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const fo = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+      const clonedRoot = document.createElement("html");
+      fo.append(clonedRoot);
+      svg.append(fo);
+      opts.onCreateForeignObjectSvg?.(svg);
+
+      expect(svg.getAttribute("viewBox")).toBe(
+        `40 2400 ${window.innerWidth} ${window.innerHeight}`,
+      );
+      expect(Number(fo.getAttribute("width"))).toBeGreaterThanOrEqual(1440);
+      expect(Number(fo.getAttribute("height"))).toBeGreaterThanOrEqual(20000);
+      expect(clonedRoot.style.width).toBe("1440px");
+      expect(clonedRoot.style.height).toBe("20000px");
+    } finally {
+      Object.defineProperty(window, "scrollX", { value: origScrollX, configurable: true });
+      Object.defineProperty(window, "scrollY", { value: origScrollY, configurable: true });
+    }
+  });
+
+  it("fills the whole viewport with the page's background behind the rendered page without an extra crop canvas", async () => {
     const calls: string[] = [];
     const recording = new Proxy(
       {},
@@ -364,6 +489,7 @@ describe("captureViewport and bakeMarks", () => {
             : () => {},
         set: (_, key, value) => {
           if (key === "fillStyle") calls.push(`fill ${String(value)}`);
+          if (key === "globalCompositeOperation") calls.push(`op ${String(value)}`);
           return true;
         },
       },
@@ -377,11 +503,11 @@ describe("captureViewport and bakeMarks", () => {
     }
     const size = `${window.innerWidth * 2}x${window.innerHeight * 2}`;
     expect(calls).toEqual([
-      "fill #fff",
-      `fillRect ${size}`,
+      "op destination-over",
       "fill rgb(238, 238, 238)",
       `fillRect ${size}`,
-      `drawImage ${size}`,
+      "fill #fff",
+      `fillRect ${size}`,
     ]);
   });
 

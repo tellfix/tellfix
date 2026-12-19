@@ -91,6 +91,44 @@ describe("screenshotCovers", () => {
       1, 2, 3, 4, 5, 8, 10, 15, 16, 17, 19,
     ]);
   });
+
+  it("skips range.getClientRects() for off-screen text nodes and drops off-screen rects", () => {
+    document.body.innerHTML = `
+      <p data-at="20" class="rr-mask">Visible masked text</p>
+      <p data-at="5000" class="rr-mask">Below fold masked text</p>
+      <p data-at="-200" class="rr-mask">Above fold masked text</p>
+      <div data-at="6000" class="rr-block">Off-screen block</div>
+      <input data-at="7000" value="off-screen input" />
+      <p data-at="50">Visible plain text</p>
+      <p data-at="4000">Off-screen plain text</p>
+    `;
+    const getClientRects = vi.fn(() => [rect(at(lastText?.parentElement ?? null))]);
+    let lastText: Node | null = null;
+    vi.spyOn(Range.prototype, "selectNodeContents").mockImplementation((node: Node) => {
+      lastText = node;
+    });
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: getClientRects,
+    });
+
+    expect(covered({ maskScreenshots: true })).toEqual([20]);
+    expect(getClientRects).toHaveBeenCalledTimes(1);
+
+    getClientRects.mockClear();
+    expect(covered({ maskScreenshots: true, maskAllText: true })).toEqual([20, 50]);
+    expect(getClientRects).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not double-cover text inside nested masked elements", () => {
+    document.body.innerHTML = `
+      <div data-at="10" class="rr-mask">
+        Outer
+        <span data-at="20" class="rr-mask">Inner</span>
+      </div>
+    `;
+    expect(covered({ maskScreenshots: true })).toEqual([10, 20]);
+  });
 });
 
 describe("paintCovers", () => {

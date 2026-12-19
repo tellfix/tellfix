@@ -69,23 +69,21 @@ export function overBudget(
   return bytes > maxBytes && pixelWidth > cssWidth;
 }
 
-/** Positions that lay a box out against an ancestor rather than its parent, so a
- *  descendant can paint far outside the subtree it lives in. */
-const ESCAPES = new Set(["absolute", "fixed", "sticky"]);
-
 /**
  * A `filter` that drops everything outside the viewport.
  *
- * We rasterise the whole document and then crop to the viewport, so on a long
- * page most of that work is discarded - a page 4x the viewport pays 4x for one
- * screenshot, and the cost is CPU-bound cloning and per-node style resolution,
- * not pixels. Off-screen elements cannot affect a viewport crop, so skipping
- * them in the clone is free.
+ * Off-screen elements cannot affect a viewport render, so skipping them in the
+ * clone avoids CPU-bound cloning and per-node style resolution.
  *
- * The exception is escaping descendants: an absolutely positioned child is laid
- * out against an ancestor, so pruning a parent by its own box could drop a child
- * that was actually on screen. Ancestors of any escaping element are kept whole
- * and everything else is judged on its own box.
+ * We walk rendered elements once with `TreeWalker`, skipping `exclude`,
+ * `document.head` (kept whole for stylesheets), and `INVISIBLE` subtrees. Any
+ * element whose box intersects the viewport records itself and its ancestors
+ * in `keepWhole`, so visible descendants (including `fixed`, `sticky`, and
+ * `absolute` elements) keep their ancestor chain without calling
+ * `getComputedStyle` on the document or retaining off-screen positioned
+ * subtrees. Zero-size wrappers are tracked separately so they stay if their
+ * parent is kept (for `overflow: visible` text) without pulling in off-screen
+ * ancestors.
  *
  * `exclude` (the UI's own host) is dropped from the clone outright, which is
  * what keeps its chrome out of the shot - the live page never has to hide it.
@@ -94,21 +92,53 @@ export function viewportFilter(exclude?: HTMLElement): (node: Node) => boolean {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  const keepWhole = new Set<Element>();
-  for (const el of Array.from(document.querySelectorAll("*"))) {
-    if (!ESCAPES.has(getComputedStyle(el).position)) continue;
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      if (keepWhole.has(p)) break;
+  const keepWhole = new Set<Element>([document.documentElement]);
+  const zeroSize = new Set<Element>();
+  const boxes = new Map<Element, DOMRect>();
+
+  const walker = document.createTreeWalker(document.documentElement, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      if (node === exclude) return NodeFilter.FILTER_REJECT;
+      if (node === document.head) return NodeFilter.FILTER_REJECT;
+      if (INVISIBLE.has((node as Element).tagName)) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const el = node as Element;
+    const r = el.getBoundingClientRect();
+    boxes.set(el, r);
+    if (r.width === 0 && r.height === 0) {
+      zeroSize.add(el);
+      continue;
+    }
+    if (!keepForViewport(r, vw, vh)) continue;
+    for (let p: Element | null = el; p && !keepWhole.has(p); p = p.parentElement) {
       keepWhole.add(p);
     }
   }
 
+  // Keep off-screen siblings above or left of the viewport as empty shells so
+  // modern-screenshot copies their computed box size and visible siblings stay
+  // at their scrolled coordinates inside the SVG viewBox.
+  const keepShell = new Set<Element>();
+  for (const parent of keepWhole) {
+    for (const child of Array.from(parent.children)) {
+      if (keepWhole.has(child) || zeroSize.has(child)) continue;
+      if (child === exclude || child === document.head || INVISIBLE.has(child.tagName)) continue;
+      const r = boxes.get(child);
+      if (r && (r.bottom <= 0 || r.right <= 0)) keepShell.add(child);
+    }
+  }
+
   return (node) => {
+    if (node.parentElement && keepShell.has(node.parentElement)) return false;
     if (!(node instanceof Element)) return true;
     if (node === exclude) return false;
     if (INVISIBLE.has(node.tagName)) return false;
-    if (keepWhole.has(node)) return true;
-    return keepForViewport(node.getBoundingClientRect(), vw, vh);
+    if (node === document.head || document.head?.contains(node)) return true;
+    return keepWhole.has(node) || keepShell.has(node) || zeroSize.has(node);
   };
 }
 
@@ -221,12 +251,20 @@ async function viewportCanvas({
 }: CaptureViewportOptions): Promise<HTMLCanvasElement> {
   const { domToCanvas } = await loader.rasteriser();
   await afterPaint();
-  // Measured from the live page as it is cloned, painted onto the crop below.
+  // Measured from the live page as it is cloned, painted onto the canvas below.
   const covers = screenshotCovers(privacy, exclude);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
   const box = document.documentElement.getBoundingClientRect();
-  const scale = captureScale(window.devicePixelRatio, box.width * box.height, maxScale);
-  const full = await withReadableFonts(() =>
+  const docWidth = Math.max(box.width, document.documentElement.scrollWidth, vw + scrollX);
+  const docHeight = Math.max(box.height, document.documentElement.scrollHeight, vh + scrollY);
+  const scale = captureScale(window.devicePixelRatio, vw * vh, maxScale);
+  const canvas = await withReadableFonts(() =>
     domToCanvas(document.documentElement, {
+      width: vw,
+      height: vh,
       scale,
       timeout: assetTimeoutMs,
       filter: viewportFilter(exclude),
@@ -236,41 +274,40 @@ async function viewportCanvas({
       // in the shot, which is an acceptable trade for a bug screenshot.
       font: { preferredFormat: "woff2" },
       features: { copyScrollbar: false },
+      onCreateForeignObjectSvg: (svg) => {
+        svg.setAttribute("viewBox", `${scrollX} ${scrollY} ${vw} ${vh}`);
+        const fo = svg.querySelector("foreignObject");
+        if (fo) {
+          fo.setAttribute("width", String(docWidth));
+          fo.setAttribute("height", String(docHeight));
+          if (fo.firstElementChild instanceof HTMLElement) {
+            fo.firstElementChild.style.setProperty("width", `${box.width || docWidth}px`, "important");
+            fo.firstElementChild.style.setProperty("height", `${box.height || docHeight}px`, "important");
+          }
+        }
+      },
     }),
   );
 
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const out = document.createElement("canvas");
-  out.width = Math.round(vw * scale);
-  out.height = Math.round(vh * scale);
-
-  const ctx = out.getContext("2d");
+  const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
   const fills = canvasBackgrounds(
     getComputedStyle(document.documentElement),
     document.body ? getComputedStyle(document.body) : null,
   );
-  for (const fill of fills) {
+  // Paint the canvas background behind the rendered page (top-most fill first
+  // with destination-over so translucent backgrounds still composite over #fff).
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-over";
+  for (const fill of fills.reverse()) {
     ctx.fillStyle = fill;
-    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
+  ctx.restore();
 
-  // modern-screenshot renders the element from its origin; crop to the viewport.
-  ctx.drawImage(
-    full,
-    window.scrollX * scale,
-    window.scrollY * scale,
-    out.width,
-    out.height,
-    0,
-    0,
-    out.width,
-    out.height,
-  );
   paintCovers(ctx, covers, scale);
-  return out;
+  return canvas;
 }
 
 /** The viewport from the host's `source`, with the privacy covers painted on
