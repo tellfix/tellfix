@@ -1,7 +1,7 @@
 import type { Importance } from "@tellfix/shared";
 
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import {
   renderTicketHtml,
   type HtmlRenderOptions,

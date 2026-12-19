@@ -1,6 +1,6 @@
 import { errorMessage, type FetchLike } from "../destination.ts";
 import { base64url, fromBase64url, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { str } from "./client.ts";
 
 /** Azure DevOps as an Entra resource: every permission the app registration grants. */

@@ -1,7 +1,7 @@
 import type { SlackChannel } from "@tellfix/shared";
 
 import { resolveToken, type FetchLike, type TokenSource } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { SlackApiError, slackCall, str } from "./client.ts";
 
 export interface SlackCatalogOptions {

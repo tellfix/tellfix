@@ -2,7 +2,7 @@ import type { SentryEventSummary, SentryFrame } from "@tellfix/shared";
 
 import { errorMessage, type FetchLike } from "../destination.ts";
 import { base64url, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 
 // Tellfix as a Sentry public integration (Sentry's "integration platform"):
 // installed per Sentry organization, it reads the event a report points at

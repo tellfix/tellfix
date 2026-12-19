@@ -1,5 +1,5 @@
 import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { idOf, str } from "./client.ts";
 
 /** What a destination's webhook listens for: a task changing status, and a

@@ -1,5 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { LINEAR_API, LinearApiError, readJson, str } from "./client.ts";
 
 export const LINEAR_AUTHORIZE_URL = "https://linear.app/oauth/authorize";

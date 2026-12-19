@@ -9,7 +9,7 @@ import type {
 } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import {
   AZURE_DEVOPS_PROFILE_URL,
   AZURE_DEVOPS_URL,

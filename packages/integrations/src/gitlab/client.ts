@@ -1,9 +1,9 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { DEFAULT_TIMEOUT_MS, readJson } from "../http.ts";
+import { int, isRecord, nonEmptyStr as str } from "../json.ts";
 
 /** gitlab.com. A GitLab server of a customer's own has its own address. */
 export const GITLAB_URL = "https://gitlab.com";
-const TIMEOUT_MS = 15_000;
 
 /**
  * A GitLab call that failed. `status` is GitLab's HTTP status: 401 when the
@@ -63,7 +63,7 @@ export async function gitlabRequest(req: GitlabRequest): Promise<unknown> {
       body,
       // A server that redirects the API somewhere else isn't followed there.
       redirect: "manual",
-      signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+      signal: AbortSignal.timeout(req.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     });
   } catch (err) {
     throw unreachable(err);
@@ -80,16 +80,6 @@ export function unreachable(err: unknown): GitlabApiError {
     timedOut ? 504 : 502,
     timedOut ? "GitLab didn't answer in time; try again" : "Couldn't reach GitLab; try again",
   );
-}
-
-export async function readJson(res: Response): Promise<unknown> {
-  const text = await res.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return text;
-  }
 }
 
 /**
@@ -117,14 +107,4 @@ export function projectRef(project: number | string): string {
   return encodeURIComponent(String(project));
 }
 
-/** A string field, or undefined. */
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" && v !== "" ? v : undefined;
-}
-
-/** A whole number field, or undefined. */
-export function int(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isInteger(v) ? v : undefined;
-}
-
-export { isRecord };
+export { int, isRecord, readJson, str };

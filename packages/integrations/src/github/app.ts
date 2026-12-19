@@ -1,6 +1,7 @@
 import type { FetchLike } from "../destination.ts";
 import { base64url, pemToDer, utf8 } from "../encoding.ts";
-import { GithubApiError, githubRequest, isRecord } from "./client.ts";
+import { isRecord } from "../json.ts";
+import { GithubApiError, githubRequest } from "./client.ts";
 
 export interface GithubAppOptions {
   appId: string;

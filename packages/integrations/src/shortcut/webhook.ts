@@ -1,5 +1,5 @@
 import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 
 /**
  * Checks Shortcut's `Payload-Signature` against the raw body: the hex

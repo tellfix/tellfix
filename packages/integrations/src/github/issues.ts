@@ -6,7 +6,8 @@ import {
   type TokenSource,
 } from "../destination.ts";
 import { renderTicket, type Ticket } from "../ticket.ts";
-import { githubErrorMessage, githubRequest, isRecord } from "./client.ts";
+import { isRecord } from "../json.ts";
+import { githubErrorMessage, githubRequest } from "./client.ts";
 
 export interface GithubIssuesOptions {
   owner: string;
