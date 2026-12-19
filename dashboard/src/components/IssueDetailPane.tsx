@@ -1,20 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { useSession } from "@hono/auth-js/react";
-import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, GitMerge, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssueComment, IssueEvent, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
-import { SessionReplay } from "@tellfix/replay";
+import type {
+  DuplicateTarget,
+  Issue,
+  IssueComment,
+  IssueEvent,
+  IssueTriagePatch,
+  ProjectTag,
+  TeamMember,
+} from "@tellfix/shared";
+import {
+  SessionReplay,
+  type SessionReplayHandle,
+  type SessionReplayMarker,
+  type SessionReplayMeta,
+} from "@tellfix/replay";
 import "@tellfix/replay/styles.css";
+import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
-import { consumeBootIssue } from "../lib/boot-cache";
+import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
+import { trailCursor, trailTimes } from "../lib/trail";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
-import { applyTriage, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
+import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
 import { cn } from "../lib/utils";
@@ -31,8 +46,10 @@ import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
 import { IssueTrail } from "./IssueTrail";
 import { ReporterCard } from "./IssueReporter";
 import { IssueSentry } from "./IssueSentry";
+import { ShareLinkPopover } from "./ShareLinkPopover";
 import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
+import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -84,33 +101,64 @@ function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: 
   );
 }
 
+/** A move to resolved, told not to email the reporter when "Notify reporter"
+ *  is unticked on a report that has an email. */
+function withNotify(issue: Issue, notifyReporter: boolean, patch: IssueTriagePatch): IssueTriagePatch {
+  const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
+  return patch.status === "resolved" && hasReporterEmail && !notifyReporter
+    ? { ...patch, notifyReporter: false }
+    : patch;
+}
+
 /** The one obvious next triage action, with its shortcut. */
 function TriageBar({
   issue,
   busy,
   error,
+  notifyReporter,
+  onNotifyReporterChange,
   onChange,
   onQuick,
 }: {
   issue: Issue;
   busy: boolean;
   error: string | null;
+  notifyReporter: boolean;
+  onNotifyReporterChange: (next: boolean) => void;
   onChange: (patch: IssueTriagePatch) => void;
   /** Accept and Resolve: the triage decisions, which move on to the next report. */
   onQuick: (patch: IssueTriagePatch) => void;
 }) {
   const done = issue.status === "resolved" || issue.status === "closed";
+  const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       {issue.status === "new" && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "open" })}>
           <Inbox /> Accept <kbd className="text-xs text-muted">A</kbd>
         </Button>
       )}
       {!done && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "resolved" })}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => onQuick(withNotify(issue, notifyReporter, { status: "resolved" }))}
+        >
           <Check /> Resolve <kbd className="text-xs text-muted">E</kbd>
         </Button>
+      )}
+      {!done && hasReporterEmail && (
+        <label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted select-none hover:text-default">
+          <input
+            type="checkbox"
+            checked={notifyReporter}
+            disabled={busy}
+            onChange={(e) => onNotifyReporterChange(e.target.checked)}
+            className="size-3.5 accent-[var(--bg-brand)]"
+          />
+          Notify reporter
+        </label>
       )}
       {done && (
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onChange({ status: "open" })}>
@@ -159,6 +207,14 @@ function Step({
   );
 }
 
+/** Drops what is cached of two reports a merge (or its undo) changed, and of
+ *  the lists they are on, so the next screen to show them reads them again. */
+function forgetMerge(id: string, targetId: string): void {
+  forgetIssue(id);
+  forgetIssue(targetId);
+  forgetIssueLists();
+}
+
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
@@ -189,6 +245,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // Unticking "Notify reporter" holds for this report only: the pane stays
+  // mounted as Resolve moves on, and the next report starts ticked again.
+  const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
+  const notifyReporter = muteReporterFor !== issueId;
+  const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -218,6 +279,74 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // An app's steps: loaded once per report, not again each time a poll
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
+
+  const replayRef = useRef<SessionReplayHandle>(null);
+  const [replayState, setReplayState] = useState<{
+    issueId: string;
+    meta: SessionReplayMeta | null;
+    time: number;
+  }>({ issueId, meta: null, time: 0 });
+  const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
+  const replayTime = replayState.issueId === issueId ? replayState.time : 0;
+
+  // Playback reports its clock every frame; the trail only needs to hear when
+  // the clock passes one of its entries, so only that is kept in state.
+  const replayTrailTimes = useMemo(() => (issue ? trailTimes(issue.metadata) : []), [issue]);
+  const handleReplayMeta = useCallback(
+    (meta: SessionReplayMeta) => {
+      setReplayState((prev) => ({
+        issueId,
+        meta,
+        time: trailCursor(replayTrailTimes, meta.startTime, prev.issueId === issueId ? prev.time : 0),
+      }));
+    },
+    [issueId, replayTrailTimes],
+  );
+  const handleReplayTime = useCallback(
+    (time: number) => {
+      setReplayState((prev) => {
+        const meta = prev.issueId === issueId ? prev.meta : null;
+        const next = meta ? trailCursor(replayTrailTimes, meta.startTime, time) : time;
+        if (prev.issueId === issueId && prev.time === next) return prev;
+        return { issueId, meta, time: next };
+      });
+    },
+    [issueId, replayTrailTimes],
+  );
+
+  const replayMarkers = useMemo<SessionReplayMarker[]>(() => {
+    if (!replayMeta || !issue) return [];
+    const meta = issue.metadata;
+    const markers: SessionReplayMarker[] = [];
+    for (const req of meta.requests ?? []) {
+      if (!requestFailed(req)) continue;
+      const at = Math.max(0, Math.min(req.at - replayMeta.startTime, replayMeta.totalTime));
+      const outcome = req.status !== undefined ? String(req.status) : `failed: ${req.failed}`;
+      markers.push({
+        at,
+        label: `${req.method} ${requestAddress(req.url, meta.url)} (${outcome})`,
+        tone: "error",
+      });
+    }
+    for (const entry of meta.console ?? []) {
+      if (entry.level !== "error") continue;
+      const at = Math.max(0, Math.min(entry.at - replayMeta.startTime, replayMeta.totalTime));
+      markers.push({
+        at,
+        label: entry.text.slice(0, 120),
+        tone: "error",
+      });
+    }
+    return markers;
+  }, [issue, replayMeta]);
+
+  const seekReplayTo = useCallback(
+    (atEpochMs: number) => {
+      if (!replayMeta) return;
+      replayRef.current?.seek(Math.max(0, atEpochMs - replayMeta.startTime));
+    },
+    [replayMeta],
+  );
 
   const navigate = useNavigate();
   const state = useLocation().state;
@@ -298,18 +427,22 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
   // Shows the change at once and puts it back if the server refuses it.
   const changeTriage = useCallback(
-    async (patch: IssueTriagePatch) => {
-      if (!issue || triage.busy) return;
+    async (patch: IssueTriagePatch, optimistic?: { duplicateTarget?: DuplicateTarget }): Promise<boolean> => {
+      if (!issue || triage.busy) return false;
       const before = {
         status: issue.status,
         priority: issue.priority,
         closeReason: issue.closeReason,
         duplicateOf: issue.duplicateOf,
+        duplicateTarget: issue.duplicateTarget,
         assigneeId: issue.assigneeId,
         assignee: issue.assignee,
       };
       triageInFlight.current = true;
-      updateIssue((prev) => applyTriage(prev, patch));
+      updateIssue((prev) => ({
+        ...applyTriage(prev, patch),
+        ...(optimistic?.duplicateTarget && { duplicateTarget: optimistic.duplicateTarget }),
+      }));
       setTriage({ busy: true, error: null });
       try {
         const saved = await api.triageIssue(issueId, patch);
@@ -317,17 +450,25 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         updateIssue((prev) => ({ ...saved, deliveries: prev.deliveries }));
         setTriage({ busy: false, error: null });
         loadActivity();
+        return true;
       } catch (e) {
         // only the fields this patch touched; anything else that changed
         // while it was out stays
         updateIssue((prev) => revertTriage(prev, before, patch));
         setTriage({ busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+        return false;
       } finally {
         triageInFlight.current = false;
       }
     },
     [issue, issueId, triage.busy, loadActivity, updateIssue],
   );
+  // An Undo pressed later must act on the report as it is then (and wait its
+  // turn behind a change still saving), not on the one its toast was made with.
+  const latestChangeTriage = useRef(changeTriage);
+  useEffect(() => {
+    latestChangeTriage.current = changeTriage;
+  }, [changeTriage]);
 
   /**
    * Accept or Resolve. Opened from a list, that is the decision on this report,
@@ -343,7 +484,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         return;
       }
       const here = { id: issue.id, projectId: issue.projectId };
-      const before = { status: issue.status, priority: issue.priority, closeReason: issue.closeReason };
+      const before = {
+        status: issue.status,
+        priority: issue.priority,
+        closeReason: issue.closeReason,
+        duplicateOf: issue.duplicateOf,
+        duplicateTarget: issue.duplicateTarget,
+      };
       const title = issueTitle(issue);
       const verb = patch.status === "open" ? "Accepted" : "Resolved";
       // on the All tab, say, the report stays in the list: step past it
@@ -416,6 +563,137 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     [issue, triage.busy, queue, at, changeTriage, navigate, updateIssue],
   );
 
+  /** Merge this report into `target`: advances the triage queue when opened
+   *  from a list, or updates in place when opened directly, always with Undo. */
+  const mergeInto = useCallback(
+    async (target: Issue) => {
+      if (!issue || triage.busy || leaving.current) return;
+      const patch: IssueTriagePatch = { duplicateOf: target.id };
+      const targetTitle = issueTitle(target);
+      const before = {
+        status: issue.status,
+        priority: issue.priority,
+        closeReason: issue.closeReason,
+        duplicateOf: issue.duplicateOf,
+        duplicateTarget: issue.duplicateTarget,
+      };
+      const undo = undoPatch(before, patch);
+
+      if (queue && at) {
+        const stays = TRIAGE_TABS.find((t) => t.key === queue.tab)?.match(applyTriage(issue, patch)) ?? false;
+        const onward = afterTriage(queue, issue.id, stays);
+        if (onward || !stays) {
+          const here = { id: issue.id, projectId: issue.projectId };
+          const returnHere = () => navigate(issuePath(here), { state: { queue } });
+          const backToList = () => navigate(queue.back, { state: { tab: queue.tab, from: here.id } });
+          forgetIssue(here.id);
+          const saving = api.triageIssue(here.id, patch);
+          if (onward) {
+            leaving.current = true;
+            navigate(issuePath(onward.item), { state: { queue: onward.queue } });
+          } else {
+            triageInFlight.current = true;
+            updateIssue((prev) => ({
+              ...applyTriage(prev, patch),
+              duplicateTarget: { id: target.id, title: targetTitle, status: target.status },
+            }));
+            setTriage({ busy: true, error: null });
+            void saving
+              .then(() => {
+                if (mounted.current) backToList();
+              })
+              .catch(() => undefined)
+              .finally(() => {
+                triageInFlight.current = false;
+              });
+          }
+
+          const toastId = toast("Merged into report", {
+            description: targetTitle,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void saving.then(
+                  () =>
+                    api.triageIssue(here.id, undo).then(
+                      () => {
+                        forgetMerge(here.id, target.id);
+                        returnHere();
+                      },
+                      (e: unknown) => {
+                        if (!isAuthRedirect(e)) toast.error("Couldn't undo", { description: (e as Error).message });
+                      },
+                    ),
+                  () => undefined,
+                );
+              },
+            },
+          });
+          saving.catch((e: unknown) => {
+            if (isAuthRedirect(e)) return;
+            if (!onward) {
+              updateIssue((prev) => revertTriage(prev, before, patch));
+              setTriage({ busy: false, error: (e as Error).message });
+            }
+            toast.error("Couldn't merge report", {
+              id: toastId,
+              description: `${targetTitle}. ${(e as Error).message}`,
+              action: onward ? { label: "Open", onClick: returnHere } : undefined,
+            });
+          });
+          return;
+        }
+      }
+
+      const ok = await changeTriage(patch, {
+        duplicateTarget: { id: target.id, title: targetTitle, status: target.status },
+      });
+      if (!ok) return;
+      forgetMerge(issue.id, target.id);
+      toast("Merged into report", {
+        description: targetTitle,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void latestChangeTriage.current(undo).then((undone) => {
+              if (undone) forgetMerge(issue.id, target.id);
+            });
+          },
+        },
+      });
+    },
+    [issue, triage.busy, queue, at, changeTriage, navigate, updateIssue],
+  );
+
+  /** Clear this report's duplicate link in place, with an Undo toast. */
+  const unmergeCurrent = useCallback(async () => {
+    if (!issue || !issue.duplicateOf || triage.busy) return;
+    const patch: IssueTriagePatch = { status: "open" };
+    const before = {
+      status: issue.status,
+      priority: issue.priority,
+      closeReason: issue.closeReason,
+      duplicateOf: issue.duplicateOf,
+      duplicateTarget: issue.duplicateTarget,
+    };
+    const prevTargetTitle = issue.duplicateTarget?.title ?? "another report";
+    const was = issue.duplicateOf;
+    const ok = await changeTriage(patch);
+    if (!ok) return;
+    forgetMerge(issue.id, was);
+    toast("Unmerged report", {
+      description: prevTargetTitle,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          void latestChangeTriage.current(undoPatch(before, patch)).then((undone) => {
+            if (undone) forgetMerge(issue.id, was);
+          });
+        },
+      },
+    });
+  }, [issue, triage.busy, changeTriage]);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (notForShortcuts(e) || leaving.current) return;
@@ -431,12 +709,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       if (!issue || !triageOn) return;
       if (key === "a" && issue.status === "new") quickTriage({ status: "open" });
       if (key === "e" && issue.status !== "resolved" && issue.status !== "closed") {
-        quickTriage({ status: "resolved" });
+        quickTriage(withNotify(issue, notifyReporter, { status: "resolved" }));
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [issue, triageOn, quickTriage, next, prev, queue, navigate]);
+  }, [issue, triageOn, quickTriage, notifyReporter, next, prev, queue, navigate]);
 
   // Fetched fresh even when the cache painted it: it may have changed since.
   // Gated like the poll, so a change made here in the meantime isn't undone.
@@ -613,22 +891,57 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {triageOn && (
-          <TriageBar
-            issue={issue}
-            busy={triage.busy}
-            error={triage.error}
-            onChange={(patch) => void changeTriage(patch)}
-            onQuick={quickTriage}
-          />
+        {(triageOn || has("shares")) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            {triageOn ? (
+              <TriageBar
+                issue={issue}
+                busy={triage.busy}
+                error={triage.error}
+                notifyReporter={notifyReporter}
+                onNotifyReporterChange={setNotifyReporter}
+                onChange={(patch) => void changeTriage(patch)}
+                onQuick={quickTriage}
+              />
+            ) : (
+              <div />
+            )}
+            {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
+          </div>
         )}
-        <SimilarReports
-          key={issue.id}
-          issue={issue}
-          canMerge={triageOn}
-          busy={triage.busy}
-          onMergeInto={(into) => void changeTriage({ duplicateOf: into })}
-        />
+        {issue.duplicateOf && (
+          <div
+            className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-elevated px-3.5 py-2.5"
+            aria-label="Merged report"
+          >
+            <div className="flex min-w-0 items-center gap-2 text-xs">
+              <GitMerge className="h-3.5 w-3.5 shrink-0 text-muted" aria-hidden />
+              <span className="shrink-0 text-muted">Merged into</span>
+              <Link
+                to={`/projects/${issue.projectId}/issues/${issue.duplicateOf}`}
+                className="min-w-0 truncate text-emphasis underline underline-offset-4"
+              >
+                {issue.duplicateTarget?.title ?? "another report"}
+              </Link>
+              {issue.duplicateTarget && (
+                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-background px-2 py-0.5 text-xs text-default">
+                  <StatusDot status={issue.duplicateTarget.status} />
+                  {statusLabel(issue.duplicateTarget.status)}
+                </span>
+              )}
+            </div>
+            {triageOn && (
+              <button
+                type="button"
+                disabled={triage.busy}
+                onClick={() => void unmergeCurrent()}
+                className="shrink-0 text-xs text-muted hover:text-emphasis disabled:opacity-50"
+              >
+                Unmerge
+              </button>
+            )}
+          </div>
+        )}
         {issue.kind === "feature" && has("features") && (
           <IssueFeature
             issue={issue}
@@ -652,12 +965,16 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
               <ErrorBoundary resetKey={issue.session.url} fallback={renderReplayFallback}>
                 <SessionReplay
+                  ref={replayRef}
                   url={issue.session.url}
                   audioUrl={issue.audio?.url}
                   vw={m.viewport.width}
                   vh={m.viewport.height}
                   // local storage serves files behind the session cookie
                   credentials="include"
+                  onMeta={handleReplayMeta}
+                  onTimeChange={handleReplayTime}
+                  markers={replayMarkers}
                 />
               </ErrorBoundary>
             </Figure>
@@ -723,7 +1040,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               busy={triage.busy}
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
-              onTriage={(patch) => void changeTriage(patch)}
+              onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
               onProjectTagCreated={(tag) =>
                 setProjectTags((prev) =>
                   [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)),
@@ -731,6 +1048,19 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               }
             />
           )}
+
+
+          <SimilarReports
+            key={`similar-${issue.id}`}
+            issue={issue}
+            // a feature request is grouped by attaching it to a feature, not by
+            // look-alikes; what was merged into it still shows
+            suggest={!(issue.kind === "feature" && has("features") && !issue.duplicateOf)}
+            canMerge={triageOn}
+            busy={triage.busy}
+            onMergeInto={(target) => void mergeInto(target)}
+            onActivityChange={loadActivity}
+          />
 
           <IssueDiscussionPanel
             key={issue.id}
@@ -748,7 +1078,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             }}
           />
 
-          <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} />
+          <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} emails={issue.emails} />
 
           {/* status is only set when transcription ran; "done" implies text */}
           {transcript && (
@@ -783,7 +1113,13 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Meta key={row.label} label={row.label} value={row.value} />
           ))}
 
-          <IssueTrail metadata={m} />
+          <IssueTrail
+            metadata={m}
+            reportedAt={issue.createdAt}
+            replayStart={replayMeta?.startTime}
+            replayTime={replayMeta ? replayTime : undefined}
+            onSeek={replayMeta ? seekReplayTo : undefined}
+          />
         </aside>
       </div>
 

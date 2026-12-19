@@ -1,5 +1,5 @@
 import { Check, Copy, Mail, Phone } from "lucide-react";
-import type { Identity, ReportField, ReportReviewLink } from "@tellfix/shared";
+import type { Identity, IssueEmailStatus, ReportField, ReportReviewLink } from "@tellfix/shared";
 
 import {
   cleanIdentity,
@@ -10,6 +10,7 @@ import {
   reporterSummary,
 } from "../lib/reporter";
 import { useFlash } from "../lib/flash";
+import { timeAgo } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
 
 /**
@@ -25,10 +26,12 @@ export function ReporterCard({
   identity: sent,
   fields: sentFields = [],
   reviewLink,
+  emails,
 }: {
   identity: Identity | undefined;
   fields: ReportField[] | undefined;
   reviewLink?: ReportReviewLink;
+  emails?: IssueEmailStatus;
 }) {
   const identity = cleanIdentity(sent);
   // A field with nothing in it says nothing: leave it out of every part.
@@ -105,6 +108,19 @@ export function ReporterCard({
               </div>
             ))}
           </dl>
+        )}
+        {email && (
+          <div className="space-y-1 px-4 pb-4 text-xs text-muted">
+            {emails?.receiptSentAt ? (
+              <p>Receipt email sent {timeAgo(emails.receiptSentAt)}</p>
+            ) : null}
+            {emails?.resolutionSentAt ? (
+              <p>Resolution email sent {timeAgo(emails.resolutionSentAt)}</p>
+            ) : null}
+            {!emails?.receiptSentAt && !emails?.resolutionSentAt && (
+              <p>No automated emails sent</p>
+            )}
+          </div>
         )}
       </div>
     </div>

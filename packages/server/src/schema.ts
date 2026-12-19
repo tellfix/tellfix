@@ -74,9 +74,18 @@ export const reportFieldSchema = z.object({
 });
 
 /** Caps on the page's trail. The widget keeps 50 of each and cuts text at
- *  2,000 characters and addresses at 500; these leave room above that, and
- *  stop a report from carrying more. */
-export const TRAIL_LIMITS = { entries: 100, text: 4_000, url: 2_000, method: 20 } as const;
+ *  2,000 characters, addresses at 500, and opt-in bodies at 4,096; these leave
+ *  room above that, and stop a report from carrying more. */
+export const TRAIL_LIMITS = {
+  entries: 100,
+  text: 4_000,
+  url: 2_000,
+  method: 20,
+  body: 8_192,
+  headers: 50,
+  headerName: 100,
+  headerValue: 1_000,
+} as const;
 
 export const consoleEntrySchema = z.object({
   at: z.number(),
@@ -85,6 +94,17 @@ export const consoleEntrySchema = z.object({
   repeats: z.number().int().positive().optional(),
 });
 
+/** An HTTP header name, and not one a document store reserves as a key
+ *  (Convex refuses `$` or `_` first, or anything not ASCII). The widget
+ *  drops any other name before sending. */
+const HEADER_NAME = /^[A-Za-z0-9!#%&'*+.^`|~-][A-Za-z0-9!#$%&'*+.^_`|~-]*$/;
+
+const headersSchema = z
+  .record(z.string().max(TRAIL_LIMITS.headerName).regex(HEADER_NAME), z.string().max(TRAIL_LIMITS.headerValue))
+  .refine((headers) => Object.keys(headers).length <= TRAIL_LIMITS.headers, {
+    message: "Too many headers",
+  });
+
 export const requestEntrySchema = z.object({
   at: z.number(),
   method: z.string().max(TRAIL_LIMITS.method),
@@ -92,6 +112,22 @@ export const requestEntrySchema = z.object({
   status: z.number().int().min(0).max(999).optional(),
   ms: z.number().min(0).optional(),
   failed: z.enum(["network", "aborted", "timeout"]).optional(),
+  requestHeaders: headersSchema.optional(),
+  responseHeaders: headersSchema.optional(),
+  requestBody: z.string().max(TRAIL_LIMITS.body).optional(),
+  responseBody: z.string().max(TRAIL_LIMITS.body).optional(),
+});
+
+/** Caps on the slow interactions. The widget keeps 10 (a host can ask for up
+ *  to 20) and cuts an element's path at 500 characters. Like the page's
+ *  metadata, more is cut to fit, never a reason to refuse the report. */
+export const SLOW_INTERACTION_LIMITS = { entries: 20, target: 1_000 } as const;
+
+export const slowInteractionSchema = z.object({
+  at: z.number(),
+  type: z.enum(["click", "keypress"]),
+  target: clipped(SLOW_INTERACTION_LIMITS.target).optional(),
+  ms: z.number().min(0),
 });
 
 /** Caps on what a native SDK says about the app, device and SDK. */
@@ -161,6 +197,11 @@ export const metadataSchema = z.object({
     .transform((errors) => errors.slice(-TRAIL_LIMITS.entries)),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
+  // The newest are kept, as with the console errors.
+  slowInteractions: z
+    .array(slowInteractionSchema)
+    .transform((slow) => slow.slice(-SLOW_INTERACTION_LIMITS.entries))
+    .optional(),
   identity: z
     .object({
       id: clippedTrim(METADATA_LIMITS.identityId).optional(),

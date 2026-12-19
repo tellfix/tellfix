@@ -134,6 +134,24 @@ export const countForProject = serverQuery({
   },
 });
 
+export const mergedCounts = serverQuery({
+  args: { projectId: v.string(), ids: v.array(v.string()) },
+  handler: async (ctx, { projectId, ids }) => {
+    const unique = [...new Set(ids)];
+    const entries = await Promise.all(
+      unique.map(async (id) => {
+        const rows = await ctx.db
+          .query("issues")
+          .withIndex("by_duplicate_of", (q) => q.eq("duplicateOf", id))
+          .collect();
+        const n = rows.filter((row) => row.projectId === projectId).length;
+        return [id, n] as const;
+      }),
+    );
+    return Object.fromEntries(entries.filter(([, n]) => n > 0));
+  },
+});
+
 export const get = serverQuery({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
@@ -288,6 +306,22 @@ export const setTranscript = serverMutation({
         ? { audioTranscriptStatus: status, ...(text !== undefined && { audioTranscript: text }) }
         : { videoTranscriptStatus: status, ...(text !== undefined && { videoTranscript: text }) },
     );
+  },
+});
+
+export const markEmailSent = serverMutation({
+  args: {
+    id: v.string(),
+    kind: v.union(v.literal("receipt"), v.literal("resolution")),
+    at: v.number(),
+  },
+  handler: async (ctx, { id, kind, at }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(row._id, kind === "receipt" ? { receiptEmailSentAt: at } : { resolutionEmailSentAt: at });
   },
 });
 
@@ -497,6 +531,11 @@ export const removeMany = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const shares = await ctx.db
+        .query("issueShares")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const share of shares) await ctx.db.delete(share._id);
       const tags = await ctx.db
         .query("issueTags")
         .withIndex("by_issue", (q) => q.eq("issueId", id))

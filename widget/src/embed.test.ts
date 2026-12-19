@@ -11,9 +11,11 @@ const labels = () =>
     (b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "",
   );
 
-/** Let the widget's lazily loaded UI chunk (`widget-ui.tsx`) arrive and render. */
+/** Let the widget's lazily loaded UI (`mount.tsx`, as widget-app.js is in
+ *  tests, and its `widget-ui.tsx` chunk) arrive and render. */
 const uiReady = () =>
   act(async () => {
+    await import("./mount.tsx");
     await import("./widget-ui.tsx");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });

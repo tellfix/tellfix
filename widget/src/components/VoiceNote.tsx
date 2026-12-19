@@ -19,6 +19,13 @@ const MAX_SECS = 120;
 export type VoiceNotePhase = "idle" | "requesting" | "recording" | "stopping" | "recorded";
 type Phase = VoiceNotePhase;
 
+/** What went wrong, for a form deciding how to fall back. `mic`: the mic
+ *  could not be opened (access denied or blocked by the page, no device, the
+ *  device busy, an insecure page), so typing is the way forward. `clip`: a
+ *  recording was lost (nothing captured, or the recorder failed), and the mic
+ *  is worth another try. */
+export type VoiceNoteErrorKind = "mic" | "clip";
+
 export interface VoiceNoteProps {
   /** The recorded clip once the user stops, or null when they delete it. */
   onChange: (b: Blob | null) => void;
@@ -32,6 +39,14 @@ export interface VoiceNoteProps {
   onPhaseChange?: (phase: VoiceNotePhase) => void;
   /** Mark the primary mic button for initial modal focus when voice leads the form. */
   autoFocus?: boolean;
+  /** Called when the mic can't be opened or a recording is lost, with the
+   *  message shown and which of the two it was, so a form can reveal a
+   *  typing fallback. */
+  onError?: (message: string, kind: VoiceNoteErrorKind) => void;
+  /** False while the form is put away with its draft (the host closed the
+   *  widget): a recording stops and keeps its clip, a mic prompt still up is
+   *  given up on, and playback pauses. Nothing listens while no one can see. */
+  active?: boolean;
 }
 
 /** Voice capture as the primary way to file a report: one big mic target, bars
@@ -42,6 +57,8 @@ export function VoiceNote({
   prompt = "Say what went wrong",
   onPhaseChange,
   autoFocus,
+  onError,
+  active = true,
 }: VoiceNoteProps) {
   const [phase, setPhase] = useState<Phase>("idle");
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -64,6 +81,10 @@ export function VoiceNote({
    *  user gives up on the prompt, so a late grant is let go. */
   const requestRef = useRef(0);
   const requestSeq = useRef(0);
+  const onErrorRef = useRef(onError);
+  useEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
 
   // Live bands drive the bars while recording.
   const bands = useMultibandVolume(phase === "recording" ? stream : null, { bands: BARS });
@@ -77,13 +98,15 @@ export function VoiceNote({
     try {
       const blob = await rec.stop();
       if (blob.size === 0) {
+        const message = "No audio recorded - try again";
         envelopeRef.current = [];
         setEnvelope([]);
         setSecs(0);
         setClipUrl("");
-        setErr("No audio recorded - try again");
+        setErr(message);
         setPhase("idle");
         onChange(null);
+        onErrorRef.current?.(message, "clip");
         return;
       }
       setEnvelope(envelopeRef.current);
@@ -91,8 +114,10 @@ export function VoiceNote({
       setPhase("recorded");
       onChange(blob);
     } catch {
-      setErr("Recording failed - try again");
+      const message = "Recording failed - try again";
+      setErr(message);
       setPhase("idle");
+      onErrorRef.current?.(message, "clip");
     }
   }, [onChange]);
 
@@ -122,8 +147,10 @@ export function VoiceNote({
     } catch {
       if (!wanted()) return;
       requestRef.current = 0;
-      setErr("Mic blocked - allow microphone access, or type instead");
+      const message = "Mic blocked - allow microphone access, or type instead";
+      setErr(message);
       setPhase("idle");
+      onErrorRef.current?.(message, "mic");
     }
   };
 
@@ -149,9 +176,24 @@ export function VoiceNote({
   const togglePlay = () => {
     const el = audioRef.current;
     if (!el) return;
-    if (el.paused) void el.play().catch(() => setErr("Playback unavailable"));
+    if (el.paused) {
+      // A failure from an earlier try goes once playback works.
+      setErr("");
+      void el.play().catch(() => setErr("Playback unavailable"));
+    }
     else el.pause();
   };
+
+  // Put away: let go of the mic, keeping what was said so far.
+  useEffect(() => {
+    if (active) return;
+    audioRef.current?.pause();
+    if (recRef.current) void stop();
+    else if (requestRef.current) {
+      requestRef.current = 0;
+      setPhase("idle");
+    }
+  }, [active, stop]);
 
   // Bank each band update into the envelope history. Ref-only, so a talking user
   // doesn't trigger a second render per frame on top of the meter's own.
@@ -212,84 +254,88 @@ export function VoiceNote({
         : "Record a voice note";
 
   return (
-    <div className="flex items-center gap-3 px-3 py-2.5">
-      <button
-        onClick={
-          phase === "recording"
-            ? () => void stop()
-            : phase === "requesting"
-              ? cancelRequest
-              : recorded
-                ? togglePlay
-                : start
-        }
-        disabled={phase === "stopping"}
-        data-autofocus={autoFocus ? "" : undefined}
-        aria-label={live ? "Stop recording" : label}
-        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-ring disabled:opacity-60 ${
-          live
-            ? "bg-error text-error ring-2 ring-error"
-            : "bg-brand text-on-brand shadow-button hover:bg-brand-hover"
-        }`}
-      >
-        {live ? (
-          <Square className="h-3.5 w-3.5 fill-current" />
-        ) : recorded ? (
-          playing ? (
-            <Pause className="h-3.5 w-3.5 fill-current" />
-          ) : (
-            <Play className="h-3.5 w-3.5 fill-current" />
-          )
-        ) : phase === "requesting" ? (
-          // a click here cancels the wait, so it must not still look like "record"
-          <X className="h-4 w-4" />
-        ) : (
-          <Mic className="h-4 w-4" />
-        )}
-      </button>
-
-      {phase === "idle" || phase === "requesting" ? (
-        // Verb + object, and no gesture verb: "Tap" is wrong on desktop and the
-        // mic icon already carries the interaction. Mirrors the textarea's
-        // "Describe what went wrong" so both inputs ask for the same thing. A
-        // mic failure takes the label's place rather than adding a second line,
-        // and so does the wait for the permission prompt: static words in place
-        // of a spinner.
-        <span className="min-w-0 flex-1 truncate text-left text-sm">
-          {err ? (
-            <span role="alert" aria-live="assertive" className="text-error">
-              {err}
-            </span>
-          ) : phase === "requesting" ? (
-            <span className="text-muted">Waiting for the microphone…</span>
-          ) : (
-            <span className="text-emphasis">{prompt}</span>
-          )}
-        </span>
-      ) : (
-        <>
-          <BarRow
-            levels={recorded ? downsample(envelope, BARS) : bands}
-            dimFrom={recorded && playing ? Math.round(played * BARS) : undefined}
-          />
-          <span className="shrink-0 text-xs text-default tabular-nums">{fmtDuration(secs)}</span>
-        </>
-      )}
-
-      {recorded && (
+    <div className="flex flex-col gap-1.5 px-3 py-2.5">
+      <div className="flex items-center gap-3">
         <button
-          onClick={discard}
-          aria-label="Delete voice note"
-          className="shrink-0 rounded-md text-muted hover:text-error focus-ring"
+          onClick={
+            phase === "recording"
+              ? () => void stop()
+              : phase === "requesting"
+                ? cancelRequest
+                : recorded
+                  ? togglePlay
+                  : start
+          }
+          disabled={phase === "stopping"}
+          data-autofocus={autoFocus ? "" : undefined}
+          aria-label={live ? "Stop recording" : label}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-ring disabled:opacity-60 ${
+            live
+              ? "bg-error text-error ring-2 ring-error"
+              : "bg-brand text-on-brand shadow-button hover:bg-brand-hover"
+          }`}
         >
-          <Trash2 className="h-4 w-4" />
+          {live ? (
+            <Square className="h-3.5 w-3.5 fill-current" />
+          ) : recorded ? (
+            playing ? (
+              <Pause className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <Play className="h-3.5 w-3.5 fill-current" />
+            )
+          ) : phase === "requesting" ? (
+            // a click here cancels the wait, so it must not still look like "record"
+            <X className="h-4 w-4" />
+          ) : (
+            <Mic className="h-4 w-4" />
+          )}
         </button>
-      )}
+
+        {phase === "idle" || phase === "requesting" ? (
+          // Verb + object, and no gesture verb: "Tap" is wrong on desktop and the
+          // mic icon already carries the interaction. Mirrors the textarea's
+          // "Describe what went wrong" so both inputs ask for the same thing. A
+          // mic failure takes the label's place, wrapping rather than being cut
+          // off, and so does the wait for the permission prompt: static words
+          // in place of a spinner.
+          <span
+            className={`min-w-0 flex-1 text-left text-sm ${err ? "leading-snug" : "truncate"}`}
+          >
+            {err ? (
+              <span role="alert" aria-live="assertive" className="text-error">
+                {err}
+              </span>
+            ) : phase === "requesting" ? (
+              <span className="text-muted">Waiting for the microphone…</span>
+            ) : (
+              <span className="text-emphasis">{prompt}</span>
+            )}
+          </span>
+        ) : (
+          <>
+            <BarRow
+              levels={recorded ? downsample(envelope, BARS) : bands}
+              dimFrom={recorded && playing ? Math.round(played * BARS) : undefined}
+            />
+            <span className="shrink-0 text-xs text-default tabular-nums">{fmtDuration(secs)}</span>
+          </>
+        )}
+
+        {recorded && (
+          <button
+            onClick={discard}
+            aria-label="Delete voice note"
+            className="shrink-0 rounded-md text-muted hover:text-error focus-ring"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        )}
+      </div>
 
       {phase !== "idle" && phase !== "requesting" && err && (
-        <span role="alert" aria-live="assertive" className="shrink-0 text-xs text-error">
+        <p role="alert" aria-live="assertive" className="text-xs leading-snug text-error">
           {err}
-        </span>
+        </p>
       )}
 
       {clipUrl && (

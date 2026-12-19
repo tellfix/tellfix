@@ -1,6 +1,6 @@
 import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
-import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
+import { issueTitle as sharedIssueTitle, pageLabel as sharedPageLabel } from "@tellfix/cli/src/title.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
 
 export { isAppReport };
@@ -49,15 +49,10 @@ function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTi
     .toLowerCase();
 }
 
-/** One-line label for a report: the end-user's note if they wrote one, else
- *  the page's document title. The bare host+path is a last resort - inside a
- *  project the domain is constant context, not a title. */
+/** One-line label for a report: see `issueTitle` in the CLI's title.ts,
+ *  shared with the API so a merge names its target as the lists do. */
 export function issueTitle(issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "crash">>): string {
-  const text = issue.text?.trim();
-  if (text) return text;
-  // Nothing said: a crash names itself, as its ticket does.
-  if (issue.crash) return `${crashKindLabel(issue.crash.kind).split(" ")[0]}: ${crashHeadline(issue.crash)}`;
-  return issue.metadata.title || pageLabel(issue.metadata.url) || issue.metadata.app?.name || "Untitled report";
+  return sharedIssueTitle(issue);
 }
 
 /** The tool an imported report came from, named as people write it; one
@@ -67,6 +62,18 @@ export function importSourceName(source: string): string {
   return known[source] ?? source;
 }
 
+/** This report's failed deliveries that can be sent again: a delivery outlives
+ *  its destination (its `destinationId` then cleared), and one whose
+ *  destination is gone has nowhere left to go, so it isn't flagged for good. */
+export function failedDeliveries(issue: Pick<Issue, "deliveries">): NonNullable<Issue["deliveries"]> {
+  return issue.deliveries?.filter((d) => d.status === "failed" && d.destinationId !== undefined) ?? [];
+}
+
+/** Whether a delivery of this report failed and can be retried. */
+export function hasFailedDelivery(issue: Pick<Issue, "deliveries">): boolean {
+  return failedDeliveries(issue).length > 0;
+}
+
 /** The Reports-page filter pills: what each report carries. */
 export const REPORT_FILTERS = [
   { key: "all", label: "All", match: () => true },
@@ -74,6 +81,7 @@ export const REPORT_FILTERS = [
   { key: "video", label: "Recordings", match: (i: Issue) => Boolean(i.video) },
   { key: "errors", label: "With errors", match: (i: Issue) => i.metadata.consoleErrors.length > 0 },
   { key: "crash", label: "Crashes", match: (i: Issue) => Boolean(i.crash) },
+  { key: "failed_delivery", label: "Failed delivery", match: hasFailedDelivery },
 ] as const;
 
 export type ReportFilterKey = (typeof REPORT_FILTERS)[number]["key"];
@@ -114,12 +122,7 @@ export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: str
 
 /** "app.example.com/settings" from a full URL; returns the input if unparseable. */
 export function pageLabel(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return url;
-  }
+  return sharedPageLabel(url);
 }
 
 /** Just the path ("/settings") - the part that varies inside one project,

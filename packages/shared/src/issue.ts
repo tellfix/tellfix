@@ -36,6 +36,10 @@ export interface IssueTriagePatch {
    *  pointing there. Null removes the pointer and leaves it closed. Leaving
    *  `closed`, or closing for another reason, removes it too. */
   duplicateOf?: string | null;
+  /** When transitioning to `resolved`, whether to send the automated
+   *  resolution email to the reporter if enabled on the project. Defaults to
+   *  `true`. */
+  notifyReporter?: boolean;
   /** Teammate assigned to this report; null unassigns. */
   assigneeId?: string | null;
   /** Replace the report's governed tags with this exact set of project tag ids. */
@@ -44,6 +48,14 @@ export interface IssueTriagePatch {
   addTagIds?: string[];
   /** Detach these project tag ids (for single or bulk updates). */
   removeTagIds?: string[];
+}
+
+/** Delivery timestamps for automated transactional emails sent to the reporter. */
+export interface IssueEmailStatus {
+  /** ISO 8601 timestamp when the receipt email was sent. */
+  receiptSentAt?: string;
+  /** ISO 8601 timestamp when the resolution email was sent. */
+  resolutionSentAt?: string;
 }
 
 /** Why two reports look like the same problem (`SimilarIssue.reasons`). */
@@ -59,6 +71,13 @@ export interface SimilarIssue {
   reasons: SimilarityReason[];
 }
 
+/** Summary of the report an issue was merged into (`Issue.duplicateTarget`). */
+export interface DuplicateTarget {
+  id: string;
+  title: string;
+  status: IssueStatus;
+}
+
 /** One change on an issue's activity log. `actor` is absent for changes the
  *  system made. `from`/`to` are the field's values; null is "none" (a close
  *  reason being set or cleared). */
@@ -70,6 +89,8 @@ export interface IssueEvent {
   kind: "status" | "priority" | "close_reason" | "duplicate_of" | "assignee" | "tags";
   from: string | null;
   to: string | null;
+  /** Display title of `to` on a `duplicate_of` event, when the target still exists. */
+  targetTitle?: string;
   actor?: { id: string; name?: string };
   createdAt: string;
 }
@@ -95,6 +116,8 @@ export interface Issue {
   /** The report this one was merged into: only when it is closed as a
    *  `duplicate`, and only if one was named. */
   duplicateOf?: string;
+  /** Summary of `duplicateOf` (its title and status), when it still exists. */
+  duplicateTarget?: DuplicateTarget;
   /** Teammate assigned to this report, when one is set. */
   assigneeId?: string;
   /** Resolved assignee profile for display. */
@@ -106,6 +129,9 @@ export interface Issue {
   /** How many open reports look like the same problem (`SimilarIssue`), when
    *  any do. On the project's issue list, for its newest 200 open reports. */
   similarCount?: number;
+  /** How many reports have been merged into this one, when any have.
+   *  On the project's issue list. */
+  mergedCount?: number;
   /** When `status` last changed; absent until it first does. */
   statusChangedAt?: string;
   /** A bug report or a feature request. */
@@ -153,4 +179,6 @@ export interface Issue {
   imported?: IssueImport;
   /** Where this issue was sent (GitHub, ...). Only on the single-issue endpoint. */
   deliveries?: Delivery[];
+  /** Delivery status of automated reporter emails (receipt, resolution). */
+  emails?: IssueEmailStatus;
 }

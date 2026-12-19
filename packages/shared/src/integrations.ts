@@ -60,6 +60,15 @@ export type AzureDevopsIterationConfig =
   | { kind: "current" }
   | { kind: "fixed"; path: string };
 
+/** Azure DevOps workflow state category, common across Basic, Agile, Scrum, CMMI, and inherited processes. */
+export type AzureDevopsStateCategory = "Proposed" | "InProgress" | "Resolved" | "Completed" | "Removed";
+
+/** One workflow state of an Azure DevOps work item type. */
+export interface AzureDevopsWorkItemState {
+  name: string;
+  category: AzureDevopsStateCategory;
+}
+
 /** How one kind of report (bug or feature request) is filed. */
 export interface AzureDevopsWorkItemConfig {
   /** "Bug", "User Story", ... as the project's process names it. */
@@ -75,6 +84,20 @@ export interface AzureDevopsWorkItemConfig {
   bodyField: string;
   /** Where browser details go, for types that have System Info. Set by the backend. */
   systemInfoField?: string;
+  /** State a resolved or closed report moves this type to (Resolved or Completed category). Set by the backend on save. */
+  doneState?: string;
+  /** State a reopened report moves this type back to (Proposed or InProgress category). Set by the backend on save. */
+  reopenState?: string;
+  /** Discovered workflow states and their Azure DevOps state categories. Set by the backend on save. */
+  states?: AzureDevopsWorkItemState[];
+}
+
+/** The Azure DevOps Service Hook subscription Tellfix manages for status sync. */
+export interface AzureDevopsHookConfig {
+  /** Subscription id when Tellfix registered the Service Hook automatically. */
+  id?: string;
+  /** Sealed per-destination webhook secret at rest; stripped before leaving the backend. */
+  secret?: string;
 }
 
 export interface AzureDevopsDestinationConfig {
@@ -87,6 +110,21 @@ export interface AzureDevopsDestinationConfig {
   assignedTo?: string;
   bug: AzureDevopsWorkItemConfig;
   feature: AzureDevopsWorkItemConfig;
+  /** Whether closing or reopening the work item on one side does the same on
+   *  the other. Absent (saved before two-way sync) means on. */
+  syncStatus?: boolean;
+  /** Service Hook metadata for inbound sync. Set by the backend on save. */
+  hook?: AzureDevopsHookConfig;
+}
+
+/** How an Azure DevOps project tells Tellfix a work item's state changed:
+ *  a Service Hook posting to `url` with `X-Tellfix-Secret: <secret>`.
+ *  `registered`: Tellfix created the subscription with the PAT; otherwise
+ *  an admin adds it in Azure DevOps Project Settings → Service hooks. */
+export interface AzureDevopsWebhookSetup {
+  url: string;
+  secret: string;
+  registered: boolean;
 }
 
 /** A Slack channel as a destination keeps it: Slack is called with the id;
@@ -329,9 +367,9 @@ export type DestinationConfig = DestinationConfigs[IntegrationProvider];
  *  type puts the report). */
 export interface DestinationInputs {
   github: GithubDestinationConfig;
-  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "bug" | "feature"> & {
-    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
-    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
+  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "hook" | "bug" | "feature"> & {
+    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
+    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
   };
   /** Channel ids only: the backend reads each one's name from Slack. */
   slack: { channelId: string; featureChannelId?: string };

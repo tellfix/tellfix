@@ -3,7 +3,7 @@ import type { CapturedMetadata, Region } from "@tellfix/shared";
 
 import type { ConnectionRecord, IssueRecord, ProjectRecord } from "../store/types.ts";
 import type { Storage } from "../storage/types.ts";
-import { toConnection, toIssue, toIssueEvent, toProject, toTicket } from "./serialize.ts";
+import { issueTitle, toConnection, toDuplicateTarget, toIssue, toIssueEvent, toProject, toTicket } from "./serialize.ts";
 
 const region: Region = { x: 0, y: 0, width: 10, height: 10 };
 const metadata: CapturedMetadata = {
@@ -34,6 +34,10 @@ describe("toProject", () => {
       allowedApps: ["com.acme.app"],
       sentryOrg: null,
       aiKey: null,
+      emailCapture: "off",
+      sendReceiptEmail: false,
+      sendResolutionEmail: false,
+      teamAlertEmails: [],
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
     const team = { id: "t1", name: "Acme", role: "member" as const };
@@ -44,6 +48,10 @@ describe("toProject", () => {
       allowedOrigins: ["a.com"],
       allowedApps: ["com.acme.app"],
       aiKey: false,
+      emailCapture: "off",
+      sendReceiptEmail: false,
+      sendResolutionEmail: false,
+      teamAlertEmails: [],
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });
@@ -84,6 +92,8 @@ describe("toIssue", () => {
     metadata,
     importSource: null,
     importId: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
   };
 
   it("says where an imported issue came from, and nothing for one the widget sent", async () => {
@@ -226,6 +236,15 @@ describe("toIssue", () => {
     expect(issue.text).toBeUndefined();
   });
 
+  it("includes duplicateTarget when provided and omits it when absent", async () => {
+    expect((await toIssue(base, storage)).duplicateTarget).toBeUndefined();
+    const target = toDuplicateTarget({ ...base, id: "parent-1", text: "Checkout freezes", status: "open" });
+    const issue = await toIssue({ ...base, duplicateOf: "parent-1" }, storage, undefined, undefined, target);
+    expect(issue.duplicateTarget).toEqual({ id: "parent-1", title: "Checkout freezes", status: "open" });
+    expect(issueTitle({ text: null, metadata: { ...metadata, title: "" }, crash: null })).toBe("host/app");
+    expect(issueTitle({ text: null, metadata: { ...metadata, title: "", url: "" }, crash: null })).toBe("Untitled report");
+  });
+
   it("gives a tracker each screenshot as the type it was stored as, not always PNG", () => {
     const links = {
       dashboardOrigin: "https://app",
@@ -269,6 +288,17 @@ describe("toIssueEvent", () => {
   it("keeps an unnamed actor by id, and leaves a system change without one", () => {
     expect(toIssueEvent(row, new Map()).actor).toEqual({ id: "u1" });
     expect(toIssueEvent({ ...row, actorId: null }, new Map())).not.toHaveProperty("actor");
+  });
+
+  it("includes targetTitle on duplicate_of events when known and omits it otherwise", () => {
+    const mergedRow = { ...row, kind: "duplicate_of" as const, from: null, to: "target-1" };
+    expect(toIssueEvent(mergedRow, new Map(), new Map([["target-1", "Checkout freezes"]])).targetTitle).toBe(
+      "Checkout freezes",
+    );
+    expect(toIssueEvent(mergedRow, new Map(), new Map())).not.toHaveProperty("targetTitle");
+    expect(
+      toIssueEvent({ ...mergedRow, from: "target-1", to: null }, new Map(), new Map([["target-1", "Checkout freezes"]])),
+    ).not.toHaveProperty("targetTitle");
   });
 });
 

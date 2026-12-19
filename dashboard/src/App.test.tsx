@@ -28,6 +28,10 @@ const PROJECT_1: Project = {
   allowedOrigins: [],
   allowedApps: [],
   aiKey: false,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  teamAlertEmails: [],
   issueCount: 1,
   featureRequestCount: 0,
   team: { id: "t1", name: "Acme", role: "owner" },
@@ -138,6 +142,7 @@ describe("lazy page routes", () => {
     const lazy = all.filter((l) => typeof l.route.lazy === "function");
     expect(lazy.map((l) => l.path)).toEqual([
       "/login (index)",
+      "/share/:token",
       "/billing",
       "/billing/return",
       "/invite/:inviteId",

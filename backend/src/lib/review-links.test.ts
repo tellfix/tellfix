@@ -40,6 +40,10 @@ describe("checkReview", () => {
     allowedApps: [],
     aiKey: null,
     sentryOrg: null,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
     createdAt: new Date(),
   };
 

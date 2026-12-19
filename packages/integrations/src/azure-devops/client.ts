@@ -1,13 +1,11 @@
 import { resolveToken, type FetchLike, type TokenSource } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { DEFAULT_TIMEOUT_MS, readJson, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, str } from "../json.ts";
 
 export const AZURE_DEVOPS_URL = "https://dev.azure.com";
 /** Profiles and accounts live on a separate host from organizations. */
 export const AZURE_DEVOPS_PROFILE_URL = "https://app.vssps.visualstudio.com";
 const API_VERSION = "7.1";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 /**
  * How a call is authenticated. A personal access token goes as Basic auth; an
@@ -24,7 +22,7 @@ export async function authorizationHeader(auth: AzureDevopsAuth): Promise<string
 }
 
 interface AdoRequest {
-  method: "GET" | "POST" | "PATCH";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   url: string;
   authorization: string;
   /** JSON, or raw bytes for an attachment upload. */
@@ -71,21 +69,12 @@ export async function adoRequest(req: AdoRequest): Promise<AdoResponse> {
     },
     body: req.body === undefined ? undefined : bytes ? (req.body as Uint8Array<ArrayBuffer>) : JSON.stringify(req.body),
     redirect: "manual",
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    signal: AbortSignal.timeout(req.timeoutMs ?? DEFAULT_TIMEOUT_MS),
   });
   if (res.status === 203 || (res.status >= 300 && res.status < 400)) {
     return { status: 401, body: { message: "Azure DevOps rejected the credentials" }, headers: res.headers };
   }
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body, headers: res.headers };
+  return { status: res.status, body: await readJson(res), headers: res.headers };
 }
 
 /** GET, throwing `AzureDevopsApiError` on anything but a 200. */
@@ -126,6 +115,4 @@ export function listOf(body: unknown): Record<string, unknown>[] {
   return body.value.filter(isRecord);
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
+export { UPLOAD_TIMEOUT_MS, str };

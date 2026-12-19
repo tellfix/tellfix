@@ -19,10 +19,25 @@ vi.mock("@hono/auth-js/react", () => ({
   useSession: () => ({ data: { user: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" } }, status: "authenticated" }),
 }));
 
-const replayControl = vi.hoisted(() => ({ shouldThrow: false }));
+type ReplayProps = {
+  ref?: { current: { seek(ms: number): void } | null } | ((h: { seek(ms: number): void } | null) => void);
+  onMeta?: (meta: { startTime: number; totalTime: number }) => void;
+  onTimeChange?: (ms: number) => void;
+  markers?: readonly { at: number; label?: string; tone?: string }[];
+};
+const replayControl = vi.hoisted(() => ({
+  shouldThrow: false,
+  props: null as ReplayProps | null,
+  seek: vi.fn<(ms: number) => void>(),
+}));
 vi.mock("@tellfix/replay", () => ({
-  SessionReplay: () => {
+  SessionReplay: ({ ref, onMeta, onTimeChange, markers }: ReplayProps) => {
     if (replayControl.shouldThrow) throw new Error("Replay crashed");
+    // a fresh object each render, so a test can tell whether the pane re-rendered
+    replayControl.props = { onMeta, onTimeChange, markers };
+    const handle = { seek: replayControl.seek };
+    if (typeof ref === "function") ref(handle);
+    else if (ref) ref.current = handle;
     return <div data-testid="replay-ok">Replay mounted</div>;
   },
 }));
@@ -36,7 +51,10 @@ afterEach(() => {
     for (const r of roots.splice(0)) r.unmount();
   });
   replayControl.shouldThrow = false;
+  replayControl.props = null;
+  replayControl.seek.mockReset();
   forgetIssue("iss_cached");
+  forgetIssue("iss_sync");
   forgetIssue("iss_poll");
   forgetIssue("iss_err");
   forgetIssue("iss_replay");
@@ -83,6 +101,10 @@ const PROJECT: Project = {
   allowedOrigins: [],
   allowedApps: [],
   aiKey: false,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  teamAlertEmails: [],
   team: { id: "t1", name: "Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -95,12 +117,8 @@ const OUTLET: ProjectOutletContext = {
   setTeamName: () => {},
 };
 
-function renderPane(issueId: string) {
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  roots.push(root);
-  act(() => {
-    root.render(
+function paneTree(issueId: string) {
+  return (
       <ModulesContext.Provider value={TEST_MODULES}>
         <TooltipProvider>
           <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
@@ -111,8 +129,16 @@ function renderPane(issueId: string) {
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
-      </ModulesContext.Provider>,
-    );
+      </ModulesContext.Provider>
+  );
+}
+
+function renderPane(issueId: string) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(paneTree(issueId));
   });
   return host;
 }
@@ -268,6 +294,88 @@ describe("IssueDetailPane", () => {
 
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector('[data-testid="replay-ok"]')).not.toBeNull();
+  });
+});
+
+describe("IssueDetailPane Notify reporter", () => {
+  it("starts ticked again on the next report after it was unticked on one", async () => {
+    // Resolve moves on to the next report in the same pane: unticking it for
+    // one report must not silence the next reporter too.
+    const identity = { email: "reporter@example.com" };
+    vi.spyOn(api, "getIssue").mockImplementation(async (id: string) =>
+      makeIssue(id, { status: "open", metadata: { ...makeIssue(id).metadata, identity } }),
+    );
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    linkIds.push("iss_notify_a", "iss_notify_b");
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(paneTree("iss_notify_a")));
+    await flush();
+    const box = () =>
+      [...host.querySelectorAll("label")]
+        .find((l) => l.textContent?.includes("Notify reporter"))
+        ?.querySelector<HTMLInputElement>("input[type=checkbox]");
+    expect(box()?.checked).toBe(true);
+    act(() => box()?.click());
+    expect(box()?.checked).toBe(false);
+
+    act(() => root.render(paneTree("iss_notify_b")));
+    await flush();
+    expect(box()?.checked).toBe(true);
+  });
+});
+
+describe("IssueDetailPane replay and trail", () => {
+  it("marks failed requests and console errors on the replay, and seeks it from a trail row", async () => {
+    const T0 = 1_765_000_000_000;
+    const issue = makeIssue("iss_sync", {
+      session: { key: "s1", url: "/session.json" },
+      metadata: {
+        ...makeIssue("iss_sync").metadata,
+        console: [
+          { at: T0 + 2_000, level: "error", text: "TypeError: total is undefined" },
+          { at: T0 + 2_500, level: "warn", text: "slow" },
+        ],
+        requests: [
+          { at: T0 + 1_000, method: "GET", url: "https://app.example.com/api/cart", status: 200, ms: 40 },
+          { at: T0 + 3_000, method: "POST", url: "https://app.example.com/api/pay", status: 500, ms: 90 },
+          // before the recording started: clamped to its start
+          { at: T0 - 5_000, method: "GET", url: "https://app.example.com/api/me", failed: "network" },
+        ],
+      },
+    });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane("iss_sync");
+    await flush();
+    expect(replayControl.props?.markers).toEqual([]);
+
+    act(() => replayControl.props?.onMeta?.({ startTime: T0, totalTime: 10_000 }));
+    expect(replayControl.props?.markers).toEqual([
+      { at: 3_000, label: "POST /api/pay (500)", tone: "error" },
+      { at: 0, label: "GET /api/me (failed: network)", tone: "error" },
+      { at: 2_000, label: "TypeError: total is undefined", tone: "error" },
+    ]);
+
+    // playback moves the trail's highlight, re-rendering only when it passes an entry
+    act(() => replayControl.props?.onTimeChange?.(2_100));
+    const current = () => host.querySelector('[data-active="true"]')?.textContent ?? "";
+    expect(current()).toContain("TypeError: total is undefined");
+    const renders = replayControl.props;
+    act(() => replayControl.props?.onTimeChange?.(2_116));
+    expect(replayControl.props).toBe(renders);
+    act(() => replayControl.props?.onTimeChange?.(3_200));
+    expect(current()).toContain("/api/pay");
+
+    const cartRow = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("/api/cart"),
+    );
+    act(() => cartRow?.click());
+    expect(replayControl.seek).toHaveBeenCalledWith(1_000);
   });
 });
 

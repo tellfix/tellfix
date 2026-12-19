@@ -1,4 +1,4 @@
-import type { CommentUser, Issue, IssueAssignee, IssueComment, ProjectTag } from "@tellfix/shared";
+import type { CommentUser, DuplicateTarget, Issue, IssueAssignee, IssueComment, ProjectTag } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { commentMentionEmail } from "../email/templates/mention.ts";
@@ -10,7 +10,7 @@ import type {
   ProjectTagRecord,
   TeamMemberProfile,
 } from "../store/types.ts";
-import { toIssue } from "./serialize.ts";
+import { toDuplicateTarget, toIssue } from "./serialize.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
 export function slugifyTag(name: string): string {
@@ -95,8 +95,33 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** How many issue ids one deliveries read takes: well under Postgres's bind
+ *  parameter limit and Convex's per-query argument and read limits, however
+ *  long the list asked for. */
+const DELIVERY_BATCH = 100;
+
+/** Every delivery of each issue, by issue id (an issue with none maps to an
+ *  empty list), read a batch at a time; undefined when the store keeps no
+ *  deliveries, so the issues carry no `deliveries` at all. */
+export async function deliveriesForIssues(
+  store: Deps["store"],
+  issueIds: readonly string[],
+): Promise<Map<string, DeliveryRecord[]> | undefined> {
+  const integrations = store.integrations;
+  if (!integrations) return undefined;
+  const unique = [...new Set(issueIds)];
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += DELIVERY_BATCH) batches.push(unique.slice(i, i + DELIVERY_BATCH));
+  const lists = await Promise.all(batches.map((ids) => integrations.listDeliveriesForIssues(ids)));
+  const byIssue = new Map<string, DeliveryRecord[]>(unique.map((id) => [id, []]));
+  for (const d of lists.flat()) byIssue.get(d.issueId)?.push(d);
+  return byIssue;
+}
+
 /** Batch-serializes issues with their normalized tags, unresolved thread counts,
- *  and assignee profiles in O(1) store queries (zero N+1). */
+ *  and assignee profiles in O(1) store queries (zero N+1). `duplicateTargets`
+ *  also names the report each merged one was merged into (`duplicateTarget`);
+ *  `mergedByIssue` gives how many reports were merged into each. */
 export async function enrichIssues(
   deps: Deps,
   rows: readonly IssueRecord[],
@@ -104,6 +129,8 @@ export async function enrichIssues(
     deliveriesByIssue?: ReadonlyMap<string, DeliveryRecord[]>;
     sentryOrgByIssue?: ReadonlyMap<string, string | null>;
     similarByIssue?: ReadonlyMap<string, number>;
+    mergedByIssue?: ReadonlyMap<string, number>;
+    duplicateTargets?: boolean;
     teamIds?: readonly string[];
   } = {},
 ): Promise<Issue[]> {
@@ -155,6 +182,18 @@ export async function enrichIssues(
     }
   }
 
+  const targets = new Map<string, DuplicateTarget>();
+  const targetIds = opts.duplicateTargets
+    ? [...new Set(rows.map((r) => r.duplicateOf).filter((id): id is string => id !== null))]
+    : [];
+  if (targetIds.length > 0) {
+    const projectOf = new Map(rows.map((r) => [r.duplicateOf, r.projectId]));
+    for (const t of await store.issues.getMany(targetIds)) {
+      // A target in another project is never named (it should not exist).
+      if (projectOf.get(t.id) === t.projectId) targets.set(t.id, toDuplicateTarget(t));
+    }
+  }
+
   return Promise.all(
     rows.map(async (row) => {
       const issue = await toIssue(
@@ -162,14 +201,17 @@ export async function enrichIssues(
         storage,
         opts.deliveriesByIssue?.get(row.id),
         opts.sentryOrgByIssue?.get(row.id),
+        row.duplicateOf ? targets.get(row.duplicateOf) : undefined,
       );
       const similarCount = opts.similarByIssue?.get(row.id);
+      const mergedCount = opts.mergedByIssue?.get(row.id);
       const tags = store.collaboration ? (tagsMap.get(row.id) ?? []).map(toProjectTag) : undefined;
       const unresolvedThreadCount = store.collaboration ? (unresolvedMap.get(row.id) ?? 0) : undefined;
       const assignee = row.assigneeId ? assignees.get(row.assigneeId) : undefined;
       return {
         ...issue,
         ...(similarCount !== undefined && { similarCount }),
+        ...(mergedCount !== undefined && mergedCount > 0 && { mergedCount }),
         ...(assignee && { assignee }),
         ...(tags !== undefined && { tags }),
         ...(unresolvedThreadCount !== undefined && { unresolvedThreadCount }),

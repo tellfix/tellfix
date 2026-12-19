@@ -34,7 +34,7 @@ interface DeliveryLabel {
   href?: string;
 }
 
-const PROVIDER_NAME: Record<IntegrationProvider, string> = {
+export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   github: "GitHub",
   "azure-devops": "Azure DevOps",
   slack: "Slack",
@@ -48,6 +48,23 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
 };
+
+/** The destinations a report can still be sent to by hand: each one set up
+ *  that takes new reports (a webhook only if it picked `issue.created`, as the
+ *  backend sends) and has no delivery of this report yet. Matched by
+ *  destination, not provider, so a second webhook, or a repository added after
+ *  the first was removed, still gets its button. */
+export function unsentDestinations<D extends ProjectDestination>(
+  destinations: readonly D[],
+  deliveries: readonly Pick<Delivery, "destinationId">[],
+): D[] {
+  const sent = new Set(deliveries.map((d) => d.destinationId));
+  return destinations.filter(
+    (d) =>
+      !sent.has(d.id) &&
+      (d.provider !== "webhook" || webhookEventsOf(d.config).includes("issue.created")),
+  );
+}
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
 export function providerList(providers: readonly IntegrationProvider[]): string {
