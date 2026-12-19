@@ -5,8 +5,11 @@ fits your app; every entry is the same version of the same code.
 
 | Import | For | What it gives |
 |---|---|---|
-| `@tellfix/web` | any app with a bundler (Vue, Svelte, Angular, plain TypeScript) | `init()`, which puts the widget on the page and returns a handle |
+| `@tellfix/web` | any app with a bundler (plain TypeScript, Astro, anything else) | `init()`, which puts the widget on the page and returns a handle |
 | `@tellfix/web/react` | React, Next.js (App and Pages Router), React Router | `<Tellfix />` and `useTellfix()` |
+| `@tellfix/web/vue` | Vue 3, Nuxt | `<Tellfix />` and `useTellfix()` |
+| `@tellfix/web/svelte` | Svelte 5, SvelteKit | `initTellfix()` and `useTellfix()` |
+| `@tellfix/web/angular` | Angular 19+ | `provideTellfix()`, `injectTellfix()` and `TELLFIX` |
 | `@tellfix/web/core` | a feedback UI of your own | the capture engine: screenshots, marks, recording, the `Transport` |
 | `@tellfix/web/ui`, `/markup` | your own flow from our screens | every screen, and the markup step on its own |
 
@@ -24,7 +27,9 @@ npm install @tellfix/web
 `react` and `react-dom` (19+) are peer dependencies: the widget's own UI is
 React, rendered in a shadow root. A React app's copy is used. In an app with
 none, npm and pnpm install them alongside, and `init()` fetches them with the
-widget, outside your app's first load.
+widget, outside your app's first load. `vue`, `svelte`, `@angular/core` and
+`@angular/common` are optional peers: an app has the one its entry needs, and
+npm installs none of the others.
 
 Inside this monorepo the package is consumed from source:
 
@@ -114,6 +119,9 @@ widget from your own handlers with `tellfix.open()` and `tellfix.start()`. A
 focus trap of yours can tell the widget's events by its host element, which
 carries `data-tellfix-host` (and the id `tellfix-widget`).
 
+Vue, Svelte and Angular have entries of their own (below), which start the
+widget with your app's lifecycle and take it off with it.
+
 ### Only for users who opt in
 
 With `optIn: true` our button stays hidden until the user opts in, for an app
@@ -130,18 +138,6 @@ choice is remembered on this site, per project key (`localStorage`, key
 - `open()` and `start()` still work for a user who hasn't opted in.
 - Until the user opts in, the widget's screens are not downloaded. Console
   errors and requests are still kept in memory for the first report.
-
-In Vue:
-
-```ts
-// main.ts
-import { createApp } from "vue";
-import { init } from "@tellfix/web";
-import App from "./App.vue";
-
-export const tellfix = init({ projectKey: "pk_..." });
-createApp(App).mount("#app");
-```
 
 ## React and Next.js
 
@@ -228,6 +224,59 @@ components too.
 On the Pages Router, `<Tellfix />` goes in `pages/_app.tsx` beside
 `<Component />`.
 
+## Vue and Nuxt
+
+```vue
+<script setup lang="ts">
+import { Tellfix, useTellfix } from "@tellfix/web/vue";
+
+const tellfix = useTellfix();
+</script>
+
+<template>
+  <button @click="tellfix.open()">Report a problem</button>
+  <Tellfix project-key="pk_..." :identity="user" />
+</template>
+```
+
+`<Tellfix>`'s props are `init()`'s options. It starts the widget once
+mounted, so a Nuxt server render does nothing and needs no plugin. See
+[packages/vue](../vue/README.md).
+
+## Svelte and SvelteKit
+
+```svelte
+<!-- src/routes/+layout.svelte -->
+<script lang="ts">
+  import { initTellfix } from "@tellfix/web/svelte";
+
+  let { data, children } = $props();
+  initTellfix({ projectKey: "pk_...", identity: () => data.user });
+</script>
+
+{@render children()}
+```
+
+`useTellfix()` opens it from any component. `identity` and `fields` may be
+functions that read runes, and the widget follows them. It starts on mount, so
+the server render does nothing. See [packages/svelte](../svelte/README.md).
+
+## Angular
+
+```ts
+bootstrapApplication(App, {
+  providers: [provideTellfix(() => ({ projectKey: "pk_...", identity: inject(AuthService).user }))],
+});
+
+export class ReportButton {
+  protected readonly tellfix = injectTellfix(); // tellfix.start("screenshot")
+}
+```
+
+`identity` and `fields` may be signals, and the widget follows them. Under
+server rendering it does nothing. No decorators, so it needs no Angular
+compiler of its own. See [packages/angular](../angular/README.md).
+
 ## A UI of your own
 
 Everything the engine, the React bindings and the widget export is here:
@@ -271,13 +320,15 @@ neither. Only `/ui` and `/markup` bring the screens into your bundle up front.
 | What a host installs and imports | this package, the only one for npm |
 | What gets captured and sent | `packages/core` |
 | Holding an instance in React | `packages/react` |
+| The Vue, Svelte and Angular entries | `packages/vue`, `packages/svelte`, `packages/angular`, each given `init()` by `src/<framework>.ts` here |
 | What the user sees, and the script tag | `widget` |
 
 ## Build
 
-`pnpm build` bundles core, react, shared and the widget's ES build into
-`dist/` with Vite, one file per entry plus shared chunks, leaving out only what
-a host installs: `react`, `react-dom`, `rrweb` and `modern-screenshot`. Their
+`pnpm build` bundles core, react, vue, svelte, angular, shared and the
+widget's ES build into `dist/` with Vite, one file per entry plus shared
+chunks, leaving out only what a host installs: `react`, `react-dom`, `rrweb`,
+`modern-screenshot` and the optional framework peers. Their
 `.d.ts` files are copied to `dist/types/`, and `scripts/bundle-types.mjs` fails
 the build if anything in `dist/` still imports `@tellfix/*`. The published
 package's `exports` point at `dist/` (`publishConfig`). `dist/react.js` keeps

@@ -104,6 +104,9 @@ jobs:
               - packages/web/**
               - packages/core/**
               - packages/react/**
+              - packages/vue/**
+              - packages/svelte/**
+              - packages/angular/**
               - packages/shared/**
               - e2e/**
             # Files a package's tests read without depending on the package
