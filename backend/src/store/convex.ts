@@ -397,9 +397,13 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
-      async findSentDeliveryByExternalId(provider, externalId) {
+      async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         return maybe(
-          await convex.query(api.integrations.findSentDeliveryByExternalId, { provider, externalId }),
+          await convex.query(api.integrations.findSentDeliveryByExternalId, {
+            provider,
+            externalId,
+            ...(destinationId !== undefined && { destinationId }),
+          }),
           toDelivery,
         );
       },

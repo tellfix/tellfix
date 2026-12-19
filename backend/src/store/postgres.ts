@@ -1134,7 +1134,7 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
-      async findSentDeliveryByExternalId(provider, externalId) {
+      async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
           .from(deliveries)
@@ -1143,6 +1143,7 @@ export function createPostgresStore(db: DB): FullStore {
               eq(deliveries.provider, provider),
               eq(deliveries.externalId, externalId),
               eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
             ),
           )
           .limit(1);

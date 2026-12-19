@@ -1682,6 +1682,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(sent.issueId).toBe(issue.id);
     expect(await store.integrations.findSentDeliveryByExternalId("azure-devops", externalId)).toBeNull();
     expect(await store.integrations.findSentDeliveryByExternalId("github", `${externalId}0`)).toBeNull();
+    // Kept to one destination's when asked: the same id from another is not it.
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, claim.destinationId)).toEqual(sent);
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
   it("swaps refreshed credentials in only over the ones they replace", async () => {

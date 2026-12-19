@@ -697,8 +697,14 @@ export interface IntegrationStore {
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
   /** The same, by the id the tool gave the ticket (a Linear issue's id, which
-   *  outlives its URL when it is renamed or moves team). */
-  findSentDeliveryByExternalId(provider: IntegrationProvider, externalId: string): Promise<DeliveryRecord | null>;
+   *  outlives its URL when it is renamed or moves team). `destinationId`
+   *  keeps to one destination's, for a tool whose ids are only unique within
+   *  one organization (an Azure DevOps work item's number). */
+  findSentDeliveryByExternalId(
+    provider: IntegrationProvider,
+    externalId: string,
+    destinationId?: string,
+  ): Promise<DeliveryRecord | null>;
   /**
    * Start one attempt at a delivery: `pending`, counted in `attempts`, and
    * stamped `now`. Returns null when this (issue, destination) already has
