@@ -93,13 +93,14 @@ export function fromEnv(): AppDeps {
       },
       ...(env.EMAIL_REPLY_TO && { replyTo: env.EMAIL_REPLY_TO }),
       ingestRateLimit: ingestRateLimitFromEnv(),
+      proxyTrust: env.TRUSTED_PROXY,
     },
   };
 }
 
 /** INGEST_RATE_LIMIT_*, as `options.ingestRateLimit` takes them: a max of 0
  *  turns that limit off. */
-export function ingestRateLimitFromEnv(): IngestRateLimit {
+function ingestRateLimitFromEnv(): IngestRateLimit {
   const windowMs = env.INGEST_RATE_LIMIT_WINDOW_SECONDS * 1000;
   const rule = (max: number) => (max > 0 ? { max, windowMs } : null);
   return {

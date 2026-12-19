@@ -22,6 +22,10 @@ const TABLES: TableNames[] = [
   "projects",
   "issues",
   "issueEvents",
+  "projectTags",
+  "issueTags",
+  "issueComments",
+  "commentMentions",
   "ingestKeys",
   "features",
   "connections",
@@ -37,6 +41,7 @@ const TABLES: TableNames[] = [
   "deviceGrants",
   "shopifyShops",
   "reviewLinks",
+  "issueShares",
   "rateLimits",
   "files",
 ];

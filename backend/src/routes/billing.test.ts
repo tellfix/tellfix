@@ -29,18 +29,20 @@ function makeApp(opts: {
   store?: Partial<BillingStore>;
   teams?: {
     listForUser: (userId: string) => Promise<Array<{ id: string; name: string }>>;
-    members: (teamId: string) => Promise<Array<{ userId: string; email: string; role: string }>>;
+    ownersForTeams: (teamIds: readonly string[]) => Promise<Array<{ teamId: string; userId: string; email: string }>>;
   };
   billing?: Partial<ResolvedBilling>;
 }) {
   const resolvedBilling: ResolvedBilling = {
     store: {
       subscriptionFor: vi.fn().mockResolvedValue(null),
+      subscriptionsForUsers: vi.fn().mockResolvedValue([]),
       countUsageForUser: vi.fn().mockResolvedValue(0),
       applySubscriptionEvent: vi.fn().mockResolvedValue("applied"),
-      trialFor: vi.fn().mockResolvedValue(null),
+      trialsForEmails: vi.fn().mockResolvedValue([]),
       ensureTrial: vi.fn(),
       claimTrialTranscription: vi.fn().mockResolvedValue(false),
+      releaseTrialTranscription: vi.fn().mockResolvedValue(undefined),
       countProjectsForUser: vi.fn().mockResolvedValue(0),
       spendCapFor: vi.fn().mockResolvedValue(null),
       setSpendCap: vi.fn().mockResolvedValue(undefined),
@@ -95,15 +97,13 @@ describe("GET /api/billing/subscription", () => {
     const app = makeApp({
       token: { sub: "member_1", email: "member@acme.test" },
       store: {
-        subscriptionFor: vi.fn().mockImplementation(async (uid: string) =>
-          uid === "owner_1" ? makeSubscription({ userId: "owner_1" }) : null,
-        ),
+        subscriptionFor: vi.fn().mockResolvedValue(null),
+        subscriptionsForUsers: vi.fn().mockResolvedValue([makeSubscription({ userId: "owner_1" })]),
       },
       teams: {
         listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),
-        members: vi.fn().mockResolvedValue([
-          { userId: "owner_1", email: "owner@acme.test", role: "owner" },
-          { userId: "member_1", email: "member@acme.test", role: "member" },
+        ownersForTeams: vi.fn().mockResolvedValue([
+          { teamId: "team_1", userId: "owner_1", email: "owner@acme.test" },
         ]),
       },
     });

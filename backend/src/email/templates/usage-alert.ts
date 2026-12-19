@@ -1,9 +1,9 @@
 // Sent to a subscriber when their reports this billing period reach 80% and
-// then 100% of what their plan includes. Same shape as the other templates.
-// Nothing here is typed by a person except the plan name, which comes from the
-// catalogue, so only the url is escaped.
+// then 100% of what their plan includes. Inline styles only, in the shared
+// layout. Nothing here is typed by a person (the plan name comes from the
+// catalogue), and every value is escaped anyway.
 
-import type { RenderedEmail } from "./early-access.ts";
+import { escapeHtml, renderCtaButton, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
 interface UsageAlertEmailInput {
   /** 80 or 100. */
@@ -13,14 +13,17 @@ interface UsageAlertEmailInput {
   included: number;
   /** "$0.05". */
   overagePrice: string;
-  /** "$20", or null when no spend cap is set. */
+  /** The monthly spend cap, "$20", or null when none is set. */
   spendCap: string | null;
+  /** On an annual plan the cap is a year's worth (12 months of it, "$240"),
+   *  spent over the whole billing year. Null on a monthly plan. */
+  annualSpendCap?: string | null;
   /** The dashboard's billing page. */
   url: string;
 }
 
 export function usageAlertEmail(input: UsageAlertEmailInput): RenderedEmail {
-  const { threshold, planName, used, included, overagePrice, spendCap, url } = input;
+  const { threshold, planName, used, included, overagePrice, spendCap, annualSpendCap, url } = input;
   const usedLine = `${used.toLocaleString("en-US")} of the ${included.toLocaleString("en-US")} reports your ${planName} plan includes this billing period`;
   const full = threshold >= 100;
   const subject = full
@@ -31,52 +34,22 @@ export function usageAlertEmail(input: UsageAlertEmailInput): RenderedEmail {
     ? `Tellfix keeps accepting every report. Each one past the allowance costs ${overagePrice}.`
     : `Nothing changes yet. Past the allowance, each report costs ${overagePrice}, and Tellfix never drops one.`;
   const cap = spendCap
-    ? `Your monthly spend cap is ${spendCap}: once overage reaches it, reports are still saved but no longer billed.`
-    : "You can set a monthly spend cap, or move to a plan with more reports, on the billing page.";
+    ? annualSpendCap
+      ? `Your spend cap is ${annualSpendCap} over this billing year (${spendCap} a month): once overage reaches it, reports are still saved but no longer billed.`
+      : `Your monthly spend cap is ${spendCap}: once overage reaches it, reports are still saved but no longer billed.`
+    : "You can set a spend cap, or move to a plan with more reports, on the billing page.";
 
   const text = [lead, "", next, cap, "", url].join("\n");
 
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#0a0a0a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#0a0a0a;padding:40px 16px;">
-      <tr>
-        <td align="center">
-          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#111111;border:1px solid #262626;border-radius:16px;padding:32px;">
-            <tr>
-              <td>
-                <h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:600;color:#fafafa;letter-spacing:-0.02em;">
-                  ${subject}
+  const html = renderEmailLayout({
+    body: `<h1 style="margin:0 0 12px;font-size:20px;line-height:1.3;font-weight:600;color:#fafafa;letter-spacing:-0.02em;">
+                  ${escapeHtml(subject)}
                 </h1>
-                <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#a3a3a3;">${lead}</p>
-                <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#a3a3a3;">${next}</p>
-                <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#a3a3a3;">${cap}</p>
-                <table role="presentation" cellpadding="0" cellspacing="0">
-                  <tr>
-                    <td style="border-radius:10px;background:#fafafa;">
-                      <a href="${escapeHtml(url)}" style="display:inline-block;padding:12px 24px;font-size:15px;font-weight:600;color:#0a0a0a;text-decoration:none;border-radius:10px;">
-                        Open billing
-                      </a>
-                    </td>
-                  </tr>
-                </table>
-              </td>
-            </tr>
-          </table>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
+                <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#a3a3a3;">${escapeHtml(lead)}</p>
+                <p style="margin:0 0 12px;font-size:15px;line-height:1.6;color:#a3a3a3;">${escapeHtml(next)}</p>
+                <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#a3a3a3;">${escapeHtml(cap)}</p>
+                ${renderCtaButton(url, "Open billing")}`,
+  });
 
   return { subject, html, text };
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

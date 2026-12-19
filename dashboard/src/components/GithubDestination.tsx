@@ -1,25 +1,24 @@
 import { useEffect, useState } from "react";
-import type { IntegrationConnection, IntegrationRepo, ProjectDestination } from "@tellfix/shared";
+import type { IntegrationRepo, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import {
-  disconnectConfirmationText,
   installResult,
   parseLabels,
-  pickConnectionId,
   stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
-import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
+import type { DestinationAction } from "../lib/use-destination-action";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
   InlineConfirm,
-  OAuthConnectionHeader,
+  SendTest,
   SendToggle,
   StopSending,
+  TestReportLink,
 } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { GithubMark } from "./GithubMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -39,144 +38,55 @@ export function GithubDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "github",
-    projectId,
-    teamId,
-    result: installResult,
-    start: api.startGithubInstall,
-  });
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {notice === "connected" && (
-        <p className="mb-3 text-xs text-default">GitHub connected. Pick a repository below.</p>
-      )}
-      {notice === "error" && (
-        <p className="mb-3 text-xs text-error">GitHub didn't connect. Try again.</p>
-      )}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.github.available ? (
-        <p className="text-sm text-muted">GitHub isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <GithubMark className="size-4 shrink-0" /> GitHub: open an issue for every report.
-          </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <GithubMark className="size-4" /> {connecting ? "Connecting…" : "Connect GitHub"}
-          </Button>
-        </div>
-      ) : (
-        <DestinationForm
-          key={loaded.destination?.id ?? "new"}
-          projectId={projectId}
-          projectName={projectName}
-          teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
-        />
-      )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function DestinationForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: GithubDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const { busy, pending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-  const connection = connections.find((c) => c.id === connectionId);
-
-  const runAndRefresh = (kind: DestinationAction, action: () => Promise<unknown>) =>
-    run(kind, async () => {
-      await action();
-      setConfirmAction(null);
-      onChanged();
-    });
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        wrap={false}
-        icon={<GithubMark className="size-4 shrink-0 text-muted" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="GitHub account"
-        addLabel="Add account"
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "github",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() => void runAndRefresh("disconnect", () => api.deleteConnection(connectionId))}
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
+    <OAuthDestinationCard
+      provider="github"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={installResult}
+      start={api.startGithubInstall}
+      resolveNotice={(notice) =>
+        notice === "connected"
+          ? { text: "GitHub connected. Pick a repository below.", error: false }
+          : notice === "error"
+            ? { text: "GitHub didn't connect. Try again.", error: true }
+            : null
+      }
+      isAvailable={(state) => state.github.available}
+      unavailableText="GitHub isn't set up on this deployment."
+      emptyIcon={<GithubMark className="size-4 shrink-0" />}
+      emptyText="GitHub: open an issue for every report."
+      buttonIcon={<GithubMark className="size-4" />}
+      connectLabel="Connect GitHub"
+      headerIcon={<GithubMark className="size-4 shrink-0 text-muted" />}
+      headerWrap={false}
+      selectLabel="GitHub account"
+      addLabel="Add account"
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        runAndRefresh,
+      }) => (
         <RepoSettings
           key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
           connectionId={connectionId}
-          destination={destination?.connectionId === connectionId ? destination : null}
+          destination={destination}
           pending={pending}
-          confirmingStop={confirmAction === "stop"}
-          onRequestStop={() => setConfirmAction("stop")}
-          onCancelStop={() => setConfirmAction(null)}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
           run={runAndRefresh}
         />
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+      )}
+    />
   );
 }
 
@@ -216,6 +126,10 @@ function RepoSettings({
   );
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
+  // The test report, with the form as it stood when sent: once any field is
+  // edited or the account is switched, the confirmation link clears.
+  const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
+  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -238,6 +152,7 @@ function RepoSettings({
 
   function save() {
     if (!picked) return;
+    setSent(null);
     void run("save", () =>
       api.saveDestination(projectId, "github", {
         connectionId,
@@ -313,7 +228,22 @@ function RepoSettings({
           </Checkbox>
         </div>
         <div className="flex items-center gap-2">
-          {destination && <StopSending disabled={busy} onStop={onRequestStop} />}
+          {destination && (
+            <>
+              <StopSending disabled={busy} onStop={onRequestStop} />
+              <SendTest
+                disabled={busy}
+                pending={pending === "test"}
+                onTest={() =>
+                  void run("test", async () => {
+                    setSent(null);
+                    const issue = await api.testDestination(projectId, "github");
+                    setSent({ ...issue, draft: draftKey });
+                  })
+                }
+              />
+            </>
+          )}
           <Button type="submit" variant="outline" size="sm" disabled={busy || !picked}>
             {pending === "save"
               ? "Saving…"
@@ -331,10 +261,20 @@ function RepoSettings({
           confirmLabel="Stop sending"
           busyLabel="Stopping…"
           busy={pending === "stop"}
-          onConfirm={() => void run("stop", () => api.deleteDestination(projectId, "github"))}
+          onConfirm={() => {
+            setSent(null);
+            void run("stop", () => api.deleteDestination(projectId, "github"));
+          }}
           onCancel={onCancelStop}
         />
       )}
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
+        suffix=". It's safe to close."
+      />
     </form>
   );
 }

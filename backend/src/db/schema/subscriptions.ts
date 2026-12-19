@@ -55,22 +55,25 @@ export const subscriptions = pgTable(
   (t) => [uniqueIndex("subscriptions_user_id_key").on(t.userId)],
 );
 
-// One-time 14-day cardless free trial per Account. Separate from `subscriptions`
-// so `subscriptions` remains a clean mirror of Dodo's webhook state.
+// The one-time 14-day cardless free trial, one per email address (stored
+// lowercased). Keyed by the address rather than the Account, and kept when the
+// Account is deleted (`user_id` is then cleared), so signing up again with the
+// same address can't start a second trial. Separate from `subscriptions` so
+// that table remains a clean mirror of Dodo's webhook state. The dates are the
+// server's clock when the trial started, never the client's.
 export const trials = pgTable(
   "trials",
   {
     id: text("id")
       .primaryKey()
       .$defaultFn(() => crypto.randomUUID()),
-    userId: text("user_id")
-      .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
     startedAt: timestamp("started_at", { mode: "date", withTimezone: true }).notNull(),
     endsAt: timestamp("ends_at", { mode: "date", withTimezone: true }).notNull(),
     transcriptionsUsed: integer("transcriptions_used").notNull().default(0),
   },
-  (t) => [uniqueIndex("trials_user_id_key").on(t.userId)],
+  (t) => [uniqueIndex("trials_email_key").on(t.email)],
 );
 
 // What an Account's Owner sets about billing, apart from Dodo's state: the

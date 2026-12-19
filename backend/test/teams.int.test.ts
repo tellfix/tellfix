@@ -306,19 +306,19 @@ describe("a Team's plan", () => {
     await addMember(teamId, member.id);
     expect((await as(member, `/api/projects/${project.id}`)).status).toBe(200);
     // Inheriting the team's paid plan must not burn the member's own personal trial.
-    expect(await stored.trial(member.id)).toBeNull();
+    expect(await stored.trial(member.email)).toBeNull();
   });
 
   it("lets an invited member inherit the Owner's active 14-day trial without starting a personal trial", async () => {
     const owner = await makeUser(undefined, { subscribed: false });
-    await seedTrial(owner.id);
+    await seedTrial(owner);
     const member = await makeUser(undefined, { subscribed: false });
     const t = await makeTeam(owner.id);
     await addMember(t.id, member.id);
     const project = await makeTeamProject(t.id);
 
     expect((await as(member, `/api/projects/${project.id}`)).status).toBe(200);
-    expect(await stored.trial(member.id)).toBeNull();
+    expect(await stored.trial(member.email)).toBeNull();
 
     // Reading /api/billing/subscription as the invited member does not burn their personal trial either.
     const billingRes = await as(member, "/api/billing/subscription");
@@ -330,12 +330,27 @@ describe("a Team's plan", () => {
       coveredByTeam: true,
       hasAccess: true,
     });
-    expect(await stored.trial(member.id)).toBeNull();
+    expect(await stored.trial(member.email)).toBeNull();
+  });
+
+  it("doesn't spend a member's trial on a Team whose Owner's plan lapsed", async () => {
+    const owner = await makeUser(undefined, { subscribed: false });
+    await expireTrial(owner);
+    const member = await makeUser(undefined, { subscribed: false });
+    const t = await makeTeam(owner.id);
+    await addMember(t.id, member.id);
+    const project = await makeTeamProject(t.id);
+
+    expect((await as(member, `/api/projects/${project.id}`)).status).toBe(402);
+    expect((await as(member, "/api/projects")).status).toBe(402);
+    const billing = await as(member, "/api/billing/subscription");
+    expect(await billing.json()).toMatchObject({ trial: null, coveredByTeam: false, hasAccess: false });
+    expect(await stored.trial(member.email)).toBeNull();
   });
 
   it("closes a Team to members once its Owner's trial expires", async () => {
     const owner = await makeUser(undefined, { subscribed: false });
-    await expireTrial(owner.id);
+    await expireTrial(owner);
     const member = await makeUser(undefined, { subscribed: false });
     const t = await makeTeam(owner.id);
     await addMember(t.id, member.id);

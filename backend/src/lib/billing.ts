@@ -11,7 +11,7 @@ import type { Context } from "hono";
 
 import type { Deps, ResolvedBilling } from "../deps.ts";
 import { usageAlertEmail } from "../email/templates/usage-alert.ts";
-import type { SubscriptionRecord, TrialRecord } from "../store/types.ts";
+import type { SubscriptionRecord, TeamOwnerRecord, TrialRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Allowances, overage prices and project caps come from @tellfix/pricing, the
@@ -84,33 +84,125 @@ export function isExempt(billing: ResolvedBilling, email: string | null | undefi
 }
 
 export interface BillingStateOptions {
-  /** When true, starts the Account's one-time 14-day trial if eligible
-   *  (non-exempt, no prior subscription, and no existing trial). */
+  /** When true, starts the Account's one-time 14-day trial if eligible (see
+   *  `mayStartTrial`). */
   ensureTrial?: boolean;
   /** Clock override for deterministic tests. Defaults to `new Date()`. */
   now?: Date;
 }
 
-/** Lightweight access check for middleware and team gates: skips usage counting. */
+/** Subscription statuses that leave a running trial standing: a checkout
+ *  begun but not paid yet, or whose first payment failed. An upgrade attempt
+ *  that went wrong mustn't cut the trial short. A plan that was paid for and
+ *  then cancelled or expired ended the trial when it became active, so it
+ *  doesn't bring the trial back. */
+const TRIAL_SURVIVES: ReadonlySet<SubscriptionStatus> = new Set(["pending", "on_hold"]);
+
+/** Whether `trial` gives access at `now`, beside `subscription`. */
+function trialCounts(trial: TrialRecord | null, subscription: SubscriptionRecord | null, now: Date): boolean {
+  if (!trial || trial.endsAt.getTime() <= now.getTime()) return false;
+  return subscription === null || TRIAL_SURVIVES.has(subscription.status);
+}
+
+/**
+ * Whether one Account may use the product, from rows already read: the one
+ * rule that `accountHasAccess` (one Account) and `teamsWithAccess` (every
+ * Owner of a batch of Teams) both apply, so they can't disagree.
+ */
+function ownerHasAccess(
+  billing: ResolvedBilling,
+  email: string | null | undefined,
+  subscription: SubscriptionRecord | null,
+  trial: TrialRecord | null,
+  now: Date,
+): boolean {
+  if (isExempt(billing, email)) return true;
+  if (subscription && grantsAccess(subscription.status)) return true;
+  return trialCounts(trial, subscription, now);
+}
+
+/** The trial of `email`, if it has one. */
+async function trialOf(billing: ResolvedBilling, email: string | null | undefined): Promise<TrialRecord | null> {
+  if (!email) return null;
+  const [trial] = await billing.store.trialsForEmails([email]);
+  return trial ?? null;
+}
+
+/** An Account's own billing rows, read once for every decision about it. */
+interface OwnBilling {
+  subscription: SubscriptionRecord | null;
+  trial: TrialRecord | null;
+  hasAccess: boolean;
+  /** Never had a subscription or a trial, and isn't exempt: the one-time
+   *  trial is still theirs to start. */
+  trialAvailable: boolean;
+}
+
+/** The Account's own access: exempt, paid, or on a trial that counts. */
+export async function ownBilling(
+  billing: ResolvedBilling,
+  userId: string,
+  email: string | null | undefined,
+  now: Date = new Date(),
+): Promise<OwnBilling> {
+  if (isExempt(billing, email)) {
+    return { subscription: null, trial: null, hasAccess: true, trialAvailable: false };
+  }
+  const subscription = await billing.store.subscriptionFor(userId);
+  if (subscription && grantsAccess(subscription.status)) {
+    return { subscription, trial: null, hasAccess: true, trialAvailable: false };
+  }
+  const trial = await trialOf(billing, email);
+  return {
+    subscription,
+    trial,
+    hasAccess: ownerHasAccess(billing, email, subscription, trial, now),
+    trialAvailable: subscription === null && trial === null && !!email,
+  };
+}
+
+/**
+ * Starts the one-time trial of the Account's email address, with the
+ * server's clock. Race-safe: when a trial already exists (another request
+ * started it, or an earlier Account with the same address had it) that one
+ * is returned unchanged, so a trial can't be restarted.
+ */
+export async function startTrial(
+  billing: ResolvedBilling,
+  userId: string,
+  email: string,
+  now: Date = new Date(),
+): Promise<TrialRecord> {
+  return billing.store.ensureTrial(userId, email, now, new Date(now.getTime() + TRIAL_DURATION_MS));
+}
+
+/**
+ * Whether the trial may start on its own, on the Account's first visit: when
+ * it is in no Team, or owns one. Someone who is only a member of other
+ * people's Teams has nothing of their own to try yet, and opening a Team
+ * whose plan lapsed would spend their one trial on a Team it can't open (a
+ * Team is covered by its Owners only). Their trial starts when they create a
+ * project of their own instead.
+ */
+export function mayStartTrial(teams: ReadonlyArray<{ role: string }>): boolean {
+  return teams.length === 0 || teams.some((t) => t.role === "owner");
+}
+
+/** Lightweight access check for middleware and team gates: skips usage
+ *  counting. With `ensureTrial`, an Account that never had a trial or a
+ *  subscription starts its trial here. */
 export async function accountHasAccess(
   billing: ResolvedBilling,
   userId: string,
   email: string | null | undefined,
   opts: BillingStateOptions = {},
 ): Promise<boolean> {
-  if (isExempt(billing, email)) return true;
-  const row = await billing.store.subscriptionFor(userId);
-  if (row && grantsAccess(row.status)) return true;
   const now = opts.now ?? new Date();
-  // A trial already running keeps its 14 days even when a checkout leaves a
-  // subscription that grants nothing (pending, or failed and on hold); only
-  // an Account that never had a subscription may start one.
-  let trialRow = await billing.store.trialFor(userId);
-  if (!trialRow && !row && opts.ensureTrial) {
-    const endsAt = new Date(now.getTime() + TRIAL_DURATION_MS);
-    trialRow = await billing.store.ensureTrial(userId, now, endsAt);
-  }
-  return trialRow !== null && trialRow.endsAt.getTime() > now.getTime();
+  const own = await ownBilling(billing, userId, email, now);
+  if (own.hasAccess) return true;
+  if (!opts.ensureTrial || !own.trialAvailable || !email) return false;
+  const trial = await startTrial(billing, userId, email, now);
+  return trialCounts(trial, own.subscription, now);
 }
 
 /**
@@ -159,13 +251,11 @@ export async function billingStateFor(
       hasAccess: grantsAccess(row.status),
     };
 
-    // An active paid subscription ends the trial immediately, and an Account
-    // that has had a subscription never starts a new one. But a trial already
-    // running outlasts a subscription that grants nothing yet (a checkout
-    // left pending, or whose first payment failed), so a failed upgrade
-    // attempt can't cut the trial short.
-    const trialRow = exempt || subscription.hasAccess ? null : await billing.store.trialFor(userId);
-    const trial = trialRow && trialRow.endsAt.getTime() > now.getTime() ? trialView(trialRow, now) : null;
+    // An Account that has had a subscription never starts a trial. One
+    // already running outlasts a subscription that grants nothing yet
+    // (TRIAL_SURVIVES), the same rule as the paywall's.
+    const trialRow = exempt || subscription.hasAccess ? null : await trialOf(billing, email);
+    const trial = trialCounts(trialRow, row, now) && trialRow ? trialView(trialRow, now) : null;
 
     const ownAccess = exempt || subscription.hasAccess || trial !== null;
     const coveredByTeam = !ownAccess && deps ? await userCoveredByTeam(deps, userId) : false;
@@ -184,13 +274,12 @@ export async function billingStateFor(
     return { subscription: null, trial: null, exempt: true, coveredByTeam: false, hasAccess: true };
   }
 
-  let trialRow = await billing.store.trialFor(userId);
-  const trialActive = trialRow !== null && trialRow.endsAt.getTime() > now.getTime();
+  let trialRow = await trialOf(billing, email);
+  const trialActive = trialCounts(trialRow, null, now);
   const coveredByTeam = !trialActive && deps ? await userCoveredByTeam(deps, userId) : false;
 
-  if (!trialRow && opts.ensureTrial && !coveredByTeam) {
-    const endsAt = new Date(now.getTime() + TRIAL_DURATION_MS);
-    trialRow = await billing.store.ensureTrial(userId, now, endsAt);
+  if (!trialRow && email && opts.ensureTrial && !coveredByTeam && (await mayStartTrialFor(deps, userId))) {
+    trialRow = await startTrial(billing, userId, email, now);
   }
 
   if (!trialRow) {
@@ -211,6 +300,13 @@ export async function billingStateFor(
     coveredByTeam,
     hasAccess: trial.status === "active" || coveredByTeam,
   };
+}
+
+/** `mayStartTrial` for the Account's Teams, read from the store. */
+async function mayStartTrialFor(deps: Deps | undefined, userId: string): Promise<boolean> {
+  const teams = deps?.store.teams;
+  if (!teams) return true;
+  return mayStartTrial(await teams.listForUser(userId));
 }
 
 /** A trial record as the dashboard sees it, at `now`. */
@@ -238,57 +334,135 @@ export async function userHasAccess(
   return accountHasAccess(deps.billing, userId, email, opts);
 }
 
+/** The billing rows of a batch of Team Owners, in three store calls however
+ *  many Teams there are: the Owners, then their subscriptions and trials
+ *  side by side. Exempt Owners are kept out of the second and third. */
+async function ownerBilling(
+  billing: ResolvedBilling,
+  owners: readonly TeamOwnerRecord[],
+): Promise<{ subscriptions: Map<string, SubscriptionRecord>; trials: Map<string, TrialRecord> }> {
+  const billable = owners.filter((owner) => !isExempt(billing, owner.email));
+  if (billable.length === 0) return { subscriptions: new Map(), trials: new Map() };
+  const [subs, trials] = await Promise.all([
+    billing.store.subscriptionsForUsers([...new Set(billable.map((o) => o.userId))]),
+    billing.store.trialsForEmails([...new Set(billable.map((o) => o.email.toLowerCase()))]),
+  ]);
+  return {
+    subscriptions: new Map(subs.map((s) => [s.userId, s])),
+    trials: new Map(trials.map((t) => [t.email.toLowerCase(), t])),
+  };
+}
+
 /**
- * Whether a Team may use the product: when one of its Owners may (via active
- * paid subscription, active trial, or exemption). The plan or trial stays with
- * the Owner and covers every Team they own and everyone in those Teams.
+ * Which of `teamIds` may use the product: those with at least one Owner who
+ * may (exempt, paid, or on a trial that counts: `ownerHasAccess`). The plan
+ * or trial stays with the Owner and covers every Team they own and everyone
+ * in those Teams. Resolves the whole batch in at most three store calls.
  */
-export async function teamHasAccess(deps: Deps, teamId: string): Promise<boolean> {
+export async function teamsWithAccess(
+  deps: Deps,
+  teamIds: readonly string[],
+  now: Date = new Date(),
+): Promise<Set<string>> {
+  const unique = [...new Set(teamIds)];
+  if (unique.length === 0) return new Set();
   const { billing, store } = deps;
-  if (!billing || billing.disabled || !store.teams) return true;
-  const owners = (await store.teams.members(teamId)).filter((m) => m.role === "owner");
+  if (!billing || billing.disabled || !store.teams) return new Set(unique);
+
+  const owners = await store.teams.ownersForTeams(unique);
+  const accessible = new Set<string>();
+  // Teams with an exempt Owner need no further reads.
   for (const owner of owners) {
-    if (await accountHasAccess(billing, owner.userId, owner.email)) return true;
+    if (isExempt(billing, owner.email)) accessible.add(owner.teamId);
   }
-  return false;
+  const pending = owners.filter((owner) => !accessible.has(owner.teamId));
+  if (pending.length === 0) return accessible;
+
+  const { subscriptions, trials } = await ownerBilling(billing, pending);
+  for (const owner of pending) {
+    const sub = subscriptions.get(owner.userId) ?? null;
+    const trial = trials.get(owner.email.toLowerCase()) ?? null;
+    if (ownerHasAccess(billing, owner.email, sub, trial, now)) accessible.add(owner.teamId);
+  }
+  return accessible;
+}
+
+/**
+ * Whether a Team may use the product: when one of its Owners may. The batched
+ * check for one Team, so the two always agree. Always, without billing; and
+ * without Teams, the paywall in front of the dashboard API is the only one.
+ */
+export async function teamHasAccess(deps: Deps, teamId: string, now?: Date): Promise<boolean> {
+  return (await teamsWithAccess(deps, [teamId], now)).has(teamId);
+}
+
+/** How `userCoveredByTeam` looks up a user's Teams and which of them have
+ *  access. The paywall passes request-memoized versions (lib/access.ts). */
+export interface TeamCoverageLookups {
+  teamIdsOf(userId: string): Promise<readonly string[]>;
+  teamsWithAccess(teamIds: readonly string[]): Promise<Set<string>>;
 }
 
 /** Whether the Account belongs to any Team whose Owner may use the product. */
-export async function userCoveredByTeam(deps: Deps, userId: string): Promise<boolean> {
+export async function userCoveredByTeam(deps: Deps, userId: string, lookups?: TeamCoverageLookups): Promise<boolean> {
   const { billing, store } = deps;
-  if (!billing || billing.disabled || !store.teams) return false;
-  for (const team of await store.teams.listForUser(userId)) {
-    if (await teamHasAccess(deps, team.id)) return true;
-  }
-  return false;
+  const { teams } = store;
+  if (!billing || billing.disabled || !teams) return false;
+  const teamIds = lookups
+    ? await lookups.teamIdsOf(userId)
+    : (await teams.listForUser(userId)).map((t) => t.id);
+  if (teamIds.length === 0) return false;
+  const granted = lookups ? await lookups.teamsWithAccess(teamIds) : await teamsWithAccess(deps, teamIds);
+  return granted.size > 0;
+}
+
+/** What `claimTranscriptionSlot` decided. `trialEmail` is the trial the slot
+ *  was taken from, to give back with `releaseTranscriptionSlot`. */
+export interface TranscriptionSlot {
+  allowed: boolean;
+  trialEmail: string | null;
 }
 
 /**
- * Whether `teamId` may transcribe one recording. Paid/exempt teams, or
- * deployments without billing/teams, are uncapped. A team running on an active
- * trial consumes one slot against the trial owner's `trialTranscriptionCap`;
- * once the cap is reached (or the trial has expired), transcription is skipped
- * while `/ingest` still stores the report.
+ * Whether a report to `teamId` may have its recording transcribed. Paid or
+ * exempt Teams, and deployments without billing or Teams, are uncapped. A
+ * Team running on an Owner's trial takes one slot from that trial's cap
+ * (`trialTranscriptionCap`). Once the cap is reached, or the trial ended
+ * without a plan, transcription is skipped while `/ingest` still stores the
+ * report. Former customers (a subscription that lapsed) and Accounts with no
+ * trial keep transcription, as before trials existed.
  */
-export async function claimTranscriptionSlot(deps: Deps, teamId: string): Promise<boolean> {
+export async function claimTranscriptionSlot(
+  deps: Deps,
+  teamId: string,
+  now: Date = new Date(),
+): Promise<TranscriptionSlot> {
+  const uncapped = { allowed: true, trialEmail: null };
   const { billing, store } = deps;
-  if (!billing || billing.disabled || !store.teams) return true;
-  const owners = (await store.teams.members(teamId)).filter((m) => m.role === "owner");
-  const now = new Date();
-  let trialOwnerId: string | null = null;
+  if (!billing || billing.disabled || !store.teams) return uncapped;
+  const owners = await store.teams.ownersForTeams([teamId]);
+  if (owners.some((owner) => isExempt(billing, owner.email))) return uncapped;
+  const { subscriptions, trials } = await ownerBilling(billing, owners);
+  if ([...subscriptions.values()].some((s) => grantsAccess(s.status))) return uncapped;
+
+  let onTrial = false;
   for (const owner of owners) {
-    if (isExempt(billing, owner.email)) return true;
-    const sub = await billing.store.subscriptionFor(owner.userId);
-    if (sub && grantsAccess(sub.status)) return true;
-    if (trialOwnerId === null) {
-      const trial = await billing.store.trialFor(owner.userId);
-      if (trial && trial.endsAt.getTime() > now.getTime()) {
-        trialOwnerId = owner.userId;
-      }
+    const trial = trials.get(owner.email.toLowerCase()) ?? null;
+    if (!trialCounts(trial, subscriptions.get(owner.userId) ?? null, now)) continue;
+    onTrial = true;
+    if (await billing.store.claimTrialTranscription(owner.email, billing.trialTranscriptionCap)) {
+      return { allowed: true, trialEmail: owner.email };
     }
   }
-  if (!trialOwnerId) return false;
-  return billing.store.claimTrialTranscription(trialOwnerId, billing.trialTranscriptionCap);
+  if (onTrial) return { allowed: false, trialEmail: null };
+  // No trial running: only a trial that ended without anyone ever paying
+  // stops transcription.
+  return { allowed: subscriptions.size > 0 || trials.size === 0, trialEmail: null };
+}
+
+/** Gives a slot back, for a report that wasn't kept after all. */
+export async function releaseTranscriptionSlot(deps: Deps, slot: TranscriptionSlot): Promise<void> {
+  if (slot.trialEmail && deps.billing) await deps.billing.store.releaseTrialTranscription(slot.trialEmail);
 }
 
 /**
@@ -305,11 +479,12 @@ export async function recordBillableReport(
 ): Promise<void> {
   const { billing, store } = deps;
   if (!billing || billing.disabled || !store.teams) return;
-  const owners = (await store.teams.members(teamId)).filter((m) => m.role === "owner");
+  const owners = await store.teams.ownersForTeams([teamId]);
+  // Our own accounts are never billed.
+  if (owners.some((owner) => isExempt(billing, owner.email))) return;
+  const subs = await billing.store.subscriptionsForUsers(owners.map((o) => o.userId));
   for (const owner of owners) {
-    // Our own accounts are never billed.
-    if (isExempt(billing, owner.email)) return;
-    const row = await billing.store.subscriptionFor(owner.userId);
+    const row = subs.find((s) => s.userId === owner.userId);
     if (!row || !grantsAccess(row.status)) continue;
 
     const plan = planFor(row.plan);
@@ -337,6 +512,7 @@ export async function recordBillableReport(
         included,
         overagePrice: formatUsd(plan.overageCentsPerReport),
         spendCap: spendCapCents === null ? null : formatUsd(spendCapCents),
+        annualSpendCap: spendCapCents !== null && row.period === "annual" ? formatUsd(spendCapCents * 12) : null,
         url: `${deps.options.dashboardOrigin}/billing`,
       });
       await deps.emailer

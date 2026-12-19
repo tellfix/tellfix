@@ -290,7 +290,7 @@ describe("an API token", () => {
 
   it("meets the paywall like its owner does", async () => {
     const unpaid = await makeUser(undefined, { subscribed: false });
-    await expireTrial(unpaid.id);
+    await expireTrial(unpaid);
     const { headers } = await makeToken(unpaid.id);
     expect((await app.request("/api/me", { headers })).status).toBe(200);
     const res = await app.request("/api/projects", { headers });

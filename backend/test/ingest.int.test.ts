@@ -7,7 +7,7 @@ import { stored } from "./harness.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { LocalStorage } from "../src/storage/local.ts";
 import { getStore } from "../src/store/index.ts";
-import { authCookie, makeProject, makeUser, seedTrial, subscribeUser } from "./helpers.ts";
+import { authCookie, makeIssue, makeProject, makeUser, seedTrial, subscribeUser } from "./helpers.ts";
 import { usageEvents } from "./usage-events.ts";
 
 const transcribeMock = vi.fn<(media: Uint8Array) => Promise<string>>();
@@ -394,10 +394,125 @@ describe("POST /ingest", () => {
     expect((await post(fd)).status).toBe(400);
   });
 
+  it("stores a JPEG screenshot as a .jpg, whatever image type it was sent as", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const jpeg = new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0])], "shot.jpg", { type: "image/jpg" });
+
+    const res = await post(form(payload(project.key), jpeg));
+    expect(res.status).toBe(201);
+    const row = (await stored.issues(((await res.json()) as { id: string }).id))[0]!;
+    expect(row.screenshotKey).toMatch(/\/screenshot\.jpg$/);
+    // The close-up is cut from PNGs only.
+    expect(row.cropKey).toBeNull();
+  });
+
+  it("rejects SVG and spoofed PNG screenshots (400)", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>svg-upload-test</text></svg>';
+
+    const svgForm = form(payload(project.key), null);
+    svgForm.append("screenshot", new File([svg], "screenshot.svg", { type: "image/svg+xml" }));
+    expect((await post(svgForm)).status).toBe(400);
+
+    const spoofedForm = form(payload(project.key), null);
+    spoofedForm.append("screenshot", new File([svg], "screenshot.png", { type: "image/png" }));
+    expect((await post(spoofedForm)).status).toBe(400);
+
+    expect(await getStore().issues.countForProject(project.id)).toBe(0);
+  });
+
   it("rejects a missing json part (400)", async () => {
     const fd = new FormData();
     fd.append("screenshot", pngFile());
     expect((await post(fd)).status).toBe(400);
+  });
+
+  it("keeps a report whose audio file is 0 bytes, without the audio", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([], "voice.m4a", { type: "audio/mp4" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.screenshotKey).toBeTruthy();
+    expect(row?.audioKey).toBeNull();
+    expect(row?.audioMime).toBeNull();
+  });
+
+  it("strips codec parameters from audio MIME type and stores under .m4a", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([new Uint8Array([1, 2, 3, 4])], "voice.m4a", { type: "audio/mp4;codecs=mp4a.40.2" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.audioKey).toBe(`${project.id}/${id}/audio.m4a`);
+    expect(row?.audioMime).toBe("audio/mp4");
+  });
+
+  it("sniffs MP4 container magic bytes even when uploaded as audio/webm", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    // ISO BMFF header: size (4 bytes) + "ftyp" + "M4A "
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([mp4Bytes], "voice.webm", { type: "audio/webm" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.audioKey).toBe(`${project.id}/${id}/audio.m4a`);
+    expect(row?.audioMime).toBe("audio/mp4");
+
+    const cookie = await authCookie(user.id);
+    const served = await app.request(`/api/files/${row?.audioKey}`, { headers: { cookie } });
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("audio/mp4");
+  });
+
+  it("names a codec-qualified video by its container", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key), null);
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.mp4", { type: "video/mp4;codecs=avc1" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.videoKey).toBe(`${project.id}/${id}/recording.mp4`);
+  });
+
+  it("sniffs WebM, Ogg, and WAV container magic bytes over mislabeled client MIME", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const cases = [
+      { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01]), ext: "webm", mime: "audio/webm" },
+      { bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00]), ext: "ogg", mime: "audio/ogg" },
+      {
+        bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]),
+        ext: "wav",
+        mime: "audio/wav",
+      },
+    ];
+
+    for (const c of cases) {
+      const fd = form(payload(project.key));
+      fd.append("audio", new File([c.bytes], "voice.bin", { type: "audio/mpeg" }));
+      const res = await post(fd);
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      const row = (await stored.issues(id))[0];
+      expect(row?.audioKey).toBe(`${project.id}/${id}/audio.${c.ext}`);
+      expect(row?.audioMime).toBe(c.mime);
+    }
   });
 });
 
@@ -546,7 +661,7 @@ describe("POST /ingest — voice note transcription", () => {
     });
 
     const user = await makeUser(undefined, { subscribed: false });
-    await seedTrial(user.id);
+    await seedTrial(user);
     const project = await makeProject(user.id);
 
     // First two recordings are within the soft cap and get transcribed.
@@ -578,6 +693,86 @@ describe("POST /ingest — voice note transcription", () => {
       expect((await issueRow(fourthId)).audioTranscriptStatus).toBe("done");
     });
     expect(transcribeMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("POST /ingest: the trial's transcription slots", () => {
+  function audioForm(projectKey: string) {
+    const fd = form(payload(projectKey));
+    fd.append("audio", new File([new Uint8Array([9, 8, 7])], "a.webm", { type: "audio/webm" }));
+    return fd;
+  }
+
+  function cappedApp(cap: number) {
+    const deps = fromEnv();
+    return createApp({
+      ...deps,
+      billing: { ...deps.billing!, trialTranscriptionCap: cap },
+      transcriber: { transcribe: (media) => transcribeMock(media) },
+    });
+  }
+
+  async function slotsUsed(email: string) {
+    return (await stored.trial(email))?.transcriptionsUsed;
+  }
+
+  it("takes one slot for a report with both a voice note and a recording", async () => {
+    transcribeMock.mockResolvedValue("both");
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user);
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([new Uint8Array([9, 8, 7])], "a.webm", { type: "audio/webm" }));
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.webm", { type: "video/webm" }));
+
+    const res = await post(fd, {}, cappedApp(5));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await vi.waitFor(async () => {
+      const [row] = await stored.issues(id);
+      expect(row?.audioTranscriptStatus).toBe("done");
+      expect(row?.videoTranscriptStatus).toBe("done");
+    });
+    expect(await slotsUsed(user.email)).toBe(1);
+  });
+
+  it("gives the slot back when another upload with the same key got there first", async () => {
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user);
+    const project = await makeProject(user.id);
+    const winner = await makeIssue(project.id);
+    // The report is written after the slot is taken; here another upload's
+    // report wins that write, as when two arrive at once.
+    const create = vi.spyOn(getStore().issues, "create").mockResolvedValueOnce(winner.id);
+    try {
+      const res = await post(audioForm(project.key), {}, cappedApp(5));
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { id: string }).id).toBe(winner.id);
+    } finally {
+      create.mockRestore();
+    }
+    expect(await slotsUsed(user.email)).toBe(0);
+  });
+
+  it("keeps transcribing for a former customer, and stores the report when the billing read fails", async () => {
+    transcribeMock.mockResolvedValue("still here");
+    const user = await makeUser(undefined, { subscribed: false });
+    await subscribeUser(user.id, "cancelled");
+    const project = await makeProject(user.id);
+    const res = await post(audioForm(project.key), {}, cappedApp(5));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await vi.waitFor(async () => expect((await stored.issues(id))[0]?.audioTranscriptStatus).toBe("done"));
+
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = vi.spyOn(getStore().billing, "subscriptionsForUsers").mockRejectedValueOnce(new Error("db down"));
+    try {
+      const second = await post(audioForm(project.key), {}, cappedApp(5));
+      expect(second.status).toBe(201);
+    } finally {
+      failing.mockRestore();
+      error.mockRestore();
+    }
   });
 });
 
@@ -617,10 +812,142 @@ describe("POST /ingest: usage for the paying Owner (#422)", () => {
 
   it("bills nothing for an Account on its free trial", async () => {
     const user = await makeUser(undefined, { subscribed: false });
-    await seedTrial(user.id);
+    await seedTrial(user);
     const project = await makeProject(user.id);
     expect((await post(form(payload(project.key)))).status).toBe(201);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(usageEvents).toHaveLength(0);
+  });
+});
+
+describe("POST /ingest body, JSON, and metadata limits", () => {
+  /** Builds an app with tight custom limits so oversized body tests stay fast. */
+  function limitedApp(limits: Parameters<typeof createApp>[0]["options"]["limits"]) {
+    const base = fromEnv();
+    return createApp({ ...base, options: { ...base.options, limits } });
+  }
+
+  /** Serializes a FormData body into a chunked ReadableStream without Content-Length. */
+  async function chunkedRequest(path: string, fd: FormData, headers: Record<string, string> = {}): Promise<Request> {
+    const raw = new Request(`http://localhost${path}`, { method: "POST", body: fd });
+    const contentType = raw.headers.get("content-type")!;
+    const bytes = new Uint8Array(await raw.arrayBuffer());
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunkSize = 1024;
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          controller.enqueue(bytes.subarray(offset, offset + chunkSize));
+        }
+        controller.close();
+      },
+    });
+    return new Request(`http://localhost${path}`, {
+      method: "POST",
+      headers: { "content-type": contentType, "transfer-encoding": "chunked", ...headers },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+  }
+
+  it("rejects oversized multipart bodies with Content-Length (413) before querying the store", async () => {
+    const base = fromEnv();
+    const getByKey = vi.spyOn(getStore().projects, "getByKey");
+    const small = createApp({ ...base, options: { ...base.options, limits: { totalBytes: 2048 } } });
+    const fd = form(payload("pk_unknown_key"));
+    fd.append("extra", new Blob([new Uint8Array(4096)]), "extra.bin");
+    const raw = new Request("http://localhost/ingest", { method: "POST", body: fd });
+    const body = await raw.arrayBuffer();
+    const res = await small.request("/ingest", {
+      method: "POST",
+      headers: {
+        "content-type": raw.headers.get("content-type")!,
+        "content-length": String(body.byteLength),
+      },
+      body,
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Body too large" });
+    expect(getByKey).not.toHaveBeenCalled();
+    getByKey.mockRestore();
+  });
+
+  it("rejects oversized chunked multipart bodies without Content-Length (413) before querying the store", async () => {
+    const getByKey = vi.spyOn(getStore().projects, "getByKey");
+    const small = limitedApp({ totalBytes: 2048 });
+    const fd = form(payload("pk_unknown_key"));
+    fd.append("extra", new Blob([new Uint8Array(4096)]), "extra.bin");
+
+    const res = await small.request(await chunkedRequest("/ingest", fd));
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Body too large" });
+    expect(getByKey).not.toHaveBeenCalled();
+    getByKey.mockRestore();
+  });
+
+  it("accepts a valid chunked multipart body within the configured total limit", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const small = limitedApp({ totalBytes: 16 * 1024 });
+
+    const res = await small.request(await chunkedRequest("/ingest", form(payload(project.key))));
+    expect(res.status).toBe(201);
+  });
+
+  it("rejects oversized json parts with 413 before JSON.parse", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const small = limitedApp({ jsonBytes: 128 });
+    const fd = form(payload(project.key));
+
+    const res = await post(fd, {}, small);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "json too large" });
+  });
+
+  it("refuses a json part over the cap with 413, and cuts long metadata rather than refusing it", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const base = payload(project.key);
+
+    // 40,000 console errors and a 250,000-character title: ~4.2 MB of JSON.
+    const hugeErrors = Array.from({ length: 40_000 }, (_, i) => `err_${i}_${"E".repeat(90)}`);
+    const hugeJsonRes = await post(
+      form({
+        ...base,
+        metadata: { ...base.metadata, title: "T".repeat(250_000), consoleErrors: hugeErrors },
+      }),
+    );
+    expect(hugeJsonRes.status).toBe(413);
+    expect(await hugeJsonRes.json()).toEqual({ error: "json too large" });
+
+    // Under the json cap, a long address, title and console errors (a widget
+    // that sends them whole) are kept, cut to their caps.
+    const res = await post(
+      form({
+        ...base,
+        metadata: {
+          ...base.metadata,
+          url: `https://grafana.test/d/x?${"q".repeat(10_000)}`,
+          title: "T".repeat(1_001),
+          consoleErrors: Array.from({ length: 101 }, (_, i) => `${i}:${"e".repeat(5_000)}`),
+        },
+      }),
+    );
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const issue = await getStore().issues.get(id);
+    expect(issue?.metadata.url).toHaveLength(4_000);
+    expect(issue?.metadata.title).toHaveLength(1_000);
+    expect(issue?.metadata.consoleErrors).toHaveLength(100);
+    expect(issue?.metadata.consoleErrors[0]?.startsWith("1:")).toBe(true);
+    expect(issue?.metadata.consoleErrors.every((e) => e.length === 4_000)).toBe(true);
+  });
+
+  it("rejects an 85 MB pre-auth multipart body with 413 instead of 401", async () => {
+    const fd = form(payload("pk_unknown_key"), null);
+    fd.append("extra", new Blob([new Uint8Array(85 * 1024 * 1024)]), "extra.bin");
+    const res = await post(fd);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Body too large" });
   });
 });

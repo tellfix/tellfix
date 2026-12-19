@@ -9,8 +9,10 @@ import type {
   DeliveryStatus,
   DestinationConfigs,
   DeviceGrantStatus,
+  EmailCaptureMode,
   FeatureStatus,
   Importance,
+  InstallSignalOutcome,
   IntegrationProvider,
   InviteRole,
   IssueCloseReason,
@@ -61,6 +63,13 @@ export type TeamMemberProfile = TeamMemberRecord & {
   image: string | null;
 };
 
+/** Minimal Owner identity needed for batched billing access checks. */
+export interface TeamOwnerRecord {
+  teamId: string;
+  userId: string;
+  email: string;
+}
+
 export interface TeamInviteRecord {
   id: string;
   teamId: string;
@@ -102,17 +111,67 @@ export interface ProjectRecord {
    *  only to embed reports for duplicate detection. Null without one: then
    *  duplicates are found by heuristics alone. */
   aiKey: SealedCredentials | null;
+  /** Whether the widget asks unauthenticated visitors for an email address. */
+  emailCapture: EmailCaptureMode;
+  /** Send an automated confirmation email to reporters who supply an email. */
+  sendReceiptEmail: boolean;
+  /** Send an automated update email to reporters when their issue resolves. */
+  sendResolutionEmail: boolean;
+  /** Show "Fixed since you reported it" in the widget, on the reporter's next
+   *  visit after a bug report their browser sent is resolved. */
+  showFixedNotice: boolean;
+  /** The project's own words for a resolved report, in the resolution email
+   *  and the widget's fixed notice. Plain text; null for none. */
+  resolutionMessage: string | null;
+  /** Team email addresses alerted when a new report arrives (max 20). */
+  teamAlertEmails: string[];
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
   reviewLinksOnly?: boolean;
+  /** The latest widget access ping (POST /ingest/access) let in, and the
+   *  latest turned away by `allowedOrigins`: its origin (null when it wasn't
+   *  an http(s) one) and when. Absent or null before the first. */
+  installOkOrigin?: string | null;
+  installOkAt?: Date | null;
+  installBlockedOrigin?: string | null;
+  installBlockedAt?: Date | null;
 }
 
-/** A new project. `allowedApps` defaults to none (any app). */
-/** A new project starts with no `sentryOrg` and no AI key, and with any app
- *  unless `allowedApps` says otherwise. */
-export type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
+/** A widget access ping, kept for live install verification. */
+export interface InstallSignalWrite {
+  origin: string | null;
+  outcome: InstallSignalOutcome;
+  seenAt: Date;
+}
+
+/** A new project starts with no `sentryOrg`, no AI key, email capture off,
+ *  and with any app unless `allowedApps` says otherwise. */
+export type NewProject = Omit<
+  ProjectRecord,
+  | "id"
+  | "createdAt"
+  | "allowedApps"
+  | "sentryOrg"
+  | "aiKey"
+  | "emailCapture"
+  | "sendReceiptEmail"
+  | "sendResolutionEmail"
+  | "showFixedNotice"
+  | "resolutionMessage"
+  | "teamAlertEmails"
+  | "installOkOrigin"
+  | "installOkAt"
+  | "installBlockedOrigin"
+  | "installBlockedAt"
+> & {
   allowedApps?: string[];
+  emailCapture?: EmailCaptureMode;
+  sendReceiptEmail?: boolean;
+  sendResolutionEmail?: boolean;
+  showFixedNotice?: boolean;
+  resolutionMessage?: string | null;
+  teamAlertEmails?: string[];
 };
 
 export interface IssueRecord {
@@ -126,6 +185,8 @@ export interface IssueRecord {
   /** The issue this one was merged into. Only on an issue closed as a
    *  duplicate (`planTriageWrite` keeps it so). */
   duplicateOf: string | null;
+  /** Teammate assigned to this issue; null when unassigned. */
+  assigneeId: string | null;
   /** What the report says as a vector, when the project has an AI key
    *  (`triage.setEmbedding`). Compared for duplicate detection only. */
   embedding: number[] | null;
@@ -158,6 +219,10 @@ export interface IssueRecord {
    *  there. Both or neither; a project has one issue per pair. */
   importSource: string | null;
   importId: string | null;
+  /** When the automated reporter receipt email was sent, if ever. */
+  receiptEmailSentAt: Date | null;
+  /** When the automated reporter resolution email was sent, if ever. */
+  resolutionEmailSentAt: Date | null;
 }
 
 /** A new issue. Transcripts arrive later through `issues.setTranscript`, and
@@ -180,9 +245,12 @@ export type NewIssue = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
   | "embedding"
   | "importSource"
   | "importId"
+  | "receiptEmailSentAt"
+  | "resolutionEmailSentAt"
 > &
   Partial<
     Pick<IssueRecord, "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash">
@@ -411,8 +479,23 @@ export interface ProjectStore {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
+      emailCapture?: EmailCaptureMode;
+      sendReceiptEmail?: boolean;
+      sendResolutionEmail?: boolean;
+      showFixedNotice?: boolean;
+      /** null clears it. */
+      resolutionMessage?: string | null;
+      teamAlertEmails?: string[];
     },
   ): Promise<ProjectRecord | null>;
+  /** Whether `email` (matched case-insensitively) unsubscribed from automated
+   *  reporter emails for this project. */
+  isEmailUnsubscribed(projectId: string, email: string): Promise<boolean>;
+  /** Records that `email` unsubscribed from automated reporter emails for this
+   *  project. Idempotent. */
+  unsubscribeEmail(projectId: string, email: string): Promise<void>;
+  /** Keeps a widget access ping as the project's latest of its outcome. */
+  recordInstallSignal(id: string, signal: InstallSignalWrite): Promise<void>;
   /** Also removes its issues, and whatever the store's other modules keep
    *  for them (features, destinations, deliveries, activity). */
   delete(id: string): Promise<void>;
@@ -438,6 +521,12 @@ export interface IssueFilter {
   duplicateOf?: string;
   /** Only the requests attached to this feature. */
   featureId?: string;
+  /** Only issues assigned to this user id, or null for unassigned. */
+  assigneeId?: string | null;
+  /** Only issues carrying this normalized project tag id. */
+  tagId?: string;
+  /** When true, only issues with at least one unresolved root discussion thread. */
+  unresolved?: boolean;
 }
 
 /** Where a page of a project's issues starts and how long it is. */
@@ -467,6 +556,12 @@ export interface IssueStore {
   listForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueRecord[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
+  /** How many of the project's issues that match the filter are in each
+   *  status (every status listed, 0 for none): one read, not one per status. */
+  countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
+  /** How many of the project's issues are merged into each of `ids`
+   *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
+  mergedCounts(projectId: string, ids: readonly string[]): Promise<Map<string, number>>;
   get(id: string): Promise<IssueRecord | null>;
   /** The issues with these ids, in no particular order; ids with no issue
    *  are left out and a repeated id comes back once. */
@@ -486,6 +581,8 @@ export interface IssueStore {
    *  read before the files are stored, so a retry stores nothing again. */
   findByIdempotencyKey(projectId: string, once: IdempotencyKey): Promise<string | null>;
   setTranscript(id: string, kind: "audio" | "video", outcome: TranscriptOutcome): Promise<void>;
+  /** Records when an automated reporter email was sent for this issue. */
+  markEmailSent(id: string, kind: "receipt" | "resolution", at: Date): Promise<void>;
 }
 
 /** Accounts and sign-in: Auth.js persistence (users, OAuth account links,
@@ -520,6 +617,9 @@ export interface TeamStore {
   membership(teamId: string, userId: string): Promise<TeamMemberRecord | null>;
   /** Oldest first. */
   members(teamId: string): Promise<TeamMemberProfile[]>;
+  /** Every Owner of the listed Teams, with their email. Empty for no teams;
+   *  teams with no owners and repeated team ids are harmless. */
+  ownersForTeams(teamIds: readonly string[]): Promise<TeamOwnerRecord[]>;
   /** With `actorId`, made by that member: their role and the target's are
    *  checked with `mayManage` in the same atomic step as the change. */
   setRole(teamId: string, userId: string, role: TeamRole, actorId?: string): Promise<MembershipChange>;
@@ -580,6 +680,12 @@ export interface FeatureStore {
    *  waiting. The caller checks both belong to the same project. Throws when
    *  the Feature doesn't exist (deleted since the caller looked). */
   attach(issueId: string, featureId: string | null): Promise<void>;
+  /** Attach many feature requests to a Feature in one call, or with null send
+   *  them back to waiting. Does nothing when `issueIds` is empty and skips ids
+   *  with no request. Throws when the Feature doesn't exist; Postgres only
+   *  notices when at least one of the requests does, so the caller checks the
+   *  requests first, as for `attach`. */
+  attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
 }
 
 export interface ConnectionProjectRef {
@@ -645,12 +751,20 @@ export interface IntegrationStore {
   ): Promise<Array<{ destination: DestinationRecord; connection: ConnectionRecord }>>;
 
   listDeliveries(issueId: string): Promise<DeliveryRecord[]>;
+  /** All deliveries for the given issues, in no particular order. */
+  listDeliveriesForIssues(issueIds: readonly string[]): Promise<DeliveryRecord[]>;
   /** The sent delivery whose ticket lives at `externalUrl`, such as the
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
   /** The same, by the id the tool gave the ticket (a Linear issue's id, which
-   *  outlives its URL when it is renamed or moves team). */
-  findSentDeliveryByExternalId(provider: IntegrationProvider, externalId: string): Promise<DeliveryRecord | null>;
+   *  outlives its URL when it is renamed or moves team). `destinationId`
+   *  keeps to one destination's, for a tool whose ids are only unique within
+   *  one organization (an Azure DevOps work item's number). */
+  findSentDeliveryByExternalId(
+    provider: IntegrationProvider,
+    externalId: string,
+    destinationId?: string,
+  ): Promise<DeliveryRecord | null>;
   /**
    * Start one attempt at a delivery: `pending`, counted in `attempts`, and
    * stamped `now`. Returns null when this (issue, destination) already has
@@ -716,10 +830,13 @@ export interface IntegrationStore {
   applyConnectionEvent(event: ConnectionEvent): Promise<WebhookResult>;
 }
 
-/** One-time 14-day cardless free trial for an Account. */
+/** The one-time 14-day cardless free trial of an email address. */
 export interface TrialRecord {
   id: string;
-  userId: string;
+  /** Lowercased: one trial per address, whichever Account holds it. */
+  email: string;
+  /** The Account that started it; null once that Account is deleted. */
+  userId: string | null;
   startedAt: Date;
   endsAt: Date;
   transcriptionsUsed: number;
@@ -728,26 +845,35 @@ export interface TrialRecord {
 /** Subscriptions, as Dodo's webhooks report them, plus cardless trials. */
 export interface BillingStore {
   subscriptionFor(userId: string): Promise<SubscriptionRecord | null>;
+  /** Subscriptions for the listed Accounts, in no particular order; accounts
+   *  with no subscription are left out and a repeated user id comes back once. */
+  subscriptionsForUsers(userIds: readonly string[]): Promise<SubscriptionRecord[]>;
   /** Counts tickets created in `[since, until)` across every project in a team
    *  owned by `userId`. */
   countUsageForUser(userId: string, since: Date, until?: Date): Promise<number>;
   /** Records the webhook's id and applies it atomically: a failure leaves no
    *  record, so the sender's retry is processed rather than skipped. */
   applySubscriptionEvent(event: SubscriptionEvent): Promise<WebhookResult>;
-  /** The Account's trial record, or null if they have never started one. */
-  trialFor(userId: string): Promise<TrialRecord | null>;
+  /** The trials of the listed email addresses (any casing), in no particular
+   *  order; an address that never started one has none. */
+  trialsForEmails(emails: readonly string[]): Promise<TrialRecord[]>;
   /**
-   * Starts the Account's one-time trial if none exists yet, returning the
-   * existing or newly created record. Idempotent and race-safe: calling it
-   * concurrently or repeatedly never resets `startedAt`/`endsAt`.
+   * Starts the one-time trial of `email` for `userId` if that address has
+   * none yet, returning the existing or newly created record. Idempotent and
+   * race-safe: calling it concurrently or repeatedly never resets
+   * `startedAt`/`endsAt`, and a trial outlives its Account, so a new Account
+   * with the same address gets the old trial back.
    */
-  ensureTrial(userId: string, startedAt: Date, endsAt: Date): Promise<TrialRecord>;
+  ensureTrial(userId: string, email: string, startedAt: Date, endsAt: Date): Promise<TrialRecord>;
   /**
-   * Atomically increments `transcriptionsUsed` for the user's trial while it is
-   * below `cap`. Returns true when a slot was claimed, false when the cap is
-   * reached or no trial exists.
+   * Atomically increments `transcriptionsUsed` for the address's trial while
+   * it is below `cap`. Returns true when a slot was claimed, false when the
+   * cap is reached or no trial exists.
    */
-  claimTrialTranscription(userId: string, cap: number): Promise<boolean>;
+  claimTrialTranscription(email: string, cap: number): Promise<boolean>;
+  /** Gives back a slot `claimTrialTranscription` took, for a report that
+   *  wasn't kept. Never takes the count below zero. */
+  releaseTrialTranscription(email: string): Promise<void>;
   /** Projects across every team `userId` owns: what a plan's project cap counts. */
   countProjectsForUser(userId: string): Promise<number>;
   /** The Owner's monthly cap on overage spend, in cents; null when none is set. */
@@ -989,12 +1115,139 @@ export interface CoreStore {
   readonly issues: IssueStore;
 }
 
+/** A revocable guest share link for a single report. Only its SHA-256 token
+ *  hash is kept. Revoking keeps the row; creating a new share link for an
+ *  issue revokes any earlier active link for that issue. */
+export interface IssueShareRecord {
+  id: string;
+  issueId: string;
+  tokenHash: string;
+  includeReporter: boolean;
+  /** Who made it; null once their Account is gone. */
+  createdBy: string | null;
+  createdAt: Date;
+  /** Null never expires. */
+  expiresAt: Date | null;
+  /** Null while active. */
+  revokedAt: Date | null;
+}
+
+export type NewIssueShare = Pick<
+  IssueShareRecord,
+  "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt"
+>;
+
+/** Per-report guest share links. Whether a link still works is decided beside
+ *  the stores (`lib/shares.ts`): a store only keeps the rows. Deleting an
+ *  issue deletes its share links. */
+export interface ShareStore {
+  /** Creates a share link for `input.issueId`, revoking any earlier unrevoked
+   *  share for that issue at `now` so each report has at most one active link. */
+  create(input: NewIssueShare, now: Date): Promise<IssueShareRecord>;
+  /** The active (unrevoked) share for `issueId`, or null when none exists. */
+  getForIssue(issueId: string): Promise<IssueShareRecord | null>;
+  /** The share with this token hash, revoked or expired or not. */
+  findByTokenHash(tokenHash: string): Promise<IssueShareRecord | null>;
+  /** Updates `includeReporter` and/or `expiresAt` on the active (unrevoked)
+   *  share for `issueId`. Null when there is no active share. */
+  updateForIssue(
+    issueId: string,
+    patch: { includeReporter?: boolean; expiresAt?: Date | null },
+  ): Promise<IssueShareRecord | null>;
+  /** Marks the active share for `issueId` revoked at `at`. Null when there is
+   *  no active share. */
+  revokeForIssue(issueId: string, at: Date): Promise<IssueShareRecord | null>;
+}
+
+/** A normalized project-level tag governed by team admins. */
+export interface ProjectTagRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  createdAt: Date;
+}
+
+/** One internal discussion comment on an issue (root or 1-level reply). */
+export interface IssueCommentRecord {
+  id: string;
+  issueId: string;
+  authorId: string | null;
+  parentCommentId: string | null;
+  body: string;
+  mentionedUserIds: string[];
+  resolvedAt: Date | null;
+  resolvedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Normalized project tags, issue tag links, and one-level threaded comments
+ *  with @mentions. */
+export interface CollaborationStore {
+  /** Alphabetical by name. */
+  listTags(projectId: string): Promise<ProjectTagRecord[]>;
+  getTag(id: string): Promise<ProjectTagRecord | null>;
+  /** Throws when (projectId, slug) already exists. */
+  createTag(input: {
+    projectId: string;
+    name: string;
+    slug: string;
+    description: string | null;
+  }): Promise<ProjectTagRecord>;
+  /** Null when the project has no tag with this id. Throws on slug conflict. */
+  updateTag(
+    projectId: string,
+    tagId: string,
+    patch: { name?: string; slug?: string; description?: string | null },
+  ): Promise<ProjectTagRecord | null>;
+  /** Deletes the tag and its issue_tags links. */
+  deleteTag(projectId: string, tagId: string): Promise<boolean>;
+  /** Batch-fetch tags for a list of issues (no N+1). */
+  tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
+  /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
+  setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */
+  bulkUpdateIssueTags(
+    issueIds: readonly string[],
+    change: { addTagIds?: readonly string[]; removeTagIds?: readonly string[] },
+    actorId: string | null,
+  ): Promise<void>;
+
+  /** Oldest first, with each comment's mentionedUserIds. */
+  listComments(issueId: string): Promise<IssueCommentRecord[]>;
+  getComment(id: string): Promise<IssueCommentRecord | null>;
+  /** Creates a root comment or 1-level reply. Throws if `parentCommentId` does
+   *  not reference a root comment on the same issue. */
+  createComment(input: {
+    issueId: string;
+    authorId: string | null;
+    parentCommentId: string | null;
+    body: string;
+    mentionedUserIds: readonly string[];
+  }): Promise<IssueCommentRecord>;
+  /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
+  updateComment(
+    id: string,
+    body: string,
+    mentionedUserIds: readonly string[],
+  ): Promise<IssueCommentRecord | null>;
+  /** Deletes a comment, its replies (if root), and their mentions. */
+  deleteComment(id: string): Promise<boolean>;
+  /** Sets or clears resolvedAt/resolvedBy on a root comment. Throws on a reply. Null when missing. */
+  setCommentResolved(id: string, resolved: boolean, actorId: string | null): Promise<IssueCommentRecord | null>;
+  /** Batch-fetch count of unresolved root threads for a list of issues. */
+  unresolvedThreadCounts(issueIds: readonly string[]): Promise<Map<string, number>>;
+}
+
 /** The parts a store may leave out. Each is all or nothing, and the backend
  *  serves only what the store has: no `features`, no feature routes. */
 export interface StoreModules {
   readonly auth: AuthStore;
   readonly teams: TeamStore;
   readonly triage: TriageStore;
+  readonly collaboration: CollaborationStore;
   readonly features: FeatureStore;
   readonly integrations: IntegrationStore;
   readonly billing: BillingStore;
@@ -1002,6 +1255,7 @@ export interface StoreModules {
   readonly tokens: TokenStore;
   readonly shopify: ShopifyStore;
   readonly reviewLinks: ReviewLinkStore;
+  readonly shares: ShareStore;
   readonly rateLimits: RateLimitStore;
   readonly retention: RetentionStore;
 }

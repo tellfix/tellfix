@@ -1,6 +1,7 @@
 import { createMiddleware } from "hono/factory";
 
-import { accountHasAccess, userCoveredByTeam } from "../lib/billing.ts";
+import { cachedTeamsWithAccess, getAccessCache, teamsOf } from "../lib/access.ts";
+import { mayStartTrial, ownBilling, startTrial, userCoveredByTeam } from "../lib/billing.ts";
 import type { AppEnv } from "../types.ts";
 
 /**
@@ -29,14 +30,27 @@ export const requireSubscription = createMiddleware<AppEnv>(async (c, next) => {
   const deps = c.get("deps");
   const { billing } = deps;
   if (!billing) return next();
-  // Check existing personal access first (paid, active trial, or exempt).
-  if (await accountHasAccess(billing, uid, token?.email)) return next();
-
-  // Next, check if the user belongs to a Team whose Owner has access so
-  // invited members inherit the Team's access without burning a personal trial.
-  if (await userCoveredByTeam(deps, uid)) return next();
-
-  // Otherwise, grant a brand-new eligible Account its one-time 14-day trial.
-  if (await accountHasAccess(billing, uid, token?.email, { ensureTrial: true })) return next();
+  // The Account's own access first: exempt, paid, or on a trial that counts.
+  const own = await ownBilling(billing, uid, token?.email);
+  if (own.hasAccess) return next();
+  // Then a Team whose Owner has access, so invited members inherit it without
+  // spending a trial of their own. Request-memoized, so the route behind this
+  // reuses the Teams and answers.
+  const covered = await userCoveredByTeam(deps, uid, {
+    teamIdsOf: async (id) => (await teamsOf(c, id)).map((t) => t.id),
+    teamsWithAccess: (ids) => cachedTeamsWithAccess(c, ids),
+  });
+  if (covered) return next();
+  // Otherwise a brand-new Account starts its one-time 14-day trial, unless it
+  // is only a member of other people's Teams (mayStartTrial).
+  const email = token?.email;
+  if (own.trialAvailable && email && mayStartTrial(await teamsOf(c, uid))) {
+    const trial = await startTrial(billing, uid, email);
+    if (trial.endsAt.getTime() > Date.now()) {
+      // The Teams this Account owns were judged without the trial just now.
+      getAccessCache(c).teamAccess.clear();
+      return next();
+    }
+  }
   return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
 });

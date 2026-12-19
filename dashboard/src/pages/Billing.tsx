@@ -1,11 +1,11 @@
 import { useSession } from "@hono/auth-js/react";
 import { ExternalLink } from "lucide-react";
 import { useEffect, useReducer, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router";
 import type { BillingPeriod, PlanId, Subscription } from "@tellfix/shared";
 
+import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
-import { Wordmark } from "../components/Wordmark";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -33,7 +33,6 @@ import {
   projectNudge,
   subscriptionStatusMessage,
 } from "../lib/billing-copy";
-import { logout } from "../lib/logout";
 import { usePageRestore } from "../lib/use-page-restore";
 import {
   PLAN_OPTIONS,
@@ -92,45 +91,6 @@ async function runCheckout(
     // stranding them on a spinner.
     dispatch({ type: "startFailed", error: e instanceof Error ? e.message : "Could not start checkout" });
   }
-}
-
-function BillingShell({
-  email,
-  showProjects,
-  children,
-}: {
-  email: string | null;
-  showProjects: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="flex min-h-dvh flex-col bg-background">
-      <header>
-        <nav
-          aria-label="Account"
-          className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-4 px-4 sm:px-6"
-        >
-          <Wordmark />
-          <div className="flex min-w-0 items-center gap-4 sm:gap-6">
-            {email && <span className="truncate text-xs text-muted sm:text-sm">{email}</span>}
-            {showProjects && (
-              <Link to="/" className="shrink-0 text-sm text-muted hover:text-emphasis">
-                Projects
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => void logout()}
-              className="shrink-0 text-sm text-muted hover:text-emphasis"
-            >
-              Log out
-            </button>
-          </div>
-        </nav>
-      </header>
-      {children}
-    </div>
-  );
 }
 
 function useBillingPortal() {
@@ -345,7 +305,9 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
         <p className="text-sm text-default">
           {saved === null
             ? "No cap: every report past your allowance is billed."
-            : `Overage stops being billed at ${formatUsd(saved)} a month. Reports past it are still saved.`}
+            : subscription.period === "annual"
+              ? `Overage stops being billed at ${formatUsd(saved * 12)} over your billing year (${formatUsd(saved)} a month). Reports past it are still saved.`
+              : `Overage stops being billed at ${formatUsd(saved)} a month. Reports past it are still saved.`}
         </p>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
           <label className="flex flex-col gap-1 text-sm text-muted">
@@ -467,24 +429,28 @@ export function Billing() {
 
   if (page.load.kind === "failed") {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="w-full max-w-md text-center">
-          <p role="alert" className="text-sm text-error">
-            Couldn&rsquo;t check your subscription: {page.load.error}
-          </p>
-          <Button className="mt-6" variant="secondary" onClick={() => dispatch({ type: "retry" })}>
-            Try again
-          </Button>
-        </div>
-      </div>
+      <BillingShell email={email} showProjects={false}>
+        <main className="grid flex-1 place-items-center px-6">
+          <div className="w-full max-w-md text-center">
+            <p role="alert" className="text-sm text-error">
+              Couldn&rsquo;t check your subscription: {page.load.error}
+            </p>
+            <Button className="mt-6" variant="secondary" onClick={() => dispatch({ type: "retry" })}>
+              Try again
+            </Button>
+          </div>
+        </main>
+      </BillingShell>
     );
   }
 
   if (page.load.kind === "loading") {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background">
-        <Loading />
-      </div>
+      <BillingShell email={email} showProjects={false}>
+        <main className="grid flex-1 place-items-center px-6">
+          <Loading />
+        </main>
+      </BillingShell>
     );
   }
 
@@ -496,18 +462,20 @@ export function Billing() {
   // second click on a plan they already chose.
   if (autoPlan && !paid && !state.coveredByTeam) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <p role="status" className="text-center text-sm text-muted">
-          Taking you to checkout for {autoPlan.name}&hellip;
-        </p>
-      </div>
+      <BillingShell email={email} showProjects={false}>
+        <main className="grid flex-1 place-items-center px-6">
+          <p role="status" className="text-center text-sm text-muted">
+            Taking you to checkout for {autoPlan.name}&hellip;
+          </p>
+        </main>
+      </BillingShell>
     );
   }
 
   // Paying subscriber: their plan, the billing portal and this period's usage.
   if (state.subscription?.hasAccess) {
     return (
-      <BillingShell email={email} showProjects>
+      <BillingShell email={email} showProjects={state.hasAccess}>
         <ActiveBilling subscription={state.subscription} />
       </BillingShell>
     );
@@ -516,17 +484,19 @@ export function Billing() {
   // Covered by a team owner's plan: nothing for them to buy here.
   if (state.coveredByTeam) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="w-full max-w-md text-center">
-          <h1 className="text-lg font-bold tracking-tight text-emphasis">Covered by your team</h1>
-          <p className="mt-2 text-sm text-muted">
-            Your access comes with your team&rsquo;s subscription. Only team owners manage billing.
-          </p>
-          <Button className="mt-6" onClick={() => navigate("/")}>
-            Back to your projects
-          </Button>
-        </div>
-      </div>
+      <BillingShell email={email} showProjects={state.hasAccess}>
+        <main className="grid flex-1 place-items-center px-6">
+          <div className="w-full max-w-md text-center">
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">Covered by your team</h1>
+            <p className="mt-2 text-sm text-muted">
+              Your access comes with your team&rsquo;s subscription. Only team owners manage billing.
+            </p>
+            <Button className="mt-6" onClick={() => navigate("/")}>
+              Back to your projects
+            </Button>
+          </div>
+        </main>
+      </BillingShell>
     );
   }
 
@@ -534,15 +504,17 @@ export function Billing() {
   if (paid) {
     const summary = accessSummary(state);
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="w-full max-w-md text-center">
-          <h1 className="text-lg font-bold tracking-tight text-emphasis">{summary.heading}</h1>
-          <p className="mt-2 text-sm text-muted">{summary.description}</p>
-          <Button className="mt-6" onClick={() => navigate("/")}>
-            Back to your projects
-          </Button>
-        </div>
-      </div>
+      <BillingShell email={email} showProjects={state.hasAccess}>
+        <main className="grid flex-1 place-items-center px-6">
+          <div className="w-full max-w-md text-center">
+            <h1 className="text-lg font-bold tracking-tight text-emphasis">{summary.heading}</h1>
+            <p className="mt-2 text-sm text-muted">{summary.description}</p>
+            <Button className="mt-6" onClick={() => navigate("/")}>
+              Back to your projects
+            </Button>
+          </div>
+        </main>
+      </BillingShell>
     );
   }
 
@@ -553,7 +525,7 @@ export function Billing() {
   const headline = activeTrial
     ? "Choose your plan"
     : expiredTrial
-      ? "Your 14-day free trial has ended"
+      ? `Your ${expiredTrial.totalDays}-day free trial has ended`
       : lapsedSub
         ? lapsedHeading(lapsedSub.status)
         : "Choose a plan";
@@ -567,155 +539,153 @@ export function Billing() {
         : planPitchCopy();
 
   return (
-    <div className="min-h-dvh bg-background px-6 py-16">
-      <div className="mx-auto max-w-3xl">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold tracking-tight text-emphasis">
-            {headline}
-          </h1>
-          <p className="mx-auto mt-3 max-w-lg text-sm text-muted">
-            {subtitle}{" "}
-            Cancel any time. We never drop your users&rsquo; feedback to enforce a
-            limit.
-          </p>
-          {activeTrial && (
-            <div className="mt-4">
-              <Button variant="link" size="sm" onClick={() => navigate("/")}>
-                Back to your projects
-              </Button>
-            </div>
-          )}
-          {lapsedSub?.status === "on_hold" && (
-            <div className="mt-6 flex flex-col items-center gap-2">
-              <Button disabled={portal.busy} onClick={() => void portal.open()}>
-                <span>{portal.busy ? "Opening portal…" : "Update payment method"}</span>
-                <ExternalLink aria-hidden="true" />
-              </Button>
-              {portal.error && (
-                <p role="alert" className="text-sm text-error">
-                  {portal.error}
-                </p>
-              )}
-              <p className="text-xs text-muted">
-                Opens the Dodo Payments portal to fix your card and resume your plan, or start a new
-                subscription below.
-              </p>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-8 flex flex-col items-center gap-3">
-          <div
-            role="radiogroup"
-            aria-label="Billing period"
-            className="inline-flex rounded-lg border border-default p-1"
-          >
-            {PERIODS.map((p, i) => (
-              <button
-                key={p.value}
-                role="radio"
-                aria-checked={period === p.value}
-                // Roving tabindex + arrow keys: a radio group is one tab stop.
-                tabIndex={period === p.value ? 0 : -1}
-                onKeyDown={(e) => {
-                  if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
-                  e.preventDefault();
-                  const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
-                  const idx = (i + delta + PERIODS.length) % PERIODS.length;
-                  const next = PERIODS[idx];
-                  if (!next) return;
-                  dispatch({ type: "period", period: next.value });
-                  const radios =
-                    e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                      '[role="radio"]',
-                    );
-                  radios?.[idx]?.focus();
-                }}
-                onClick={() => dispatch({ type: "period", period: p.value })}
-                className={cn(
-                  "rounded-md px-5 py-1.5 text-sm",
-                  period === p.value
-                    ? "bg-brand text-on-brand"
-                    : "text-muted hover:text-emphasis",
+    <BillingShell email={email} showProjects={false}>
+      <main className="flex-1 px-6 py-16">
+        <div className="mx-auto max-w-3xl">
+          <div className="text-center">
+            <h1 className="text-2xl font-bold tracking-tight text-emphasis">{headline}</h1>
+            <p className="mx-auto mt-3 max-w-lg text-sm text-muted">
+              {subtitle} Cancel any time. We never drop your users&rsquo; feedback to enforce a limit.
+            </p>
+            {activeTrial && (
+              <div className="mt-4">
+                <Button variant="link" size="sm" onClick={() => navigate("/")}>
+                  Back to your projects
+                </Button>
+              </div>
+            )}
+            {lapsedSub?.status === "on_hold" && (
+              <div className="mt-6 flex flex-col items-center gap-2">
+                <Button disabled={portal.busy} onClick={() => void portal.open()}>
+                  <span>{portal.busy ? "Opening portal…" : "Update payment method"}</span>
+                  <ExternalLink aria-hidden="true" />
+                </Button>
+                {portal.error && (
+                  <p role="alert" className="text-sm text-error">
+                    {portal.error}
+                  </p>
                 )}
-              >
-                {p.label}
-              </button>
+                <p className="text-xs text-muted">
+                  Opens the Dodo Payments portal to fix your card and resume your plan, or start a new
+                  subscription below.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-8 flex flex-col items-center gap-3">
+            <div
+              role="radiogroup"
+              aria-label="Billing period"
+              className="inline-flex rounded-lg border border-default p-1"
+            >
+              {PERIODS.map((p, i) => (
+                <button
+                  key={p.value}
+                  role="radio"
+                  aria-checked={period === p.value}
+                  // Roving tabindex + arrow keys: a radio group is one tab stop.
+                  tabIndex={period === p.value ? 0 : -1}
+                  onKeyDown={(e) => {
+                    if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
+                    e.preventDefault();
+                    const delta = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : -1;
+                    const idx = (i + delta + PERIODS.length) % PERIODS.length;
+                    const next = PERIODS[idx];
+                    if (!next) return;
+                    dispatch({ type: "period", period: next.value });
+                    const radios =
+                      e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                        '[role="radio"]',
+                      );
+                    radios?.[idx]?.focus();
+                  }}
+                  onClick={() => dispatch({ type: "period", period: p.value })}
+                  className={cn(
+                    "rounded-md px-5 py-1.5 text-sm",
+                    period === p.value
+                      ? "bg-brand text-on-brand"
+                      : "text-muted hover:text-emphasis",
+                  )}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
+            {PLAN_OPTIONS.map((plan) => (
+              <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
+                <div className="flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-bold text-emphasis">{plan.name}</h2>
+                  {/* Only a choice between plans has a most popular one. */}
+                  {plan.featured && PLAN_OPTIONS.length > 1 && (
+                    <span className="text-xs text-muted">Most popular</span>
+                  )}
+                </div>
+                <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
+
+                <div className="mt-5 flex items-end gap-1.5">
+                  <span className="text-2xl font-bold tracking-tight text-emphasis">
+                    {formatUsd(displayPriceCents(plan, period))}
+                  </span>
+                  <span className="mb-1 text-sm text-muted">
+                    / month,{" "}
+                    {period === "annual"
+                      ? `${formatUsd(plan.annualCents)} billed yearly, save ${annualSavingsPercent(plan)}%`
+                      : "billed monthly"}
+                  </span>
+                </div>
+
+                <Button
+                  className="mt-5 w-full"
+                  // The primary one is what they clicked on the marketing page if
+                  // there was one, otherwise the featured plan (unless on_hold
+                  // already has "Update payment method" as the primary action).
+                  variant={
+                    lapsedSub?.status === "on_hold"
+                      ? "secondary"
+                      : (requestedPlan ? plan.id === requestedPlan : plan.featured)
+                        ? "default"
+                        : "secondary"
+                  }
+                  disabled={starting !== null}
+                  onClick={() => choose(plan)}
+                >
+                  {starting === plan.id ? "Opening checkout…" : `Choose ${plan.name}`}
+                </Button>
+
+                <ul className="mt-5 space-y-2">
+                  {planHighlights(plan).map((f) => (
+                    <li key={f} className="text-sm text-emphasis">
+                      {f}
+                    </li>
+                  ))}
+                  {plan.comingSoon.map((f) => (
+                    <li key={f} className="text-sm text-muted">
+                      {f} (coming soon)
+                    </li>
+                  ))}
+                </ul>
+                <ul className="mt-5 space-y-2">
+                  {plan.features.map((f) => (
+                    <li key={f} className="text-sm text-default">
+                      {f}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             ))}
           </div>
+
+          {error && (
+            <p role="alert" className="mt-6 text-center text-sm text-error">
+              {error}
+            </p>
+          )}
         </div>
-
-        <div className="mt-8 grid gap-5 md:grid-cols-3">
-          {PLAN_OPTIONS.map((plan) => (
-            <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-sm font-bold text-emphasis">{plan.name}</h2>
-                {/* Only a choice between plans has a most popular one. */}
-                {plan.featured && PLAN_OPTIONS.length > 1 && (
-                  <span className="text-xs text-muted">Most popular</span>
-                )}
-              </div>
-              <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
-
-              <div className="mt-5 flex items-end gap-1.5">
-                <span className="text-2xl font-bold tracking-tight text-emphasis">
-                  {formatUsd(displayPriceCents(plan, period))}
-                </span>
-                <span className="mb-1 text-sm text-muted">
-                  / month,{" "}
-                  {period === "annual"
-                    ? `${formatUsd(plan.annualCents)} billed yearly, save ${annualSavingsPercent(plan)}%`
-                    : "billed monthly"}
-                </span>
-              </div>
-
-              <Button
-                className="mt-5 w-full"
-                // The primary one is what they clicked on the marketing page if
-                // there was one, otherwise the featured plan (unless on_hold
-                // already has "Update payment method" as the primary action).
-                variant={
-                  lapsedSub?.status === "on_hold"
-                    ? "secondary"
-                    : (requestedPlan ? plan.id === requestedPlan : plan.featured)
-                      ? "default"
-                      : "secondary"
-                }
-                disabled={starting !== null}
-                onClick={() => choose(plan)}
-              >
-                {starting === plan.id ? "Opening checkout…" : `Choose ${plan.name}`}
-              </Button>
-
-              <ul className="mt-5 space-y-2">
-                {planHighlights(plan).map((f) => (
-                  <li key={f} className="text-sm text-emphasis">
-                    {f}
-                  </li>
-                ))}
-                {plan.comingSoon.map((f) => (
-                  <li key={f} className="text-sm text-muted">
-                    {f} (coming soon)
-                  </li>
-                ))}
-              </ul>
-              <ul className="mt-5 space-y-2">
-                {plan.features.map((f) => (
-                  <li key={f} className="text-sm text-default">
-                    {f}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-
-        {error && (
-          <p role="alert" className="mt-6 text-center text-sm text-error">
-            {error}
-          </p>
-        )}
-      </div>
-    </div>
+      </main>
+    </BillingShell>
   );
 }

@@ -82,7 +82,7 @@ export const stored = {
   issueCount: (projectId: string) => getStore().issues.countForProject(projectId),
   deliveries: (issueId: string) => getStore().integrations.listDeliveries(issueId),
   subscriptions: async (userId: string) => list(await getStore().billing.subscriptionFor(userId)),
-  trial: (userId: string) => getStore().billing.trialFor(userId),
+  trial: async (email: string) => (await getStore().billing.trialsForEmails([email]))[0] ?? null,
   connections: async (teamId?: string) =>
     (await inspector.connections()).filter((c) => teamId === undefined || c.teamId === teamId),
   destinations: () => inspector.destinations(),

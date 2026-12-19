@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import type { BillingState } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -70,6 +70,16 @@ async function renderBilling(initialEntry = "/billing") {
   return host;
 }
 
+function findLogOutButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Log out");
+}
+
+function hasProjectsLink(host: HTMLElement): boolean {
+  return Array.from(host.querySelectorAll("header a")).some(
+    (a) => a.textContent?.trim() === "Projects" && a.getAttribute("href") === "/",
+  );
+}
+
 describe("Billing page", () => {
   it("offers Starter, Team and Agency to new subscribers, with each tier's caps and overage", async () => {
     getBillingStateMock.mockResolvedValue({
@@ -81,6 +91,10 @@ describe("Billing page", () => {
     });
     const host = await renderBilling();
 
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(false);
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     expect(host.textContent).toContain("Choose a plan");
     expect(host.textContent).toContain("Unlimited seats, every integration, MCP and CLI on every plan.");
     expect(host.textContent).toContain("We never drop your users");
@@ -95,6 +109,61 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("50 projects15,000 reports a month, then $0.03 each");
     expect(host.textContent).toContain("White-label widget (coming soon)");
     expect(host.textContent).toContain("MCP server, CLI & agent install");
+
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows account header with email and Log out while loading without Projects link", async () => {
+    getBillingStateMock.mockImplementation(() => new Promise(() => {}));
+    const host = await renderBilling();
+
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Loading");
+    expect(hasProjectsLink(host)).toBe(false);
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows account header with email and Log out when loading billing state fails", async () => {
+    getBillingStateMock.mockRejectedValue(new Error("Network down"));
+    const host = await renderBilling();
+
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Network down");
+    expect(hasProjectsLink(host)).toBe(false);
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows account header with email and Log out during auto-checkout without Projects link", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
+    });
+    startCheckoutMock.mockImplementation(() => new Promise(() => {}));
+    const host = await renderBilling("/billing?plan=team&period=annual");
+
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Taking you to checkout for Team");
+    expect(hasProjectsLink(host)).toBe(false);
+    expect(findLogOutButton(host)).toBeDefined();
   });
 
   it("shows plain-language payment-failed copy and portal action for on_hold subscriptions", async () => {
@@ -121,6 +190,10 @@ describe("Billing page", () => {
     openBillingPortalMock.mockResolvedValue({ portalUrl: "https://test.dodopayments.com/portal/sess_on_hold" });
     const host = await renderBilling();
 
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(false);
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     expect(host.textContent).toContain("Your payment didn't go through");
     expect(host.textContent).toContain("Your last payment did not go through.");
     expect(host.textContent).toContain("Update your payment method");
@@ -137,12 +210,49 @@ describe("Billing page", () => {
       await Promise.resolve();
     });
     expect(openBillingPortalMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows account header with email and Log out for cancelled lapsed subscriptions without Projects link", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: {
+        plan: "pro",
+        period: "monthly",
+        status: "cancelled",
+        ticketsPerPeriod: 1_000,
+        ticketsUsed: 0,
+        projectsUsed: 1,
+        projectLimit: null,
+        overageCentsPerTicket: 5,
+        spendCapCents: null,
+        currentPeriodStart: "2026-11-01T00:00:00.000Z",
+        currentPeriodEnd: "2026-12-01T00:00:00.000Z",
+        hasAccess: false,
+      },
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
+    });
+    const host = await renderBilling();
+
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(false);
+    expect(findLogOutButton(host)).toBeDefined();
   });
 
   it("shows Complimentary access without comped jargon for exempt accounts", async () => {
     getBillingStateMock.mockResolvedValue({ subscription: null, trial: null, exempt: true, coveredByTeam: false, hasAccess: true });
     const host = await renderBilling();
 
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(true);
+    expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Complimentary access");
     expect(host.textContent?.toLowerCase()).not.toContain("comped");
   });
@@ -172,7 +282,7 @@ describe("Billing page", () => {
 
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
-    expect(host.textContent).toContain("Projects");
+    expect(hasProjectsLink(host)).toBe(true);
     expect(host.textContent).toContain("Log out");
     expect(host.textContent).toContain("Founding · Monthly");
     expect(host.textContent).toContain("Your launch price and unlimited projects stay locked");
@@ -242,6 +352,9 @@ describe("Billing page", () => {
     });
 
     const host = await renderBilling();
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(true);
+    expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Covered by your team");
     expect(host.textContent).toContain("Back to your projects");
     expect(host.textContent).not.toContain("Choose a plan");
@@ -311,6 +424,73 @@ describe("Billing page", () => {
     );
     expect(host.textContent).toContain("Overage stops being billed at $20 a month.");
     expect((host.querySelector("input") as HTMLInputElement).value).toBe("20");
+  });
+
+  it("says an annual plan's spend cap is spent over the billing year, not each month", async () => {
+    getBillingStateMock.mockResolvedValue({
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+      subscription: {
+        plan: "starter",
+        period: "annual",
+        status: "active",
+        ticketsPerPeriod: 12_000,
+        ticketsUsed: 10,
+        projectsUsed: 1,
+        projectLimit: 3,
+        overageCentsPerTicket: 5,
+        spendCapCents: 2_000,
+        currentPeriodStart: "2026-12-15T00:00:00.000Z",
+        currentPeriodEnd: "2027-12-15T00:00:00.000Z",
+        hasAccess: true,
+      },
+    });
+    const host = await renderBilling();
+    expect(host.textContent).toContain("Overage stops being billed at $240 over your billing year ($20 a month).");
+    expect(host.textContent).not.toContain("at $20 a month");
+  });
+
+  it("shows the days left on a running trial, with the way back to the projects", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: {
+        status: "active",
+        startedAt: "2026-12-10T00:00:00.000Z",
+        endsAt: "2026-12-24T00:00:00.000Z",
+        totalDays: 14,
+        daysRemaining: 1,
+      },
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+    });
+    const host = await renderBilling();
+    expect(host.querySelector("h1")?.textContent).toBe("Choose your plan");
+    expect(host.textContent).toContain("You have 1 day left in your free trial.");
+    expect(Array.from(host.querySelectorAll("button")).map((b) => b.textContent)).toEqual(
+      expect.arrayContaining(["Back to your projects", "Choose Starter", "Choose Team", "Choose Agency"]),
+    );
+  });
+
+  it("shows the trial's own length when it has ended", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: {
+        status: "expired",
+        startedAt: "2026-12-01T00:00:00.000Z",
+        endsAt: "2026-12-15T00:00:00.000Z",
+        totalDays: 14,
+        daysRemaining: 0,
+      },
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
+    });
+    const host = await renderBilling();
+    expect(host.querySelector("h1")?.textContent).toBe("Your 14-day free trial has ended");
+    expect(host.textContent).toContain("incoming widget reports are still being saved");
   });
 
   it("saves a spend cap typed in dollars", async () => {

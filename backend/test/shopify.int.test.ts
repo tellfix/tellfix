@@ -320,7 +320,7 @@ describe("the admin page's API", () => {
     fakeShopify();
     await install();
     const me = await makeUser(undefined, { subscribed: false });
-    await expireTrial(me.id);
+    await expireTrial(me);
     await connect(me.id);
     const res = await call("/project", { name: "Unpaid", restrictOrigins: false });
     expect(res.status).toBe(402);

@@ -1,10 +1,15 @@
 import { record } from "rrweb";
 import { domToCanvas } from "modern-screenshot";
-import { CAPTURE_GLOBAL, type CaptureLibs } from "./lib/load-capture.ts";
 
-// `widget-capture.js`: the capture libraries for the script-tag bundle, kept out
-// of `widget.js` so a page view that never files a report never downloads or
-// parses them. `lib/load-capture.ts` injects this file and reads the global.
+// `widget-capture.js`: both capture libraries in one file, as every
+// `widget.js` from before the split into a loader and lazy bundles asked for.
+// Nothing current loads it. It ships so that a page which loaded one of those
+// before a deploy, and is still open, can still capture: that `widget.js`
+// asks for this name and reads this global. Safe to drop once no such page
+// can still be open.
 
-const libs: CaptureLibs = { record, domToCanvas };
-(window as unknown as Record<string, CaptureLibs>)[CAPTURE_GLOBAL] = libs;
+interface CaptureLibs {
+  record: typeof record;
+  domToCanvas: typeof domToCanvas;
+}
+(window as unknown as { __tellfixCapture: CaptureLibs }).__tellfixCapture = { record, domToCanvas };

@@ -15,27 +15,54 @@ export const subscriptionFor = serverQuery({
   },
 });
 
-export const trialFor = serverQuery({
-  args: { userId: v.string() },
-  handler: async (ctx, { userId }) => {
-    const row = await ctx.db
-      .query("trials")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
-    return row && strip(row);
+export const subscriptionsForUsers = serverQuery({
+  args: { userIds: v.array(v.string()) },
+  handler: async (ctx, { userIds }) => {
+    const uniqueUserIds = [...new Set(userIds)];
+    if (uniqueUserIds.length === 0) return [];
+    const rows = await Promise.all(
+      uniqueUserIds.map((userId) =>
+        ctx.db
+          .query("subscriptions")
+          .withIndex("by_user", (q) => q.eq("userId", userId))
+          .unique(),
+      ),
+    );
+    return rows.filter((row): row is NonNullable<typeof row> => row !== null).map(strip);
+  },
+});
+
+// Trials are keyed by the lowercased email address, not the Account, so an
+// address that has had its trial doesn't get another by signing up again.
+
+export const trialsForEmails = serverQuery({
+  args: { emails: v.array(v.string()) },
+  handler: async (ctx, { emails }) => {
+    const unique = [...new Set(emails.map((e) => e.toLowerCase()))];
+    const rows = await Promise.all(
+      unique.map((email) =>
+        ctx.db
+          .query("trials")
+          .withIndex("by_email", (q) => q.eq("email", email))
+          .unique(),
+      ),
+    );
+    return rows.filter((row): row is NonNullable<typeof row> => row !== null).map(strip);
   },
 });
 
 export const ensureTrial = serverMutation({
-  args: { userId: v.string(), startedAt: v.number(), endsAt: v.number() },
-  handler: async (ctx, { userId, startedAt, endsAt }) => {
+  args: { userId: v.string(), email: v.string(), startedAt: v.number(), endsAt: v.number() },
+  handler: async (ctx, { userId, email, startedAt, endsAt }) => {
+    const key = email.toLowerCase();
     const existing = await ctx.db
       .query("trials")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .withIndex("by_email", (q) => q.eq("email", key))
       .unique();
     if (existing) return strip(existing);
     const record = {
       id: crypto.randomUUID(),
+      email: key,
       userId,
       startedAt,
       endsAt,
@@ -47,15 +74,27 @@ export const ensureTrial = serverMutation({
 });
 
 export const claimTrialTranscription = serverMutation({
-  args: { userId: v.string(), cap: v.number() },
-  handler: async (ctx, { userId, cap }) => {
+  args: { email: v.string(), cap: v.number() },
+  handler: async (ctx, { email, cap }) => {
     const row = await ctx.db
       .query("trials")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
+      .withIndex("by_email", (q) => q.eq("email", email.toLowerCase()))
       .unique();
     if (!row || row.transcriptionsUsed >= cap) return false;
     await ctx.db.patch(row._id, { transcriptionsUsed: row.transcriptionsUsed + 1 });
     return true;
+  },
+});
+
+export const releaseTrialTranscription = serverMutation({
+  args: { email: v.string() },
+  handler: async (ctx, { email }) => {
+    const row = await ctx.db
+      .query("trials")
+      .withIndex("by_email", (q) => q.eq("email", email.toLowerCase()))
+      .unique();
+    if (!row || row.transcriptionsUsed <= 0) return;
+    await ctx.db.patch(row._id, { transcriptionsUsed: row.transcriptionsUsed - 1 });
   },
 });
 

@@ -9,6 +9,7 @@ import {
   deliveryStatus,
   destinationConfig,
   deviceGrantStatus,
+  emailCaptureMode,
   inviteRole,
   issueEventKind,
   featureFields,
@@ -115,6 +116,18 @@ export default defineSchema({
     // The project's own OpenAI key, sealed by the backend, for duplicate
     // detection. Absent or null without one.
     aiKey: v.optional(nullable(v.string())),
+    emailCapture: v.optional(emailCaptureMode),
+    sendReceiptEmail: v.optional(v.boolean()),
+    sendResolutionEmail: v.optional(v.boolean()),
+    showFixedNotice: v.optional(v.boolean()),
+    resolutionMessage: v.optional(nullable(v.string())),
+    teamAlertEmails: v.optional(v.array(v.string())),
+    // The latest widget access pings (POST /ingest/access) let in and turned
+    // away by allowedOrigins (lib/install-status.ts). Absent before the first.
+    installOkOrigin: v.optional(nullable(v.string())),
+    installOkAt: v.optional(nullable(v.number())),
+    installBlockedOrigin: v.optional(nullable(v.string())),
+    installBlockedAt: v.optional(nullable(v.number())),
     createdAt: v.number(),
     // Kept up to date by issues.create and project deletion, so listing
     // projects never reads every issue.
@@ -139,7 +152,8 @@ export default defineSchema({
     // an imported issue by where it came from: one per (source, id)
     .index("by_project_import", ["projectId", "importSource", "importId"])
     .index("by_feature", ["featureId"])
-    .index("by_duplicate_of", ["duplicateOf"]),
+    .index("by_duplicate_of", ["duplicateOf"])
+    .index("by_assignee", ["assigneeId"]),
 
   // An upload's Idempotency-Key and the issue it made (src/store/types.ts,
   // IssueStore.create). Removed with the project (projects.remove).
@@ -164,6 +178,59 @@ export default defineSchema({
     to: nullable(v.string()),
     createdAt: v.number(),
   }).index("by_issue", ["issueId", "createdAt"]),
+
+  // Normalized project-level tags governed by team admins.
+  projectTags: defineTable({
+    id: v.string(),
+    projectId: v.string(),
+    name: v.string(),
+    slug: v.string(),
+    description: nullable(v.string()),
+    createdAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_project", ["projectId"])
+    .index("by_project_slug", ["projectId", "slug"]),
+
+  // Join table linking issues to normalized project tags.
+  issueTags: defineTable({
+    issueId: v.string(),
+    tagId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_issue", ["issueId"])
+    .index("by_tag", ["tagId"])
+    .index("by_issue_tag", ["issueId", "tagId"]),
+
+  // One-level threaded internal discussions on issues.
+  issueComments: defineTable({
+    id: v.string(),
+    issueId: v.string(),
+    // the issue's project, so the "unresolved" filter reads a project's open
+    // threads in one index range instead of one query per issue
+    projectId: v.string(),
+    authorId: nullable(v.string()),
+    parentCommentId: nullable(v.string()),
+    body: v.string(),
+    resolvedAt: nullable(v.number()),
+    resolvedBy: nullable(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_issue", ["issueId", "createdAt"])
+    .index("by_parent", ["parentCommentId"])
+    .index("by_project_open_root", ["projectId", "parentCommentId", "resolvedAt"]),
+
+  // Teammates @mentioned in comments.
+  commentMentions: defineTable({
+    commentId: v.string(),
+    mentionedUserId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_comment", ["commentId"])
+    .index("by_user", ["mentionedUserId"])
+    .index("by_comment_user", ["commentId", "mentionedUserId"]),
 
   connections: defineTable({
     id: v.string(),
@@ -246,13 +313,16 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_dodo_id", ["dodoSubscriptionId"]),
 
+  // One per email address (lowercased), so signing up again with the same
+  // address doesn't start a second trial. `userId` is who started it.
   trials: defineTable({
     id: v.string(),
-    userId: v.string(),
+    email: v.string(),
+    userId: nullable(v.string()),
     startedAt: v.number(),
     endsAt: v.number(),
     transcriptionsUsed: v.number(),
-  }).index("by_user", ["userId"]),
+  }).index("by_email", ["email"]),
 
   billingSettings: defineTable({
     userId: v.string(),
@@ -327,6 +397,20 @@ export default defineSchema({
     .index("by_hash", ["tokenHash"])
     .index("by_project", ["projectId"]),
 
+  issueShares: defineTable({
+    id: v.string(),
+    issueId: v.string(),
+    tokenHash: v.string(),
+    includeReporter: v.boolean(),
+    createdBy: nullable(v.string()),
+    createdAt: v.number(),
+    expiresAt: nullable(v.number()),
+    revokedAt: nullable(v.number()),
+  })
+    .index("with_id", ["id"])
+    .index("by_hash", ["tokenHash"])
+    .index("by_issue", ["issueId"]),
+
   deviceGrants: defineTable({
     id: v.string(),
     deviceCodeHash: v.string(),
@@ -362,4 +446,11 @@ export default defineSchema({
     key: v.string(),
     storageId: v.id("_storage"),
   }).index("by_key", ["key"]),
+
+  // Reporters who clicked a one-click unsubscribe link for a project.
+  emailUnsubscribes: defineTable({
+    projectId: v.string(),
+    email: v.string(),
+    createdAt: v.number(),
+  }).index("by_project_email", ["projectId", "email"]),
 });
