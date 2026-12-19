@@ -105,6 +105,14 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async update(id, patch) {
         return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
       },
+      async recordInstallSignal(id, signal) {
+        await convex.mutation(api.projects.recordInstallSignal, {
+          id,
+          origin: signal.origin,
+          outcome: signal.outcome,
+          seenAt: signal.seenAt.getTime(),
+        });
+      },
       async delete(id) {
         await convex.mutation(api.projects.remove, { id });
       },
@@ -653,12 +661,20 @@ function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): Te
 }
 
 function toProject(
-  row: Stamped<Omit<ProjectRecord, "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey">, "createdAt"> & {
+  row: Stamped<
+    Omit<
+      ProjectRecord,
+      "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey" | "installOkAt" | "installBlockedAt"
+    >,
+    "createdAt"
+  > & {
     key: string;
     teamId?: string;
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
+    installOkAt?: number | null;
+    installBlockedAt?: number | null;
   },
 ): ProjectRecord {
   return {
@@ -670,6 +686,10 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    installOkOrigin: row.installOkOrigin ?? null,
+    installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
+    installBlockedOrigin: row.installBlockedOrigin ?? null,
+    installBlockedAt: row.installBlockedAt == null ? null : new Date(row.installBlockedAt),
     createdAt: new Date(row.createdAt),
   };
 }
