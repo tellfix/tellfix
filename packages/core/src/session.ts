@@ -236,12 +236,13 @@ export function startSessionRecording({
     await Promise.race([micReady, new Promise((r) => setTimeout(r, 150))]);
     // Bounded too: a voice track that never hands over must not leave the UI
     // stuck finishing the recording. The session goes out without it.
-    const audio = mic
+    const rawAudio = mic
       ? await Promise.race([
           mic.stop().catch(() => null),
           new Promise<null>((r) => setTimeout(() => r(null), MIC_STOP_TIMEOUT_MS)),
         ])
       : null;
+    const audio = rawAudio && rawAudio.size > 0 ? rawAudio : null;
     const offset = audio ? micOffsetMs(startedAt, micStartedAt) : null;
     const payload =
       offset === null ? { v: 1, events } : { v: 1, events, audioOffsetMs: offset };

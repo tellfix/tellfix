@@ -21,8 +21,8 @@ const startSessionRecording = (options: SessionRecordingOptions = {}) =>
   startWith({ loader, ...options });
 
 const startAudio = vi.hoisted(() => vi.fn());
-/** Set to make the mic's stop() never settle. */
-const micStop = vi.hoisted(() => ({ hangs: false }));
+/** Set to make the mic's stop() never settle or return a 0-byte clip. */
+const micStop = vi.hoisted(() => ({ hangs: false, empty: false }));
 const micControls = vi.hoisted(() => ({
   pause: vi.fn(),
   resume: vi.fn(),
@@ -39,7 +39,10 @@ vi.mock("./audio.ts", () => ({
       stream: { getAudioTracks: () => tracks, getTracks: () => tracks },
       pause: micControls.pause,
       resume: micControls.resume,
-      stop: () => (micStop.hangs ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob())),
+      stop: () =>
+        micStop.hangs
+          ? new Promise<Blob>(() => {})
+          : Promise.resolve(micStop.empty ? new Blob() : new Blob(["voice"], { type: "audio/webm" })),
     }));
   },
 }));
@@ -225,6 +228,19 @@ describe("stop", () => {
     } finally {
       micStop.hangs = false;
       vi.useRealTimers();
+    }
+  });
+
+  it("drops a 0-byte narration clip and omits audioOffsetMs", async () => {
+    micStop.empty = true;
+    try {
+      const rec = startSessionRecording();
+      await micUp();
+      const { audio, session } = await rec.stop();
+      expect(audio).toBeNull();
+      expect(JSON.parse(await readText(session))).not.toHaveProperty("audioOffsetMs");
+    } finally {
+      micStop.empty = false;
     }
   });
 
