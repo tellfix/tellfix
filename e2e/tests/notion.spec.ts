@@ -107,6 +107,10 @@ test("a report becomes a Notion page, and its status syncs both ways", async ({ 
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
       await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      // The fake tells the webhook 300 ms after the change, so a load can
+      // read the report before it moves and its history after: wait for
+      // the report itself to be Resolved, not only its history.
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
