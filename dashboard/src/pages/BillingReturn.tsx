@@ -1,6 +1,8 @@
+import { useSession } from "@hono/auth-js/react";
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
+import { BillingShell } from "../components/BillingShell";
 import { Button } from "../components/ui/button";
 import { track } from "../lib/analytics";
 import { api } from "../lib/api";
@@ -15,6 +17,8 @@ const GIVE_UP_AFTER_MS = 30_000;
 type Phase = "waiting" | "active" | "slow" | "failed";
 
 export function BillingReturn() {
+  const { data: session } = useSession();
+  const email = session?.user?.email ?? null;
   const navigate = useNavigate();
   const [params] = useSearchParams();
   // Dodo appends ?status= to the return url. A cancelled or failed payment
@@ -75,56 +79,58 @@ export function BillingReturn() {
   }
 
   return (
-    <div className="grid min-h-dvh place-items-center bg-background px-6">
-      <div className="w-full max-w-md text-center">
-        {phase === "waiting" && (
-          <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              Confirming your payment
-            </h1>
-            <p className="mt-2 text-sm text-muted">
-              This usually takes a couple of seconds. Don&rsquo;t close this tab.
-            </p>
-          </>
-        )}
+    <BillingShell email={email} showProjects={phase === "active"}>
+      <main className="grid flex-1 place-items-center px-6">
+        <div className="w-full max-w-md text-center">
+          {phase === "waiting" && (
+            <div role="status">
+              <h1 className="text-lg font-bold tracking-tight text-emphasis">
+                Confirming your payment
+              </h1>
+              <p className="mt-2 text-sm text-muted">
+                This usually takes a couple of seconds. Don&rsquo;t close this tab.
+              </p>
+            </div>
+          )}
 
-        {phase === "active" && (
-          <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              You&rsquo;re in. Taking you to your projects&hellip;
-            </h1>
-          </>
-        )}
+          {phase === "active" && (
+            <>
+              <h1 className="text-lg font-bold tracking-tight text-emphasis">
+                You&rsquo;re in. Taking you to your projects&hellip;
+              </h1>
+            </>
+          )}
 
-        {phase === "slow" && (
-          <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              Payment received, still activating
-            </h1>
-            <p className="mt-2 text-sm text-muted">
-              Your payment went through, but we haven&rsquo;t finished setting up the
-              account yet. It usually resolves on its own within a minute.
-            </p>
-            <Button className="mt-6" onClick={retryPoll}>
-              Check again
-            </Button>
-          </>
-        )}
+          {phase === "slow" && (
+            <>
+              <h1 className="text-lg font-bold tracking-tight text-emphasis">
+                Payment received, still activating
+              </h1>
+              <p className="mt-2 text-sm text-muted">
+                Your payment went through, but we haven&rsquo;t finished setting up the
+                account yet. It usually resolves on its own within a minute.
+              </p>
+              <Button className="mt-6" onClick={retryPoll}>
+                Check again
+              </Button>
+            </>
+          )}
 
-        {phase === "failed" && (
-          <>
-            <h1 className="text-lg font-bold tracking-tight text-emphasis">
-              Payment didn&rsquo;t go through
-            </h1>
-            <p className="mt-2 text-sm text-muted">
-              Nothing was charged. You can pick a plan and try again.
-            </p>
-            <Button className="mt-6" onClick={() => navigate("/billing", { replace: true })}>
-              Back to plans
-            </Button>
-          </>
-        )}
-      </div>
-    </div>
+          {phase === "failed" && (
+            <>
+              <h1 className="text-lg font-bold tracking-tight text-emphasis">
+                Payment didn&rsquo;t go through
+              </h1>
+              <p className="mt-2 text-sm text-muted">
+                Nothing was charged. You can pick a plan and try again.
+              </p>
+              <Button className="mt-6" onClick={() => navigate("/billing", { replace: true })}>
+                Back to plans
+              </Button>
+            </>
+          )}
+        </div>
+      </main>
+    </BillingShell>
   );
 }

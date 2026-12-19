@@ -675,6 +675,59 @@ describe("Reports", () => {
     expect(forgetSpy).toHaveBeenCalledWith("a");
     expect(forgetSpy).toHaveBeenCalledWith("b");
   });
+  it("undoes a bulk Assign by putting back each report's own assignee", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      { userId: "u1", email: "ada@example.com", name: "Ada", image: null, role: "owner", joinedAt: "2026-07-01T00:00:00.000Z" },
+      { userId: "u2", email: "alex@example.com", name: "Alex", image: null, role: "member", joinedAt: "2026-07-01T00:00:00.000Z" },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    const issues = [makeIssue(0, { id: "a", assigneeId: "u1" }), makeIssue(1, { id: "b" })];
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockResolvedValueOnce([
+        { ...issues[0]!, assigneeId: "u2" },
+        { ...issues[1]!, assigneeId: "u2" },
+      ])
+      .mockResolvedValueOnce([issues[0]!])
+      .mockResolvedValueOnce([issues[1]!]);
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=all");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    act(() => {
+      checkboxes[0]!.click();
+      checkboxes[1]!.click();
+    });
+    const assignBtn = [...host.querySelectorAll('[role="toolbar"] button')].find((b) =>
+      b.textContent.includes("Assign"),
+    );
+    expect(assignBtn).toBeDefined();
+    act(() => {
+      assignBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const alex = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes("Alex"));
+    await act(async () => {
+      alex?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenNthCalledWith(1, ["a", "b"], { assigneeId: "u2" });
+
+    const toasts = toast.getToasts();
+    const last = toasts[toasts.length - 1] as
+      | { title?: string; action?: { label: string; onClick: () => void } }
+      | undefined;
+    expect(last?.title).toBe("Assigned 2 reports");
+    await act(async () => {
+      last?.action?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenNthCalledWith(2, ["a"], { assigneeId: "u1" });
+    expect(triageSpy).toHaveBeenNthCalledWith(3, ["b"], { assigneeId: null });
+  });
+
   it("keeps search typing local and writes ?q= once typing rests", async () => {
     const issues = [
       makeIssue(0, { id: "c", text: "Checkout fails" }),

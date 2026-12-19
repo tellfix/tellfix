@@ -1,4 +1,5 @@
 import type { ResolvedOptions } from "../deps.ts";
+import { isValidStorageKey } from "../storage/types.ts";
 import { sign, verify } from "./signed.ts";
 
 // A file URL with no cookie and no expiry, for embedding in external tickets.
@@ -9,6 +10,6 @@ export function publicFileUrl(options: Pick<ResolvedOptions, "publicUrl" | "secr
 
 export function fileKeyFromToken(token: string, secret: string): string | null {
   const key = verify(token, secret);
-  if (!key || key.startsWith("/") || key.split("/").includes("..")) return null;
+  if (!key || !isValidStorageKey(key)) return null;
   return key;
 }
