@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import type { BackendModule, Issue, Project } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -265,6 +265,14 @@ describe("dashboard shortcut gating and hint synchronization", () => {
   });
 
   it("gates IssueDetailPane quick triage (a, e) and synchronizes Accept/Resolve hints", async () => {
+    const outletCtx: ProjectOutletContext = {
+      project,
+      projects: [project],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     roots.push(root);
@@ -272,7 +280,14 @@ describe("dashboard shortcut gating and hint synchronization", () => {
       root.render(
         <TooltipProvider>
           <MemoryRouter initialEntries={["/projects/proj_1/issues/iss_1"]}>
-            <IssueDetailPane issueId="iss_1" projectId="proj_1" />
+            <Routes>
+              <Route element={<Outlet context={outletCtx} />}>
+                <Route
+                  path="/projects/:projectId/issues/:issueId"
+                  element={<IssueDetailPane issueId="iss_1" projectId="proj_1" />}
+                />
+              </Route>
+            </Routes>
           </MemoryRouter>
         </TooltipProvider>,
       );

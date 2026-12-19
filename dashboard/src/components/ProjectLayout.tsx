@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router-dom";
+import { Link, Outlet, useLocation, useParams } from "react-router";
 import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
@@ -10,6 +10,7 @@ import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../li
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { MobileShortcutModeMenu } from "./ShortcutModeMenu";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
@@ -70,6 +71,7 @@ export function ProjectLayout() {
   const location = useLocation();
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
 
   useEffect(() => {
@@ -87,7 +89,12 @@ export function ProjectLayout() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   // `/` forwards here next session
   useEffect(() => {
@@ -96,14 +103,13 @@ export function ProjectLayout() {
 
   if (error) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="text-center">
-          <p className="text-sm text-error">{error}</p>
-          <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
+      <LoadError variant="page" message={error} onRetry={retry}>
+        <div className="mt-4">
+          <Link to="/" className="text-sm text-emphasis underline underline-offset-4">
             Back to projects
           </Link>
         </div>
-      </div>
+      </LoadError>
     );
   }
   if (!projects) {

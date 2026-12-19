@@ -7,6 +7,7 @@ import { useDestinationAction, type DestinationAction } from "../lib/use-destina
 import { useDestinationData } from "../lib/use-destination-data";
 import { DestinationStatusBadge, DisconnectButton, InlineConfirm } from "./DestinationControls";
 import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
 export type TokenDestinationProvider = "shortcut" | "azure-devops";
@@ -49,7 +50,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
   renderTokenForm: (args: { connection: IntegrationConnection | undefined; onConnected: () => void }) => ReactNode;
   renderSettings: (props: TokenDestinationSettingsProps<P>) => ReactNode;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const [changingToken, setChangingToken] = useState(false);
   // One action for the whole card: a disconnect and a save or test below must
   // not run at once.
@@ -133,7 +134,7 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
         aria-hidden={confirmAction === "disconnect" || undefined}
       >
         {error ? (
-          <p className="text-xs text-error">{error}</p>
+          <LoadError variant="inline" compact message={error} onRetry={retry} />
         ) : !data ? (
           <Loading />
         ) : !isAvailable(data.state) ? (
