@@ -443,10 +443,26 @@ describe("GitHub Actions", () => {
         ".github/workflows/ci.yml: jobs.changes",
         ".github/workflows/ci.yml: jobs.release-cli",
         ".github/workflows/cli-install.yml: jobs.install",
-        ".github/workflows/wordpress.yml: jobs.release",
+        ".github/workflows/wordpress.yml: jobs.verify",
+        ".github/workflows/wordpress.yml: jobs.publish",
       ]),
     );
     expect(offences).toEqual([]);
+  });
+
+  it("keeps the token out of git config in the WordPress release, whose publish job holds the SVN password", () => {
+    const lines = read(".github/workflows/wordpress.yml").split("\n");
+    const checkouts = lines.flatMap((line, i) => (/^\s*-\s+uses:\s*actions\/checkout@/.test(line) ? [i] : []));
+    expect(checkouts.length).toBe(2);
+    for (const at of checkouts) {
+      const indent = (/^\s*/.exec(lines[at] ?? "")?.[0].length ?? 0) + 2;
+      const step: string[] = [];
+      for (const line of lines.slice(at + 1)) {
+        if (line.trim() !== "" && (/^\s*/.exec(line)?.[0].length ?? 0) < indent) break;
+        step.push(line);
+      }
+      expect(step.some((line) => /^\s*persist-credentials:\s*false\s*$/.test(line))).toBe(true);
+    }
   });
 
   it("ignores reusable workflow callers, step-level timeouts, and block scalars when parsing workflow jobs", () => {

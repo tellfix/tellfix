@@ -20,12 +20,3 @@ A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 CI checks only what a pull request touched. A test that reads another
 package's files without depending on it needs those paths in the `scope`
 job's filters in `.github/workflows/ci.yml`, or a change to them won't run it.
-
-The WordPress plugin (`integrations/wordpress`) is PHP and outside pnpm. Run its
-syntax lint and unit tests locally from `integrations/wordpress`:
-
-```sh
-composer install --no-interaction --no-progress
-find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
-vendor/bin/phpunit
-```
