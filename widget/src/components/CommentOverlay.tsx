@@ -1,13 +1,16 @@
 import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { CommentTarget, PageComment } from "@tellfix/core";
+import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
+import { isEmailReady } from "../lib/email.ts";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement, useFocusTrap } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
+import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
 /** Comment mode: pick something on the live page, then say what is wrong
@@ -19,14 +22,18 @@ export interface CommentOverlayProps {
   onPick: (target: CommentTarget) => PageComment | null;
   /** The user went back to picking: drop what was picked. */
   onUnpick: () => void;
-  /** Send the comment: what was typed and the voice note if one was
-   *  recorded (either may be empty, not both). */
-  onSubmit: (text: string, audio: Blob | null) => void;
+  /** Send the comment: what was typed, the voice note if one was recorded,
+   *  and the optional reporter email. */
+  onSubmit: (text: string, audio: Blob | null, email?: string) => void;
   /** Leave comment mode. */
   onCancel: () => void;
   /** Comments already sent in this go: the pick bar says so, and offers
    *  to finish. */
   sent?: number;
+  /** Whether to collect the reporter's email address in the comment popover. */
+  emailMode?: EmailCaptureMode;
+  /** Prefilled email remembered from an earlier report in this session. */
+  defaultEmail?: string;
 }
 
 /** Events the page's own handlers don't get while the user is picking, so a
@@ -54,12 +61,15 @@ export function CommentOverlay({
   onSubmit,
   onCancel,
   sent = 0,
+  emailMode = "off",
+  defaultEmail = "",
 }: CommentOverlayProps) {
   const hidden = useContext(FormHiddenContext);
   const [picked, setPicked] = useState<{ target: CommentTarget; comment: PageComment } | null>(null);
   const [hover, setHover] = useState<Element | null>(null);
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
+  const [email, setEmail] = useState(defaultEmail);
   const lastPickedRef = useRef<CommentTarget | null>(null);
   const pickBarButtonRef = useRef<HTMLButtonElement>(null);
   useViewportTick();
@@ -176,12 +186,19 @@ export function CommentOverlay({
           comment={picked.comment}
           text={text}
           audio={audio}
+          emailMode={emailMode}
+          email={email}
           hidden={hidden}
           onText={setText}
           onAudio={setAudio}
+          onEmail={setEmail}
           onBack={unpick}
           onSubmit={() => {
-            if (text.trim() || audio) onSubmit(text.trim(), audio);
+            if ((text.trim() || audio) && isEmailReady(emailMode, email)) {
+              const trimmed = email.trim();
+              if (emailMode !== "off" && trimmed) onSubmit(text.trim(), audio, trimmed);
+              else onSubmit(text.trim(), audio);
+            }
           }}
         />
       ) : (
@@ -278,9 +295,12 @@ function Popover({
   comment,
   text,
   audio,
+  emailMode,
+  email,
   hidden,
   onText,
   onAudio,
+  onEmail,
   onBack,
   onSubmit,
 }: {
@@ -288,9 +308,12 @@ function Popover({
   comment: PageComment;
   text: string;
   audio: Blob | null;
+  emailMode: EmailCaptureMode;
+  email: string;
   hidden: boolean;
   onText: (text: string) => void;
   onAudio: (audio: Blob | null) => void;
+  onEmail: (email: string) => void;
   onBack: () => void;
   onSubmit: () => void;
 }) {
@@ -310,7 +333,7 @@ function Popover({
   const [voice, setVoice] = useState<VoiceNotePhase>("idle");
   const [voiceKey, setVoiceKey] = useState(0);
   const voiceBusy = voice === "recording" || voice === "stopping";
-  const ready = (!!text.trim() || !!audio) && !voiceBusy;
+  const ready = (!!text.trim() || !!audio) && !voiceBusy && isEmailReady(emailMode, email);
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
@@ -393,6 +416,8 @@ function Popover({
           {/* Saying it instead of typing it, or as well. */}
           <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
         </div>
+
+        {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
 
         <button
           type="button"

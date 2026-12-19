@@ -1,0 +1,210 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Delivery, ProjectDestination } from "@tellfix/shared";
+
+import { api } from "../lib/api";
+import { IssueDeliveries } from "./IssueDeliveries";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+afterEach(() => {
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe("IssueDeliveries", () => {
+  it("renders manual send buttons for unsent providers alongside existing sent and failed deliveries", async () => {
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dest-slack",
+        projectId: "p1",
+        connectionId: "c-slack",
+        provider: "slack",
+        config: { channel: { id: "C1", name: "bugs" } },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-ado",
+        projectId: "p1",
+        connectionId: "c-ado",
+        provider: "azure-devops",
+        config: {
+          organization: "acme",
+          project: { id: "ap1", name: "Acme Platform" },
+          team: { id: "at1", name: "Core" },
+          areaPath: "Acme Platform",
+          bug: { type: "Bug", iteration: { kind: "current" }, tags: [], fields: [], bodyField: "System.Description" },
+          feature: { type: "User Story", iteration: { kind: "backlog", path: "Acme Platform" }, tags: [], fields: [], bodyField: "System.Description" },
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "dest-gh",
+        projectId: "p1",
+        connectionId: "c-gh",
+        provider: "github",
+        config: { owner: "acme", repo: "web", labels: [] },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const deliveries: Delivery[] = [
+      {
+        id: "d-slack",
+        issueId: "i1",
+        destinationId: "dest-slack",
+        provider: "slack",
+        status: "sent",
+        url: "https://slack.example/msg/1",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d-ado",
+        issueId: "i1",
+        destinationId: "dest-ado",
+        provider: "azure-devops",
+        status: "failed",
+        error: "TF401349 area path missing",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    const gate = deferred<Delivery[]>();
+    const sendIssue = vi.spyOn(api, "sendIssue").mockReturnValue(gate.promise);
+    const onChange = vi.fn();
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(IssueDeliveries, {
+          issueId: "i1",
+          projectId: "p1",
+          deliveries,
+          onChange,
+        }),
+      ),
+    );
+    await flush();
+
+    const buttons = () => [...host.querySelectorAll("button")];
+    const labels = () => buttons().map((b) => b.textContent?.trim());
+    expect(labels()).toEqual(["Retry", "Send to GitHub"]);
+
+    const sendGh = buttons().find((b) => b.textContent?.trim() === "Send to GitHub");
+    expect(sendGh).toBeDefined();
+    await act(async () => {
+      sendGh?.click();
+    });
+
+    expect(sendIssue).toHaveBeenCalledWith("i1", "github", "dest-gh");
+    // All send and retry buttons are disabled while busy; only the clicked provider shows Sending…
+    expect(buttons().every((b) => b.disabled)).toBe(true);
+    expect(labels()).toEqual(["Retry", "Sending…"]);
+
+    const next: Delivery[] = [
+      ...deliveries,
+      {
+        id: "d-gh",
+        issueId: "i1",
+        destinationId: "dest-gh",
+        provider: "github",
+        status: "sent",
+        externalId: "99",
+        url: "https://github.com/acme/web/issues/99",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    await act(async () => {
+      gate.resolve(next);
+    });
+    await flush();
+    expect(onChange).toHaveBeenCalledWith(next);
+  });
+
+  it("offers each unsent webhook by its label, never a status-only one, and no Retry where the destination is gone", async () => {
+    const hook = (id: string, label: string, events: string[]): ProjectDestination =>
+      ({
+        id,
+        projectId: "p1",
+        connectionId: `c-${id}`,
+        provider: "webhook",
+        label,
+        config: { url: `https://${id}.example/hook`, events },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      }) as ProjectDestination;
+    const destinations: ProjectDestination[] = [
+      hook("wa", "Zapier", ["issue.created"]),
+      hook("wb", "n8n", ["issue.created"]),
+      hook("ws", "Status feed", ["issue.status_changed"]),
+    ];
+    const deliveries: Delivery[] = [
+      {
+        id: "d-wa",
+        issueId: "i1",
+        destinationId: "wa",
+        provider: "webhook",
+        status: "sent",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d-old",
+        issueId: "i1",
+        provider: "github",
+        status: "failed",
+        error: "HTTP 404",
+        attempts: 1,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
+    const sendIssue = vi.spyOn(api, "sendIssue").mockResolvedValue(deliveries);
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(createElement(IssueDeliveries, { issueId: "i1", projectId: "p1", deliveries, onChange: vi.fn() })),
+    );
+    await flush();
+
+    const buttons = () => [...host.querySelectorAll("button")];
+    expect(buttons().map((b) => b.textContent?.trim())).toEqual(["Send to Webhook (n8n)"]);
+    await act(async () => {
+      buttons()[0]?.click();
+    });
+    expect(sendIssue).toHaveBeenCalledWith("i1", "webhook", "wb");
+  });
+});
