@@ -1,6 +1,7 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 
+import { isValidStorageKey } from "./key.ts";
 import type { Storage } from "./types.ts";
 
 export interface LocalStorageOptions {
@@ -21,8 +22,17 @@ export class LocalStorage implements Storage {
     this.publicUrl = options.publicUrl;
   }
 
+  private resolveKey(key: string): string {
+    if (!isValidStorageKey(key)) throw new Error("Invalid storage key");
+    const root = resolve(this.dir);
+    const target = resolve(root, key);
+    const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
+    if (!target.startsWith(rootPrefix)) throw new Error("Invalid storage key");
+    return target;
+  }
+
   async put(key: string, body: Uint8Array, _contentType: string): Promise<void> {
-    const full = join(this.dir, key);
+    const full = this.resolveKey(key);
     await mkdir(dirname(full), { recursive: true });
     await writeFile(full, body);
   }
@@ -34,10 +44,11 @@ export class LocalStorage implements Storage {
   }
 
   async read(key: string): Promise<Uint8Array> {
-    return readFile(join(this.dir, key));
+    return readFile(this.resolveKey(key));
   }
 
   async delete(keys: readonly string[]): Promise<void> {
-    for (const key of keys) await rm(join(this.dir, key), { force: true });
+    const paths = keys.map((key) => this.resolveKey(key));
+    for (const full of paths) await rm(full, { force: true });
   }
 }

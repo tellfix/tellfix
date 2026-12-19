@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
 import { projectAccess } from "../lib/access.ts";
+import { isValidStorageKey } from "../storage/key.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -9,6 +10,7 @@ import type { AppEnv } from "../types.ts";
 // Cookie-gated, and only for members of the project's Team.
 export const filesRoute = new Hono<AppEnv>().get("/*", async (c) => {
   const key = c.req.path.replace(/^\/api\/files\//, "");
+  if (!isValidStorageKey(key)) return c.json({ error: "Not found" }, 404);
   const projectId = key.split("/")[0];
   if (!projectId) return c.json({ error: "Not found" }, 404);
 
