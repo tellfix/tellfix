@@ -265,6 +265,22 @@ export const listDeliveries = serverQuery({
   },
 });
 
+export const listDeliveriesForIssues = serverQuery({
+  args: { issueIds: v.array(v.string()) },
+  handler: async (ctx, { issueIds }) => {
+    const unique = [...new Set(issueIds)];
+    const groups = await Promise.all(
+      unique.map((issueId) =>
+        ctx.db
+          .query("deliveries")
+          .withIndex("by_issue_destination", (q) => q.eq("issueId", issueId))
+          .collect(),
+      ),
+    );
+    return groups.flat().map(strip);
+  },
+});
+
 /** The sent delivery whose ticket lives at `externalUrl`; null when none. */
 export const findSentDelivery = serverQuery({
   args: { provider, externalUrl: v.string() },

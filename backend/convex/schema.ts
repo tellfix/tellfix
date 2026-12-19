@@ -371,6 +371,20 @@ export default defineSchema({
     .index("by_hash", ["tokenHash"])
     .index("by_project", ["projectId"]),
 
+  issueShares: defineTable({
+    id: v.string(),
+    issueId: v.string(),
+    tokenHash: v.string(),
+    includeReporter: v.boolean(),
+    createdBy: nullable(v.string()),
+    createdAt: v.number(),
+    expiresAt: nullable(v.number()),
+    revokedAt: nullable(v.number()),
+  })
+    .index("with_id", ["id"])
+    .index("by_hash", ["tokenHash"])
+    .index("by_issue", ["issueId"]),
+
   deviceGrants: defineTable({
     id: v.string(),
     deviceCodeHash: v.string(),

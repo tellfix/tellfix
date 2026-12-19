@@ -20,3 +20,5 @@ A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 CI checks only what a pull request touched. A test that reads another
 package's files without depending on it needs those paths in the `scope`
 job's filters in `.github/workflows/ci.yml`, or a change to them won't run it.
+`pnpm test:repo` catches the paths a TypeScript test (or a file it imports)
+names outright, not ones it builds at run time.

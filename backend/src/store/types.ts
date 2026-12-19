@@ -735,6 +735,8 @@ export interface IntegrationStore {
   ): Promise<Array<{ destination: DestinationRecord; connection: ConnectionRecord }>>;
 
   listDeliveries(issueId: string): Promise<DeliveryRecord[]>;
+  /** All deliveries for the given issues, in no particular order. */
+  listDeliveriesForIssues(issueIds: readonly string[]): Promise<DeliveryRecord[]>;
   /** The sent delivery whose ticket lives at `externalUrl`, such as the
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;
@@ -1053,6 +1055,50 @@ export interface CoreStore {
   readonly issues: IssueStore;
 }
 
+/** A revocable guest share link for a single report. Only its SHA-256 token
+ *  hash is kept. Revoking keeps the row; creating a new share link for an
+ *  issue revokes any earlier active link for that issue. */
+export interface IssueShareRecord {
+  id: string;
+  issueId: string;
+  tokenHash: string;
+  includeReporter: boolean;
+  /** Who made it; null once their Account is gone. */
+  createdBy: string | null;
+  createdAt: Date;
+  /** Null never expires. */
+  expiresAt: Date | null;
+  /** Null while active. */
+  revokedAt: Date | null;
+}
+
+export type NewIssueShare = Pick<
+  IssueShareRecord,
+  "issueId" | "tokenHash" | "includeReporter" | "createdBy" | "expiresAt"
+>;
+
+/** Per-report guest share links. Whether a link still works is decided beside
+ *  the stores (`lib/shares.ts`): a store only keeps the rows. Deleting an
+ *  issue deletes its share links. */
+export interface ShareStore {
+  /** Creates a share link for `input.issueId`, revoking any earlier unrevoked
+   *  share for that issue at `now` so each report has at most one active link. */
+  create(input: NewIssueShare, now: Date): Promise<IssueShareRecord>;
+  /** The active (unrevoked) share for `issueId`, or null when none exists. */
+  getForIssue(issueId: string): Promise<IssueShareRecord | null>;
+  /** The share with this token hash, revoked or expired or not. */
+  findByTokenHash(tokenHash: string): Promise<IssueShareRecord | null>;
+  /** Updates `includeReporter` and/or `expiresAt` on the active (unrevoked)
+   *  share for `issueId`. Null when there is no active share. */
+  updateForIssue(
+    issueId: string,
+    patch: { includeReporter?: boolean; expiresAt?: Date | null },
+  ): Promise<IssueShareRecord | null>;
+  /** Marks the active share for `issueId` revoked at `at`. Null when there is
+   *  no active share. */
+  revokeForIssue(issueId: string, at: Date): Promise<IssueShareRecord | null>;
+}
+
 /** A normalized project-level tag governed by team admins. */
 export interface ProjectTagRecord {
   id: string;
@@ -1149,6 +1195,7 @@ export interface StoreModules {
   readonly tokens: TokenStore;
   readonly shopify: ShopifyStore;
   readonly reviewLinks: ReviewLinkStore;
+  readonly shares: ShareStore;
   readonly rateLimits: RateLimitStore;
   readonly retention: RetentionStore;
 }

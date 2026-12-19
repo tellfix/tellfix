@@ -12,7 +12,7 @@ import {
   type TeamAccess,
 } from "../lib/access.ts";
 import { userHasAccess } from "../lib/billing.ts";
-import { enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
@@ -364,10 +364,13 @@ export const projectsRoute = new Hono<AppEnv>()
     // How many open reports look like each open one listed, among the
     // project's newest open reports, and only for those: one bounded read,
     // compared in memory, however long the list.
+    // Each report's deliveries (the Failed delivery filter and badge) are read
+    // alongside the candidates, not after them.
     const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
-    const candidates = listsOpen
-      ? await store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
-      : [];
+    const [candidates, deliveriesByIssue] = await Promise.all([
+      listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
+      deliveriesForIssues(store, rows.map((r) => r.id)),
+    ]);
     const pool = new Set(candidates.map((r) => r.id));
     const similar = similarCounts(
       rows.filter((r) => pool.has(r.id)),
@@ -385,6 +388,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const org = access.project.sentryOrg;
     return c.json(
       await enrichIssues(c.get("deps"), rows, {
+        deliveriesByIssue,
         sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
         similarByIssue: similar,
         mergedByIssue: merged,
