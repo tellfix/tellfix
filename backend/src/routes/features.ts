@@ -91,8 +91,10 @@ export const featuresRoute = new Hono<AppEnv>()
       description: parsed.data.description ?? null,
       status: parsed.data.status,
     });
-    if (requestIds.length > 0) await features.attachMany(requestIds, feature.id);
-    return c.json(toFeature(feature, requestIds.length), 201);
+    if (requestIds.length === 0) return c.json(toFeature(feature, 0), 201);
+    await features.attachMany(requestIds, feature.id);
+    // Counted, not assumed: a request deleted since the check isn't attached.
+    return c.json(await present(store.issues, feature), 201);
   })
   .get("/features/:id", async (c) => {
     const store = c.get("store");

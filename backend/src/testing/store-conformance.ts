@@ -1203,6 +1203,35 @@ function featureTests(get: () => StoreWith<"features">) {
     await store.features.attachMany([], null);
   });
 
+  it("counts a feature's requests by featureId as its listing does", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const busy = await store.features.create({ projectId: project.id, title: "Busy", description: null });
+    const quiet = await store.features.create({ projectId: project.id, title: "Quiet", description: null });
+    const empty = await store.features.create({ projectId: project.id, title: "Empty", description: null });
+    const busyRequests = await Promise.all(
+      [0, 1, 2].map(() => newIssue(store, project.id, { kind: "feature", screenshotKey: null })),
+    );
+    const quietRequest = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id);
+    await store.features.attachMany(
+      busyRequests.map((r) => r.id),
+      busy.id,
+    );
+    await store.features.attach(quietRequest.id, quiet.id);
+
+    const listed = await store.features.listForProject(project.id);
+    expect(Object.fromEntries(listed.map((f) => [f.id, f.requestCount]))).toEqual({
+      [busy.id]: 3,
+      [quiet.id]: 1,
+      [empty.id]: 0,
+    });
+    for (const feature of listed) {
+      expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(feature.requestCount);
+    }
+  });
+
   it("refuses to attach many requests to a feature that is gone", async () => {
     const store = get();
     const project = await newProject(store);

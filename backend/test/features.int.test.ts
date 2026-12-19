@@ -250,6 +250,25 @@ describe("features", () => {
     }
   });
 
+  it("counts the requests it attached, not the ids it was sent", async () => {
+    const { project, call, request } = await setup();
+    const kept = await request("kept request");
+    const gone = await request("request removed after the check");
+
+    // As if retention removed `gone` between the check and the attach.
+    const store = getStore();
+    const attachMany = store.features.attachMany.bind(store.features);
+    const spy = vi
+      .spyOn(store.features, "attachMany")
+      .mockImplementation((ids, featureId) => attachMany(ids.filter((id) => id !== gone.id), featureId));
+    try {
+      const feature = await create(call, project.id, { title: "Raced", requestIds: [kept.id, gone.id] });
+      expect(feature.requestCount).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("rejects multi-request creation when any id is missing, from another project, or a bug", async () => {
     const { me, project, call, request } = await setup();
     const good = await request("valid request");
