@@ -278,15 +278,18 @@ export const findSentDelivery = serverQuery({
   },
 });
 
-/** The sent delivery the tool knows as `externalId`; null when none. */
+/** The sent delivery the tool knows as `externalId`, of `destinationId`'s
+ *  when given; null when none. */
 export const findSentDeliveryByExternalId = serverQuery({
-  args: { provider, externalId: v.string() },
-  handler: async (ctx, { provider, externalId }) => {
+  args: { provider, externalId: v.string(), destinationId: v.optional(v.string()) },
+  handler: async (ctx, { provider, externalId, destinationId }) => {
     const rows = await ctx.db
       .query("deliveries")
       .withIndex("by_provider_external_id", (q) => q.eq("provider", provider).eq("externalId", externalId))
       .collect();
-    const sent = rows.find((r) => r.status === "sent");
+    const sent = rows.find(
+      (r) => r.status === "sent" && (destinationId === undefined || r.destinationId === destinationId),
+    );
     return sent ? strip(sent) : null;
   },
 });

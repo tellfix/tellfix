@@ -2,8 +2,10 @@ import type {
   AzureDevopsField,
   AzureDevopsIterationInfo,
   AzureDevopsProject,
+  AzureDevopsStateCategory,
   AzureDevopsTeam,
   AzureDevopsTeamSettings,
+  AzureDevopsWorkItemState,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
 } from "@tellfix/shared";
@@ -39,6 +41,8 @@ export interface AzureDevopsCatalog {
   /** Types a person can create: disabled and hidden ones (Test Case, Code Review...) are left out. */
   workItemTypes(organization: string, project: string): Promise<AzureDevopsWorkItemType[]>;
   workItemType(organization: string, project: string, type: string): Promise<AzureDevopsWorkItemTypeInfo>;
+  /** Workflow states and categories for a work item type. */
+  workItemTypeStates(organization: string, project: string, type: string): Promise<AzureDevopsWorkItemState[]>;
 }
 
 const REPRO_STEPS = "Microsoft.VSTS.TCM.ReproSteps";
@@ -176,7 +180,31 @@ export function azureDevops(options: AzureDevopsCatalogOptions): AzureDevopsCata
         }),
       };
     },
+
+    async workItemTypeStates(organization, project, type) {
+      const body = await get(
+        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "states"]),
+      );
+      return listOf(body).flatMap((s): AzureDevopsWorkItemState[] => {
+        const name = str(s.name);
+        const category = str(s.category);
+        if (!name || !isStateCategory(category)) return [];
+        return [{ name, category }];
+      });
+    },
   };
+}
+
+const STATE_CATEGORIES = new Set<AzureDevopsStateCategory>([
+  "Proposed",
+  "InProgress",
+  "Resolved",
+  "Completed",
+  "Removed",
+]);
+
+function isStateCategory(value: string | undefined): value is AzureDevopsStateCategory {
+  return value !== undefined && STATE_CATEGORIES.has(value as AzureDevopsStateCategory);
 }
 
 /**

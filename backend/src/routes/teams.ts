@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 
 import { teamInviteEmail } from "../email/templates/team-invite.ts";
-import { teamAccess } from "../lib/access.ts";
+import { teamAccess, teamsOf } from "../lib/access.ts";
 import { toTeam, toTeamInvite, toTeamMember } from "../lib/serialize.ts";
 import { INVITE_TTL_MS, inviteUrl, MAX_OPEN_INVITES, normalizeEmail } from "../lib/teams.ts";
 import { requireModule } from "../store/modules.ts";
@@ -37,7 +37,7 @@ export const teamsRoute = new Hono<AppEnv>()
   .get("/", async (c) => {
     const uid = c.get("authUser").token?.sub;
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const teams = await modules(c).teams.listForUser(uid);
+    const teams = await teamsOf(c, uid);
     return c.json(teams.map((t) => toTeam(t, t.role)));
   })
   .patch("/:id", async (c) => {

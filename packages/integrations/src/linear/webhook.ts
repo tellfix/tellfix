@@ -1,4 +1,4 @@
-import { fromHex, utf8 } from "../encoding.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
 
 /** How far `webhookTimestamp` may be from now: Linear's own figure. Past it,
  *  a captured request could be replayed. */
@@ -16,9 +16,7 @@ export async function verifyLinearSignature(
   secret: string,
   now: () => number = Date.now,
 ): Promise<boolean> {
-  if (!secret || !signature || !/^[0-9a-f]{64}$/i.test(signature)) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  if (!(await crypto.subtle.verify("HMAC", key, fromHex(signature), utf8(rawBody)))) return false;
+  if (!signature || !(await verifyHmacSha256Hex(secret, rawBody, signature))) return false;
   let sent: unknown;
   try {
     sent = (JSON.parse(rawBody) as { webhookTimestamp?: unknown }).webhookTimestamp;

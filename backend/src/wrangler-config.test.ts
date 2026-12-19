@@ -11,12 +11,13 @@ const jobs = vi.hoisted(() => ({
   retry: vi.fn(async () => ({ tried: 0, sent: 0 })),
   daily: vi.fn(async () => {}),
   closed: vi.fn(async () => {}),
+  createApp: vi.fn(() => ({ fetch: vi.fn(async () => new Response("ok")) })),
 }));
 vi.mock("./db/connect.ts", () => ({ connectPostgres: () => ({ $client: { end: jobs.closed } }) }));
 vi.mock("./store/postgres.ts", () => ({ createPostgresStore: () => ({}) }));
 vi.mock("./lib/retention.ts", () => ({ runRetention: jobs.retention }));
 vi.mock("./create-app.ts", () => ({
-  createApp: vi.fn(),
+  createApp: jobs.createApp,
   createRetryJob: () => jobs.retry,
   createDailyJob: () => jobs.daily,
 }));
@@ -86,12 +87,37 @@ describe("the production Worker config", () => {
     }
   });
 
-  it("routes the same paths to the API in the self-hosted Caddyfile", () => {
+  it("runs the Worker for unsubscribe links in reporter emails, not the dashboard's index.html", () => {
+    // Left to the assets, a click would open the dashboard and record nothing.
+    const first = config.assets?.run_worker_first ?? [];
+    expect(first.some((pattern) => matches(pattern, "/unsubscribe/abc.def"))).toBe(true);
+  });
+
+  it("routes the same paths to the API in the self-hosted Caddyfile and strips CF-Connecting-IP", () => {
     const caddy = readFileSync(fileURLToPath(new URL("../../deploy/Caddyfile", import.meta.url)), "utf8");
     const api = /@api path ([^\n]+)/.exec(caddy)?.[1]?.split(/\s+/) ?? [];
-    for (const path of ["/shopify/app", "/shopify/auth/callback", "/mcp", "/api/projects"]) {
+    for (const path of ["/shopify/app", "/shopify/auth/callback", "/mcp", "/api/projects", "/unsubscribe/abc.def"]) {
       expect(api.some((pattern) => matches(pattern, path)), path).toBe(true);
     }
+    expect(caddy).toMatch(/header_up\s+-CF-Connecting-IP/);
+  });
+
+  it("configures Cloudflare proxy trust in src/worker.ts", async () => {
+    const bindings = { HYPERDRIVE: { connectionString: "postgres://stub" }, FILES: {} } as Parameters<
+      typeof worker.fetch
+    >[1];
+    const waitUntil = vi.fn();
+    const res = await worker.fetch(new Request("https://app.tellfix.app/health"), bindings, {
+      waitUntil,
+      passThroughOnException: () => {},
+      props: undefined,
+    });
+    expect(res.status).toBe(200);
+    expect(jobs.createApp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({ proxyTrust: { mode: "cloudflare" } }),
+      }),
+    );
   });
 
   describe("each cron runs its own job in src/worker.ts `scheduled`", () => {

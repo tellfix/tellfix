@@ -1,10 +1,17 @@
 import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { isTellfixEvent } from "./shadow-host.ts";
 import { DismissContext, type DismissLayer, type DismissRegistry } from "./use-dismiss-layer.ts";
 
 /**
  * Shared Escape dismiss stack. Registers layers from outermost (lowest
  * priority) to innermost (highest priority, ties broken by LIFO) so a single
  * `keydown` listener invokes only the topmost active layer on Escape.
+ *
+ * Escape from inside the widget is handled as it bubbles out of the shadow
+ * root, after the widget's own controls had their say. Escape from the host
+ * page is left to the page, unless an active layer `claimsPage`: then it is
+ * taken in the capture phase, before the page's handlers can act on it or
+ * stop it.
  */
 export function DismissLayerProvider({
   hostEl,
@@ -29,8 +36,7 @@ export function DismissLayerProvider({
 
   useEffect(() => {
     const handled = new WeakSet<Event>();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing) return;
+    const dismiss = (e: KeyboardEvent) => {
       if (handled.has(e)) return;
 
       let top: DismissLayer | undefined;
@@ -46,11 +52,20 @@ export function DismissLayerProvider({
       e.stopPropagation();
       top.handler();
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.isComposing) dismiss(e);
+    };
+    const onPageKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.isComposing || isTellfixEvent(e)) return;
+      if (layersRef.current.some((layer) => layer.claimsPage)) dismiss(e);
+    };
 
     const shadow = hostEl?.shadowRoot ?? null;
     shadow?.addEventListener("keydown", onKeyDown as EventListener);
+    window.addEventListener("keydown", onPageKeyDown, true);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onPageKeyDown, true);
       shadow?.removeEventListener("keydown", onKeyDown as EventListener);
       window.removeEventListener("keydown", onKeyDown);
     };
