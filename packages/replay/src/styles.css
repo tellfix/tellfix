@@ -19,6 +19,8 @@
 }
 
 .bb-replay {
+  /* the bar lays itself out by the player's width, not the window's */
+  container: bb-replay / inline-size;
   overflow: hidden;
   border-radius: var(--bb-replay-radius);
   background: var(--bb-replay-bg);
@@ -35,9 +37,13 @@
   display: none;
 }
 
+/* Height follows the recorded viewport's aspect ratio (set inline from
+   vw/vh), within these bounds. */
 .bb-replay__frame {
   position: relative;
   width: 100%;
+  min-height: 240px;
+  max-height: 560px;
   overflow: hidden;
   background: var(--bb-replay-frame-bg);
 }
@@ -171,6 +177,24 @@
   accent-color: var(--bb-replay-accent);
   /* A sideways drag scrubs at once; an up-and-down one still scrolls the page. */
   touch-action: pan-y;
+}
+
+/* Too narrow for the timeline beside every control (a phone): the timeline
+   takes a row of its own above them. */
+@container bb-replay (max-width: 440px) {
+  .bb-replay__bar {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .bb-replay__range {
+    order: -1;
+    flex-basis: 100%;
+  }
+
+  .bb-replay__clock {
+    margin-right: auto;
+  }
 }
 
 .bb-replay__clock {

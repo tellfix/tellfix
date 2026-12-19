@@ -11,12 +11,15 @@ const replayers = vi.hoisted(() => ({
   configs: [] as Array<Record<string, unknown>>,
   options: [] as Array<Record<string, unknown>>,
   totalTime: 1000,
+  currentTime: 0,
+  skipping: false,
   last: null as { wrapper: HTMLDivElement; iframe: HTMLIFrameElement } | null,
 }));
 vi.mock("@rrweb/replay", () => ({
   Replayer: class {
     wrapper = document.createElement("div");
     iframe = document.createElement("iframe");
+    speedService = { state: { matches: (s: string) => s === "skipping" && replayers.skipping } };
     constructor(_events: unknown, opts?: Record<string, unknown>) {
       replayers.created += 1;
       replayers.options.push(opts ?? {});
@@ -26,7 +29,7 @@ vi.mock("@rrweb/replay", () => ({
       return { startTime: 0, endTime: replayers.totalTime, totalTime: replayers.totalTime };
     }
     getCurrentTime() {
-      return 0;
+      return replayers.currentTime;
     }
     pause(ms?: number) {
       replayers.calls.push(ms === undefined ? "pause" : `pause ${ms}`);
@@ -59,6 +62,8 @@ beforeEach(() => {
   replayers.configs = [];
   replayers.options = [];
   replayers.totalTime = 1000;
+  replayers.currentTime = 0;
+  replayers.skipping = false;
   replayers.last = null;
   vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
@@ -281,18 +286,22 @@ describe("SessionReplay", () => {
     await settle();
 
     const el = range();
-    expect(el?.step).toBe("1000");
+    // 1 ms, so the thumb glides while playing and a drag reaches the very end
+    expect(el?.step).toBe("1");
     expect(el?.getAttribute("aria-label")).toBe("Session timeline");
     expect(el?.getAttribute("aria-valuetext")).toBe("0:00 of 1:42");
 
     act(() => scrubTo(14000));
     expect(el?.getAttribute("aria-valuetext")).toBe("0:14 of 1:42");
 
-    // Recordings under 1 second clamp step to total duration
-    replayers.totalTime = 450;
+    // a length that isn't whole seconds can still be scrubbed to its end
+    replayers.totalTime = 2500;
     act(() => root.render(<SessionReplay url="/short.json" vw={800} vh={600} />));
     await settle();
-    expect(range()?.step).toBe("450");
+    act(() => scrubTo(2500));
+    expect(range()?.value).toBe("2500");
+    act(() => scrubTo(1234));
+    expect(range()?.value).toBe("1234");
   });
 
   it("handles keyboard shortcuts on the focusable player without intercepting dashboard keys", async () => {
@@ -365,12 +374,104 @@ describe("SessionReplay", () => {
       expect(ev.defaultPrevented).toBe(false);
     }
 
-    // Arrow keys on the range input stay native (1s step) instead of jumping 5s
+    // Arrow keys on the scrubber move 1 s, not the player's 5 s, nor its native 1 ms
     const rangeArrow = new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true });
     act(() => {
       range()?.dispatchEvent(rangeArrow);
     });
-    expect(rangeArrow.defaultPrevented).toBe(false);
+    expect(rangeArrow.defaultPrevented).toBe(true);
+    expect(replayers.calls.at(-1)).toBe("play 1000");
+    act(() => {
+      range()?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    });
+    expect(replayers.calls.at(-1)).toBe("play 0");
+  });
+
+  it("leaves keys typed in a field elsewhere on the page alone", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    act(() => root.render(<SessionReplay url="/a.json" audioUrl="/v.webm" vw={800} vh={600} />));
+    await settle();
+    const comment = document.createElement("textarea");
+    document.body.appendChild(comment);
+    try {
+      for (const key of [" ", "ArrowLeft", "ArrowRight", "m", "[", "]"]) {
+        const ev = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+        comment.dispatchEvent(ev);
+        expect(ev.defaultPrevented).toBe(false);
+      }
+      expect(play()?.getAttribute("aria-label")).toBe("Play");
+      expect(container.querySelector("audio")?.muted).toBe(false);
+    } finally {
+      comment.remove();
+    }
+  });
+
+  it("starts at 1x when defaultSpeed isn't one of the speeds", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} defaultSpeed={3 as 2} />));
+    await settle();
+    const speedBtn = container.querySelector<HTMLButtonElement>(".bb-replay__text-btn--speed");
+    expect(speedBtn?.textContent).toBe("1x");
+    expect(replayers.options[0]?.speed).toBe(1);
+    act(() => speedBtn?.click());
+    expect(speedBtn?.textContent).toBe("1.5x");
+  });
+
+  it("holds the voice while Skip idle fast-forwards, and picks it up after", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    const tick = () => act(() => frames.splice(0).forEach((cb) => cb(0)));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    replayers.totalTime = 60000;
+    act(() => root.render(<SessionReplay url="/a.json" audioUrl="/v.webm" vw={800} vh={600} />));
+    await settle();
+    const audio = container.querySelector<HTMLAudioElement>("audio");
+    if (!audio) throw new Error("no audio");
+    const playVoice = vi.mocked(HTMLMediaElement.prototype.play);
+    const pauseVoice = vi.mocked(HTMLMediaElement.prototype.pause);
+    act(() => play()?.click());
+
+    replayers.skipping = true;
+    replayers.currentTime = 30000;
+    playVoice.mockClear();
+    pauseVoice.mockClear();
+    tick();
+    expect(playVoice).not.toHaveBeenCalled();
+    expect(pauseVoice).toHaveBeenCalled();
+
+    replayers.skipping = false;
+    tick();
+    expect(playVoice).toHaveBeenCalled();
+    expect(audio.currentTime).toBe(30);
+  });
+
+  it("keeps the shown recording's voice offset when an earlier load finishes late", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    let respondA: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) =>
+        url === "/a.json"
+          ? new Promise<Response>((resolve) => (respondA = resolve))
+          : Promise.resolve(new Response(log)),
+      ),
+    );
+    act(() => root.render(<SessionReplay url="/a.json" audioUrl="/a.webm" vw={800} vh={600} />));
+    act(() => root.render(<SessionReplay url="/b.json" audioUrl="/b.webm" vw={800} vh={600} />));
+    await settle();
+    // A's log, with the mic starting 5 s in, lands after B is up
+    respondA(new Response(JSON.stringify({ v: 1, audioOffsetMs: 5000, events: [{ type: 4 }, { type: 2 }] })));
+    await settle();
+
+    const playVoice = vi.mocked(HTMLMediaElement.prototype.play);
+    playVoice.mockClear();
+    act(() => play()?.click());
+    act(() => frames.splice(0).forEach((cb) => cb(0)));
+    // B has no offset: its voice starts with the replay, at 0
+    expect(playVoice).toHaveBeenCalled();
   });
 
   it("shows static Loading recording text while loading and hides it when ready", async () => {
@@ -417,14 +518,16 @@ describe("SessionReplay", () => {
     }
     await settle();
 
-    expect(frame?.style.height).toBe("400px");
+    // the height is CSS's (aspect-ratio): writing it from the observer would loop
+    expect(frame?.style.aspectRatio).toBe("1000 / 500");
+    expect(frame?.style.height).toBe("");
     expect(replayers.last?.wrapper.style.transform).toBe("scale(0.8) translate(-50%, -50%)");
 
     width = 500;
     act(() => {
       onResize?.([], {} as ResizeObserver);
     });
-    expect(frame?.style.height).toBe("250px");
+    expect(frame?.style.height).toBe("");
     expect(replayers.last?.wrapper.style.transform).toBe("scale(0.5) translate(-50%, -50%)");
 
     act(() => root.unmount());

@@ -17,7 +17,17 @@ type ReplayerEvents = ConstructorParameters<typeof Replayer>[0];
 export type ReplaySpeed = 1 | 1.5 | 2;
 
 const SPEEDS: readonly ReplaySpeed[] = [1, 1.5, 2];
+/** Arrow keys on the player jump 5 s; on the focused scrubber they nudge 1 s. */
 const SEEK_STEP_MS = 5000;
+const SCRUB_STEP_MS = 1000;
+/** The frame's height bounds; between them it keeps the recorded aspect ratio
+ *  (set in styles.css as min/max-height, mirrored here for the scale). */
+const MIN_FRAME_H = 240;
+const MAX_FRAME_H = 560;
+
+/** A speed from outside the list (plain JS, a stale value) plays at 1x. */
+const toSpeed = (value: number | undefined): ReplaySpeed =>
+  SPEEDS.find((s) => s === value) ?? 1;
 
 // The mic starts `offsetMs` into the session (permission-prompt lag), so the
 // voice track's zero sits at replay time `offsetMs`. Called every frame while
@@ -69,7 +79,8 @@ export interface SessionReplayProps {
    *  a session cookie. */
   credentials?: RequestCredentials;
   className?: string;
-  /** Initial playback speed multiplier. */
+  /** Playback speed to start at: 1, 1.5 or 2 (default 1). Read once, on
+   *  mount; after that the viewer's choice holds, across recordings too. */
   defaultSpeed?: ReplaySpeed;
 }
 
@@ -98,8 +109,8 @@ export function SessionReplay({
   // the problem, not the fetch.
   const [failure, setFailure] = useState<{ load: string; message: string; retry: boolean } | null>(null);
   const [readyFor, setReadyFor] = useState<string | null>(null);
-  const [speed, setSpeed] = useState<ReplaySpeed>(defaultSpeed);
-  const speedRef = useRef<ReplaySpeed>(defaultSpeed);
+  const [speed, setSpeed] = useState<ReplaySpeed>(() => toSpeed(defaultSpeed));
+  const speedRef = useRef<ReplaySpeed>(speed);
   const [skipInactive, setSkipInactive] = useState(!audioUrl);
   // A new recording forgets the last one's outcome, including a failure of
   // this same url from an earlier visit: it is about to be loaded again.
@@ -136,21 +147,21 @@ export function SessionReplay({
     const stageEl = stageRef.current;
     if (!el || !stageEl) return;
 
+    // The frame's height comes from CSS (aspect-ratio, clamped), never from
+    // here: writing the size of the element being observed would set off
+    // "ResizeObserver loop completed with undelivered notifications".
     const syncLayout = () => {
       const width = el.clientWidth || 640;
-      const height = Math.min(560, Math.max(240, Math.round(width * (vh / Math.max(vw, 1)))));
-      const nextHeight = `${height}px`;
-      if (el.style.height !== nextHeight) el.style.height = nextHeight;
+      const height =
+        el.clientHeight ||
+        Math.min(MAX_FRAME_H, Math.max(MIN_FRAME_H, Math.round(width * (vh / Math.max(vw, 1)))));
 
       const r = replayerRef.current;
       if (!r) return;
       const { wrapper, iframe } = r;
       const fw = iframe.offsetWidth || vw;
       const fh = iframe.offsetHeight || vh;
-      const scale = Math.min(
-        width / Math.max(fw, 1),
-        (el.clientHeight || height) / Math.max(fh, 1),
-      );
+      const scale = Math.min(width / Math.max(fw, 1), height / Math.max(fh, 1));
       wrapper.style.position = "absolute";
       wrapper.style.left = "50%";
       wrapper.style.top = "50%";
@@ -184,7 +195,6 @@ export function SessionReplay({
           text = new TextDecoder().decode(buf);
         }
         const { events, audioOffsetMs } = parseSessionPayload(text);
-        audioOffsetRef.current = audioOffsetMs;
         if (cancelled) return;
         if (events.length < 2) {
           setFailure({ load, message: "Recording too short to replay", retry: false });
@@ -193,6 +203,9 @@ export function SessionReplay({
 
         const { Replayer: ReplayerCtor } = await import("@rrweb/replay");
         if (cancelled) return;
+        // only once this load is still the one shown: a superseded one
+        // finishing late would shift the next recording's voice
+        audioOffsetRef.current = audioOffsetMs;
         const replayer = new ReplayerCtor(events as ReplayerEvents, {
           root: stageEl,
           speed: speedRef.current,
@@ -243,7 +256,10 @@ export function SessionReplay({
       if (r) {
         const t = Math.min(r.getCurrentTime(), r.getMetaData().totalTime);
         setTime(t);
-        syncVoice(voice, t, audioOffsetRef.current, speedRef.current);
+        // Skip idle fast-forwards far past the voice's 2x: hold the voice
+        // through the skip and pick it up where the replay lands.
+        if (r.speedService.state.matches("skipping")) voice?.pause();
+        else syncVoice(voice, t, audioOffsetRef.current, speedRef.current);
       }
       raf = requestAnimationFrame(tick);
     };
@@ -334,16 +350,15 @@ export function SessionReplay({
         if (ready) toggle();
         return;
       }
-      if (e.key === "ArrowLeft") {
-        if (isRange) return;
+      // The scrubber steps by 1 ms so the thumb glides and reaches the end;
+      // its arrow keys are taken over here to move a usable second instead.
+      const back = e.key === "ArrowLeft" || (isRange && e.key === "ArrowDown");
+      const forward = e.key === "ArrowRight" || (isRange && e.key === "ArrowUp");
+      if (back || forward) {
         e.preventDefault();
-        if (ready) seek(Math.max(0, time - SEEK_STEP_MS));
-        return;
-      }
-      if (e.key === "ArrowRight") {
-        if (isRange) return;
-        e.preventDefault();
-        if (ready) seek(Math.min(total, time + SEEK_STEP_MS));
+        if (!ready) return;
+        const stepMs = (isRange ? SCRUB_STEP_MS : SEEK_STEP_MS) * (back ? -1 : 1);
+        seek(Math.min(total, Math.max(0, time + stepMs)));
         return;
       }
       if (e.key.toLowerCase() === "m") {
@@ -430,7 +445,12 @@ export function SessionReplay({
         aria-label="Session replay"
         onKeyDown={onKeyDown}
       >
-        <div ref={frameRef} className="bb-replay__frame" aria-busy={!ready}>
+        <div
+          ref={frameRef}
+          className="bb-replay__frame"
+          style={{ aspectRatio: `${Math.max(vw, 1)} / ${Math.max(vh, 1)}` }}
+          aria-busy={!ready}
+        >
           <div ref={stageRef} className="bb-replay__stage" />
           {!ready && !error && (
             <span className="bb-replay__status" role="status" aria-live="polite">
@@ -454,7 +474,7 @@ export function SessionReplay({
             type="range"
             min={0}
             max={Math.max(total, 1)}
-            step={Math.min(1000, Math.max(total, 1))}
+            step={1}
             value={Math.min(time, total)}
             disabled={!ready}
             aria-label="Session timeline"
