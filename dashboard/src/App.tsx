@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 
+import { ErrorBoundary, RouteErrorFallback } from "./components/ErrorBoundary";
 import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
@@ -27,9 +28,11 @@ export const router = createBrowserRouter([
         <Login />
       </GuestOnly>
     ),
+    errorElement: <RouteErrorFallback />,
   },
   {
     element: <ProtectedRoute />,
+    errorElement: <RouteErrorFallback />,
     children: [
       // Signed in but not necessarily paid. These must stay outside anything
       // that redirects on 402, or the paywall would have no exit.
@@ -64,21 +67,31 @@ export const router = createBrowserRouter([
       { path: "/", element: <Home /> },
       {
         path: "/projects/:projectId",
-        element: <ProjectLayout />,
+        element: (
+          <ErrorBoundary>
+            <ProjectLayout />
+          </ErrorBoundary>
+        ),
+        errorElement: <RouteErrorFallback />,
         children: [
-          { index: true, element: <Reports /> },
-          { path: "issues/:issueId", element: <Report /> },
           {
-            element: <RequireModule module="features" />,
+            errorElement: <RouteErrorFallback variant="section" />,
             children: [
-              { path: "features", element: <Features /> },
-              { path: "features/:featureId", element: <FeaturePage /> },
+              { index: true, element: <Reports /> },
+              { path: "issues/:issueId", element: <Report /> },
+              {
+                element: <RequireModule module="features" />,
+                children: [
+                  { path: "features", element: <Features /> },
+                  { path: "features/:featureId", element: <FeaturePage /> },
+                ],
+              },
+              { path: "settings", element: <Settings /> },
+              {
+                element: <RequireModule module="teams" />,
+                children: [{ path: "team", element: <Team /> }],
+              },
             ],
-          },
-          { path: "settings", element: <Settings /> },
-          {
-            element: <RequireModule module="teams" />,
-            children: [{ path: "team", element: <Team /> }],
           },
         ],
       },

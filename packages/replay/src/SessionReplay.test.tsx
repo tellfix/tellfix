@@ -64,7 +64,8 @@ function scrubTo(ms: number) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(el, String(ms));
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
-const error = () => container.querySelector(".bb-replay__error")?.textContent ?? null;
+const error = () => container.querySelector(".bb-replay__error-text")?.textContent ?? null;
+const retryButton = () => container.querySelector<HTMLButtonElement>(".bb-replay__retry");
 
 describe("SessionReplay", () => {
   it("can't be played until the replayer is up", async () => {
@@ -201,5 +202,35 @@ describe("SessionReplay", () => {
       range()?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2 }));
     });
     expect(replayers.calls).toEqual([]);
+  });
+
+  it("retries fetching the recording and mounts the player when Try again is clicked", async () => {
+    let failedOnce = false;
+    const fetchLog = vi.fn(async () => {
+      if (!failedOnce) {
+        failedOnce = true;
+        return new Response("", { status: 503 });
+      }
+      return new Response(log);
+    });
+    vi.stubGlobal("fetch", fetchLog);
+    const player = () => container.querySelector<HTMLElement>(".bb-replay");
+
+    act(() => root.render(<SessionReplay url="/retry.json" vw={800} vh={600} />));
+    await settle();
+    expect(error()).toBe("Session fetch failed (503)");
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(player()?.hidden).toBe(true);
+    expect(retryButton()?.textContent).toBe("Try again");
+
+    act(() => retryButton()?.click());
+    expect(error()).toBeNull();
+    await settle();
+
+    expect(fetchLog).toHaveBeenCalledTimes(2);
+    expect(error()).toBeNull();
+    expect(player()?.hidden).toBe(false);
+    expect(replayers.created).toBe(1);
+    expect(play()?.disabled).toBe(false);
   });
 });

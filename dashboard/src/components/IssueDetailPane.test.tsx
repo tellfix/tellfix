@@ -1,0 +1,220 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Issue } from "@tellfix/shared";
+
+import { api } from "../lib/api";
+import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
+import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import { TooltipProvider } from "./ui/tooltip";
+import { IssueDetailPane } from "./IssueDetailPane";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const replayControl = vi.hoisted(() => ({ shouldThrow: false }));
+vi.mock("@tellfix/replay", () => ({
+  SessionReplay: () => {
+    if (replayControl.shouldThrow) throw new Error("Replay crashed");
+    return <div data-testid="replay-ok">Replay mounted</div>;
+  },
+}));
+
+const TEST_MODULES = new Set(ALL_MODULES);
+const roots: Root[] = [];
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  replayControl.shouldThrow = false;
+  forgetIssue("iss_cached");
+  forgetIssue("iss_poll");
+  forgetIssue("iss_err");
+  forgetIssue("iss_replay");
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function makeIssue(id: string, overrides: Partial<Issue> = {}): Issue {
+  return {
+    id,
+    projectId: "p1",
+    createdAt: "2026-07-01T00:00:00.000Z",
+    status: "new",
+    priority: "medium",
+    kind: "bug",
+    text: "Checkout button unresponsive",
+    metadata: {
+      url: "https://app.example.com/checkout",
+      title: "Checkout",
+      viewport: { width: 1280, height: 720 },
+      devicePixelRatio: 2,
+      userAgent: "test",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [],
+    },
+    ...overrides,
+  };
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function renderPane(issueId: string) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(
+      <ModulesContext.Provider value={TEST_MODULES}>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+            <IssueDetailPane issueId={issueId} projectId="p1" />
+          </MemoryRouter>
+        </TooltipProvider>
+      </ModulesContext.Provider>,
+    );
+  });
+  return host;
+}
+
+describe("IssueDetailPane", () => {
+  it("renders LoadError with Try again when initial load fails and recovers on retry", async () => {
+    const issue = makeIssue("iss_err");
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockRejectedValueOnce(new Error("Report unavailable"))
+      .mockResolvedValueOnce(issue);
+
+    const host = renderPane("iss_err");
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Checkout button unresponsive");
+  });
+
+  it("preserves cached report content with an inline retry notice when background refresh fails", async () => {
+    const cached = makeIssue("iss_cached", { text: "Cached report title" });
+    const refreshed = makeIssue("iss_cached", { text: "Fresh report title" });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new Error("502 Bad Gateway"))
+      .mockResolvedValueOnce(refreshed);
+
+    // Seed the issue cache as prefetching from the inbox does.
+    prefetchIssue("iss_cached");
+    await flush();
+
+    const host = renderPane("iss_cached");
+    await flush();
+
+    // Cached content stays visible alongside the inline refresh error.
+    expect(host.textContent).toContain("Cached report title");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("502 Bad Gateway");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Fresh report title");
+  });
+
+  it("retries background polling with backoff instead of stalling after a failed poll", async () => {
+    vi.useFakeTimers();
+    const pending = makeIssue("iss_poll", {
+      audio: { key: "a1", url: "/audio.webm", mime: "audio/webm", transcriptStatus: "pending" },
+    });
+    const done = makeIssue("iss_poll", {
+      audio: { key: "a1", url: "/audio.webm", mime: "audio/webm", transcriptStatus: "done", transcript: "Hello world" },
+    });
+
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce(pending)
+      .mockRejectedValueOnce(new Error("Transient poll error"))
+      .mockResolvedValueOnce(done);
+
+    const host = renderPane("iss_poll");
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(1);
+
+    // First poll at 3s fails.
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(2);
+
+    // Backoff schedules next poll at 6s (not 3s).
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain("Hello world");
+  });
+
+  it("isolates SessionReplay render crashes inside a local ErrorBoundary", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    replayControl.shouldThrow = true;
+    const issue = makeIssue("iss_replay", {
+      text: "Report stays usable",
+      session: { key: "s1", url: "/session.json" },
+    });
+
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane("iss_replay");
+    await flush();
+
+    expect(host.textContent).toContain("Report stays usable");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Replay crashed");
+
+    replayControl.shouldThrow = false;
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-testid="replay-ok"]')).not.toBeNull();
+  });
+});

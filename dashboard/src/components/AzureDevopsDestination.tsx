@@ -36,6 +36,7 @@ import {
 import { AzureDevopsMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
 
@@ -54,7 +55,7 @@ export function AzureDevopsDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const [changingToken, setChangingToken] = useState(false);
   // One action for the whole card: a disconnect and a save or test below must
   // not run at once.
@@ -138,7 +139,7 @@ export function AzureDevopsDestination({
         aria-hidden={confirmAction === "disconnect" || undefined}
       >
         {error ? (
-          <p className="text-xs text-error">{error}</p>
+          <LoadError variant="inline" compact message={error} onRetry={retry} />
         ) : !data ? (
           <Loading />
         ) : !data.state.azureDevops.available ? (

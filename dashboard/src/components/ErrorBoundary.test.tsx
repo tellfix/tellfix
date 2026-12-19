@@ -1,0 +1,174 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Project } from "@tellfix/shared";
+
+import { api } from "../lib/api";
+import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import { ErrorBoundary, RouteErrorFallback } from "./ErrorBoundary";
+import { ProjectLayout } from "./ProjectLayout";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("@hono/auth-js/react", () => ({
+  authConfigManager: { setConfig: () => {} },
+  signOut: vi.fn(),
+  useSession: () => ({
+    data: { user: { name: "Alex Rivera", email: "alex@acme.io" } },
+    status: "authenticated",
+  }),
+}));
+
+const TEST_MODULES = new Set(ALL_MODULES);
+const roots: Root[] = [];
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function Crasher({ shouldThrow }: { shouldThrow: boolean }) {
+  if (shouldThrow) throw new Error("Render boom");
+  return <p>Healthy content</p>;
+}
+
+function makeProject(): Project {
+  return {
+    id: "p1",
+    name: "Web App",
+    key: "pk_p1",
+    allowedOrigins: [],
+    allowedApps: [],
+    aiKey: false,
+    team: { id: "t1", name: "Core", role: "owner" },
+    createdAt: "2026-07-01T00:00:00.000Z",
+  };
+}
+
+function HealthySettings() {
+  return <p>Settings loaded</p>;
+}
+
+describe("ErrorBoundary and RouteErrorFallback", () => {
+  it("catches root render errors and recovers when Try again is clicked", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    let fail = true;
+    function ToggleCrash() {
+      return <Crasher shouldThrow={fail} />;
+    }
+
+    act(() => {
+      root.render(
+        <ErrorBoundary>
+          <ToggleCrash />
+        </ErrorBoundary>,
+      );
+    });
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("Something went wrong");
+    expect(alert?.textContent).toContain("Render boom");
+
+    const buttons = [...host.querySelectorAll("button")];
+    const retry = buttons.find((b) => b.textContent?.trim() === "Try again");
+    const reload = buttons.find((b) => b.textContent?.trim() === "Reload page");
+    expect(retry).toBeDefined();
+    expect(reload).toBeDefined();
+
+    fail = false;
+    act(() => {
+      retry?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Healthy content");
+  });
+
+  it("renders RouteErrorFallback inside ProjectLayout while keeping the sidebar functional", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(api, "listProjects").mockResolvedValue([makeProject()]);
+
+    let fail = true;
+    function CrashingReports() {
+      return <Crasher shouldThrow={fail} />;
+    }
+
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/projects/:projectId",
+          element: <ProjectLayout />,
+          errorElement: <RouteErrorFallback />,
+          children: [
+            {
+              errorElement: <RouteErrorFallback variant="section" />,
+              children: [
+                { index: true, element: <CrashingReports /> },
+                { path: "settings", element: <HealthySettings /> },
+              ],
+            },
+          ],
+        },
+      ],
+      { initialEntries: ["/projects/p1"] },
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <RouterProvider router={router} />
+        </ModulesContext.Provider>,
+      );
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Nested errorElement renders the alert while the ProjectLayout sidebar stays mounted.
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain("Render boom");
+    const aside = host.querySelector("aside");
+    expect(aside).not.toBeNull();
+    const settingsLink = [...(aside?.querySelectorAll("a") ?? [])].find(
+      (a) => a.getAttribute("href") === "/projects/p1/settings",
+    );
+    expect(settingsLink).toBeDefined();
+
+    // Navigating via the sidebar recovers immediately to a healthy sibling route.
+    await act(async () => {
+      settingsLink?.click();
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Settings loaded");
+
+    // Going back to the crashing route and clicking Try again recovers once fixed.
+    await act(async () => {
+      await router.navigate("/projects/p1");
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Render boom");
+
+    fail = false;
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Healthy content");
+  });
+});

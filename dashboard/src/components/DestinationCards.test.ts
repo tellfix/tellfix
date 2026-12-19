@@ -473,4 +473,41 @@ describe("destination card inline confirmations and per-action busy state", () =
     });
     await flush();
   });
+
+  it.each([
+    [
+      "GithubDestination",
+      () => createElement(GithubDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "SlackDestination",
+      () => createElement(SlackDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "AzureDevopsDestination",
+      () => createElement(AzureDevopsDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "WebhookDestination",
+      () => createElement(WebhookDestination, { projectId: "p1", projectName: "Web App", teamId: "t1" }),
+    ],
+  ])("%s renders LoadError with role=alert and retries on Try again", async (_name, renderCard) => {
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockRejectedValueOnce(new Error("Integrations unavailable"))
+      .mockResolvedValueOnce(makeState([]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click } = mount(renderCard());
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Integrations unavailable");
+
+    await click("Try again");
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
 });

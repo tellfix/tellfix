@@ -23,6 +23,7 @@ import {
 import { GithubMark } from "./GithubMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
 
@@ -39,7 +40,7 @@ export function GithubDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
+  const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider: "github",
     projectId,
     teamId,
@@ -56,7 +57,7 @@ export function GithubDestination({
         <p className="mb-3 text-xs text-error">GitHub didn't connect. Try again.</p>
       )}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !loaded.state.github.available ? (

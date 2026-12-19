@@ -24,6 +24,7 @@ import {
 } from "./DestinationControls";
 import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
 import { Select } from "./ui/select";
 import { Loading } from "./ui/loading";
 
@@ -42,7 +43,7 @@ export function SlackDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
+  const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider: "slack",
     projectId,
     teamId,
@@ -55,7 +56,7 @@ export function SlackDestination({
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !loaded.state.slack?.available ? (

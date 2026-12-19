@@ -230,4 +230,143 @@ describe("Reports", () => {
     expect(pageLabelSpy).toHaveBeenCalledTimes(0);
     expect(pagePathSpy).toHaveBeenCalledTimes(0);
   }, 30_000);
+
+  it("keeps healthy projects visible with an inline retry banner when 1 of 3 projects fails and retries only the failed project", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const p2 = makeProject("p2", "Mobile API");
+    const p3 = makeProject("p3", "Marketing Site");
+    const webIssue = makeIssue(1, { id: "iss_web", projectId: "p1", text: "Checkout button unresponsive" });
+    const mobileIssue = makeIssue(2, { id: "iss_mob", projectId: "p2", text: "Broken avatar upload" });
+    const marketingIssue = makeIssue(3, { id: "iss_mkt", projectId: "p3", text: "Hero banner clipped" });
+
+    let marketingFailedOnce = false;
+    const listIssues = vi.spyOn(api, "listIssues").mockImplementation(async (projectId: string) => {
+      if (projectId === "p1") return [webIssue];
+      if (projectId === "p2") return [mobileIssue];
+      if (projectId === "p3" && !marketingFailedOnce) {
+        marketingFailedOnce = true;
+        throw new Error("503 Service Unavailable");
+      }
+      return [marketingIssue];
+    });
+
+    const outletCtx: ProjectOutletContext = {
+      project: null,
+      projects: [p1, p2, p3],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function AllProjectsOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/all"]}>
+              <Routes>
+                <Route element={<AllProjectsOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Healthy projects render immediately alongside the inline error banner.
+    expect(host.textContent).toContain("Checkout button unresponsive");
+    expect(host.textContent).toContain("Broken avatar upload");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(
+      "Couldn't load reports for Marketing Site. Showing reports from 2 of 3 projects.",
+    );
+
+    listIssues.mockClear();
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    expect(retry).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Only the failed project (p3) was re-fetched, and its reports merge into the inbox.
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(listIssues).toHaveBeenCalledWith("p3", expect.anything());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Hero banner clipped");
+    expect(host.textContent).toContain("Checkout button unresponsive");
+  });
+
+  it("shows a full-view LoadError with Try again when every project fails", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const listIssues = vi
+      .spyOn(api, "listIssues")
+      .mockRejectedValueOnce(new Error("Backend unreachable"))
+      .mockResolvedValueOnce([makeIssue(1, { id: "iss_1", projectId: "p1", text: "Recovered report" })]);
+
+    const outletCtx: ProjectOutletContext = {
+      project: p1,
+      projects: [p1],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function SingleProjectOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/p1"]}>
+              <Routes>
+                <Route element={<SingleProjectOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Backend unreachable");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Recovered report");
+  });
 });

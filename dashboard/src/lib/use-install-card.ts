@@ -27,6 +27,8 @@ interface InstallCard<P extends InstallProvider, N> {
   connect: () => void;
   /** Something was saved or removed: load again. */
   changed: () => void;
+  /** Initial load failed: clear the error and load again. */
+  retry: () => void;
 }
 
 /**
@@ -49,7 +51,7 @@ export function useInstallCard<P extends InstallProvider, N>(opts: {
   // Settings keys the card on the project, so the outcome shows only on the
   // project it came back to, and goes once acted on.
   const [notice, setNotice] = useState(() => opts.result(params));
-  const { data, error, reload } = useDestinationData(teamId, projectId);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   // Back from the tool into the cached page: it was left mid-connect.
@@ -99,5 +101,6 @@ export function useInstallCard<P extends InstallProvider, N>(opts: {
       setNotice(null);
       reload();
     },
+    retry,
   };
 }

@@ -69,7 +69,8 @@ export function SessionReplay({
   // One load per recording. What a load found (it failed, or the replayer is
   // up) is kept with the recording it belongs to, so handing over another
   // `url` starts clean instead of staying stuck on the last one's error.
-  const load = `${url}\n${audioUrl ?? ""}\n${vw}x${vh}\n${credentials}`;
+  const [attempt, setAttempt] = useState(0);
+  const load = `${url}\n${audioUrl ?? ""}\n${vw}x${vh}\n${credentials}\n${attempt}`;
   const [failure, setFailure] = useState<{ load: string; message: string } | null>(null);
   const [readyFor, setReadyFor] = useState<string | null>(null);
   // A new recording forgets the last one's outcome, including a failure of
@@ -276,7 +277,18 @@ export function SessionReplay({
   // next `url` loads into.
   return (
     <>
-      {error && <p className="bb-replay__error">{error}</p>}
+      {error && (
+        <div role="alert" className="bb-replay__error">
+          <p className="bb-replay__error-text">{error}</p>
+          <button
+            type="button"
+            className="bb-replay__retry"
+            onClick={() => setAttempt((n) => n + 1)}
+          >
+            Try again
+          </button>
+        </div>
+      )}
       <div className={classes} hidden={error !== null}>
         <div ref={frameRef} className="bb-replay__frame" aria-busy={!ready} />
         <div className="bb-replay__bar">

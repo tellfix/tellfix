@@ -41,6 +41,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "./ui/dropdown-menu";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
@@ -65,7 +66,7 @@ export function LinearDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
+  const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider: "linear",
     projectId,
     teamId,
@@ -78,7 +79,7 @@ export function LinearDestination({
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !loaded.state.linear?.available ? (

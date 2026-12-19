@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -148,6 +149,8 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
     [projectId],
   );
 
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     load()
@@ -160,7 +163,12 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [load]);
+  }, [load, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   /** Run a change, then refresh; errors show above the list. */
   async function act(change: () => Promise<unknown>) {
@@ -237,7 +245,14 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
           </form>
         )}
 
-        {error && <p className="mt-4 text-sm text-error">{error}</p>}
+        {error && (
+          <LoadError
+            variant={data ? "inline" : "section"}
+            message={error}
+            onRetry={retry}
+            className="mt-4"
+          />
+        )}
 
         {!data && !error && (
           <Loading className="mt-6 block" />
