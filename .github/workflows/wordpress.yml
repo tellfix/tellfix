@@ -5,13 +5,13 @@
 #   git tag wordpress-v1.0.1 && git push origin wordpress-v1.0.1
 #
 # The tag's version must match the plugin's `Version:` header, `TELLFIX_VERSION`
-# in `tellfix.php`, and the readme's `Stable tag:`. The unprivileged `verify`
-# job checks the tag and runs `composer lint` and `composer test` on PHP 7.4
+# in `tellfix.php`, and the readme's `Stable tag:`. The unprivileged `tag` job
+# checks that, and `verify` runs `composer lint` and `composer test` on PHP 7.4
 # and 8.4. Once all checks pass, the privileged `publish` job copies the plugin
 # into SVN's trunk (less what .distignore lists), copies trunk to
-# tags/<version>, and commits both in one go. Directory art (banners, icon, screenshots) goes in
-# integrations/wordpress/.wordpress-org/ and is synced to SVN's assets/ when
-# that folder exists.
+# tags/<version>, and commits both in one go. Directory art (banners, icon,
+# screenshots) goes in integrations/wordpress/.wordpress-org/ and is synced to
+# SVN's assets/ when that folder exists.
 #
 # Credentials come from the `wordpress` environment (attached only to `publish`):
 # the WordPress.org username in the SVN_USERNAME variable and its SVN password
@@ -33,13 +33,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify:
+  # One run, not a matrix: `publish` reads its version output, and a matrix
+  # job's outputs come from whichever run finishes last.
+  tag:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        php: ["7.4", "8.4"]
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
@@ -68,6 +66,21 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+  verify:
+    needs: tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ["7.4", "8.4"]
+    env:
+      PLUGIN_DIR: integrations/wordpress
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
       - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
         with:
           php-version: ${{ matrix.php }}
@@ -87,7 +100,7 @@ jobs:
         run: composer test
 
   publish:
-    needs: verify
+    needs: [tag, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -96,7 +109,7 @@ jobs:
     env:
       SLUG: tellfix
       PLUGIN_DIR: integrations/wordpress
-      VERSION: ${{ needs.verify.outputs.version }}
+      VERSION: ${{ needs.tag.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

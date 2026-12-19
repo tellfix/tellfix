@@ -443,6 +443,7 @@ describe("GitHub Actions", () => {
         ".github/workflows/ci.yml: jobs.changes",
         ".github/workflows/ci.yml: jobs.release-cli",
         ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.tag",
         ".github/workflows/wordpress.yml: jobs.verify",
         ".github/workflows/wordpress.yml: jobs.publish",
       ]),
@@ -450,10 +451,28 @@ describe("GitHub Actions", () => {
     expect(offences).toEqual([]);
   });
 
+  it("reads the WordPress plugin's version from its header, TELLFIX_VERSION and readme, as the release checks the tag against", () => {
+    // The release workflow's own lines, run against the plugin as it is, so a
+    // reformatted header or define fails here instead of on a release tag.
+    const reads = read(".github/workflows/wordpress.yml")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /^(header|constant|stable)="\$\(sed /.test(line));
+    expect(reads.length).toBe(3);
+    const out = execFileSync("sh", ["-c", `${reads.join("\n")}\nprintf '%s\\n' "$header" "$constant" "$stable"`], {
+      cwd: fileURLToPath(ROOT),
+      env: { ...process.env, PLUGIN_DIR: "integrations/wordpress" },
+      encoding: "utf8",
+    });
+    const [header, constant, stable] = out.split("\n");
+    expect(header).toMatch(/^\d+\.\d+\.\d+$/);
+    expect([constant, stable]).toEqual([header, header]);
+  });
+
   it("keeps the token out of git config in the WordPress release, whose publish job holds the SVN password", () => {
     const lines = read(".github/workflows/wordpress.yml").split("\n");
     const checkouts = lines.flatMap((line, i) => (/^\s*-\s+uses:\s*actions\/checkout@/.test(line) ? [i] : []));
-    expect(checkouts.length).toBe(2);
+    expect(checkouts.length).toBe(3);
     for (const at of checkouts) {
       const indent = (/^\s*/.exec(lines[at] ?? "")?.[0].length ?? 0) + 2;
       const step: string[] = [];
