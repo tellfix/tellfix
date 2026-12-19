@@ -156,6 +156,7 @@ function boot() {
     optInLink: config.optInLink,
     optInScope: config.projectKey,
     draggable: config.draggable,
+    emailCapture: config.emailCapture,
     consoleErrors: listening?.errors ?? true,
     trail: listening?.trail ?? { network: config.network, console: config.console },
     // The built widget.js fetches rrweb and modern-screenshot as the sibling

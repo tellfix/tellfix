@@ -62,6 +62,14 @@
     "./markup": {
       "types": "./src/markup.ts",
       "default": "./src/markup.ts"
+    },
+    "./build": {
+      "types": "./src/build.ts",
+      "default": "./src/build.ts"
+    },
+    "./names-loader": {
+      "types": "./src/names-loader.ts",
+      "default": "./src/names-loader.ts"
     }
   },
   "main": "./src/index.ts",
@@ -107,6 +115,14 @@
       "./markup": {
         "types": "./dist/markup.d.ts",
         "default": "./dist/markup.js"
+      },
+      "./build": {
+        "types": "./dist/build.d.ts",
+        "default": "./dist/build.js"
+      },
+      "./names-loader": {
+        "types": "./dist/names-loader.d.ts",
+        "default": "./dist/names-loader.js"
       }
     }
   },

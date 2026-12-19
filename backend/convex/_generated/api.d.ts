@@ -10,6 +10,7 @@
 
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
+import type * as collaboration from "../collaboration.js";
 import type * as features from "../features.js";
 import type * as files from "../files.js";
 import type * as integrations from "../integrations.js";
@@ -20,6 +21,7 @@ import type * as projects from "../projects.js";
 import type * as rateLimits from "../rateLimits.js";
 import type * as shopify from "../shopify.js";
 import type * as reviewLinks from "../reviewLinks.js";
+import type * as shares from "../shares.js";
 import type * as signIn from "../signIn.js";
 import type * as teams from "../teams.js";
 import type * as testing from "../testing.js";
@@ -37,6 +39,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   billing: typeof billing;
+  collaboration: typeof collaboration;
   features: typeof features;
   files: typeof files;
   integrations: typeof integrations;
@@ -47,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   rateLimits: typeof rateLimits;
   shopify: typeof shopify;
   reviewLinks: typeof reviewLinks;
+  shares: typeof shares;
   signIn: typeof signIn;
   teams: typeof teams;
   testing: typeof testing;

@@ -22,6 +22,9 @@ interface WidgetStore {
   /** The mode `start()` asked for, cleared as it is read. The widget reads it
    *  when it opens; null means show the chooser. */
   takeStart(): StartMode | null;
+  /** Close the widget. A report the user has put work into (words, a voice
+   *  note, marks, a recording) is put away rather than thrown out, and the
+   *  next `open()` or `start()` brings it back as it was. */
   close(): void;
 }
 
