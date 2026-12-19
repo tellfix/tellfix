@@ -1,6 +1,7 @@
 import { createMiddleware } from "hono/factory";
 
-import { accountHasAccess, userCoveredByTeam } from "../lib/billing.ts";
+import { cachedTeamsWithAccess, teamsOf } from "../lib/access.ts";
+import { accountHasAccess } from "../lib/billing.ts";
 import type { AppEnv } from "../types.ts";
 
 /**
@@ -26,9 +27,12 @@ export const requireSubscription = createMiddleware<AppEnv>(async (c, next) => {
   if (!uid) return c.json({ error: "Unauthorized" }, 401);
 
   const deps = c.get("deps");
-  const { billing } = deps;
+  const { billing, store } = deps;
   if (!billing) return next();
   if (await accountHasAccess(billing, uid, token?.email)) return next();
-  if (await userCoveredByTeam(deps, uid)) return next();
+  if (!billing.disabled && store.teams) {
+    const userTeams = await teamsOf(c, uid);
+    if ((await cachedTeamsWithAccess(c, userTeams.map((t) => t.id))).size > 0) return next();
+  }
   return c.json({ error: "Subscription required", code: "subscription_required" }, 402);
 });

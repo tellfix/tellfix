@@ -3,7 +3,7 @@ import type { BillingPeriod, BillingState, PlanId, Subscription, SubscriptionSta
 import type { Context } from "hono";
 
 import type { Deps, ResolvedBilling } from "../deps.ts";
-import type { SubscriptionRecord } from "../store/types.ts";
+import type { SubscriptionRecord, TeamOwnerRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Tickets included per billing cycle, before overage. Mirrors the marketing
@@ -151,29 +151,64 @@ export async function userHasAccess(
 }
 
 /**
+ * Which of `teamIds` may use the product: those with at least one Owner who
+ * may. Resolves the whole batch in at most two store calls: one owner lookup
+ * and, for teams without an exempt owner, one batched subscription lookup.
+ */
+export async function teamsWithAccess(deps: Deps, teamIds: readonly string[]): Promise<Set<string>> {
+  const unique = [...new Set(teamIds)];
+  if (unique.length === 0) return new Set();
+  const { billing, store } = deps;
+  if (!billing || billing.disabled || !store.teams) return new Set(unique);
+
+  const owners = await store.teams.ownersForTeams(unique);
+  const accessible = new Set<string>();
+  const ownersByTeam = new Map<string, TeamOwnerRecord[]>();
+  for (const owner of owners) {
+    if (isExempt(billing, owner.email)) {
+      accessible.add(owner.teamId);
+      continue;
+    }
+    const list = ownersByTeam.get(owner.teamId);
+    if (list) list.push(owner);
+    else ownersByTeam.set(owner.teamId, [owner]);
+  }
+
+  const candidateOwnerIds = new Set<string>();
+  for (const [teamId, teamOwners] of ownersByTeam) {
+    if (accessible.has(teamId)) continue;
+    for (const owner of teamOwners) candidateOwnerIds.add(owner.userId);
+  }
+  if (candidateOwnerIds.size === 0) return accessible;
+
+  const subs = await billing.store.subscriptionsForUsers([...candidateOwnerIds]);
+  const activeOwners = new Set(subs.filter((s) => grantsAccess(s.status)).map((s) => s.userId));
+  for (const [teamId, teamOwners] of ownersByTeam) {
+    if (accessible.has(teamId)) continue;
+    if (teamOwners.some((owner) => activeOwners.has(owner.userId))) {
+      accessible.add(teamId);
+    }
+  }
+  return accessible;
+}
+
+/**
  * Whether a Team may use the product: when one of its Owners may. The plan
  * stays with the person who pays for it, and covers every Team they own and
  * everyone in those Teams. Always, without billing; and without Teams, the
  * paywall in front of the dashboard API is the only one.
  */
 export async function teamHasAccess(deps: Deps, teamId: string): Promise<boolean> {
-  const { billing, store } = deps;
-  if (!billing || billing.disabled || !store.teams) return true;
-  const owners = (await store.teams.members(teamId)).filter((m) => m.role === "owner");
-  for (const owner of owners) {
-    if (await accountHasAccess(billing, owner.userId, owner.email)) return true;
-  }
-  return false;
+  return (await teamsWithAccess(deps, [teamId])).has(teamId);
 }
 
 /** Whether the Account belongs to any Team whose Owner may use the product. */
 export async function userCoveredByTeam(deps: Deps, userId: string): Promise<boolean> {
   const { billing, store } = deps;
   if (!billing || billing.disabled || !store.teams) return false;
-  for (const team of await store.teams.listForUser(userId)) {
-    if (await teamHasAccess(deps, team.id)) return true;
-  }
-  return false;
+  const teams = await store.teams.listForUser(userId);
+  if (teams.length === 0) return false;
+  return (await teamsWithAccess(deps, teams.map((t) => t.id))).size > 0;
 }
 
 /** Billing, for a route mounted only on a deployment with it. */

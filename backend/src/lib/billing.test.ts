@@ -7,6 +7,9 @@ import {
   billingStateFor,
   periodStartFor,
   subtractBillingCycle,
+  teamHasAccess,
+  teamsWithAccess,
+  userHasAccess,
 } from "./billing.ts";
 
 function makeSubscription(over: Partial<SubscriptionRecord> = {}): SubscriptionRecord {
@@ -31,6 +34,7 @@ function makeBilling(store: Partial<BillingStore>, over: Partial<ResolvedBilling
   return {
     store: {
       subscriptionFor: vi.fn().mockResolvedValue(null),
+      subscriptionsForUsers: vi.fn().mockResolvedValue([]),
       countUsageForUser: vi.fn().mockResolvedValue(0),
       applySubscriptionEvent: vi.fn().mockResolvedValue("applied"),
       ...store,
@@ -158,18 +162,15 @@ describe("billingStateFor", () => {
   });
 
   it("reports coveredByTeam when a member without a personal plan belongs to a paid team", async () => {
-    const subscriptionFor = vi.fn().mockImplementation(async (uid: string) =>
-      uid === "owner_1" ? makeSubscription({ userId: "owner_1" }) : null,
-    );
-    const billing = makeBilling({ subscriptionFor });
+    const subscriptionsForUsers = vi.fn().mockResolvedValue([makeSubscription({ userId: "owner_1" })]);
+    const billing = makeBilling({ subscriptionsForUsers });
     const deps = {
       billing,
       store: {
         teams: {
           listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),
-          members: vi.fn().mockResolvedValue([
-            { userId: "owner_1", email: "owner@acme.test", role: "owner" },
-            { userId: "member_1", email: "member@acme.test", role: "member" },
+          ownersForTeams: vi.fn().mockResolvedValue([
+            { teamId: "team_1", userId: "owner_1", email: "owner@acme.test" },
           ]),
         },
       },
@@ -185,15 +186,17 @@ describe("billingStateFor", () => {
   });
 
   it("reports coveredByTeam false when the team owner has no active plan", async () => {
-    const billing = makeBilling({ subscriptionFor: vi.fn().mockResolvedValue(null) });
+    const billing = makeBilling({
+      subscriptionFor: vi.fn().mockResolvedValue(null),
+      subscriptionsForUsers: vi.fn().mockResolvedValue([]),
+    });
     const deps = {
       billing,
       store: {
         teams: {
           listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),
-          members: vi.fn().mockResolvedValue([
-            { userId: "owner_1", email: "owner@acme.test", role: "owner" },
-            { userId: "member_1", email: "member@acme.test", role: "member" },
+          ownersForTeams: vi.fn().mockResolvedValue([
+            { teamId: "team_1", userId: "owner_1", email: "owner@acme.test" },
           ]),
         },
       },
@@ -217,5 +220,109 @@ describe("billingStateFor", () => {
 
     expect(await accountHasAccess(billing, "user_1", "dev@tellfix.io")).toBe(true);
     expect(countUsageForUser).not.toHaveBeenCalled();
+  });
+
+  it("short-circuits exempt accounts in accountHasAccess and userHasAccess without querying subscriptions", async () => {
+    const subscriptionFor = vi.fn().mockResolvedValue(null);
+    const billing = makeBilling(
+      { subscriptionFor },
+      { exemptEmails: ["founder@tellfix.io"], reviewerEmail: "reviewer@tellfix.io" },
+    );
+    const deps = { billing, store: {} } as unknown as Deps;
+
+    expect(await accountHasAccess(billing, "u1", "FOUNDER@tellfix.io")).toBe(true);
+    expect(await userHasAccess(deps, "u2", "Reviewer@tellfix.io")).toBe(true);
+    expect(subscriptionFor).not.toHaveBeenCalled();
+  });
+
+  it("keeps returning full subscription details in billingStateFor for exempt accounts", async () => {
+    const row = makeSubscription({ userId: "founder_1" });
+    const subscriptionFor = vi.fn().mockResolvedValue(row);
+    const billing = makeBilling({ subscriptionFor }, { exemptEmails: ["founder@tellfix.io"] });
+
+    const state = await billingStateFor(billing, "founder_1", "founder@tellfix.io");
+    expect(subscriptionFor).toHaveBeenCalledWith("founder_1");
+    expect(state.exempt).toBe(true);
+    expect(state.hasAccess).toBe(true);
+    expect(state.subscription).not.toBeNull();
+  });
+});
+
+describe("teamsWithAccess & teamHasAccess", () => {
+  it("resolves multiple teams in one ownersForTeams call and one subscriptionsForUsers call, never calling members or subscriptionFor", async () => {
+    const members = vi.fn(() => {
+      throw new Error("teamHasAccess must not call teams.members");
+    });
+    const subscriptionFor = vi.fn(() => {
+      throw new Error("teamHasAccess must not call billing.subscriptionFor");
+    });
+    const ownersForTeams = vi.fn().mockResolvedValue([
+      { teamId: "t1", userId: "o1", email: "o1@acme.test" },
+      { teamId: "t2", userId: "o2", email: "o2@acme.test" },
+      { teamId: "t3", userId: "o3", email: "exempt@tellfix.io" },
+      { teamId: "t3", userId: "o4", email: "co-owner@acme.test" },
+    ]);
+    const subscriptionsForUsers = vi.fn().mockResolvedValue([
+      makeSubscription({ userId: "o1", status: "active" }),
+      makeSubscription({ userId: "o2", status: "on_hold" }),
+    ]);
+    const billing = makeBilling(
+      { subscriptionFor, subscriptionsForUsers },
+      { exemptEmails: ["exempt@tellfix.io"] },
+    );
+    const deps = {
+      billing,
+      store: { teams: { members, ownersForTeams } },
+    } as unknown as Deps;
+
+    const granted = await teamsWithAccess(deps, ["t1", "t2", "t3", "t4"]);
+
+    expect(granted).toEqual(new Set(["t1", "t3"]));
+    expect(members).not.toHaveBeenCalled();
+    expect(subscriptionFor).not.toHaveBeenCalled();
+    expect(ownersForTeams).toHaveBeenCalledTimes(1);
+    expect(subscriptionsForUsers).toHaveBeenCalledTimes(1);
+    // o3 is exempt, so t3 is already granted and o4 does not need a subscription lookup.
+    expect(subscriptionsForUsers).toHaveBeenCalledWith(["o1", "o2"]);
+  });
+
+  it("skips subscriptionsForUsers completely when every team has an exempt owner", async () => {
+    const subscriptionsForUsers = vi.fn();
+    const ownersForTeams = vi.fn().mockResolvedValue([
+      { teamId: "t1", userId: "o1", email: "founder@tellfix.io" },
+      { teamId: "t2", userId: "o2", email: "reviewer@tellfix.io" },
+    ]);
+    const billing = makeBilling(
+      { subscriptionsForUsers },
+      { exemptEmails: ["founder@tellfix.io"], reviewerEmail: "reviewer@tellfix.io" },
+    );
+    const deps = {
+      billing,
+      store: { teams: { ownersForTeams } },
+    } as unknown as Deps;
+
+    expect(await teamsWithAccess(deps, ["t1", "t2"])).toEqual(new Set(["t1", "t2"]));
+    expect(subscriptionsForUsers).not.toHaveBeenCalled();
+  });
+
+  it("regression: teamHasAccess never calls teams.members or subscriptionFor", async () => {
+    const members = vi.fn();
+    const subscriptionFor = vi.fn();
+    const ownersForTeams = vi.fn().mockResolvedValue([
+      { teamId: "t1", userId: "o1", email: "o1@acme.test" },
+      { teamId: "t1", userId: "o2", email: "o2@acme.test" },
+    ]);
+    const subscriptionsForUsers = vi.fn().mockResolvedValue([makeSubscription({ userId: "o2", status: "active" })]);
+    const billing = makeBilling({ subscriptionFor, subscriptionsForUsers });
+    const deps = {
+      billing,
+      store: { teams: { members, ownersForTeams } },
+    } as unknown as Deps;
+
+    expect(await teamHasAccess(deps, "t1")).toBe(true);
+    expect(members).not.toHaveBeenCalled();
+    expect(subscriptionFor).not.toHaveBeenCalled();
+    expect(ownersForTeams).toHaveBeenCalledTimes(1);
+    expect(subscriptionsForUsers).toHaveBeenCalledTimes(1);
   });
 });

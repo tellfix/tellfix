@@ -3,8 +3,15 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import { projectWebhookRemover } from "../integrations/clickup.ts";
-import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
-import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
+import {
+  cachedTeamsWithAccess,
+  EVERYONE_TEAM,
+  projectAccess,
+  teamAccess,
+  teamsOf,
+  type TeamAccess,
+} from "../lib/access.ts";
+import { userHasAccess } from "../lib/billing.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
@@ -108,10 +115,12 @@ const issueQuerySchema = z.object({
  *  what the Shopify app lists (routes/shopify.ts). */
 export async function listProjects(c: Context<AppEnv>, uid: string) {
   const deps = c.get("deps");
-  const teams = [];
-  for (const team of await teamsOf(c, uid)) {
-    if (await teamHasAccess(deps, team.id)) teams.push(team);
-  }
+  const userTeams = await teamsOf(c, uid);
+  const accessible = await cachedTeamsWithAccess(
+    c,
+    userTeams.map((t) => t.id),
+  );
+  const teams = userTeams.filter((team) => accessible.has(team.id));
   const byId = new Map(teams.map((t) => [t.id, t]));
   const rows = await deps.store.projects.listForTeams(teams.map((t) => t.id));
   return rows.flatMap((r) => {
@@ -140,7 +149,7 @@ export async function createProject(
   const { store } = deps;
   const teamId =
     input.teamId ??
-    (store.teams ? (await store.teams.listForUser(uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
+    (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
   let team: ProjectTeam;
   if (teamId || !store.teams) {
     const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");

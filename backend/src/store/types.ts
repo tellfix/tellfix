@@ -61,6 +61,13 @@ export type TeamMemberProfile = TeamMemberRecord & {
   image: string | null;
 };
 
+/** Minimal Owner identity needed for batched billing access checks. */
+export interface TeamOwnerRecord {
+  teamId: string;
+  userId: string;
+  email: string;
+}
+
 export interface TeamInviteRecord {
   id: string;
   teamId: string;
@@ -520,6 +527,9 @@ export interface TeamStore {
   membership(teamId: string, userId: string): Promise<TeamMemberRecord | null>;
   /** Oldest first. */
   members(teamId: string): Promise<TeamMemberProfile[]>;
+  /** Every Owner of the listed Teams, with their email. Empty for no teams;
+   *  teams with no owners and repeated team ids are harmless. */
+  ownersForTeams(teamIds: readonly string[]): Promise<TeamOwnerRecord[]>;
   /** With `actorId`, made by that member: their role and the target's are
    *  checked with `mayManage` in the same atomic step as the change. */
   setRole(teamId: string, userId: string, role: TeamRole, actorId?: string): Promise<MembershipChange>;
@@ -719,6 +729,9 @@ export interface IntegrationStore {
 /** Subscriptions, as Dodo's webhooks report them. */
 export interface BillingStore {
   subscriptionFor(userId: string): Promise<SubscriptionRecord | null>;
+  /** Subscriptions for the listed Accounts, in no particular order; accounts
+   *  with no subscription are left out and a repeated user id comes back once. */
+  subscriptionsForUsers(userIds: readonly string[]): Promise<SubscriptionRecord[]>;
   /** Counts tickets created in `[since, until)` across every project in a team
    *  owned by `userId`. */
   countUsageForUser(userId: string, since: Date, until?: Date): Promise<number>;
