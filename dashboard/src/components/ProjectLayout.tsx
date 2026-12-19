@@ -6,6 +6,7 @@ import type { Project } from "@tellfix/shared";
 import { api, isAuthRedirect } from "../lib/api";
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
+import { useRouteLoading } from "../lib/route-loading";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
@@ -70,6 +71,7 @@ export function ProjectLayout() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { has } = useModules();
+  const routeLoading = useRouteLoading();
 
   useEffect(() => {
     let cancelled = false;
@@ -224,7 +226,13 @@ export function ProjectLayout() {
           </div>
         </header>
         <main className="flex min-h-0 flex-1 flex-col">
-          <Outlet context={context} />
+          {routeLoading ? (
+            <div className="grid flex-1 place-items-center">
+              <Loading />
+            </div>
+          ) : (
+            <Outlet context={context} />
+          )}
         </main>
       </div>
     </div>

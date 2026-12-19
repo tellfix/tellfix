@@ -1,90 +1,137 @@
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import { createBrowserRouter, Navigate, type RouteObject } from "react-router-dom";
 
 import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
-import { Billing } from "./pages/Billing";
-import { BillingReturn } from "./pages/BillingReturn";
-import { CliLogin } from "./pages/CliLogin";
-import { Connect } from "./pages/Connect";
-import { FeaturePage } from "./pages/Feature";
-import { Features } from "./pages/Features";
-import { Home } from "./pages/Home";
-import { Invite } from "./pages/Invite";
-import { LegacyIssue } from "./pages/LegacyIssue";
-import { Login } from "./pages/Login";
-import { Report } from "./pages/Report";
-import { Reports } from "./pages/Reports";
-import { Settings } from "./pages/Settings";
-import { StandaloneTeam, Team } from "./pages/Team";
-import { Tokens } from "./pages/Tokens";
+import { RootLayout, RouteError, RouteFallback } from "./components/RouteBoundary";
 
-export const router = createBrowserRouter([
+export const routes: RouteObject[] = [
   {
-    path: "/login",
-    element: (
-      <GuestOnly>
-        <Login />
-      </GuestOnly>
-    ),
-  },
-  {
-    element: <ProtectedRoute />,
+    element: <RootLayout />,
+    HydrateFallback: RouteFallback,
+    errorElement: <RouteError />,
     children: [
-      // Signed in but not necessarily paid. These must stay outside anything
-      // that redirects on 402, or the paywall would have no exit.
       {
-        element: <RequireModule module="billing" />,
-        children: [
-          { path: "/billing", element: <Billing /> },
-          { path: "/billing/return", element: <BillingReturn /> },
-        ],
+        path: "/login",
+        lazy: () =>
+          import("./pages/Login").then(({ Login }) => ({
+            Component() {
+              return (
+                <GuestOnly>
+                  <Login />
+                </GuestOnly>
+              );
+            },
+          })),
       },
-      // Joining a Team never needs a plan of one's own.
       {
-        element: <RequireModule module="teams" />,
+        element: <ProtectedRoute />,
         children: [
-          { path: "/invite/:inviteId", element: <Invite /> },
-          { path: "/teams/:teamId", element: <StandaloneTeam /> },
-        ],
-      },
-      // Logging the CLI in, or connecting an MCP client, is how someone gets
-      // to their Account from a terminal or an AI app, a lapsed plan
-      // included, so it sits outside the paywall too.
-      {
-        element: <RequireModule module="tokens" />,
-        children: [
-          { path: "/cli", element: <CliLogin /> },
-          // An MCP client asking for access, sent here by /api/oauth/authorize.
-          { path: "/connect", element: <Connect /> },
-          { path: "/account/tokens", element: <Tokens /> },
-        ],
-      },
-
-      { path: "/", element: <Home /> },
-      {
-        path: "/projects/:projectId",
-        element: <ProjectLayout />,
-        children: [
-          { index: true, element: <Reports /> },
-          { path: "issues/:issueId", element: <Report /> },
+          // Signed in but not necessarily paid. These must stay outside anything
+          // that redirects on 402, or the paywall would have no exit.
           {
-            element: <RequireModule module="features" />,
+            element: <RequireModule module="billing" />,
             children: [
-              { path: "features", element: <Features /> },
-              { path: "features/:featureId", element: <FeaturePage /> },
+              {
+                path: "/billing",
+                lazy: () => import("./pages/Billing").then((m) => ({ Component: m.Billing })),
+              },
+              {
+                path: "/billing/return",
+                lazy: () => import("./pages/BillingReturn").then((m) => ({ Component: m.BillingReturn })),
+              },
             ],
           },
-          { path: "settings", element: <Settings /> },
+          // Joining a Team never needs a plan of one's own.
           {
             element: <RequireModule module="teams" />,
-            children: [{ path: "team", element: <Team /> }],
+            children: [
+              {
+                path: "/invite/:inviteId",
+                lazy: () => import("./pages/Invite").then((m) => ({ Component: m.Invite })),
+              },
+              {
+                path: "/teams/:teamId",
+                lazy: () => import("./pages/Team").then((m) => ({ Component: m.StandaloneTeam })),
+              },
+            ],
+          },
+          // Logging the CLI in, or connecting an MCP client, is how someone gets
+          // to their Account from a terminal or an AI app, a lapsed plan
+          // included, so it sits outside the paywall too.
+          {
+            element: <RequireModule module="tokens" />,
+            children: [
+              {
+                path: "/cli",
+                lazy: () => import("./pages/CliLogin").then((m) => ({ Component: m.CliLogin })),
+              },
+              // An MCP client asking for access, sent here by /api/oauth/authorize.
+              {
+                path: "/connect",
+                lazy: () => import("./pages/Connect").then((m) => ({ Component: m.Connect })),
+              },
+              {
+                path: "/account/tokens",
+                lazy: () => import("./pages/Tokens").then((m) => ({ Component: m.Tokens })),
+              },
+            ],
+          },
+
+          {
+            path: "/",
+            lazy: () => import("./pages/Home").then((m) => ({ Component: m.Home })),
+          },
+          {
+            path: "/projects/:projectId",
+            element: <ProjectLayout />,
+            children: [
+              {
+                index: true,
+                lazy: () => import("./pages/Reports").then((m) => ({ Component: m.Reports })),
+              },
+              {
+                path: "issues/:issueId",
+                lazy: () => import("./pages/Report").then((m) => ({ Component: m.Report })),
+              },
+              {
+                element: <RequireModule module="features" />,
+                children: [
+                  {
+                    path: "features",
+                    lazy: () => import("./pages/Features").then((m) => ({ Component: m.Features })),
+                  },
+                  {
+                    path: "features/:featureId",
+                    lazy: () => import("./pages/Feature").then((m) => ({ Component: m.FeaturePage })),
+                  },
+                ],
+              },
+              {
+                path: "settings",
+                lazy: () => import("./pages/Settings").then((m) => ({ Component: m.Settings })),
+              },
+              {
+                element: <RequireModule module="teams" />,
+                children: [
+                  {
+                    path: "team",
+                    lazy: () => import("./pages/Team").then((m) => ({ Component: m.Team })),
+                  },
+                ],
+              },
+            ],
+          },
+          // old deep links from before the inbox routes
+          {
+            path: "/issues/:id",
+            lazy: () => import("./pages/LegacyIssue").then((m) => ({ Component: m.LegacyIssue })),
           },
         ],
       },
-      // old deep links from before the inbox routes
-      { path: "/issues/:id", element: <LegacyIssue /> },
+      { path: "*", element: <Navigate to="/" replace /> },
     ],
   },
-  { path: "*", element: <Navigate to="/" replace /> },
-]);
+];
+
+export const router = createBrowserRouter(routes);
