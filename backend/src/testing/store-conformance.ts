@@ -1563,6 +1563,33 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await store.integrations.claimDelivery({ ...claim, retry: true, now })).toBeNull();
   });
 
+  it("batch-loads deliveries for multiple issues", async () => {
+    const store = get();
+    const { issue: first, claim: firstClaim } = await delivering(store);
+    const second = await newIssue(store, first.projectId);
+    const third = await newIssue(store, first.projectId);
+    const now = new Date();
+
+    expect(await store.integrations.listDeliveriesForIssues([])).toEqual([]);
+    expect(await store.integrations.listDeliveriesForIssues([first.id, second.id])).toEqual([]);
+
+    const d1 = must(await store.integrations.claimDelivery({ ...firstClaim, retry: false, now }));
+    const d1Sent = must(await store.integrations.finishDelivery(d1, { ok: true, externalId: "1", url: "https://gh/1" }));
+    const d2 = must(
+      await store.integrations.claimDelivery({
+        ...firstClaim,
+        issueId: second.id,
+        retry: false,
+        now,
+      }),
+    );
+    const d2Failed = must(await store.integrations.finishDelivery(d2, { ok: false, error: "boom" }));
+
+    const batch = await store.integrations.listDeliveriesForIssues([first.id, second.id, third.id, first.id]);
+    expect(batch).toHaveLength(2);
+    expect(batch).toEqual(expect.arrayContaining([d1Sent, d2Failed]));
+  });
+
   it("refuses a retry while the delivery is in flight, until its lease runs out", async () => {
     const store = get();
     const { claim } = await delivering(store);

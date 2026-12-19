@@ -62,6 +62,18 @@ export function importSourceName(source: string): string {
   return known[source] ?? source;
 }
 
+/** This report's failed deliveries that can be sent again: a delivery outlives
+ *  its destination (its `destinationId` then cleared), and one whose
+ *  destination is gone has nowhere left to go, so it isn't flagged for good. */
+export function failedDeliveries(issue: Pick<Issue, "deliveries">): NonNullable<Issue["deliveries"]> {
+  return issue.deliveries?.filter((d) => d.status === "failed" && d.destinationId !== undefined) ?? [];
+}
+
+/** Whether a delivery of this report failed and can be retried. */
+export function hasFailedDelivery(issue: Pick<Issue, "deliveries">): boolean {
+  return failedDeliveries(issue).length > 0;
+}
+
 /** The Reports-page filter pills: what each report carries. */
 export const REPORT_FILTERS = [
   { key: "all", label: "All", match: () => true },
@@ -69,6 +81,7 @@ export const REPORT_FILTERS = [
   { key: "video", label: "Recordings", match: (i: Issue) => Boolean(i.video) },
   { key: "errors", label: "With errors", match: (i: Issue) => i.metadata.consoleErrors.length > 0 },
   { key: "crash", label: "Crashes", match: (i: Issue) => Boolean(i.crash) },
+  { key: "failed_delivery", label: "Failed delivery", match: hasFailedDelivery },
 ] as const;
 
 export type ReportFilterKey = (typeof REPORT_FILTERS)[number]["key"];

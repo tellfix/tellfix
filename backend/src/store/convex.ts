@@ -403,6 +403,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listDeliveries(issueId) {
         return (await convex.query(api.integrations.listDeliveries, { issueId })).map(toDelivery);
       },
+      async listDeliveriesForIssues(issueIds) {
+        if (issueIds.length === 0) return [];
+        return (
+          await convex.query(api.integrations.listDeliveriesForIssues, { issueIds: [...issueIds] })
+        ).map(toDelivery);
+      },
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
