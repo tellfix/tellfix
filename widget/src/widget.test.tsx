@@ -563,6 +563,7 @@ describe("TellfixWidget flow", () => {
 
     // A bug report's screenshot alone is the flow's, not the user's: close() throws it out.
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     expect(findButton("Send")).toBeDefined();
@@ -1144,6 +1145,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       await uiReady();
 
       act(() => findButton("Send feedback")?.click());
+      await uiReady();
       act(() => findButton("Screenshot")?.click());
       await act(async () => {
         await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
@@ -1204,6 +1206,10 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       });
 
       act(() => findButton("Send feedback")?.click());
+      await act(async () => {
+        await import("./widget-ui.tsx");
+        vi.advanceTimersByTime(0);
+      });
       act(() => findButton("Record")?.click());
 
       // Displays 0:00 / 1:00 cap and Pause / Stop / Cancel controls
@@ -1265,6 +1271,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
 
     // FeatureComposer: Cmd+Enter ignored while empty or during IME composition, submits once text entered
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")?.click());
     const featArea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
     act(() => {
@@ -1334,6 +1341,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "F", code: "KeyF", altKey: true, shiftKey: true, cancelable: true }));
     });
+    await uiReady();
     const shotBtn = findButton("Screenshot");
     const recBtn = findButton("Record");
     expect(shotBtn?.getAttribute("title")).toMatch(/Screenshot \(.*S\)/);
@@ -1380,6 +1388,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Record")?.click());
 
     // RecordOverlay is active with elapsed/cap clock and Cancel button
