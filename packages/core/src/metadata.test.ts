@@ -35,6 +35,12 @@ describe("captureErrors", () => {
     expect(log.snapshot()).toEqual(["n-2", "n-3", "n-4"]);
   });
 
+  it("cuts a long error at 2,000 characters, as the trail does", () => {
+    const log = start();
+    console.error("x".repeat(10_000));
+    expect(log.snapshot()).toEqual(["x".repeat(2_000)]);
+  });
+
   it("keeps a separate buffer per log", () => {
     const a = start();
     console.error("only-a");

@@ -1,8 +1,23 @@
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import {
+  createBrowserRouter,
+  Navigate,
+  type RouteObject,
+  type ShouldRevalidateFunction,
+} from "react-router";
 
+import { RouteErrorFallback } from "./components/ErrorBoundary";
 import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
+import {
+  defaultIssueKind,
+  prefetchBootIssue,
+  prefetchInvites,
+  prefetchIssues,
+  prefetchMe,
+  prefetchProjects,
+} from "./lib/boot-cache";
+import { ALL_PROJECTS } from "./lib/useProject";
 import { Billing } from "./pages/Billing";
 import { BillingReturn } from "./pages/BillingReturn";
 import { CliLogin } from "./pages/CliLogin";
@@ -19,7 +34,13 @@ import { Settings } from "./pages/Settings";
 import { StandaloneTeam, Team } from "./pages/Team";
 import { Tokens } from "./pages/Tokens";
 
-export const router = createBrowserRouter([
+/** Only re-run a boot prefetch loader when the pathname changes so same-path
+ *  state replacements (like Reports noting the opened row before Link clicks)
+ *  commit synchronously instead of being aborted by the following navigation. */
+const onPathnameChange: ShouldRevalidateFunction = ({ currentUrl, nextUrl }) =>
+  currentUrl.pathname !== nextUrl.pathname;
+
+export const appRoutes: RouteObject[] = [
   {
     path: "/login",
     element: (
@@ -27,9 +48,19 @@ export const router = createBrowserRouter([
         <Login />
       </GuestOnly>
     ),
+    errorElement: <RouteErrorFallback />,
   },
   {
     element: <ProtectedRoute />,
+    errorElement: <RouteErrorFallback />,
+    // The loaders below only start requests and answer at once, so the first
+    // render waits a tick at most: nothing to show for it.
+    HydrateFallback: () => null,
+    loader: () => {
+      prefetchMe();
+      return null;
+    },
+    shouldRevalidate: () => false,
     children: [
       // Signed in but not necessarily paid. These must stay outside anything
       // that redirects on 402, or the paywall would have no exit.
@@ -61,24 +92,66 @@ export const router = createBrowserRouter([
         ],
       },
 
-      { path: "/", element: <Home /> },
+      {
+        path: "/",
+        element: <Home />,
+        loader: () => {
+          prefetchInvites();
+          return null;
+        },
+        shouldRevalidate: onPathnameChange,
+      },
       {
         path: "/projects/:projectId",
+        // errorElement, not an ErrorBoundary around the element: the router's
+        // boundary resets when the location changes, so a crash on one
+        // project doesn't stay up after moving to another.
         element: <ProjectLayout />,
+        errorElement: <RouteErrorFallback />,
+        loader: () => {
+          prefetchProjects();
+          return null;
+        },
+        shouldRevalidate: () => false,
         children: [
-          { index: true, element: <Reports /> },
-          { path: "issues/:issueId", element: <Report /> },
           {
-            element: <RequireModule module="features" />,
+            errorElement: <RouteErrorFallback variant="section" />,
             children: [
-              { path: "features", element: <Features /> },
-              { path: "features/:featureId", element: <FeaturePage /> },
+              {
+                index: true,
+                element: <Reports />,
+                loader: ({ params }) => {
+                  if (params.projectId && params.projectId !== ALL_PROJECTS) {
+                    prefetchIssues(params.projectId, defaultIssueKind());
+                  }
+                  return null;
+                },
+                shouldRevalidate: onPathnameChange,
+              },
+              {
+                path: "issues/:issueId",
+                element: <Report />,
+                loader: ({ params }) => {
+                  if (params.issueId && params.projectId !== ALL_PROJECTS) {
+                    prefetchBootIssue(params.issueId);
+                  }
+                  return null;
+                },
+                shouldRevalidate: onPathnameChange,
+              },
+              {
+                element: <RequireModule module="features" />,
+                children: [
+                  { path: "features", element: <Features /> },
+                  { path: "features/:featureId", element: <FeaturePage /> },
+                ],
+              },
+              { path: "settings", element: <Settings /> },
+              {
+                element: <RequireModule module="teams" />,
+                children: [{ path: "team", element: <Team /> }],
+              },
             ],
-          },
-          { path: "settings", element: <Settings /> },
-          {
-            element: <RequireModule module="teams" />,
-            children: [{ path: "team", element: <Team /> }],
           },
         ],
       },
@@ -87,4 +160,8 @@ export const router = createBrowserRouter([
     ],
   },
   { path: "*", element: <Navigate to="/" replace /> },
-]);
+];
+
+export function createAppRouter() {
+  return createBrowserRouter(appRoutes);
+}
