@@ -57,7 +57,7 @@ function TeamName({ teamId, name, editable, onRenamed }: {
     );
   }
 
-  async function save(e: React.FormEvent) {
+  async function save(e: React.SubmitEvent) {
     e.preventDefault();
     if (!value.trim() || value.trim() === name) return;
     setBusy(true);
@@ -89,7 +89,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<CreatedInvite | null>(null);
 
-  async function invite(e: React.FormEvent) {
+  async function invite(e: React.SubmitEvent) {
     e.preventDefault();
     if (!email.trim()) return;
     setBusy(true);

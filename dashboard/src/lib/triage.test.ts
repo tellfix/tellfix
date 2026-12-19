@@ -1,7 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Issue, IssueEvent } from "@tellfix/shared";
 
-import { applyTriage, byPriority, defaultTab, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "./triage";
+import {
+  applyTriage,
+  byPriority,
+  chunkIds,
+  defaultTab,
+  describeBulkPatch,
+  describeEvent,
+  groupUndoPatches,
+  revertTriage,
+  TRIAGE_TABS,
+  undoPatch,
+} from "./triage";
 
 const issue = (over: Partial<Issue> & { id: string }): Issue => ({
   projectId: "p1",
@@ -203,5 +214,103 @@ describe("undoPatch", () => {
     expect(unassigned.assigneeId).toBeUndefined();
     expect(revertTriage(unassigned, i, { assigneeId: null }).assigneeId).toBe("u1");
     expect(undoPatch(i, { assigneeId: null })).toEqual({ assigneeId: "u1" });
+  });
+});
+
+describe("chunkIds", () => {
+  it("splits ids into batches of the requested size", () => {
+    expect(chunkIds(["a", "b", "c", "d", "e"], 2)).toEqual([["a", "b"], ["c", "d"], ["e"]]);
+    expect(chunkIds([], 100)).toEqual([]);
+  });
+});
+
+describe("groupUndoPatches", () => {
+  it("groups heterogeneous prior triage fields by identical inverse patch and chunks large groups", () => {
+    const snapshots = [
+      { id: "1", before: { status: "new" as const, priority: "high" as const } },
+      { id: "2", before: { status: "new" as const, priority: "low" as const } },
+      { id: "3", before: { status: "closed" as const, priority: "urgent" as const, closeReason: "spam" as const } },
+      { id: "4", before: { status: "open" as const, priority: "none" as const } },
+      { id: "5", before: { status: "new" as const, priority: "medium" as const } },
+    ];
+    const groups = groupUndoPatches(snapshots, { status: "resolved" }, 2);
+    expect(groups).toEqual([
+      { ids: ["1", "2"], patch: { status: "new", closeReason: undefined } },
+      { ids: ["5"], patch: { status: "new", closeReason: undefined } },
+      { ids: ["3"], patch: { status: "closed", closeReason: "spam" } },
+      { ids: ["4"], patch: { status: "open", closeReason: undefined } },
+    ]);
+  });
+
+  it("groups priority undo patches by prior priority only", () => {
+    const snapshots = [
+      { id: "1", before: { status: "new" as const, priority: "urgent" as const } },
+      { id: "2", before: { status: "open" as const, priority: "urgent" as const } },
+      { id: "3", before: { status: "open" as const, priority: "low" as const } },
+    ];
+    expect(groupUndoPatches(snapshots, { priority: "medium" })).toEqual([
+      { ids: ["1", "2"], patch: { priority: "urgent" } },
+      { ids: ["3"], patch: { priority: "low" } },
+    ]);
+  });
+});
+
+describe("bulk undo of assignee and tags", () => {
+  const tag = (id: string) => ({ id, projectId: "p", name: id, slug: id, createdAt: "2026-10-01T10:00:00.000Z" });
+
+  it("puts back each report's own assignee", () => {
+    const snapshots = [
+      { id: "1", before: { status: "new" as const, priority: "none" as const, assigneeId: "u1" } },
+      { id: "2", before: { status: "new" as const, priority: "none" as const } },
+      { id: "3", before: { status: "open" as const, priority: "low" as const, assigneeId: "u1" } },
+    ];
+    expect(groupUndoPatches(snapshots, { assigneeId: "u2" })).toEqual([
+      { ids: ["1", "3"], patch: { assigneeId: "u1" } },
+      { ids: ["2"], patch: { assigneeId: null } },
+    ]);
+  });
+
+  it("takes off only the tags the change added, and skips reports that already had it", () => {
+    const snapshots = [
+      { id: "1", before: { status: "new" as const, priority: "none" as const, tags: [] } },
+      { id: "2", before: { status: "new" as const, priority: "none" as const, tags: [tag("t1")] } },
+    ];
+    expect(groupUndoPatches(snapshots, { addTagIds: ["t1"] })).toEqual([
+      { ids: ["1"], patch: { removeTagIds: ["t1"] } },
+    ]);
+  });
+
+  it("puts back a removed tag only where it was", () => {
+    const snapshots = [
+      { id: "1", before: { status: "new" as const, priority: "none" as const, tags: [tag("t1"), tag("t2")] } },
+      { id: "2", before: { status: "new" as const, priority: "none" as const, tags: [tag("t2")] } },
+    ];
+    expect(groupUndoPatches(snapshots, { removeTagIds: ["t1"] })).toEqual([
+      { ids: ["1"], patch: { addTagIds: ["t1"] } },
+    ]);
+  });
+
+  it("restores the exact set a tag replacement overwrote", () => {
+    expect(undoPatch({ status: "new", priority: "none", tags: [tag("t1")] }, { tagIds: ["t2"] })).toEqual({
+      tagIds: ["t1"],
+    });
+  });
+
+  it("describes assign and tag changes", () => {
+    expect(describeBulkPatch(2, { assigneeId: "u1" })).toBe("Assigned 2 reports");
+    expect(describeBulkPatch(1, { assigneeId: null })).toBe("Unassigned 1 report");
+    expect(describeBulkPatch(3, { addTagIds: ["t1"] })).toBe("Tagged 3 reports");
+    expect(describeBulkPatch(3, { removeTagIds: ["t1"] })).toBe("Removed a tag from 3 reports");
+  });
+});
+
+describe("describeBulkPatch", () => {
+  it("describes status, close reason, and priority bulk updates", () => {
+    expect(describeBulkPatch(1, { status: "open" })).toBe("Marked 1 report as Open");
+    expect(describeBulkPatch(3, { status: "resolved" })).toBe("Marked 3 reports as Resolved");
+    expect(describeBulkPatch(2, { status: "closed", closeReason: "duplicate" })).toBe(
+      "Closed 2 reports as Duplicate",
+    );
+    expect(describeBulkPatch(4, { priority: "urgent" })).toBe("Set priority to Urgent for 4 reports");
   });
 });

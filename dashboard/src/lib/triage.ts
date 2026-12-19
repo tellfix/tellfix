@@ -122,9 +122,11 @@ export function revertTriage(
 }
 
 /** The patch that puts back what `patch` changed, for an Undo after the
- *  screen has moved on. Same fields as `revertTriage`. */
+ *  screen has moved on. Same fields as `revertTriage`, plus tags when `before`
+ *  says which it had: only the tags the patch itself added or removed go back,
+ *  so a tag someone else changed meanwhile is kept. */
 export function undoPatch(
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">,
   patch: IssueTriagePatch,
 ): IssueTriagePatch {
   const undo: IssueTriagePatch = {};
@@ -138,7 +140,93 @@ export function undoPatch(
   if (patch.assigneeId !== undefined) {
     undo.assigneeId = before.assigneeId ?? null;
   }
+  if (before.tags) {
+    const had = new Set(before.tags.map((t) => t.id));
+    if (patch.tagIds !== undefined) {
+      undo.tagIds = [...had];
+    } else {
+      const added = (patch.addTagIds ?? []).filter((id) => !had.has(id));
+      const removed = (patch.removeTagIds ?? []).filter((id) => had.has(id));
+      if (added.length > 0) undo.removeTagIds = added;
+      if (removed.length > 0) undo.addTagIds = removed;
+    }
+  }
   return undo;
+}
+
+/** Whether a patch changes anything (an Undo of a no-op change sends nothing). */
+function isEmptyPatch(patch: IssueTriagePatch): boolean {
+  return Object.values(patch).every((v) => v === undefined);
+}
+
+/** Max issues accepted by a single PATCH /api/issues call. */
+export const TRIAGE_BATCH_LIMIT = 100;
+
+export type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "tags">;
+
+/** Splits `ids` into chunks of at most `size` (defaults to `TRIAGE_BATCH_LIMIT`). */
+export function chunkIds(ids: readonly string[], size = TRIAGE_BATCH_LIMIT): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) {
+    chunks.push(ids.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Computes `undoPatch(before, patch)` for each issue, groups IDs that share an
+ * identical inverse patch, and splits each group into chunks of up to `batchSize`.
+ */
+export function groupUndoPatches(
+  snapshots: ReadonlyArray<{ id: string; before: TriageSnapshot }>,
+  patch: IssueTriagePatch,
+  batchSize = TRIAGE_BATCH_LIMIT,
+): Array<{ ids: string[]; patch: IssueTriagePatch }> {
+  const byKey = new Map<string, { ids: string[]; patch: IssueTriagePatch }>();
+  for (const { id, before } of snapshots) {
+    const inverse = undoPatch(before, patch);
+    if (isEmptyPatch(inverse)) continue;
+    const key = JSON.stringify([
+      inverse.status ?? null,
+      inverse.priority ?? null,
+      inverse.closeReason ?? null,
+      inverse.duplicateOf === undefined ? "__undef__" : inverse.duplicateOf,
+      inverse.assigneeId === undefined ? "__undef__" : inverse.assigneeId,
+      inverse.tagIds ?? null,
+      inverse.addTagIds ?? null,
+      inverse.removeTagIds ?? null,
+    ]);
+    const existing = byKey.get(key);
+    if (existing) existing.ids.push(id);
+    else byKey.set(key, { ids: [id], patch: inverse });
+  }
+  const batches: Array<{ ids: string[]; patch: IssueTriagePatch }> = [];
+  for (const group of byKey.values()) {
+    for (const ids of chunkIds(group.ids, batchSize)) {
+      batches.push({ ids, patch: group.patch });
+    }
+  }
+  return batches;
+}
+
+/** Concise confirmation copy for a bulk triage toast. */
+export function describeBulkPatch(count: number, patch: IssueTriagePatch): string {
+  const target = count === 1 ? "1 report" : `${count} reports`;
+  if (patch.status !== undefined) {
+    if (patch.status === "closed" && patch.closeReason) {
+      return `Closed ${target} as ${closeReasonLabel(patch.closeReason)}`;
+    }
+    return `Marked ${target} as ${statusLabel(patch.status)}`;
+  }
+  if (patch.priority !== undefined) {
+    return `Set priority to ${priorityLabel(patch.priority)} for ${target}`;
+  }
+  if (patch.assigneeId !== undefined) {
+    return patch.assigneeId === null ? `Unassigned ${target}` : `Assigned ${target}`;
+  }
+  if (patch.addTagIds !== undefined && patch.removeTagIds === undefined) return `Tagged ${target}`;
+  if (patch.removeTagIds !== undefined && patch.addTagIds === undefined) return `Removed a tag from ${target}`;
+  return `Updated ${target}`;
 }
 
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
