@@ -1,4 +1,4 @@
-import { WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@tellfix/integrations";
+import { isIntercomId, isZendeskId, WEBHOOK_EVENT_TYPES, type WebhookEventType } from "@tellfix/integrations";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -10,6 +10,13 @@ import { isJiraId, prepareJiraDestination, syncJiraWebhook } from "../integratio
 import { prepareLinearDestination } from "../integrations/linear.ts";
 import { prepareShortcutDestination } from "../integrations/shortcut.ts";
 import { prepareSlackDestination } from "../integrations/slack.ts";
+import { prepareIntercomDestination } from "../integrations/intercom.ts";
+import {
+  prepareZendeskDestination,
+  removeZendeskWebhook,
+  syncZendeskWebhook,
+  zendeskWebhookRemover,
+} from "../integrations/zendesk.ts";
 import { sendTicket, sendWebhookMessage, testTicket } from "../integrations/dispatch.ts";
 import { testWebhookMessage } from "../integrations/webhook-events.ts";
 import { PROVIDER_NAME } from "../integrations/registry.ts";
@@ -24,7 +31,7 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 export const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello"]);
+const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "zendesk", "intercom"]);
 
 const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
 
@@ -167,6 +174,23 @@ const trelloConfig = z.object({
   syncStatus: z.boolean().optional(),
 });
 
+/** A Zendesk group id: digits, as Zendesk makes them. */
+const zendeskConfig = z.object({
+  groupId: z.string().trim().refine(isZendeskId, "Not a Zendesk id").optional(),
+  // Zendesk tags are single words: a space would split one in two.
+  tags: z
+    .array(z.string().trim().min(1).max(80).regex(/^[^\s,]+$/, "A tag can't have spaces or commas"))
+    .max(20)
+    .default([]),
+  syncStatus: z.boolean().optional(),
+});
+
+/** An Intercom team id: it goes into an API body, checked against the workspace. */
+const intercomConfig = z.object({
+  teamId: z.string().trim().refine(isIntercomId, "Not an Intercom id").optional(),
+  syncStatus: z.boolean().optional(),
+});
+
 /** A destination to save: the body (`DestinationInputs` for its config) plus
  *  the provider from the path, so `config` narrows on it. */
 
@@ -226,6 +250,18 @@ const destinationSchema = z.discriminatedUnion("provider", [
     enabled: z.boolean().default(true),
   }),
   z.object({
+    provider: z.literal("zendesk"),
+    connectionId: z.string().min(1),
+    config: zendeskConfig,
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
+    provider: z.literal("intercom"),
+    connectionId: z.string().min(1),
+    config: intercomConfig,
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
     provider: z.literal("webhook"),
     connectionId: z.string().min(1),
     // The connection is the endpoint; all a project picks is what it's sent.
@@ -269,6 +305,8 @@ const GITLAB_REJECTED = { error: "GitLab rejected the token. Connect GitLab agai
 const JIRA_REJECTED = { error: "Jira no longer accepts Tellfix's access. Connect Jira again.", code: "needs_reauth" };
 const TRELLO_REJECTED = { error: "Trello rejected the connection. Connect Trello again.", code: "needs_reauth" };
 const CLICKUP_REJECTED = { error: "ClickUp rejected the token. Connect ClickUp again.", code: "needs_reauth" };
+const ZENDESK_REJECTED = { error: "Zendesk rejected the token. Connect Zendesk again.", code: "needs_reauth" };
+const INTERCOM_REJECTED = { error: "Intercom rejected the token. Connect Intercom again.", code: "needs_reauth" };
 
 /** A project's destinations: /api/projects/:id/destinations. Mounted with the
  *  integrations module. */
@@ -292,6 +330,10 @@ export const destinationsRoute = new Hono<AppEnv>()
   // (or kept, when the project stays the same), and the old one removed.
   // ClickUp's list and statuses are looked up too, and with sync on, a
   // webhook for the list is added in ClickUp (and the one it replaces removed).
+  // Zendesk's group is looked up, and with sync on, a webhook and the trigger
+  // that calls it are made in the account (and the ones they replace
+  // removed). Intercom's team is looked up, and the admin notes come from
+  // read again.
   .put("/:id/destinations/:provider", async (c) => {
     const prov = provider.safeParse(c.req.param("provider"));
     if (!prov.success) return c.json({ error: "Unknown provider" }, 404);
@@ -401,6 +443,52 @@ export const destinationsRoute = new Hono<AppEnv>()
         throw err;
       }
       if (obsolete) await removeWebhook(settings, obsolete.conn, obsolete.webhookId);
+      return c.json(toDestination(row));
+    }
+    if (input.provider === "zendesk") {
+      const settings = deps.integrations.zendesk;
+      if (!settings) return c.json({ error: "Zendesk is not configured on this deployment" }, 503);
+      if (conn.status === "needs_reauth") return c.json(ZENDESK_REJECTED, 409);
+      const prepared = await prepareZendeskDestination(settings, conn, input.config);
+      if (!prepared.ok) {
+        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
+        await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
+        return c.json(ZENDESK_REJECTED, 409);
+      }
+      const previous = (await integrations.deliveryTargets(access.project.id, { includePaused: true })).find(
+        (t): t is typeof t & { destination: { provider: "zendesk" } } => t.destination.provider === "zendesk",
+      );
+      const { config, obsolete } = await syncZendeskWebhook(
+        settings,
+        deps.options.publicUrl,
+        { projectId: access.project.id, conn, config: prepared.config, token: prepared.token },
+        previous ?? null,
+      );
+      let row;
+      try {
+        row = await integrations.saveDestination({ ...common, provider: "zendesk", config });
+      } catch (err) {
+        // A webhook just made, that nothing stored names, would never be removed.
+        const made = config.webhook && config.webhook.id !== previous?.destination.config.webhook?.id;
+        if (made && config.webhook) await removeZendeskWebhook(settings, conn, config.webhook);
+        throw err;
+      }
+      if (obsolete) await removeZendeskWebhook(settings, obsolete.conn, obsolete.webhook);
+      return c.json(toDestination(row));
+    }
+    if (input.provider === "intercom") {
+      const settings = deps.integrations.intercom;
+      if (!settings) return c.json({ error: "Intercom is not configured on this deployment" }, 503);
+      if (conn.status === "needs_reauth") return c.json(INTERCOM_REJECTED, 409);
+      const prepared = await prepareIntercomDestination(settings, conn, input.config);
+      if (!prepared.ok) {
+        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        if (!prepared.rejected) return c.json({ error: prepared.error }, prepared.status);
+        await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
+        return c.json(INTERCOM_REJECTED, 409);
+      }
+      const row = await integrations.saveDestination({ ...common, provider: "intercom", config: prepared.config });
       return c.json(toDestination(row));
     }
     if (input.provider === "slack") {
@@ -546,16 +634,18 @@ export const destinationsRoute = new Hono<AppEnv>()
       );
       await removeGitlabHook(deps.integrations.gitlab, integrations, dest);
     }
-    // A ClickUp destination's webhook goes with it: read now, while the row
+    // A ClickUp or Zendesk destination's webhook goes with it: read now, while the row
     // that names it is there, and only for the destination that goes.
-    const removeClickupWebhook =
+    const removeTrackerWebhook =
       prov.data === "clickup"
         ? await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id, connectionId)
-        : null;
+        : prov.data === "zendesk"
+          ? await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id, connectionId)
+          : null;
     if (connectionId === undefined) {
       const before = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === prov.data);
       await integrations.deleteDestination(access.project.id, prov.data);
-      await removeClickupWebhook?.();
+      await removeTrackerWebhook?.();
       // Its project leaves the site's webhook.
       if (before?.provider === "jira") await syncJiraWebhook(c.get("deps"), before.connectionId);
       return c.json({ ok: true });
@@ -564,7 +654,7 @@ export const destinationsRoute = new Hono<AppEnv>()
       (d) => d.provider === prov.data && d.connectionId === connectionId,
     );
     if (dest) await integrations.deleteDestination(access.project.id, prov.data, dest.id);
-    if (dest) await removeClickupWebhook?.();
+    if (dest) await removeTrackerWebhook?.();
     if (dest?.provider === "jira") await syncJiraWebhook(c.get("deps"), dest.connectionId);
     return c.json({ ok: true });
   });

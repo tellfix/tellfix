@@ -161,6 +161,8 @@ export const provider = v.union(
   v.literal("jira"),
   v.literal("clickup"),
   v.literal("trello"),
+  v.literal("zendesk"),
+  v.literal("intercom"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
 export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
@@ -268,6 +270,19 @@ export const trelloConfig = v.object({
   labels: v.array(v.object({ id: v.string(), name: v.string(), color: v.optional(v.string()) })),
   syncStatus: v.optional(v.boolean()),
 });
+export const zendeskConfig = v.object({
+  subdomain: v.string(),
+  group: v.optional(named),
+  tags: v.array(v.string()),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), triggerId: v.optional(v.string()), secret: v.optional(v.string()) })),
+});
+export const intercomConfig = v.object({
+  workspace: named,
+  admin: named,
+  team: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+});
 export const destinationConfig = v.union(
   githubConfig,
   azureDevopsConfig,
@@ -279,6 +294,8 @@ export const destinationConfig = v.union(
   jiraConfig,
   clickupConfig,
   trelloConfig,
+  zendeskConfig,
+  intercomConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });

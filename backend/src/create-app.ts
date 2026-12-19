@@ -43,6 +43,8 @@ import {
   shortcutWebhook,
   slackWebhook,
   trelloWebhook,
+  zendeskWebhook,
+  intercomWebhook,
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
@@ -101,6 +103,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", gitlabWebhook);
     app.route("/webhooks", clickupWebhook);
     app.route("/webhooks", trelloWebhook);
+    app.route("/webhooks", zendeskWebhook);
+    app.route("/webhooks", intercomWebhook);
   }
 
   const { auth } = deps;

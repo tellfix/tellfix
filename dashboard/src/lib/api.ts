@@ -44,6 +44,7 @@ import type {
   ClickupTag,
   TrelloLabel,
   TrelloRef,
+  SupportRef,
   ReceivedInvite,
   SignInOptions,
   ShortcutGroup,
@@ -355,6 +356,22 @@ export const api = {
     req<TrelloRef[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/lists`),
   trelloLabels: (connectionId: string, boardId: string) =>
     req<TrelloLabel[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/labels`),
+  /** Returns the Zendesk account's own authorize url to send the browser to. */
+  startZendeskInstall: (projectId: string, subdomain: string) =>
+    req<{ url: string }>("/api/integrations/zendesk/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId, subdomain }),
+    }),
+  /** The groups a Zendesk connection's tickets can be assigned to. */
+  zendeskGroups: (connectionId: string) => req<SupportRef[]>(`/api/integrations/connections/${connectionId}/zendesk-groups`),
+  /** Returns Intercom's authorize url to send the browser to. */
+  startIntercomInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/intercom/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  /** The teams (team inboxes) of an Intercom connection's workspace. */
+  intercomTeams: (connectionId: string) => req<SupportRef[]>(`/api/integrations/connections/${connectionId}/intercom-teams`),
   /** Returns Slack's authorize url to send the browser to. */
   startSlackInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/slack/install", {

@@ -147,4 +147,11 @@ export const testEnv: Record<string, string> = {
   // A Trello OAuth 2.0 client, against a stubbed fetch (test/trello-fake.ts).
   TRELLO_CLIENT_ID: "trello-test-client",
   TRELLO_CLIENT_SECRET: "trello-client-secret-test",
+
+  // A Zendesk global OAuth client, against a stubbed fetch (test/zendesk-fake.ts).
+  ZENDESK_CLIENT_ID: "zdg-tellfix-test",
+  ZENDESK_CLIENT_SECRET: "zendesk-client-secret-test",
+  // An Intercom app, against a stubbed fetch (test/intercom-fake.ts).
+  INTERCOM_CLIENT_ID: "intercom-client-test",
+  INTERCOM_CLIENT_SECRET: "intercom-client-secret-test",
 };

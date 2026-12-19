@@ -37,7 +37,9 @@
     "fake:gitlab": "tsx scripts/fake-gitlab.ts",
     "fake:jira": "tsx scripts/fake-jira.ts",
     "fake:clickup": "tsx scripts/fake-clickup.ts",
-    "fake:trello": "tsx scripts/fake-trello.ts"
+    "fake:trello": "tsx scripts/fake-trello.ts",
+    "fake:zendesk": "tsx scripts/fake-zendesk.ts",
+    "fake:intercom": "tsx scripts/fake-intercom.ts"
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.5",

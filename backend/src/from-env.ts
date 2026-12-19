@@ -212,6 +212,28 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.TRELLO_URL && { url: env.TRELLO_URL }),
         },
       }),
+    // A token and webhook secrets are stored, so Zendesk needs the key as well as its client.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ZENDESK_CLIENT_ID &&
+      env.ZENDESK_CLIENT_SECRET && {
+        zendesk: {
+          clientId: env.ZENDESK_CLIENT_ID,
+          clientSecret: env.ZENDESK_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ZENDESK_URL && { url: env.ZENDESK_URL }),
+        },
+      }),
+    // A token is stored, so Intercom needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.INTERCOM_CLIENT_ID &&
+      env.INTERCOM_CLIENT_SECRET && {
+        intercom: {
+          clientId: env.INTERCOM_CLIENT_ID,
+          clientSecret: env.INTERCOM_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.INTERCOM_URL && { url: env.INTERCOM_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

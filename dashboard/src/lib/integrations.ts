@@ -47,6 +47,8 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   shortcut: "Shortcut",
   clickup: "ClickUp",
   trello: "Trello",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
 };
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
@@ -98,6 +100,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "clickup") return { text: "Sent to ClickUp", tone: "ok", href: d.url };
       // So is a Trello card's.
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
+      // An Intercom conversation's id is a long number nobody cites.
+      if (d.provider === "intercom") return { text: "Sent to Intercom", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -210,6 +214,54 @@ export function trelloLabelName(label: { name: string; color?: string }): string
 /** The list resolved reports go to unless someone picks: one called Done, if the board has one. */
 export function trelloDoneList<T extends { id: string; name: string }>(lists: readonly T[], startId: string): T | undefined {
   return lists.find((l) => l.id !== startId && /^(done|closed|complete(d)?|shipped|resolved)$/i.test(l.name.trim()));
+}
+
+export type ZendeskInstallResult = "connected" | "cancelled" | "error";
+export type IntercomInstallResult = ZendeskInstallResult;
+
+const SUPPORT_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Zendesk sign-in round-trip, from the `?zendesk=` the backend redirects with. */
+export function zendeskInstallResult(search: URLSearchParams): ZendeskInstallResult | null {
+  const v = search.get("zendesk");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as ZendeskInstallResult) : null;
+}
+
+/** What to tell someone who came back from Zendesk. */
+export const ZENDESK_INSTALL_NOTICE: Record<ZendeskInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Zendesk connected. Pick where tickets go below.", error: false },
+  cancelled: { text: "Zendesk wasn't connected: the request was cancelled in Zendesk.", error: false },
+  error: { text: "Zendesk didn't connect. Check the subdomain and try again.", error: true },
+};
+
+/** Outcome of the Intercom install round-trip, from the `?intercom=` the backend redirects with. */
+export function intercomInstallResult(search: URLSearchParams): IntercomInstallResult | null {
+  const v = search.get("intercom");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as IntercomInstallResult) : null;
+}
+
+/** What to tell someone who came back from Intercom. */
+export const INTERCOM_INSTALL_NOTICE: Record<IntercomInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Intercom connected. Pick a team inbox below, or leave conversations unassigned.", error: false },
+  cancelled: { text: "Intercom wasn't connected: the install was cancelled in Intercom.", error: false },
+  error: { text: "Intercom didn't connect. Try again.", error: true },
+};
+
+/** What someone typed for their Zendesk account, as its subdomain: `acme`,
+ *  `acme.zendesk.com` and `https://acme.zendesk.com/agent` are all `acme`.
+ *  Null for anything that can't be one. */
+export function zendeskSubdomain(input: string): string | null {
+  const s = input
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\.zendesk\.com(\/.*)?$/, "");
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : null;
+}
+
+/** Zendesk tags as typed: split on spaces and commas (a tag is one word), lower-cased, once each. */
+export function zendeskTags(input: string): string[] {
+  return [...new Set(input.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
 }
 
 // ClickUp setup.

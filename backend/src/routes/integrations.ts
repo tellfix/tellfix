@@ -15,6 +15,11 @@ import {
   type JiraCatalog,
   TrelloApiError,
   type TrelloCatalog,
+  IntercomApiError,
+  type IntercomCatalog,
+  isZendeskSubdomain,
+  ZendeskApiError,
+  type ZendeskCatalog,
 } from "@tellfix/integrations";
 import type { IntegrationProvider, IntegrationRepo } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
@@ -74,6 +79,14 @@ import {
   trelloPkce,
 } from "../integrations/trello.ts";
 import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "../integrations/tokens.ts";
+import { intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts";
+import {
+  baseUrlOf as zendeskBaseUrlOf,
+  removeConnectionZendeskWebhooks,
+  zendeskAppFor,
+  zendeskCatalogFor,
+  zendeskPkce,
+} from "../integrations/zendesk.ts";
 import { newChatConnection, type ChatProvider } from "../integrations/chat.ts";
 import { newEndpoint, openEndpoint, rolledEndpoint } from "../integrations/webhook.ts";
 import { projectAccess, teamAccess } from "../lib/access.ts";
@@ -328,6 +341,78 @@ async function trelloLookup<T>(c: Context<AppEnv>, run: (catalog: TrelloCatalog)
   }
 }
 
+/** How a Zendesk sign-in ended, as the dashboard is told in `?zendesk=`. */
+type ZendeskInstallResult = "connected" | "cancelled" | "error";
+
+/** How an Intercom install ended, as the dashboard is told in `?intercom=`. */
+type IntercomInstallResult = "connected" | "cancelled" | "error";
+
+const ZENDESK_UNAVAILABLE = "Zendesk is not configured on this deployment";
+const ZENDESK_REJECTED = "Zendesk rejected the token. Connect Zendesk again.";
+const INTERCOM_UNAVAILABLE = "Intercom is not configured on this deployment";
+const INTERCOM_REJECTED = "Intercom rejected the token. Connect Intercom again.";
+
+/** A Zendesk sign-in: the project it starts from, and the account's
+ *  subdomain (or its address, pasted), which is where it signs in. */
+const zendeskInstallSchema = installSchema.extend({
+  subdomain: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .transform((s) => s.replace(/^https?:\/\//, "").replace(/\.zendesk\.com\/?.*$/, ""))
+    .refine(isZendeskSubdomain, "Not a Zendesk subdomain"),
+});
+
+/**
+ * One lookup a Zendesk or Intercom connection the caller administers makes,
+ * as a response: the tool's own message on failure, and a rejected token
+ * marks the connection. Never a 401, which the dashboard reads as its own
+ * session ending.
+ */
+type SupportCatalogs = { zendesk: ZendeskCatalog; intercom: IntercomCatalog };
+
+async function supportLookup<P extends keyof SupportCatalogs>(
+  c: Context<AppEnv>,
+  provider: P,
+  run: (catalog: SupportCatalogs[P]) => Promise<unknown>,
+): Promise<Response> {
+  const deps = c.get("deps");
+  const integrations = requireModule(deps.store, "integrations");
+  const conn = await integrations.getConnection(c.req.param("id") ?? "");
+  if (!conn || conn.provider !== provider) return c.json({ error: "Not found" }, 404);
+  const access = await teamAccess(c, conn.teamId, "admin");
+  if (access instanceof Response) return access;
+  const { zendesk, intercom } = deps.integrations;
+  const rejected = provider === "zendesk" ? ZENDESK_REJECTED : INTERCOM_REJECTED;
+  const settings = provider === "zendesk" ? zendesk : intercom;
+  if (!settings) return c.json({ error: provider === "zendesk" ? ZENDESK_UNAVAILABLE : INTERCOM_UNAVAILABLE }, 503);
+  if (conn.status === "needs_reauth") return c.json({ error: rejected, code: "needs_reauth" }, 409);
+  let token: string;
+  try {
+    token = await openToken(settings.encryptionKey, conn);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // Not marked: restoring the right key has to be enough to heal it.
+    reportUnreadableToken(conn, err);
+    return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
+  }
+  // Both settings are a client id, secret, key and address.
+  const catalog = (
+    provider === "zendesk" ? zendeskCatalogFor(settings, conn.externalId, token) : intercomCatalogFor(settings, token)
+  ) as SupportCatalogs[P];
+  try {
+    return c.json(await run(catalog));
+  } catch (err) {
+    if (!(err instanceof ZendeskApiError) && !(err instanceof IntercomApiError)) throw err;
+    if (err.status === 401) {
+      // Only the token this request used: a reconnect since has sealed a new one.
+      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
+      return c.json({ error: rejected, code: "needs_reauth" }, 409);
+    }
+    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
+  }
+}
+
 const SLACK_UNAVAILABLE = "Slack is not configured on this deployment";
 const SLACK_REJECTED = "Slack rejected the token. Connect Slack again.";
 
@@ -337,17 +422,22 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "zendesk", "intercom"]).optional(),
+  /** A Zendesk sign-in's account: where its code is exchanged. */
+  subdomain: z.string().optional(),
 });
 
-type InstallProvider = Extract<IntegrationProvider, "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello">;
+type InstallProvider = Extract<
+  IntegrationProvider,
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "zendesk" | "intercom"
+>;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
  *  who started it, for which Team and project, and for which tool. */
 function signState(
   secret: string,
   provider: InstallProvider,
-  from: { uid: string; teamId: string; projectId: string },
+  from: { uid: string; teamId: string; projectId: string; subdomain?: string },
 ): string {
   return sign(
     JSON.stringify({
@@ -356,6 +446,7 @@ function signState(
       projectId: from.projectId,
       exp: Date.now() + STATE_TTL_MS,
       ...(provider !== "github" && { provider }),
+      ...(from.subdomain && { subdomain: from.subdomain }),
     }),
     secret,
   );
@@ -571,6 +662,8 @@ export const integrationsRoute = new Hono<AppEnv>()
       shortcut: { available: integrations.configured("shortcut") },
       clickup: { available: integrations.configured("clickup") },
       trello: { available: integrations.configured("trello") },
+      zendesk: { available: integrations.configured("zendesk") },
+      intercom: { available: integrations.configured("intercom") },
       connections: rows.map(toConnection),
     });
   })
@@ -963,6 +1056,160 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/trello-boards", (c) => trelloLookup(c, (catalog) => catalog.boards()))
   .get("/connections/:id/trello-boards/:boardId/lists", (c) => trelloLookup(c, (catalog) => catalog.lists(c.req.param("boardId"))))
   .get("/connections/:id/trello-boards/:boardId/labels", (c) => trelloLookup(c, (catalog) => catalog.labels(c.req.param("boardId"))))
+  // Where to send the browser to approve our Zendesk client, on the account's
+  // own sign-in, so the subdomain comes first. The state carries it, and ties
+  // what comes back to the person, Team and project that started it; the
+  // PKCE challenge is worked out from it (zendeskPkce).
+  .post("/zendesk/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.zendesk) return c.json({ error: ZENDESK_UNAVAILABLE }, 503);
+    const parsed = zendeskInstallSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const access = await projectAccess(c, parsed.data.projectId, "admin");
+    if (access instanceof Response) return access;
+    const state = signState(options.secret, "zendesk", {
+      uid: access.uid,
+      teamId: access.project.teamId,
+      projectId: access.project.id,
+      subdomain: parsed.data.subdomain,
+    });
+    const { challenge } = await zendeskPkce(options.secret, state);
+    const baseUrl = zendeskBaseUrlOf(integrations.zendesk, parsed.data.subdomain);
+    return c.json({ url: zendeskAppFor(integrations.zendesk, options.publicUrl).authorizeUrl({ baseUrl, state, codeChallenge: challenge }) });
+  })
+  // Zendesk redirects the browser here once someone allows the client, or
+  // declines (`?error=access_denied`). The code is only worth anything with
+  // our client secret and the PKCE verifier, at the account the state names.
+  // The connection is the Zendesk account: allowing again (a revoked token)
+  // replaces its token and makes it active.
+  .get("/zendesk/callback", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    const deps = c.get("deps");
+    const stateToken = c.req.query("state");
+    const state = readState(stateToken, deps.options.secret, "zendesk");
+    if (!stateToken || !state || state.uid !== uid || !state.subdomain || !isZendeskSubdomain(state.subdomain)) {
+      return c.json({ error: "Invalid state" }, 400);
+    }
+    const subdomain = state.subdomain;
+
+    const back = (result: ZendeskInstallResult) =>
+      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?zendesk=${result}`, 302);
+
+    const settings = deps.integrations.zendesk;
+    if (!settings) return back("error");
+    const refused = c.req.query("error");
+    if (refused === "access_denied") return back("cancelled");
+    if (refused) {
+      // Quoted so a line break in it can't forge a log line.
+      console.error("[integrations] Zendesk sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      return back("error");
+    }
+    const code = c.req.query("code");
+    if (!code) return back("error");
+    // Still an admin of the Team: a role can change while Zendesk is open.
+    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+
+    try {
+      const { verifier } = await zendeskPkce(deps.options.secret, stateToken);
+      const baseUrl = zendeskBaseUrlOf(settings, subdomain);
+      const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({ baseUrl, code, codeVerifier: verifier });
+      // Proves the token works on that account.
+      await zendeskCatalogFor(settings, subdomain, token).me();
+      const identity = { teamId: state.teamId, provider: "zendesk" as const, externalId: subdomain };
+      await requireModule(deps.store, "integrations").saveConnection({
+        ...identity,
+        label: `${subdomain}.zendesk.com`,
+        auth: "oauth",
+        credentials: await sealToken(settings.encryptionKey, identity, token),
+      });
+    } catch (err) {
+      // Zendesk's message only: never the token or the client secret.
+      const reason = err instanceof ZendeskApiError ? err.message : err;
+      console.error("[integrations] Zendesk sign-in callback failed:", reason);
+      return back("error");
+    }
+    return back("connected");
+  })
+  // What a Zendesk connection offers the destination picker: the groups
+  // tickets can be assigned to.
+  .get("/connections/:id/zendesk-groups", (c) =>
+    supportLookup(c, "zendesk", (catalog) => catalog.groups()),
+  )
+  // Where to send the browser to install our Intercom app. The state ties
+  // what comes back to the person, Team and project that started it.
+  .post("/intercom/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.intercom) return c.json({ error: INTERCOM_UNAVAILABLE }, 503);
+    const state = await installState(c, "intercom");
+    if (state instanceof Response) return state;
+    return c.json({ url: intercomAppFor(integrations.intercom, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Intercom redirects the browser here once someone installs the app in a
+  // workspace. The code is only worth anything with our client secret; the
+  // state proves the redirect is the answer to an install this person
+  // started. The connection is the workspace: installing again (after the
+  // app was removed) replaces its token and makes it active.
+  .get("/intercom/callback", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    const deps = c.get("deps");
+    const state = readState(c.req.query("state"), deps.options.secret, "intercom");
+    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+
+    const back = (result: IntercomInstallResult) =>
+      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?intercom=${result}`, 302);
+
+    const settings = deps.integrations.intercom;
+    if (!settings) return back("error");
+    const refused = c.req.query("error");
+    if (refused === "access_denied") return back("cancelled");
+    if (refused) {
+      // Quoted so a line break in it can't forge a log line.
+      console.error("[integrations] Intercom sent the install back with an error:", JSON.stringify(refused.slice(0, 100)));
+      return back("error");
+    }
+    const code = c.req.query("code");
+    if (!code) return back("cancelled");
+    // Still an admin of the Team: a role can change while Intercom is open.
+    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+
+    try {
+      const token = await intercomAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const me = await intercomCatalogFor(settings, token).me();
+      const identity = { teamId: state.teamId, provider: "intercom" as const, externalId: me.workspace.id };
+      const integrations = requireModule(deps.store, "integrations");
+      const conn = await integrations.saveConnection({
+        ...identity,
+        label: me.workspace.name,
+        auth: "oauth",
+        credentials: await sealToken(settings.encryptionKey, identity, token),
+      });
+      // Notes, assignments and status changes go as whoever installed it now:
+      // the teammate who did before may have left the workspace.
+      for (const d of await integrations.listDestinationsByConnection(conn.id)) {
+        if (d.provider !== "intercom" || d.config.admin.id === me.admin.id) continue;
+        await integrations.saveDestination({
+          projectId: d.projectId,
+          connectionId: d.connectionId,
+          enabled: d.enabled,
+          provider: "intercom",
+          config: { ...d.config, admin: me.admin },
+        });
+      }
+    } catch (err) {
+      // Intercom's message only: never the token or the client secret.
+      const reason = err instanceof IntercomApiError ? err.message : err;
+      console.error("[integrations] Intercom install callback failed:", reason);
+      return back("error");
+    }
+    return back("connected");
+  })
+  // What an Intercom connection offers the destination picker: the
+  // workspace's teams, to assign new conversations to.
+  .get("/connections/:id/intercom-teams", (c) =>
+    supportLookup(c, "intercom", (catalog) => catalog.teams()),
+  )
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -1408,6 +1655,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     const deps = c.get("deps");
     if (conn.provider === "clickup" && deps.integrations.clickup && conn.status === "active") {
       await removeConnectionWebhooks(deps.integrations.clickup, deps.options.publicUrl, conn);
+    }
+    // And Zendesk's webhooks and triggers.
+    if (conn.provider === "zendesk" && deps.integrations.zendesk && conn.status === "active") {
+      await removeConnectionZendeskWebhooks(deps.store, deps.integrations.zendesk, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });

@@ -6,6 +6,12 @@ import {
   bugVisibilityWarning,
   CLICKUP_INSTALL_NOTICE,
   TRELLO_INSTALL_NOTICE,
+  INTERCOM_INSTALL_NOTICE,
+  intercomInstallResult,
+  ZENDESK_INSTALL_NOTICE,
+  zendeskInstallResult,
+  zendeskSubdomain,
+  zendeskTags,
   trelloDoneList,
   trelloInstallResult,
   trelloLabelName,
@@ -528,6 +534,37 @@ describe("ClickUp setup", () => {
   it("shows a list under its folder", () => {
     expect(clickupListLabel({ id: "1", name: "Bugs", folder: { id: "f", name: "Engineering" } })).toBe("Engineering / Bugs");
     expect(clickupListLabel({ id: "2", name: "Inbox" })).toBe("Inbox");
+  });
+});
+
+describe("Zendesk and Intercom setup", () => {
+  it("cites a Zendesk ticket by its number, and says a report was sent to Intercom", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "zendesk", externalId: "101", url: "https://acme.zendesk.com/agent/tickets/101" }),
+    ).toEqual({ text: "Zendesk #101", tone: "ok", href: "https://acme.zendesk.com/agent/tickets/101" });
+    const url = "https://app.intercom.com/a/inbox/ws1/inbox/conversation/7001";
+    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({ text: "Sent to Intercom", tone: "ok", href: url });
+  });
+
+  it("reads how each sign-in ended", () => {
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=connected"))).toBe("connected");
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=other"))).toBeNull();
+    expect(intercomInstallResult(new URLSearchParams("intercom=cancelled"))).toBe("cancelled");
+    expect(intercomInstallResult(new URLSearchParams("zendesk=cancelled"))).toBeNull();
+    expect(ZENDESK_INSTALL_NOTICE.error.error).toBe(true);
+    expect(INTERCOM_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("takes a Zendesk address however it is typed", () => {
+    for (const typed of ["acme", " Acme ", "acme.zendesk.com", "https://acme.zendesk.com/agent/tickets/1"]) {
+      expect(zendeskSubdomain(typed)).toBe("acme");
+    }
+    for (const typed of ["", "acme.example.com", "a b", "-acme"]) expect(zendeskSubdomain(typed)).toBeNull();
+  });
+
+  it("splits Zendesk tags into words, once each", () => {
+    expect(zendeskTags(" Feedback, web  feedback ")).toEqual(["feedback", "web"]);
+    expect(zendeskTags("")).toEqual([]);
   });
 });
 

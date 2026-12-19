@@ -336,6 +336,36 @@ export const env = {
   // page, the token endpoint, the API and the card pages from one address.
   TRELLO_URL: process.env.TRELLO_URL ? trimTrailingSlashes(process.env.TRELLO_URL) : "",
 
+  // Zendesk global OAuth client (identifier `zdg-...`), made in a Zendesk
+  // developer account and made global through the Marketplace portal.
+  // Optional: without the client id and secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's token and each
+  // webhook's signing secret) the Zendesk section answers 503 and the
+  // dashboard hides its Connect button. The client's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/zendesk/callback.
+  ZENDESK_CLIENT_ID: process.env.ZENDESK_CLIENT_ID ?? "",
+  ZENDESK_CLIENT_SECRET: process.env.ZENDESK_CLIENT_SECRET ?? "",
+  // Every account's own https://<subdomain>.zendesk.com unless set, e.g. to
+  // the local fake (`pnpm fake:zendesk`, http://localhost:8784), which serves
+  // the sign-in page, the token endpoint, the API and the ticket pages of
+  // every subdomain from one address.
+  ZENDESK_URL: process.env.ZENDESK_URL ? trimTrailingSlashes(process.env.ZENDESK_URL) : "",
+
+  // Intercom public app, made in the Intercom Developer Hub. Optional:
+  // without the client id and secret (and INTEGRATIONS_ENCRYPTION_KEY, which
+  // seals each connection's token) the Intercom section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/intercom/callback, and its webhooks go
+  // to <PUBLIC_API_URL>/webhooks/intercom. The secret also checks Intercom's
+  // webhook signatures.
+  INTERCOM_CLIENT_ID: process.env.INTERCOM_CLIENT_ID ?? "",
+  INTERCOM_CLIENT_SECRET: process.env.INTERCOM_CLIENT_SECRET ?? "",
+  // app.intercom.com and api.intercom.io unless set, e.g. to the local fake
+  // (`pnpm fake:intercom`, http://localhost:8785), which serves the sign-in
+  // page, the token endpoint, the API and the conversation pages from one
+  // address.
+  INTERCOM_URL: process.env.INTERCOM_URL ? trimTrailingSlashes(process.env.INTERCOM_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

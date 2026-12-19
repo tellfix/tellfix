@@ -21,6 +21,8 @@ import type {
   SlackDestinationConfig,
   TranscriptStatus,
   TrelloDestinationConfig,
+  ZendeskDestinationConfig,
+  IntercomDestinationConfig,
   WebhookDestinationConfig,
   WebhookEventType,
 } from "@tellfix/shared";
@@ -55,6 +57,8 @@ import {
   slackConfig,
   transcriptStatus,
   trelloConfig,
+  zendeskConfig,
+  intercomConfig,
   webhookConfig,
   webhookEventType,
 } from "../../convex/validators.ts";
@@ -335,6 +339,8 @@ const sameTypes: Array<true> = [
   true satisfies Same<Plain<Infer<typeof jiraConfig>>, Plain<JiraDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof clickupConfig>>, Plain<ClickupDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof trelloConfig>>, Plain<TrelloDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof zendeskConfig>>, Plain<ZendeskDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof intercomConfig>>, Plain<IntercomDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof webhookConfig>>, Plain<WebhookDestinationConfig>>,
   true satisfies Same<Infer<typeof webhookEventType>, WebhookEventType>,
   true satisfies Same<Infer<typeof issueStatus>, IssueStatus>,

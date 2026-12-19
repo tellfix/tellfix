@@ -211,6 +211,54 @@ export { trelloCardEvent, verifyTrelloSignature, type TrelloCardEvent } from "./
 export { TrelloApiError, TRELLO_API_URL, TRELLO_APP_URL } from "./trello/client.ts";
 
 export {
+  getZendeskTicket,
+  isZendeskDone,
+  parseZendeskTicketUrl,
+  setZendeskTicketStatus,
+  zendeskTickets,
+  zendeskTicketUrl,
+  COMMENT_MAX as ZENDESK_COMMENT_MAX,
+  type ZendeskResult,
+  type ZendeskStatus,
+  type ZendeskTicketNow,
+  type ZendeskTicketRef,
+  type ZendeskTicketsOptions,
+} from "./zendesk/tickets.ts";
+export {
+  zendesk,
+  ZENDESK_TAG,
+  type ZendeskCatalog,
+  type ZendeskCatalogOptions,
+  type ZendeskGroup,
+  type ZendeskUser,
+} from "./zendesk/catalog.ts";
+export { zendeskApp, ZENDESK_SCOPES, type ZendeskApp, type ZendeskAppOptions } from "./zendesk/oauth.ts";
+export { signZendeskWebhook, verifyZendeskSignature, zendeskTicketEvent } from "./zendesk/webhook.ts";
+export { isZendeskId, isZendeskSubdomain, ZendeskApiError, zendeskBaseUrl } from "./zendesk/client.ts";
+
+export {
+  getIntercomConversation,
+  intercomConversations,
+  intercomConversationUrl,
+  parseIntercomConversationUrl,
+  setIntercomConversationOpen,
+  type IntercomConversationNow,
+  type IntercomConversationRef,
+  type IntercomConversationsOptions,
+  type IntercomResult,
+} from "./intercom/conversations.ts";
+export { intercom, type IntercomCatalog, type IntercomCatalogOptions, type IntercomMe, type IntercomTeam } from "./intercom/catalog.ts";
+export { intercomApp, type IntercomApp, type IntercomAppOptions } from "./intercom/oauth.ts";
+export {
+  INTERCOM_WEBHOOK_TOPICS,
+  intercomConversationEvent,
+  signIntercomWebhook,
+  verifyIntercomSignature,
+  type IntercomConversationEvent,
+} from "./intercom/webhook.ts";
+export { INTERCOM_API_URL, INTERCOM_APP_URL, INTERCOM_VERSION, IntercomApiError, isIntercomId } from "./intercom/client.ts";
+
+export {
   oauth2Client,
   OAuth2Error,
   pkceChallenge,

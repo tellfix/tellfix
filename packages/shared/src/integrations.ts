@@ -10,12 +10,15 @@ export type IntegrationProvider =
   | "gitlab"
   | "jira"
   | "clickup"
-  | "trello";
+  | "trello"
+  | "zendesk"
+  | "intercom";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello), or, for a webhook,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Zendesk,
+ *  Intercom), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -306,6 +309,50 @@ export interface TrelloDestinationConfig {
   syncStatus?: boolean;
 }
 
+/** Something in Zendesk or Intercom a destination names: called with the
+ *  id; the name is what it was called when picked, for showing. */
+export interface SupportRef {
+  id: string;
+  name: string;
+}
+
+/** A Zendesk destination's status-sync webhook and the trigger that calls
+ *  it, both made in the Zendesk account when the destination is saved with
+ *  sync on. `secret` is Zendesk's signing secret, sealed; it never leaves
+ *  the backend. */
+export interface ZendeskWebhookRef {
+  id: string;
+  triggerId?: string;
+  secret?: string;
+}
+
+export interface ZendeskDestinationConfig {
+  /** The account's subdomain: `<subdomain>.zendesk.com`. The connection's. */
+  subdomain: string;
+  /** The group new tickets are assigned to. Absent: Zendesk's default. */
+  group?: SupportRef;
+  /** Put on every ticket, besides `tellfix`. */
+  tags: string[];
+  /** Whether a ticket being solved (or reopened) does the same to the
+   *  report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Zendesk wouldn't make it. */
+  webhook?: ZendeskWebhookRef;
+}
+
+export interface IntercomDestinationConfig {
+  /** The Intercom workspace: its app id (`id_code`) and name. The connection's. */
+  workspace: SupportRef;
+  /** The teammate who connected Intercom: the report's note is theirs, and
+   *  so are the closes and reopens Tellfix makes. */
+  admin: SupportRef;
+  /** The team inbox new conversations are assigned to. Absent: unassigned. */
+  team?: SupportRef;
+  /** Whether a conversation being closed (or reopened) does the same to
+   *  the report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -320,6 +367,8 @@ export interface DestinationConfigs {
   jira: JiraDestinationConfig;
   clickup: ClickupDestinationConfig;
   trello: TrelloDestinationConfig;
+  zendesk: ZendeskDestinationConfig;
+  intercom: IntercomDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -386,6 +435,12 @@ export interface DestinationInputs {
     labelIds: string[];
     syncStatus?: boolean;
   };
+  /** The group by id: the backend checks it and keeps its name. The
+   *  subdomain comes from the connection, the webhook from the backend. */
+  zendesk: { groupId?: string; tags: string[]; syncStatus?: boolean };
+  /** The team by id: the backend checks it and keeps its name. The
+   *  workspace and the admin come from the connection. */
+  intercom: { teamId?: string; syncStatus?: boolean };
 }
 
 /** Where one project's reports go. One per provider per project, except
@@ -451,6 +506,12 @@ export interface IntegrationsState {
   /** False without our Trello OAuth 2.0 client (TRELLO_CLIENT_ID and
    *  TRELLO_CLIENT_SECRET). Absent from a backend older than Trello. */
   trello?: { available: boolean };
+  /** False without our Zendesk OAuth client (ZENDESK_CLIENT_ID and
+   *  ZENDESK_CLIENT_SECRET). Absent from a backend older than Zendesk. */
+  zendesk?: { available: boolean };
+  /** False without our Intercom app (INTERCOM_CLIENT_ID and
+   *  INTERCOM_CLIENT_SECRET). Absent from a backend older than Intercom. */
+  intercom?: { available: boolean };
   connections: IntegrationConnection[];
 }
 

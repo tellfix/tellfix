@@ -209,9 +209,14 @@ export function toDestination(row: DestinationRow): ProjectDestination {
     ...(autoPaused && { autoPaused: { ...autoPaused, at: autoPaused.at.toISOString() } }),
     createdAt: row.createdAt.toISOString(),
   } as ProjectDestination;
-  // A ClickUp webhook's secret, sealed or not, stays in the backend.
+  // A ClickUp or Zendesk webhook's secret, sealed or not, stays in the backend.
   if (out.provider === "clickup" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  if (out.provider === "zendesk" && out.config.webhook) {
+    const { secret, ...webhook } = out.config.webhook;
+    void secret;
+    return { ...out, config: { ...out.config, webhook } };
   }
   return out;
 }

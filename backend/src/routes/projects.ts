@@ -3,6 +3,7 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import { projectWebhookRemover } from "../integrations/clickup.ts";
+import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
 import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
 import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
@@ -227,11 +228,14 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp webhook is removed in ClickUp.
+    // interface has no delete yet). Its ClickUp webhook is removed in ClickUp,
+    // and its Zendesk webhook and trigger in Zendesk.
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
+    const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
+    await removeZendeskWebhook();
     return c.json({ ok: true });
   })
   .get("/:id/issues", async (c) => {

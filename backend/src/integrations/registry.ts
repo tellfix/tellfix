@@ -11,6 +11,8 @@ import {
   slackMessages,
   teamsMessages,
   trelloCards,
+  intercomConversations,
+  zendeskTickets,
   webhook as webhookDestination,
   type Destination,
   type GithubApp,
@@ -29,6 +31,8 @@ import { issuesOptions as jiraIssuesOptions, jiraToken, type JiraSettings } from
 import { messagesOptions, type SlackSettings } from "./slack.ts";
 import { cardsOptions, trelloAccess, type TrelloSettings } from "./trello.ts";
 import { openToken } from "./tokens.ts";
+import { conversationsOptions, type IntercomSettings } from "./intercom.ts";
+import { ticketsOptions as zendeskTicketsOptions, type ZendeskSettings } from "./zendesk.ts";
 import { openEndpoint, type WebhookSettings, webhookTransport } from "./webhook.ts";
 
 export { PROVIDER_NAME } from "./tokens.ts";
@@ -59,6 +63,8 @@ export interface IntegrationsOptions {
   gitlab?: GitlabSettings;
   jira?: JiraSettings;
   trello?: TrelloSettings;
+  zendesk?: ZendeskSettings;
+  intercom?: IntercomSettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
@@ -80,6 +86,8 @@ export interface Integrations {
   readonly gitlab: GitlabSettings | null;
   readonly jira: JiraSettings | null;
   readonly trello: TrelloSettings | null;
+  readonly zendesk: ZendeskSettings | null;
+  readonly intercom: IntercomSettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
   configured(provider: IntegrationProvider): boolean;
   /** Throws when GitHub isn't configured. */
@@ -116,6 +124,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const gitlab = options.gitlab ?? null;
   const jira = options.jira ?? null;
   const trello = options.trello ?? null;
+  const zendesk = options.zendesk ?? null;
+  const intercom = options.intercom ?? null;
   let app: GithubApp | null = null;
 
   const integrations: Integrations = {
@@ -129,6 +139,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     gitlab,
     jira,
     trello,
+    zendesk,
+    intercom,
     configured(provider) {
       switch (provider) {
         case "github":
@@ -157,6 +169,10 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return jira !== null;
         case "trello":
           return trello !== null;
+        case "zendesk":
+          return zendesk !== null;
+        case "intercom":
+          return intercom !== null;
       }
     },
     githubApp() {
@@ -239,6 +255,14 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Linear's are.
           const access = await trelloAccess(trello, store, conn);
           return trelloCards(cardsOptions(trello, context.publicUrl, conn, dest.config, access.token));
+        }
+        case "zendesk": {
+          if (!zendesk) throw new Error("Zendesk is not configured");
+          return zendeskTickets(zendeskTicketsOptions(zendesk, dest.config, await openToken(zendesk.encryptionKey, conn)));
+        }
+        case "intercom": {
+          if (!intercom) throw new Error("Intercom is not configured");
+          return intercomConversations(conversationsOptions(intercom, dest.config, await openToken(intercom.encryptionKey, conn)));
         }
       }
     },

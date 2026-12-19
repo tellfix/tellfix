@@ -22,6 +22,10 @@ export const FAKE_GITLAB_PORT = 8788;
 export const FAKE_CLICKUP_PORT = 8800;
 /** The fake Trello (backend/scripts/fake-trello.ts). */
 export const FAKE_TRELLO_PORT = 8801;
+/** The fake Zendesk (backend/scripts/fake-zendesk.ts). */
+export const FAKE_ZENDESK_PORT = 8802;
+/** The fake Intercom (backend/scripts/fake-intercom.ts). */
+export const FAKE_INTERCOM_PORT = 8803;
 /** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
  *  and a dashboard in front of it: tests/parts.spec.ts. */
 export const PARTS_API_PORT = 8796;
@@ -54,6 +58,8 @@ export const FAKE_JIRA_APP = { clientId: "fake-jira-client-id", clientSecret: "f
 export const FAKE_SHORTCUT_URL = `http://localhost:${FAKE_SHORTCUT_PORT}`;
 export const FAKE_CLICKUP_URL = `http://localhost:${FAKE_CLICKUP_PORT}`;
 export const FAKE_TRELLO_URL = `http://localhost:${FAKE_TRELLO_PORT}`;
+export const FAKE_ZENDESK_URL = `http://localhost:${FAKE_ZENDESK_PORT}`;
+export const FAKE_INTERCOM_URL = `http://localhost:${FAKE_INTERCOM_PORT}`;
 /** The API token the fake Shortcut accepts. */
 export const FAKE_SHORTCUT_TOKEN = "fake-shortcut-token";
 export const FAKE_GITLAB_URL = `http://localhost:${FAKE_GITLAB_PORT}`;
@@ -64,6 +70,13 @@ export const FAKE_CLICKUP_APP = { clientId: "fake-clickup-client", clientSecret:
 /** The Trello OAuth 2.0 client the fake Trello knows: the backend signs in
  *  as it, and the fake signs its webhooks with the secret. */
 export const FAKE_TRELLO_APP = { clientId: "fake-trello-client", clientSecret: "fake-trello-secret" };
+
+/** The Zendesk OAuth client the fake Zendesk knows: the backend signs in as it. */
+export const FAKE_ZENDESK_APP = { clientId: "zdg-fake-client", clientSecret: "fake-zendesk-secret" };
+
+/** The Intercom app the fake Intercom knows: the backend installs it, and the
+ *  fake signs its webhooks with the secret. */
+export const FAKE_INTERCOM_APP = { clientId: "fake-intercom-client", clientSecret: "fake-intercom-secret" };
 
 /** The Slack app the fake Slack knows: the backend signs in as it, and the
  *  fake signs its events with the same secret. */
@@ -130,6 +143,15 @@ export const backendEnv: Record<string, string> = {
   TRELLO_URL: FAKE_TRELLO_URL,
   TRELLO_CLIENT_ID: FAKE_TRELLO_APP.clientId,
   TRELLO_CLIENT_SECRET: FAKE_TRELLO_APP.clientSecret,
+  // Zendesk goes to the fake, for every subdomain: its sign-in screen, API,
+  // ticket pages, webhooks and triggers.
+  ZENDESK_URL: FAKE_ZENDESK_URL,
+  ZENDESK_CLIENT_ID: FAKE_ZENDESK_APP.clientId,
+  ZENDESK_CLIENT_SECRET: FAKE_ZENDESK_APP.clientSecret,
+  // Intercom goes to the fake: its install screen, API, inbox and webhook.
+  INTERCOM_URL: FAKE_INTERCOM_URL,
+  INTERCOM_CLIENT_ID: FAKE_INTERCOM_APP.clientId,
+  INTERCOM_CLIENT_SECRET: FAKE_INTERCOM_APP.clientSecret,
   // Webhooks go to a receiver on localhost, which a shared deployment refuses.
   WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
 };
