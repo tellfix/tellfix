@@ -24,10 +24,13 @@ Play, pause, seek and mute are built in.
 
 ## Theming
 
-Everything visual is a custom property on `.bb-replay`, with dark defaults:
+Everything visual is a custom property, with dark defaults. Set them on both
+`.bb-replay` and `.bb-replay__error`: the error box sits beside the player, not
+inside it.
 
 ```css
-.bb-replay {
+.bb-replay,
+.bb-replay__error {
   --bb-replay-bg: #0a0a0a;
   --bb-replay-frame-bg: #000;
   --bb-replay-fg: #e5e5e5;

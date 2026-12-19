@@ -116,6 +116,7 @@ function buildIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    assigneeId: row.assigneeId ?? undefined,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,

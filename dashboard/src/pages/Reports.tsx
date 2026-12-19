@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { Camera, ChevronDown, Copy, Mic, Play, Search, Video } from "lucide-react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Camera, ChevronDown, Copy, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssuePriority, IssueTriagePatch } from "@tellfix/shared";
+import type { Issue, IssuePriority, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect } from "../lib/api";
@@ -190,6 +191,36 @@ const ReportRow = memo(function ReportRow({
         )}
       </span>
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        {issue.tags && issue.tags.slice(0, 2).map((tag) => (
+          <span
+            key={tag.id}
+            className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
+          >
+            <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
+            <span className="truncate">{tag.name}</span>
+          </span>
+        ))}
+        {issue.tags && issue.tags.length > 2 && (
+          <span className="text-xs text-muted tabular-nums">+{issue.tags.length - 2}</span>
+        )}
+        {issue.assignee && (
+          <Tip label={`Assigned to ${issue.assignee.name ?? issue.assignee.email}`}>
+            <span className="inline-flex max-w-24 items-center gap-1 truncate text-xs text-muted">
+              <User className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{issue.assignee.name ?? issue.assignee.email}</span>
+            </span>
+          </Tip>
+        )}
+        {issue.unresolvedThreadCount !== undefined && issue.unresolvedThreadCount > 0 && (
+          <Tip label={`${issue.unresolvedThreadCount} unresolved ${issue.unresolvedThreadCount === 1 ? "thread" : "threads"}`}>
+            <span className="flex">
+              <Chip>
+                <MessageSquare className="h-2.5 w-2.5" aria-hidden />
+                <span className="tabular-nums">{issue.unresolvedThreadCount}</span>
+              </Chip>
+            </span>
+          </Tip>
+        )}
         {issue.session && (
           <Chip>
             <Play className="h-2.5 w-2.5" aria-hidden />
@@ -366,6 +397,14 @@ function ReportList({
   );
 }
 
+type FailedProject = { id: string; name: string; error: string };
+
+function partialErrorMessage(failed: FailedProject[], total: number): string {
+  const names = failed.map((p) => p.name).join(", ");
+  const ok = total - failed.length;
+  return `Couldn't load reports for ${names}. Showing reports from ${ok} of ${total} projects.`;
+}
+
 /** How long typing rests before the search lands in `?q=`. */
 const QUERY_WRITE_MS = 300;
 
@@ -427,6 +466,19 @@ export function Reports() {
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
   const featuresOn = has("features");
+  const collaborationOn = has("collaboration");
+  const teamsOn = has("teams");
+  const [collabFilter, setCollabFilter] = useState<{
+    scope: string;
+    assignee: string;
+    tag: string;
+    unresolved: boolean;
+  } | null>(null);
+  const [collabData, setCollabData] = useState<{
+    scope: string;
+    members: TeamMember[];
+    tags: ProjectTag[];
+  } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
   const pickedFilter = params.filter;
@@ -460,9 +512,20 @@ export function Reports() {
     issues?: Issue[];
     reading?: boolean;
     error?: string;
+    failedProjects?: FailedProject[];
   } | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const scope = project?.id ?? ALL_PROJECTS;
+  const scopeRef = useRef(scope);
+  const sofarRef = useRef<{ scope: string; byProject: Map<string, Issue[]> }>({
+    scope: "",
+    byProject: new Map(),
+  });
+  const readRef = useRef<object>({});
+  useEffect(() => {
+    scopeRef.current = scope;
+  }, [scope]);
   const anchorRef = useRef<string | null>(null);
   const visibleIdsRef = useRef<string[]>([]);
   const hasSelectionRef = useRef(false);
@@ -585,16 +648,18 @@ export function Reports() {
     // Each project's reports read so far; the list shows them as they arrive,
     // newest first across projects, and says when older ones are still coming.
     const sofar = new Map<string, Issue[]>();
+    sofarRef.current = { scope, byProject: sofar };
     // A report triaged here while older pages were on their way keeps its
     // change: this read's own earlier list has it.
     const read = {};
-    const show = (reading: boolean) =>
+    readRef.current = read;
+    const show = (reading: boolean, failedProjects: FailedProject[] = []) =>
       setResult((prev) => {
         const listed = new Map(prev?.read === read ? (prev.issues ?? []).map((i) => [i.id, i]) : []);
         const issues = shown.flatMap((p) => sofar.get(p.id) ?? []).map((i) => listed.get(i.id) ?? i);
-        return { scope, read, issues: newestFirst(issues), reading };
+        return { scope, read, issues: newestFirst(issues), reading, failedProjects };
       });
-    Promise.all(
+    void Promise.allSettled(
       shown.map((p) =>
         api
           .listIssues(p.id, {
@@ -610,24 +675,161 @@ export function Reports() {
             sofar.set(p.id, issues);
           }),
       ),
-    )
-      .then(() => {
-        if (!cancelled) show(false);
-      })
-      .catch((e: Error) => {
+    ).then((outcomes) => {
+      if (cancelled) return;
+      const failed: FailedProject[] = [];
+      for (let i = 0; i < outcomes.length; i += 1) {
+        const outcome = outcomes[i];
+        const p = shown[i];
+        if (!outcome || !p || outcome.status === "fulfilled") continue;
         // A 401/402 is already navigating away; rendering it just flashes a
         // red banner over a page that is about to be replaced.
-        if (!cancelled && !isAuthRedirect(e)) setResult({ scope, error: e.message });
-      });
+        if (isAuthRedirect(outcome.reason)) return;
+        const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        failed.push({ id: p.id, name: p.name, error: message });
+        // the banner says this project isn't shown, so its first pages aren't
+        sofar.delete(p.id);
+      }
+      if (shown.length > 0 && failed.length === shown.length) {
+        const firstError = failed[0]?.error ?? "Couldn't load reports.";
+        setResult({
+          scope,
+          error: failed.length === 1 ? firstError : "Couldn't load reports for your projects.",
+        });
+        return;
+      }
+      show(false, failed);
+    });
     return () => {
       cancelled = true;
     };
-  }, [project, projects, scope, featuresOn]);
+  }, [project, projects, scope, featuresOn, attempt]);
+
+  const retryAll = useCallback(() => {
+    setResult(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const retryFailedProjects = useCallback(() => {
+    const failedToRetry = result?.scope === scope ? (result.failedProjects ?? []) : [];
+    if (failedToRetry.length === 0) return;
+    const retryScope = scope;
+    const read = readRef.current;
+    const sofar = sofarRef.current.scope === retryScope ? sofarRef.current.byProject : new Map<string, Issue[]>();
+    sofarRef.current = { scope: retryScope, byProject: sofar };
+    const shown = project ? [project] : projects;
+    const kind = featuresOn ? "bug" : undefined;
+    const stopped = () => scopeRef.current !== retryScope || readRef.current !== read;
+
+    setResult((prev) =>
+      prev?.scope === retryScope ? { ...prev, reading: true, failedProjects: [] } : prev,
+    );
+
+    const show = (reading: boolean, failedProjects: FailedProject[]) =>
+      setResult((prev) => {
+        if (scopeRef.current !== retryScope || readRef.current !== read) return prev;
+        const listed = new Map(prev?.read === read ? (prev.issues ?? []).map((i) => [i.id, i]) : []);
+        const issues = shown.flatMap((p) => sofar.get(p.id) ?? []).map((i) => listed.get(i.id) ?? i);
+        return { scope: retryScope, read, issues: newestFirst(issues), reading, failedProjects };
+      });
+
+    void Promise.allSettled(
+      failedToRetry.map((fp) =>
+        api
+          .listIssues(fp.id, {
+            kind,
+            stopped,
+            onPage: (issues) => {
+              if (stopped()) return;
+              sofar.set(fp.id, issues);
+              show(true, []);
+            },
+          })
+          .then((issues) => {
+            sofar.set(fp.id, issues);
+          }),
+      ),
+    ).then((outcomes) => {
+      if (stopped()) return;
+      const stillFailed: FailedProject[] = [];
+      for (let i = 0; i < outcomes.length; i += 1) {
+        const outcome = outcomes[i];
+        const fp = failedToRetry[i];
+        if (!outcome || !fp || outcome.status === "fulfilled") continue;
+        if (isAuthRedirect(outcome.reason)) return;
+        const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        stillFailed.push({ id: fp.id, name: fp.name, error: message });
+        sofar.delete(fp.id);
+      }
+      show(false, stillFailed);
+    });
+  }, [result, scope, project, projects, featuresOn]);
+
+  // Fetch per-project members and governed tags when viewing a project
+  useEffect(() => {
+    if (!project) return;
+    let cancelled = false;
+    Promise.all([
+      teamsOn ? api.listMembers(project.team.id).catch(() => [] as TeamMember[]) : Promise.resolve([] as TeamMember[]),
+      collaborationOn
+        ? api.listProjectTags(project.id).catch(() => [] as ProjectTag[])
+        : Promise.resolve([] as ProjectTag[]),
+    ]).then(([membersList, tagsList]) => {
+      if (!cancelled) setCollabData({ scope: project.id, members: membersList, tags: tagsList });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project, teamsOn, collaborationOn]);
+
+  const members = useMemo(
+    () => (project && collabData?.scope === project.id ? collabData.members : []),
+    [project, collabData],
+  );
+  const projectTags = useMemo(
+    () => (project && collabData?.scope === project.id ? collabData.tags : []),
+    [project, collabData],
+  );
+  const activeCollab = collabFilter?.scope === scope ? collabFilter : null;
+  const assigneeFilter = activeCollab?.assignee ?? "all";
+  const tagFilter = activeCollab?.tag ?? "all";
+  const unresolvedOnly = activeCollab?.unresolved ?? false;
+  const setAssigneeFilter = useCallback(
+    (assignee: string) =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee,
+        tag: prev?.scope === scope ? prev.tag : "all",
+        unresolved: prev?.scope === scope ? prev.unresolved : false,
+      })),
+    [scope],
+  );
+  const setTagFilter = useCallback(
+    (tag: string) =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee: prev?.scope === scope ? prev.assignee : "all",
+        tag,
+        unresolved: prev?.scope === scope ? prev.unresolved : false,
+      })),
+    [scope],
+  );
+  const toggleUnresolvedOnly = useCallback(
+    () =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee: prev?.scope === scope ? prev.assignee : "all",
+        tag: prev?.scope === scope ? prev.tag : "all",
+        unresolved: prev?.scope === scope ? !prev.unresolved : true,
+      })),
+    [scope],
+  );
 
   const current = result?.scope === scope ? result : null;
   const issues = current?.issues ?? null;
   const bulk = bulkState?.scope === scope ? bulkState : { busy: false, error: null };
   const error = current?.error ?? null;
+  const failedProjects = current?.failedProjects ?? [];
   const projectNames = useMemo(
     () => (project ? undefined : new Map(projects.map((p) => [p.id, p.name]))),
     [project, projects],
@@ -707,15 +909,22 @@ export function Reports() {
   const filtered = useMemo(() => {
     if (!priorityIssues) return null;
     const q = query.trim().toLowerCase();
-    if (!q && active.key === "all") return priorityIssues;
+    const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
+    if (!q && active.key === "all" && !hasCollabFilter) return priorityIssues;
     const { match: matchesFilter } = active;
     return priorityIssues.filter((issue) => {
       if (!matchesFilter(issue)) return false;
+      if (assigneeFilter === "unassigned" && issue.assigneeId) return false;
+      if (assigneeFilter !== "all" && assigneeFilter !== "unassigned" && issue.assigneeId !== assigneeFilter) {
+        return false;
+      }
+      if (tagFilter !== "all" && !(issue.tags ?? []).some((t) => t.id === tagFilter)) return false;
+      if (unresolvedOnly && !(issue.unresolvedThreadCount && issue.unresolvedThreadCount > 0)) return false;
       if (!q) return true;
       const indexed = issueIndex.get(issue.id);
       return indexed ? indexed.searchHaystack.includes(q) : matchesIssue(issue, q);
     });
-  }, [priorityIssues, active, query, issueIndex]);
+  }, [priorityIssues, active, query, issueIndex, assigneeFilter, tagFilter, unresolvedOnly]);
   const visible = useMemo(
     () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
     [filtered, sort],
@@ -822,14 +1031,12 @@ export function Reports() {
 
   if (error) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <p className="text-sm text-error">{error}</p>
-      </div>
+      <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />
     );
   }
 
   // All view with nothing anywhere: no snippet (it's per-project).
-  if (!project && issues && issues.length === 0) {
+  if (!project && issues && issues.length === 0 && failedProjects.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 py-16">
         <EmptyState icon={<Camera />} title="No reports yet">
@@ -880,6 +1087,8 @@ export function Reports() {
             priority: item.priority,
             closeReason: item.closeReason,
             duplicateOf: item.duplicateOf,
+            assigneeId: item.assigneeId,
+            tags: item.tags,
           },
         },
       ];
@@ -913,8 +1122,8 @@ export function Reports() {
     setTicks({ scope: applyScope, ids: new Set() });
     setBulk(null);
 
-    // Puts back each report's own status, priority and close reason, as they
-    // were before this change, on whatever list is on screen by then.
+    // Puts back each report's own status, priority, close reason, assignee and
+    // tags, as they were before this change, on whatever list is on screen by then.
     let undoing = false;
     const undo = async () => {
       if (undoing) return;
@@ -1024,6 +1233,15 @@ export function Reports() {
           )}
         </div>
 
+        {failedProjects.length > 0 && (
+          <LoadError
+            variant="inline"
+            message={partialErrorMessage(failedProjects, project ? 1 : projects.length)}
+            onRetry={retryFailedProjects}
+            className="mt-4"
+          />
+        )}
+
         {triageOn && scoped && scoped.length > 0 && (
           <div className="mt-5 flex flex-wrap items-center gap-1">
             {TRIAGE_TABS.map((t) => (
@@ -1042,7 +1260,50 @@ export function Reports() {
                 {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
               </button>
             ))}
-            <div className="ml-auto flex items-center gap-2 pb-1">
+            <div className="ml-auto flex flex-wrap items-center gap-2 pb-1">
+              {collaborationOn && project && members.length > 0 && (
+                <Select
+                  aria-label="Filter by assignee"
+                  value={assigneeFilter}
+                  onValueChange={setAssigneeFilter}
+                  align="end"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "all", label: "All assignees" },
+                    { value: "unassigned", label: "Unassigned" },
+                    ...members.map((m) => ({ value: m.userId, label: m.name ?? m.email })),
+                  ]}
+                />
+              )}
+              {collaborationOn && project && projectTags.length > 0 && (
+                <Select
+                  aria-label="Filter by tag"
+                  value={tagFilter}
+                  onValueChange={setTagFilter}
+                  align="end"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "all", label: "All tags" },
+                    ...projectTags.map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                />
+              )}
+              {collaborationOn && (
+                <button
+                  type="button"
+                  aria-pressed={unresolvedOnly}
+                  onClick={toggleUnresolvedOnly}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
+                    unresolvedOnly
+                      ? "bg-interactive-hover text-emphasis"
+                      : "text-muted hover:text-emphasis",
+                  )}
+                >
+                  <MessageSquare className="size-3" aria-hidden />
+                  Unresolved
+                </button>
+              )}
               <DropdownMenu>
                 <DropdownMenuTrigger
                   className={cn(
@@ -1119,7 +1380,7 @@ export function Reports() {
               Loading older reports…
             </p>
           )}
-          {visible && visible.length === 0 && !current?.reading && (
+          {visible && visible.length === 0 && !current?.reading && failedProjects.length === 0 && (
             <p className="pb-4 pt-10 text-center text-sm text-muted">
               {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                 ? "No projects ticked - pick some in the Projects filter."
@@ -1138,6 +1399,8 @@ export function Reports() {
           total={visible?.length ?? 0}
           busy={bulk.busy}
           error={bulk.error}
+          members={project ? members : undefined}
+          tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
           onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
