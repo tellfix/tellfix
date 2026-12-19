@@ -1,4 +1,4 @@
-import { index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type {
   CapturedMetadata,
   CrashSummary,
@@ -142,4 +142,25 @@ export const ingestKeys = pgTable(
       .defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.projectId, t.key] }), index("ingest_keys_issue_idx").on(t.issueId)],
+);
+
+// Revocable per-report guest share links. Only the SHA-256 hash of the token
+// is stored; revoking keeps the row for auditing. Deleting the issue cascades.
+export const issueShares = pgTable(
+  "issue_shares",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    issueId: text("issue_id")
+      .notNull()
+      .references(() => issues.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    includeReporter: boolean("include_reporter").notNull().default(false),
+    createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
+  },
+  (t) => [index("issue_shares_issue_id_idx").on(t.issueId)],
 );

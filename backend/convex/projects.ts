@@ -122,6 +122,11 @@ export const remove = serverMutation({
         .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
         .collect();
       for (const event of events) await ctx.db.delete(event._id);
+      const shares = await ctx.db
+        .query("issueShares")
+        .withIndex("by_issue", (q) => q.eq("issueId", issue.id))
+        .collect();
+      for (const share of shares) await ctx.db.delete(share._id);
       await clearDuplicatesOf(ctx.db, issue.id);
       await ctx.db.delete(issue._id);
     }

@@ -93,7 +93,16 @@ describe("optional modules", () => {
     const me = await makeUser();
     const res = await build({}).request("/api/me", { headers: { cookie: await authCookie(me.id) } });
     const body = (await res.json()) as Me;
-    expect(body.modules).toEqual(["teams", "triage", "features", "integrations", "billing", "tokens", "reviewLinks"]);
+    expect(body.modules).toEqual([
+      "teams",
+      "triage",
+      "features",
+      "integrations",
+      "billing",
+      "tokens",
+      "reviewLinks",
+      "shares",
+    ]);
     expect(body.via).toBe("session");
   });
 
@@ -123,6 +132,7 @@ describe("optional modules", () => {
       ["GET", `/api/projects/${project.id}/destinations`],
       ["GET", `/api/integrations?teamId=${project.teamId}`],
       ["GET", `/api/projects/${project.id}/review-links`],
+      ["GET", `/api/issues/${issue.id}/share`],
     ];
     for (const [method, path] of gone) {
       const res = await app.request(path, { method, headers: json, body: method === "GET" ? undefined : "{}" });

@@ -1,0 +1,96 @@
+import { v } from "convex/values";
+
+import type { DatabaseReader } from "./_generated/server";
+import { newestFirst, serverMutation, serverQuery, strip } from "./lib/server.ts";
+import { nullable } from "./validators.ts";
+
+// Store.shares: per-report revocable guest share links. See src/store/types.ts
+// for the contract. Times are epoch milliseconds.
+
+async function activeForIssue(db: DatabaseReader, issueId: string) {
+  const rows = await db
+    .query("issueShares")
+    .withIndex("by_issue", (q) => q.eq("issueId", issueId))
+    .collect();
+  const active = rows.filter((r) => r.revokedAt === null);
+  return newestFirst(active)[0] ?? null;
+}
+
+export const create = serverMutation({
+  args: {
+    issueId: v.string(),
+    tokenHash: v.string(),
+    includeReporter: v.boolean(),
+    createdBy: nullable(v.string()),
+    expiresAt: nullable(v.number()),
+    now: v.number(),
+  },
+  handler: async (ctx, { now, ...input }) => {
+    const existing = await ctx.db
+      .query("issueShares")
+      .withIndex("by_issue", (q) => q.eq("issueId", input.issueId))
+      .collect();
+    for (const row of existing) {
+      if (row.revokedAt === null) {
+        await ctx.db.patch(row._id, { revokedAt: now });
+      }
+    }
+    const record = {
+      ...input,
+      id: crypto.randomUUID(),
+      createdAt: Date.now(),
+      revokedAt: null,
+    };
+    await ctx.db.insert("issueShares", record);
+    return record;
+  },
+});
+
+export const getForIssue = serverQuery({
+  args: { issueId: v.string() },
+  handler: async (ctx, { issueId }) => {
+    const row = await activeForIssue(ctx.db, issueId);
+    return row ? strip(row) : null;
+  },
+});
+
+export const findByTokenHash = serverQuery({
+  args: { tokenHash: v.string() },
+  handler: async (ctx, { tokenHash }) => {
+    const row = await ctx.db
+      .query("issueShares")
+      .withIndex("by_hash", (q) => q.eq("tokenHash", tokenHash))
+      .unique();
+    return row ? strip(row) : null;
+  },
+});
+
+export const updateForIssue = serverMutation({
+  args: {
+    issueId: v.string(),
+    includeReporter: v.optional(v.boolean()),
+    hasExpiresAt: v.boolean(),
+    expiresAt: nullable(v.number()),
+  },
+  handler: async (ctx, { issueId, includeReporter, hasExpiresAt, expiresAt }) => {
+    const row = await activeForIssue(ctx.db, issueId);
+    if (!row) return null;
+    const patch: { includeReporter?: boolean; expiresAt?: number | null } = {};
+    if (includeReporter !== undefined) patch.includeReporter = includeReporter;
+    if (hasExpiresAt) patch.expiresAt = expiresAt;
+    if (Object.keys(patch).length > 0) {
+      await ctx.db.patch(row._id, patch);
+    }
+    return { ...strip(row), ...patch };
+  },
+});
+
+export const revokeForIssue = serverMutation({
+  args: { issueId: v.string(), at: v.number() },
+  handler: async (ctx, { issueId, at }) => {
+    const row = await activeForIssue(ctx.db, issueId);
+    if (!row) return null;
+    await ctx.db.patch(row._id, { revokedAt: at });
+    return { ...strip(row), revokedAt: at };
+  },
+});

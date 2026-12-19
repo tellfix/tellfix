@@ -34,6 +34,7 @@ const TABLES: TableNames[] = [
   "deviceGrants",
   "shopifyShops",
   "reviewLinks",
+  "issueShares",
   "rateLimits",
   "files",
 ];

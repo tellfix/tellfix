@@ -12,6 +12,7 @@ import {
   integrationConnections,
   issueEvents,
   issues,
+  issueShares,
   projectDestinations,
   projects,
   reviewLinks,
@@ -1275,6 +1276,61 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async setRequired(projectId, required) {
         await db.update(projects).set({ reviewLinksOnly: required }).where(eq(projects.id, projectId));
+      },
+    },
+
+    shares: {
+      async create(input, now) {
+        return db.transaction(async (tx) => {
+          await tx
+            .update(issueShares)
+            .set({ revokedAt: now })
+            .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
+          const [row] = await tx.insert(issueShares).values(input).returning();
+          if (!row) throw new Error("issue share insert returned no row");
+          return row;
+        });
+      },
+      async getForIssue(issueId) {
+        const [row] = await db
+          .select()
+          .from(issueShares)
+          .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+          .orderBy(desc(issueShares.createdAt), desc(issueShares.id))
+          .limit(1);
+        return row ?? null;
+      },
+      async findByTokenHash(tokenHash) {
+        const [row] = await db.select().from(issueShares).where(eq(issueShares.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async updateForIssue(issueId, patch) {
+        const set: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+        if (patch.includeReporter !== undefined) set.includeReporter = patch.includeReporter;
+        if (patch.expiresAt !== undefined) set.expiresAt = patch.expiresAt;
+        if (Object.keys(set).length === 0) {
+          const [row] = await db
+            .select()
+            .from(issueShares)
+            .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+            .orderBy(desc(issueShares.createdAt), desc(issueShares.id))
+            .limit(1);
+          return row ?? null;
+        }
+        const [row] = await db
+          .update(issueShares)
+          .set(set)
+          .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+          .returning();
+        return row ?? null;
+      },
+      async revokeForIssue(issueId, at) {
+        const [row] = await db
+          .update(issueShares)
+          .set({ revokedAt: at })
+          .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+          .returning();
+        return row ?? null;
       },
     },
 

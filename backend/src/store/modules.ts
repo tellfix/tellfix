@@ -12,6 +12,7 @@ export const STORE_MODULES = [
   "tokens",
   "shopify",
   "reviewLinks",
+  "shares",
   "rateLimits",
   "retention",
 ] as const satisfies readonly StoreModule[];

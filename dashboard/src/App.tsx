@@ -16,6 +16,7 @@ import { Login } from "./pages/Login";
 import { Report } from "./pages/Report";
 import { Reports } from "./pages/Reports";
 import { Settings } from "./pages/Settings";
+import { SharedReport } from "./pages/SharedReport";
 import { StandaloneTeam, Team } from "./pages/Team";
 import { Tokens } from "./pages/Tokens";
 
@@ -27,6 +28,10 @@ export const router = createBrowserRouter([
         <Login />
       </GuestOnly>
     ),
+  },
+  {
+    path: "/share/:token",
+    element: <SharedReport />,
   },
   {
     element: <ProtectedRoute />,

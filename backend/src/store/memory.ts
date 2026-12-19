@@ -1,5 +1,5 @@
 import { issueFilter } from "../lib/issue-search.ts";
-import type { IdempotencyKey, IssueCursor, IssueRecord, ProjectRecord, Store } from "./types.ts";
+import type { IdempotencyKey, IssueCursor, IssueRecord, IssueShareRecord, ProjectRecord, Store } from "./types.ts";
 
 /**
  * A store of only the core, kept in memory: the reference for what the core
@@ -11,6 +11,7 @@ export function createMemoryStore(): Store {
   // Newest first, as the lists return them.
   const projects: ProjectRecord[] = [];
   const issues: IssueRecord[] = [];
+  const shares: IssueShareRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
   const keyOf = (projectId: string, key: string) => `${projectId} ${key}`;
@@ -68,8 +69,10 @@ export function createMemoryStore(): Store {
         return copyProject(row);
       },
       async delete(id) {
+        const removedIssueIds = new Set(issues.filter((i) => i.projectId === id).map((i) => i.id));
         remove(projects, (p) => p.id === id);
         remove(issues, (i) => i.projectId === id);
+        remove(shares, (s) => removedIssueIds.has(s.issueId));
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
       },
     },
@@ -157,6 +160,52 @@ export function createMemoryStore(): Store {
         }
       },
     },
+
+    shares: {
+      async create(input, now) {
+        if (!issues.some((i) => i.id === input.issueId)) throw new Error(`no issue ${input.issueId}`);
+        if (shares.some((s) => s.tokenHash === input.tokenHash)) throw new Error("share token hash already in use");
+        for (const existing of shares) {
+          if (existing.issueId === input.issueId && existing.revokedAt === null) {
+            existing.revokedAt = new Date(now);
+          }
+        }
+        const row: IssueShareRecord = {
+          ...input,
+          id: crypto.randomUUID(),
+          createdAt: new Date(),
+          expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+          revokedAt: null,
+        };
+        shares.unshift(row);
+        return copyShare(row);
+      },
+      async getForIssue(issueId) {
+        return maybe(
+          shares.find((s) => s.issueId === issueId && s.revokedAt === null),
+          copyShare,
+        );
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(
+          shares.find((s) => s.tokenHash === tokenHash),
+          copyShare,
+        );
+      },
+      async updateForIssue(issueId, patch) {
+        const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
+        if (!row) return null;
+        if (patch.includeReporter !== undefined) row.includeReporter = patch.includeReporter;
+        if (patch.expiresAt !== undefined) row.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
+        return copyShare(row);
+      },
+      async revokeForIssue(issueId, at) {
+        const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
+        if (!row) return null;
+        row.revokedAt = new Date(at);
+        return copyShare(row);
+      },
+    },
   };
 }
 
@@ -176,6 +225,15 @@ function copyProject(row: ProjectRecord): ProjectRecord {
 
 function copyIssue(row: IssueRecord): IssueRecord {
   return structuredClone(row);
+}
+
+function copyShare(row: IssueShareRecord): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: row.expiresAt ? new Date(row.expiresAt) : null,
+    revokedAt: row.revokedAt ? new Date(row.revokedAt) : null,
+  };
 }
 
 function remove<T>(rows: T[], match: (row: T) => boolean): void {

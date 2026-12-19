@@ -18,6 +18,7 @@ function dashboardModules({ store, billing }: Deps): BackendModule[] {
   if (billing && billingConfigured(billing.dodo)) modules.push("billing");
   if (store.tokens) modules.push("tokens");
   if (store.reviewLinks) modules.push("reviewLinks");
+  if (store.shares) modules.push("shares");
   return modules;
 }
 

@@ -27,8 +27,13 @@ describe("modulesFrom", () => {
     expect(modulesFrom(null).has("reviewLinks")).toBe(false);
   });
 
+  it("has shares only when the backend says so", () => {
+    expect(modulesFrom({ modules: ["shares"] }).has("shares")).toBe(true);
+    expect(modulesFrom(null).has("shares")).toBe(false);
+  });
+
   it("knows every part, so a failed /api/me can assume them all", () => {
-    expect(EVERY_MODULE).toEqual([...ALL_MODULES, "tokens", "reviewLinks"]);
+    expect(EVERY_MODULE).toEqual([...ALL_MODULES, "tokens", "reviewLinks", "shares"]);
   });
 
   it("ignores modules this dashboard doesn't know", () => {

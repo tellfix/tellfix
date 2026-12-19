@@ -9,6 +9,7 @@ import type {
   BillingState,
   CreatedApiToken,
   CreatedInvite,
+  CreatedIssueShare,
   CreatedReviewLink,
   Delivery,
   DestinationInputs,
@@ -23,6 +24,9 @@ import type {
   InviteRole,
   Issue,
   IssueEvent,
+  IssueShare,
+  IssueSharePatch,
+  IssueShareState,
   IssueTriagePatch,
   GitlabProject,
   JiraIssueType,
@@ -37,6 +41,7 @@ import type {
   Project,
   ReviewLink,
   ReviewLinks,
+  SharedIssue,
   ProjectDestination,
   ClickupList,
   ClickupListDetail,
@@ -198,8 +203,12 @@ async function listIssues(
 /** A report's stored file, as text, by the link the report gave. Not an API
  *  call: the link is presigned, or (with local storage) behind the session
  *  cookie, so a failure is the file's, never a reason to sign in again. */
-export async function fileText(url: string, signal?: AbortSignal): Promise<string> {
-  const res = await fetch(url, { credentials: "include", signal });
+export async function fileText(
+  url: string,
+  signal?: AbortSignal,
+  credentials: RequestCredentials = "include",
+): Promise<string> {
+  const res = await fetch(url, { credentials, signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }
@@ -208,6 +217,9 @@ export const api = {
   // Public: the login page reads it before anyone is signed in. A backend
   // older than this endpoint answers 401, which must not redirect.
   getSignInOptions: () => req<SignInOptions>("/api/sign-in-options", undefined, { redirects: false }),
+  /** Public guest report view: no cookies and never redirects to /login or /billing. */
+  getSharedIssue: (token: string) =>
+    req<SharedIssue>(`/api/shared/${encodeURIComponent(token)}`, { credentials: "omit" }, { redirects: false }),
   /** The signed-in Account, and which optional parts this backend has. */
   getMe: () => req<Partial<Me>>("/api/me"),
   listProjects: () => req<Project[]>("/api/projects"),
@@ -517,6 +529,21 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ required }),
     }),
+
+  // Per-report guest share links.
+  getIssueShare: (issueId: string) => req<IssueShareState>(`/api/issues/${issueId}/share`),
+  createIssueShare: (issueId: string, input: { includeReporter?: boolean; expiresInDays?: number | null } = {}) =>
+    req<{ share: CreatedIssueShare }>(`/api/issues/${issueId}/share`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateIssueShare: (issueId: string, patch: IssueSharePatch) =>
+    req<{ share: IssueShare }>(`/api/issues/${issueId}/share`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  revokeIssueShare: (issueId: string) =>
+    req<{ revoked: boolean }>(`/api/issues/${issueId}/share`, { method: "DELETE" }),
 
   getBillingState: () => req<BillingState>("/api/billing/subscription"),
   /** Returns the hosted Dodo checkout url to send the browser to. */

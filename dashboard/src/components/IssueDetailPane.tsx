@@ -23,6 +23,7 @@ import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
 import { IssueTrail } from "./IssueTrail";
 import { ReporterCard } from "./IssueReporter";
 import { IssueSentry } from "./IssueSentry";
+import { ShareLinkPopover } from "./ShareLinkPopover";
 import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { PriorityMenu, StatusMenu } from "./TriageControls";
@@ -83,7 +84,7 @@ function TriageBar({
 }) {
   const done = issue.status === "resolved" || issue.status === "closed";
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <StatusMenu status={issue.status} closeReason={issue.closeReason ?? undefined} onChange={onChange} disabled={busy} shortcut="s" />
       <PriorityMenu priority={issue.priority} onChange={onChange} disabled={busy} shortcut="p" />
       {issue.status === "closed" && issue.closeReason && (
@@ -525,14 +526,21 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {triageOn && (
-          <TriageBar
-            issue={issue}
-            busy={triage.busy}
-            error={triage.error}
-            onChange={(patch) => void changeTriage(patch)}
-            onQuick={quickTriage}
-          />
+        {(triageOn || has("shares")) && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            {triageOn ? (
+              <TriageBar
+                issue={issue}
+                busy={triage.busy}
+                error={triage.error}
+                onChange={(patch) => void changeTriage(patch)}
+                onQuick={quickTriage}
+              />
+            ) : (
+              <div />
+            )}
+            {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
+          </div>
         )}
         <SimilarReports
           key={issue.id}

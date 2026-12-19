@@ -7,10 +7,12 @@ import type {
   IntegrationConnection,
   Issue,
   IssueEvent,
+  IssueShare,
   Project,
   ProjectDestination,
   ProjectTeam,
   ReviewLink,
+  SharedIssue,
   Team,
   TeamInvite,
   TeamMember,
@@ -20,6 +22,8 @@ import type {
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
+import type { ResolvedOptions } from "../deps.ts";
+import { publicFileUrl } from "./public-files.ts";
 import type { Storage } from "../storage/types.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type {
@@ -31,6 +35,7 @@ import type {
   IssueEventRecord as IssueEventRow,
   FeatureRecord as FeatureRow,
   IssueRecord as IssueRow,
+  IssueShareRecord as IssueShareRow,
   ProjectRecord as ProjectRow,
   ReviewLinkRecord as ReviewLinkRow,
   TeamInviteRecord as TeamInviteRow,
@@ -314,5 +319,79 @@ export function toReviewLink(row: ReviewLinkRow): ReviewLink {
     ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
     ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
     ...(row.lastUsedAt && { lastUsedAt: row.lastUsedAt.toISOString() }),
+  };
+}
+
+/** A report share link as the team sees it: never its token hash. */
+export function toIssueShare(row: IssueShareRow): IssueShare {
+  return {
+    id: row.id,
+    issueId: row.issueId,
+    includeReporter: row.includeReporter,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
+    ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
+  };
+}
+
+/** Read-only guest report payload: rewrites all media URLs to cookieless
+ *  signed `/f/:token` links, omits internal deliveries and triage pointers,
+ *  and strips reporter PII (identity, custom fields, reviewLink) unless
+ *  `includeReporter` is true. */
+export function toSharedIssue(
+  row: IssueRow,
+  project: Pick<ProjectRow, "name" | "sentryOrg">,
+  options: Pick<ResolvedOptions, "publicUrl" | "secret">,
+  includeReporter: boolean,
+): SharedIssue {
+  const fileUrl = (key: string) => publicFileUrl(options, key);
+  const sentry = issueSentry(row.metadata, project.sentryOrg);
+
+  const metadata = includeReporter
+    ? row.metadata
+    : (() => {
+        const { identity: _id, fields: _fields, reviewLink: _review, ...rest } = row.metadata;
+        return rest;
+      })();
+
+  return {
+    id: row.id,
+    projectName: project.name,
+    createdAt: row.createdAt.toISOString(),
+    status: row.status,
+    priority: row.priority,
+    closeReason: row.closeReason ?? undefined,
+    statusChangedAt: row.statusChangedAt?.toISOString(),
+    kind: row.kind,
+    importance: row.importance ?? undefined,
+    text: row.text ?? undefined,
+    screenshot: row.screenshotKey ? { key: row.screenshotKey, url: fileUrl(row.screenshotKey) } : undefined,
+    crop: row.cropKey ? { key: row.cropKey, url: fileUrl(row.cropKey) } : undefined,
+    video: row.videoKey
+      ? {
+          key: row.videoKey,
+          url: fileUrl(row.videoKey),
+          mime: row.videoMime ?? "video/webm",
+          transcript: row.videoTranscript ?? undefined,
+          transcriptStatus: row.videoTranscriptStatus ?? undefined,
+        }
+      : undefined,
+    session: row.sessionKey ? { key: row.sessionKey, url: fileUrl(row.sessionKey) } : undefined,
+    events: row.eventsKey ? { key: row.eventsKey, url: fileUrl(row.eventsKey) } : undefined,
+    crash: row.crash && row.crashKey ? { ...row.crash, key: row.crashKey, url: fileUrl(row.crashKey) } : undefined,
+    audio: row.audioKey
+      ? {
+          key: row.audioKey,
+          url: fileUrl(row.audioKey),
+          mime: row.audioMime ?? "application/octet-stream",
+          transcript: row.audioTranscript ?? undefined,
+          transcriptStatus: row.audioTranscriptStatus ?? undefined,
+        }
+      : undefined,
+    region: row.region ?? undefined,
+    metadata,
+    ...(sentry && { sentry }),
+    ...(row.importSource !== null &&
+      row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
   };
 }
