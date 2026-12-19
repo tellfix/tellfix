@@ -430,6 +430,7 @@ export function App({
             onCancel={requestDismiss}
             onSubmit={(text, audio) => void send({ text, audio })}
             onDirtyChange={setFormDirty}
+            persistDraft
             caption={caption}
           />
         </div>
@@ -448,6 +449,7 @@ export function App({
               void send({ text, audio, kind: "feature", importance })
             }
             onDirtyChange={setFormDirty}
+            persistDraft
             caption={caption}
           />
         </div>

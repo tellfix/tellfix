@@ -35,6 +35,10 @@ export interface FeatureComposerProps {
   caption?: string;
   /** Called when the form's unsaved-input state changes. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Persist typed text and importance in `sessionStorage` across reloads. Off
+   *  for standalone screens; the built-in widget flow enables it and clears
+   *  storage on submit or confirmed discard. */
+  persistDraft?: boolean;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -50,8 +54,9 @@ export function FeatureComposer({
   onSubmit,
   caption,
   onDirtyChange,
+  persistDraft = false,
 }: FeatureComposerProps) {
-  const [restored] = useState(() => loadStoredDraft("feature"));
+  const [restored] = useState(() => (persistDraft ? loadStoredDraft("feature") : null));
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
@@ -74,13 +79,13 @@ export function FeatureComposer({
 
   const handleTextChange = (next: string) => {
     setText(next);
-    saveStoredDraft({ kind: "feature", text: next, importance });
+    if (persistDraft) saveStoredDraft({ kind: "feature", text: next, importance });
   };
 
   const toggleImportance = (value: Importance) => {
     const next = importance === value ? undefined : value;
     setImportance(next);
-    saveStoredDraft({ kind: "feature", text, importance: next });
+    if (persistDraft) saveStoredDraft({ kind: "feature", text, importance: next });
   };
 
   const canSend = !voiceBusy && (!!text.trim() || !!audio);

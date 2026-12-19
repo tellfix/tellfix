@@ -166,6 +166,7 @@ describe("the exported screens", () => {
     act(() => typeInto(container.querySelector("textarea")!, "The total is wrong"));
     act(() => button("Send")?.click());
     expect(onSubmit).toHaveBeenCalledWith("The total is wrong", null);
+    expect(sessionStorage.getItem("tellfix:draft")).toBeNull();
   });
 
   it("Composer skips the mic when the recording already caught the user's voice", () => {
@@ -195,6 +196,7 @@ describe("the exported screens", () => {
     act(() => button("Send idea")?.click());
     expect(onScreenshot).toHaveBeenCalledTimes(1);
     expect(onSubmit).toHaveBeenCalledWith("Dark mode", null, "critical");
+    expect(sessionStorage.getItem("tellfix:draft")).toBeNull();
   });
 
   it("Result says thanks and closes itself; an error waits to be dismissed", () => {

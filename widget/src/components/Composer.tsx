@@ -29,6 +29,10 @@ export interface ComposerProps {
   caption?: string;
   /** Called when the form's unsaved-input state changes. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Persist typed text in `sessionStorage` across reloads. Off for standalone
+   *  screens; the built-in widget flow enables it and clears storage on submit
+   *  or confirmed discard. */
+  persistDraft?: boolean;
 }
 
 export function Composer({
@@ -42,8 +46,9 @@ export function Composer({
   onSubmit,
   caption,
   onDirtyChange,
+  persistDraft = false,
 }: ComposerProps) {
-  const [initialText] = useState(() => loadStoredDraft("bug")?.text ?? "");
+  const [initialText] = useState(() => (persistDraft ? (loadStoredDraft("bug")?.text ?? "") : ""));
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   // The record flow already captures voice, so the composer only offers a mic
@@ -69,7 +74,7 @@ export function Composer({
 
   const handleTextChange = (next: string) => {
     setText(next);
-    saveStoredDraft({ kind: "bug", text: next });
+    if (persistDraft) saveStoredDraft({ kind: "bug", text: next });
   };
 
   const canSend =
