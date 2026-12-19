@@ -11,7 +11,7 @@ export type Embedder = (text: string, opts: { apiKey: string; signal?: AbortSign
 
 /** Dimensions asked of the model: enough to tell reports apart, small enough
  *  that a project's open reports are cheap to read back and compare. */
-export const EMBEDDING_DIMENSIONS = 256;
+const EMBEDDING_DIMENSIONS = 256;
 
 /** OpenAI's small embedding model, billed to the project's own key. */
 export const openAiEmbedder: Embedder = async (text, { apiKey, signal }) => {
@@ -26,7 +26,7 @@ export const openAiEmbedder: Embedder = async (text, { apiKey, signal }) => {
 };
 
 /** What ties a sealed AI key to its project: copied onto another, it won't open. */
-export function projectKeyContext(projectId: string): string {
+function projectKeyContext(projectId: string): string {
   return `ai:${projectId}`;
 }
 

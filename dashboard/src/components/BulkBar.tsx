@@ -16,17 +16,22 @@ import { PriorityMenu, StatusMenu } from "./TriageControls";
  */
 export function BulkBar({
   count,
+  total,
   busy,
   error,
   onApply,
+  onSelectAll,
   onClear,
   returnFocus,
 }: {
   /** Ticked rows in view. Zero closes the bar. */
   count: number;
+  /** Visible rows in the current view, for Select all / Deselect all. */
+  total?: number;
   busy: boolean;
   error: string | null;
   onApply: (patch: IssueTriagePatch) => void;
+  onSelectAll?: () => void;
   onClear: () => void;
   /** Where focus goes if it was on the bar when the bar closed. */
   returnFocus: () => HTMLElement | null | undefined;
@@ -35,6 +40,7 @@ export function BulkBar({
   // Hidden, it still says what it said, not "0 selected".
   const [shown, setShown] = useState(count);
   if (open && count !== shown) setShown(count);
+  const allSelected = total !== undefined && total > 0 && count >= total;
 
   // Inert drops focus to <body>; a keyboard user who pressed Clear carries on
   // from the list instead of from the top of the page.
@@ -66,9 +72,19 @@ export function BulkBar({
           open ? "pointer-events-auto" : "invisible",
         )}
       >
-        <span className="order-1 shrink-0 text-xs text-emphasis">
+        <span className="order-1 shrink-0 whitespace-nowrap text-xs text-emphasis">
           <span className="tabular-nums">{shown}</span> selected
         </span>
+        {onSelectAll && total !== undefined && total > 0 && (
+          <button
+            type="button"
+            onClick={allSelected ? onClear : onSelectAll}
+            disabled={busy}
+            className="order-1 shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+          >
+            {allSelected ? "Deselect all" : "Select all"}
+          </button>
+        )}
         <div className="order-3 flex w-full flex-wrap items-center gap-2 sm:order-2 sm:w-auto sm:flex-nowrap">
           <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
           <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
@@ -85,7 +101,7 @@ export function BulkBar({
           type="button"
           onClick={onClear}
           disabled={busy}
-          className="order-2 ml-auto shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
+          className="order-2 ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
         >
           Clear
         </button>

@@ -1,15 +1,24 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import type { Issue } from "@tellfix/shared";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Issue } from "@tellfix/shared";
 
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
+import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const replayControl = vi.hoisted(() => ({ shouldThrow: false }));
+vi.mock("@tellfix/replay", () => ({
+  SessionReplay: () => {
+    if (replayControl.shouldThrow) throw new Error("Replay crashed");
+    return <div data-testid="replay-ok">Replay mounted</div>;
+  },
+}));
 
 const TEST_MODULES = new Set(ALL_MODULES);
 const roots: Root[] = [];
@@ -18,103 +27,269 @@ afterEach(() => {
   act(() => {
     for (const r of roots.splice(0)) r.unmount();
   });
+  replayControl.shouldThrow = false;
+  forgetIssue("iss_cached");
+  forgetIssue("iss_poll");
+  forgetIssue("iss_err");
+  forgetIssue("iss_replay");
+  vi.useRealTimers();
   vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
-function makeIssue(text: string): Issue {
+function makeIssue(id: string, overrides: Partial<Issue> = {}): Issue {
   return {
-    id: "iss_note_1",
-    projectId: "proj_1",
-    createdAt: "2026-07-01T12:00:00.000Z",
+    id,
+    projectId: "p1",
+    createdAt: "2026-07-01T00:00:00.000Z",
     status: "new",
-    priority: "none",
+    priority: "medium",
     kind: "bug",
-    text,
+    text: "Checkout button unresponsive",
     metadata: {
       url: "https://app.example.com/checkout",
       title: "Checkout",
-      viewport: { width: 390, height: 844 },
+      viewport: { width: 1280, height: 720 },
       devicePixelRatio: 2,
-      userAgent: "Mozilla/5.0",
+      userAgent: "test",
       language: "en-US",
       timezone: "UTC",
       consoleErrors: [],
     },
+    ...overrides,
   };
 }
 
-async function mountDetail(text: string) {
-  const issue = makeIssue(text);
-  vi.spyOn(api, "getIssue").mockResolvedValue(issue);
-  vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
 
+function renderPane(issueId: string) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-
-  await act(async () => {
+  act(() => {
     root.render(
       <ModulesContext.Provider value={TEST_MODULES}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={["/projects/proj_1/issues/iss_note_1"]}>
-            <Routes>
-              <Route
-                path="/projects/:projectId/issues/:issueId"
-                element={<IssueDetailPane issueId="iss_note_1" projectId="proj_1" />}
-              />
-            </Routes>
+          <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+            <IssueDetailPane issueId={issueId} projectId="p1" />
           </MemoryRouter>
         </TooltipProvider>
       </ModulesContext.Provider>,
     );
   });
-
-  await act(async () => {
-    await Promise.resolve();
-  });
-
   return host;
 }
 
+describe("IssueDetailPane", () => {
+  it("renders LoadError with Try again when initial load fails and recovers on retry", async () => {
+    const issue = makeIssue("iss_err");
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockRejectedValueOnce(new Error("Report unavailable"))
+      .mockResolvedValueOnce(issue);
+
+    const host = renderPane("iss_err");
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Checkout button unresponsive");
+  });
+
+  it("preserves cached report content with an inline retry notice when background refresh fails", async () => {
+    const cached = makeIssue("iss_cached", { text: "Cached report title" });
+    const refreshed = makeIssue("iss_cached", { text: "Fresh report title" });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new Error("502 Bad Gateway"))
+      .mockResolvedValueOnce(refreshed);
+
+    // Seed the issue cache as prefetching from the inbox does.
+    prefetchIssue("iss_cached");
+    await flush();
+
+    const host = renderPane("iss_cached");
+    await flush();
+
+    // Cached content stays visible alongside the inline refresh error.
+    expect(host.textContent).toContain("Cached report title");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("502 Bad Gateway");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Fresh report title");
+  });
+
+  it("drops a cached report when the fresh read says it is gone", async () => {
+    const cached = makeIssue("iss_cached", { text: "Cached report title" });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue")
+      .mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new ApiError("Not found", 404, { error: "Not found" }));
+
+    prefetchIssue("iss_cached");
+    await flush();
+
+    const host = renderPane("iss_cached");
+    await flush();
+
+    expect(host.textContent).not.toContain("Cached report title");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Not found");
+    expect(host.textContent).not.toContain("Couldn't refresh report");
+    expect(cachedIssue("iss_cached")).toBeUndefined();
+  });
+
+  it("retries background polling with backoff instead of stalling after a failed poll", async () => {
+    vi.useFakeTimers();
+    const pending = makeIssue("iss_poll", {
+      audio: { key: "a1", url: "/audio.webm", mime: "audio/webm", transcriptStatus: "pending" },
+    });
+    const done = makeIssue("iss_poll", {
+      audio: { key: "a1", url: "/audio.webm", mime: "audio/webm", transcriptStatus: "done", transcript: "Hello world" },
+    });
+
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce(pending)
+      .mockRejectedValueOnce(new Error("Transient poll error"))
+      .mockResolvedValueOnce(done);
+
+    const host = renderPane("iss_poll");
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(1);
+
+    // First poll at 3s fails.
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(2);
+
+    // Backoff schedules next poll at 6s (not 3s).
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain("Hello world");
+  });
+
+  it("isolates SessionReplay render crashes inside a local ErrorBoundary", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    replayControl.shouldThrow = true;
+    const issue = makeIssue("iss_replay", {
+      text: "Report stays usable",
+      session: { key: "s1", url: "/session.json" },
+    });
+
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane("iss_replay");
+    await flush();
+
+    expect(host.textContent).toContain("Report stays usable");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Replay crashed");
+
+    replayControl.shouldThrow = false;
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-testid="replay-ok"]')).not.toBeNull();
+  });
+});
+
 describe("IssueDetailPane note display", () => {
+  async function mountNote(id: string, overrides: Partial<Issue>) {
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id, overrides));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const host = renderPane(id);
+    await flush();
+    forgetIssue(id);
+    return host;
+  }
+  const noteFigure = (host: HTMLElement) =>
+    [...host.querySelectorAll("figure")].find((f) => f.textContent?.includes("Note"));
+
   it("renders a 100-character single-line note in full in the header without line-clamp-2 or Note figure", async () => {
     const note = "Checkout button stops responding after applying a coupon code on Safari 17 mobile during payment now";
     expect(note.length).toBe(100);
 
-    const host = await mountDetail(note);
+    const host = await mountNote("iss_note_short", { text: note });
     const heading = host.querySelector("h2");
     expect(heading?.textContent).toBe(note);
     expect(heading?.className).not.toContain("line-clamp-2");
-
-    const figures = [...host.querySelectorAll("figure")];
-    expect(figures.some((f) => f.textContent?.includes("Note"))).toBe(false);
+    expect(noteFigure(host)).toBeUndefined();
   });
 
   it("renders a multi-line note in full inside the Note figure and clamps the heading", async () => {
     const note = "Line one: tapped Pay Now.\nLine two: spinner never stopped.";
     expect(note.length).toBeLessThan(140);
 
-    const host = await mountDetail(note);
-    const heading = host.querySelector("h2");
-    expect(heading?.className).toContain("line-clamp-2");
-
-    const noteFigure = [...host.querySelectorAll("figure")].find((f) => f.textContent?.includes("Note"));
-    expect(noteFigure).toBeDefined();
-    const noteParagraph = noteFigure?.querySelector("p");
-    expect(noteParagraph?.textContent).toBe(note);
-    expect(noteParagraph?.className).toContain("whitespace-pre-wrap");
+    const host = await mountNote("iss_note_lines", { text: note });
+    expect(host.querySelector("h2")?.className).toContain("line-clamp-2");
+    const paragraph = noteFigure(host)?.querySelector("p");
+    expect(paragraph?.textContent).toBe(note);
+    expect(paragraph?.className).toContain("whitespace-pre-wrap");
   });
 
   it("renders a 160-character note in full inside the Note figure and clamps the heading", async () => {
     const note = "A".repeat(160);
 
-    const host = await mountDetail(note);
-    const heading = host.querySelector("h2");
-    expect(heading?.className).toContain("line-clamp-2");
+    const host = await mountNote("iss_note_long", { text: note });
+    expect(host.querySelector("h2")?.className).toContain("line-clamp-2");
+    expect(noteFigure(host)?.querySelector("p")?.textContent).toBe(note);
+  });
 
-    const noteFigure = [...host.querySelectorAll("figure")].find((f) => f.textContent?.includes("Note"));
-    expect(noteFigure).toBeDefined();
-    expect(noteFigure?.querySelector("p")?.textContent).toBe(note);
+  it("clamps a heading that falls back to the page when the report has no note", async () => {
+    const host = await mountNote("iss_note_none", {
+      text: undefined,
+      metadata: { ...makeIssue("x").metadata, title: `Checkout ${"step ".repeat(60)}` },
+    });
+    const heading = host.querySelector("h2");
+    expect(heading?.textContent).toContain("Checkout step");
+    expect(heading?.className).toContain("line-clamp-2");
+    expect(noteFigure(host)).toBeUndefined();
   });
 });

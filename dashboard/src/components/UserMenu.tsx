@@ -1,6 +1,6 @@
 import { useSession } from "@hono/auth-js/react";
 import { CreditCard, EllipsisVertical, KeyRound, LogOut } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
@@ -56,7 +56,8 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         }
       >
         {compact ? (
-          <Avatar image={user?.image} initial={initial} className="size-full rounded-none" />
+          // no fill of its own, so the trigger's hover and open fill show through
+          <Avatar image={user?.image} initial={initial} className="size-full rounded-none bg-transparent" />
         ) : (
           <>
             <Avatar image={user?.image} initial={initial} className="size-8" />
@@ -104,7 +105,7 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         )}
         <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
           <LogOut />
-          Sign out
+          Log out
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

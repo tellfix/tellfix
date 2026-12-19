@@ -206,4 +206,125 @@ describe("features", () => {
     expect((await as(`/api/features/${feature.id}`, "PATCH", { status: "shipped" })).status).toBe(404);
     expect((await as(`/api/features/${feature.id}`, "DELETE")).status).toBe(404);
   });
+
+  it("creates a feature from multiple requests in two batch calls, and skips batch calls when empty", async () => {
+    const { project, call, request } = await setup();
+    const a = await request("first request");
+    const b = await request("second request");
+    const c = await request("third request");
+
+    const store = getStore();
+    const getManySpy = vi.spyOn(store.issues, "getMany");
+    const getSpy = vi.spyOn(store.issues, "get");
+    const attachManySpy = vi.spyOn(store.features, "attachMany");
+    const attachSpy = vi.spyOn(store.features, "attach");
+    try {
+      const feature = await create(call, project.id, {
+        title: "Batch created feature",
+        requestIds: [a.id, b.id, a.id, c.id],
+      });
+      expect(feature.requestCount).toBe(3);
+      expect(getManySpy).toHaveBeenCalledTimes(1);
+      expect(getManySpy).toHaveBeenCalledWith([a.id, b.id, c.id]);
+      expect(attachManySpy).toHaveBeenCalledTimes(1);
+      expect(attachManySpy).toHaveBeenCalledWith([a.id, b.id, c.id], feature.id);
+      expect(getSpy).not.toHaveBeenCalled();
+      expect(attachSpy).not.toHaveBeenCalled();
+
+      const detail = (await (await call(`/api/features/${feature.id}`)).json()) as FeatureDetail;
+      expect(detail.requests.map((r) => r.id).sort()).toEqual([a.id, b.id, c.id].sort());
+
+      getManySpy.mockClear();
+      attachManySpy.mockClear();
+      const emptyArray = await create(call, project.id, { title: "No requests", requestIds: [] });
+      const omitted = await create(call, project.id, { title: "Omitted requests" });
+      expect(emptyArray.requestCount).toBe(0);
+      expect(omitted.requestCount).toBe(0);
+      expect(getManySpy).not.toHaveBeenCalled();
+      expect(attachManySpy).not.toHaveBeenCalled();
+    } finally {
+      getManySpy.mockRestore();
+      getSpy.mockRestore();
+      attachManySpy.mockRestore();
+      attachSpy.mockRestore();
+    }
+  });
+
+  it("counts the requests it attached, not the ids it was sent", async () => {
+    const { project, call, request } = await setup();
+    const kept = await request("kept request");
+    const gone = await request("request removed after the check");
+
+    // As if retention removed `gone` between the check and the attach.
+    const store = getStore();
+    const attachMany = store.features.attachMany.bind(store.features);
+    const spy = vi
+      .spyOn(store.features, "attachMany")
+      .mockImplementation((ids, featureId) => attachMany(ids.filter((id) => id !== gone.id), featureId));
+    try {
+      const feature = await create(call, project.id, { title: "Raced", requestIds: [kept.id, gone.id] });
+      expect(feature.requestCount).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("rejects multi-request creation when any id is missing, from another project, or a bug", async () => {
+    const { me, project, call, request } = await setup();
+    const good = await request("valid request");
+    const bug = await makeIssue(project.id);
+    const other = await makeProject(me.id);
+    const elsewhere = await makeIssue(other.id, { kind: "feature", text: "other project" });
+
+    for (const badId of [crypto.randomUUID(), elsewhere.id, bug.id]) {
+      const res = await call(`/api/projects/${project.id}/features`, {
+        method: "POST",
+        body: { title: "Should fail", requestIds: [good.id, badId] },
+      });
+      expect(res.status).toBe(400);
+    }
+
+    expect(await getStore().features.listForProject(project.id)).toEqual([]);
+    expect((await getStore().issues.get(good.id))?.featureId).toBeNull();
+  });
+
+  it("counts a single feature's requests on edit and merge without rescanning all project features", async () => {
+    const { project, call, request } = await setup();
+    const a = await request("a");
+    const b = await request("b");
+    const c = await request("c");
+    const d = await request("d");
+    const keep = await create(call, project.id, { title: "Keep", requestIds: [a.id] });
+    const dupe = await create(call, project.id, { title: "Dupe", requestIds: [b.id, c.id] });
+    await create(call, project.id, { title: "Other", requestIds: [d.id] });
+
+    const store = getStore();
+    const countSpy = vi.spyOn(store.issues, "countForProject");
+    const listFeaturesSpy = vi.spyOn(store.features, "listForProject");
+    try {
+      const patchedRes = await call(`/api/features/${keep.id}`, {
+        method: "PATCH",
+        body: { status: "planned" },
+      });
+      expect(patchedRes.status).toBe(200);
+      expect(((await patchedRes.json()) as Feature).requestCount).toBe(1);
+      expect(countSpy).toHaveBeenCalledWith(project.id, { featureId: keep.id });
+      expect(listFeaturesSpy).not.toHaveBeenCalled();
+
+      countSpy.mockClear();
+      listFeaturesSpy.mockClear();
+
+      const mergedRes = await call(`/api/features/${dupe.id}/merge`, {
+        method: "POST",
+        body: { into: keep.id },
+      });
+      expect(mergedRes.status).toBe(200);
+      expect(((await mergedRes.json()) as Feature).requestCount).toBe(3);
+      expect(countSpy).toHaveBeenCalledWith(project.id, { featureId: keep.id });
+      expect(listFeaturesSpy).not.toHaveBeenCalled();
+    } finally {
+      countSpy.mockRestore();
+      listFeaturesSpy.mockRestore();
+    }
+  });
 });

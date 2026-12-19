@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import type { BackendModule, Project } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -71,7 +71,7 @@ async function openTrigger(trigger: HTMLButtonElement | null) {
 }
 
 describe("UserMenu", () => {
-  it("renders a compact avatar trigger that opens below with identity, API tokens, and Sign out", async () => {
+  it("renders a compact avatar trigger that opens below with identity, API tokens, and Log out", async () => {
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     roots.push(root);
@@ -83,6 +83,9 @@ describe("UserMenu", () => {
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]');
     expect(trigger?.textContent).toBe("M");
     expect(trigger?.textContent).not.toContain("Maya Lin");
+    // the initial has no fill of its own, so the trigger's hover fill shows
+    expect(trigger?.querySelector("span")?.className.split(" ")).toContain("bg-transparent");
+    expect(trigger?.className).toContain("hover:bg-interactive-hover");
 
     await openTrigger(trigger);
 
@@ -93,11 +96,10 @@ describe("UserMenu", () => {
     expect(content?.querySelector('a[href="/account/tokens"]')?.textContent).toContain("API tokens");
 
     const items = [...document.body.querySelectorAll('[role="menuitem"]')];
-    expect(items.some((el) => el.textContent?.includes("Sign out"))).toBe(true);
-    expect(items.some((el) => el.textContent?.includes("Log out"))).toBe(false);
+    expect(items.some((el) => el.textContent?.includes("Log out"))).toBe(true);
   });
 
-  it("labels the sign-out item Sign out in the desktop sidebar variant", async () => {
+  it("keeps the desktop sidebar variant opening to the right with Log out", async () => {
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     roots.push(root);
@@ -114,8 +116,7 @@ describe("UserMenu", () => {
     const content = document.body.querySelector('[data-slot="dropdown-menu-content"]');
     expect(content?.getAttribute("data-side")).toBe("right");
     const items = [...document.body.querySelectorAll('[role="menuitem"]')];
-    expect(items.some((el) => el.textContent?.includes("Sign out"))).toBe(true);
-    expect(items.some((el) => el.textContent?.includes("Log out"))).toBe(false);
+    expect(items.some((el) => el.textContent?.includes("Log out"))).toBe(true);
   });
 
   it("replaces the bare mobile sign-out button in ProjectLayout with the compact UserMenu", async () => {
@@ -152,6 +153,6 @@ describe("UserMenu", () => {
     expect(content?.getAttribute("data-side")).toBe("bottom");
     expect(content?.textContent).toContain("Maya Lin");
     expect(content?.querySelector('a[href="/account/tokens"]')?.textContent).toContain("API tokens");
-    expect(content?.textContent).toContain("Sign out");
+    expect(content?.textContent).toContain("Log out");
   });
 });

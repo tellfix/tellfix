@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
@@ -44,7 +44,7 @@ function DangerZone({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function destroy(e: React.FormEvent) {
+  async function destroy(e: React.SubmitEvent) {
     e.preventDefault();
     if (name !== project.name) return;
     setBusy(true);

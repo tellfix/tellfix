@@ -102,7 +102,7 @@ export function MarkupToolbar({
         {/* Leaving is a corner action, not something competing with the tools -
             so it's an icon on the far left, opposite the one button that moves
             the flow forward. */}
-        <IconButton label="Cancel (Esc)" onClick={onCancel}>
+        <IconButton label="Cancel (Esc)" autoFocusTarget onClick={onCancel}>
           <X className="h-4 w-4" />
         </IconButton>
 
@@ -209,11 +209,13 @@ const Gap = () => <span aria-hidden="true" className="w-2 shrink-0 max-[32rem]:h
 function IconButton({
   label,
   disabled,
+  autoFocusTarget,
   onClick,
   children,
 }: {
   label: string;
   disabled?: boolean;
+  autoFocusTarget?: boolean;
   onClick: () => void;
   children: React.ReactNode;
 }) {
@@ -223,6 +225,7 @@ function IconButton({
       title={label}
       aria-label={label}
       disabled={disabled}
+      data-autofocus={autoFocusTarget ? "" : undefined}
       onClick={onClick}
       className="flex h-9 w-9 items-center justify-center rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
