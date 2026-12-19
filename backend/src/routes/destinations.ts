@@ -22,7 +22,7 @@ import type { AppEnv } from "../types.ts";
 /** How many webhooks one project can send to. Each new report is sent to
  *  every one of them in the little time a host such as Workers allows after
  *  the response, so the number is bounded. */
-export const MAX_WEBHOOKS_PER_PROJECT = 5;
+const MAX_WEBHOOKS_PER_PROJECT = 5;
 
 const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello"]);
 
