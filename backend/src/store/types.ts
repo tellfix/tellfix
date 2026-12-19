@@ -580,6 +580,10 @@ export interface FeatureStore {
    *  waiting. The caller checks both belong to the same project. Throws when
    *  the Feature doesn't exist (deleted since the caller looked). */
   attach(issueId: string, featureId: string | null): Promise<void>;
+  /** Attach many feature requests to a Feature in one call, or with null send
+   *  them back to waiting. Does nothing when `issueIds` is empty; throws when
+   *  the Feature doesn't exist. */
+  attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
 }
 
 export interface ConnectionProjectRef {

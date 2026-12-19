@@ -1177,6 +1177,44 @@ function featureTests(get: () => StoreWith<"features">) {
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
   });
+
+  it("attaches and detaches many requests in one call, skipping an empty list", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Batch attach", description: null });
+    const a = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const b = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const untouched = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+
+    await store.features.attachMany([], feature.id);
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
+
+    await store.features.attachMany([a.id, b.id, a.id, crypto.randomUUID()], feature.id);
+    expect((await store.issues.get(a.id))?.featureId).toBe(feature.id);
+    expect((await store.issues.get(b.id))?.featureId).toBe(feature.id);
+    expect((await store.issues.get(untouched.id))?.featureId).toBeNull();
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(2);
+
+    await store.features.attachMany([a.id, b.id], null);
+    expect((await store.issues.get(a.id))?.featureId).toBeNull();
+    expect((await store.issues.get(b.id))?.featureId).toBeNull();
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
+
+    await store.features.attachMany([], null);
+  });
+
+  it("refuses to attach many requests to a feature that is gone", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Gone", description: null });
+    const a = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const b = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.delete(feature.id);
+
+    await expect(store.features.attachMany([a.id, b.id], feature.id)).rejects.toThrow();
+    expect((await store.issues.get(a.id))?.featureId).toBeNull();
+    expect((await store.issues.get(b.id))?.featureId).toBeNull();
+  });
 }
 
 function integrationTests(get: () => StoreWith<"integrations">) {
