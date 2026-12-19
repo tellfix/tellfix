@@ -1,5 +1,5 @@
 {
-  "id": "c638ce6f-66ff-4b43-9073-0449e2dbbac0",
+  "id": "b3432ef3-f8cc-45c5-9e64-80879c315dd1",
   "prevId": "dd995cc1-8802-4ea4-9b2e-5c7f2f3bd84c",
   "version": "7",
   "dialect": "postgresql",
@@ -277,60 +277,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.email_unsubscribes": {
-      "name": "email_unsubscribes",
-      "schema": "",
-      "columns": {
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "email_unsubscribes_project_id_projects_id_fk": {
-          "name": "email_unsubscribes_project_id_projects_id_fk",
-          "tableFrom": "email_unsubscribes",
-          "tableTo": "projects",
-          "columnsFrom": [
-            "project_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "email_unsubscribes_project_id_email_pk": {
-          "name": "email_unsubscribes_project_id_email_pk",
-          "columns": [
-            "project_id",
-            "email"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.projects": {
       "name": "projects",
       "schema": "",
@@ -392,33 +338,29 @@
           "notNull": true,
           "default": false
         },
-        "email_capture": {
-          "name": "email_capture",
+        "install_ok_origin": {
+          "name": "install_ok_origin",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'off'"
+          "notNull": false
         },
-        "send_receipt_email": {
-          "name": "send_receipt_email",
-          "type": "boolean",
+        "install_ok_at": {
+          "name": "install_ok_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
-        "send_resolution_email": {
-          "name": "send_resolution_email",
-          "type": "boolean",
+        "install_blocked_origin": {
+          "name": "install_blocked_origin",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
-        "team_alert_emails": {
-          "name": "team_alert_emails",
-          "type": "jsonb",
+        "install_blocked_at": {
+          "name": "install_blocked_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -1090,18 +1032,6 @@
         "import_id": {
           "name": "import_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "receipt_email_sent_at": {
-          "name": "receipt_email_sent_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "resolution_email_sent_at": {
-          "name": "resolution_email_sent_at",
-          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         }

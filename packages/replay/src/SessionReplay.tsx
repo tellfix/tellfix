@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent,
+  type Ref,
 } from "react";
 import { Pause, Play, Volume2, VolumeX } from "lucide-react";
 import type { Replayer } from "@rrweb/replay";
@@ -67,6 +69,27 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && target.type !== "range";
 }
 
+export interface SessionReplayMeta {
+  /** Recording start epoch in milliseconds (from the first rrweb event). */
+  startTime: number;
+  /** Total recording duration in milliseconds. */
+  totalTime: number;
+}
+
+export interface SessionReplayMarker {
+  /** Offset in ms from recording start. */
+  at: number;
+  /** Optional tooltip and accessible label. */
+  label?: string;
+  /** Visual tone; defaults to "error" (red failure tick). */
+  tone?: "error" | "default";
+}
+
+export interface SessionReplayHandle {
+  /** Jump playback to `ms` from the start of the recording. */
+  seek(ms: number): void;
+}
+
 export interface SessionReplayProps {
   /** The rrweb log the widget uploaded as the `session` part. */
   url: string;
@@ -79,6 +102,14 @@ export interface SessionReplayProps {
    *  a session cookie. */
   credentials?: RequestCredentials;
   className?: string;
+  /** Imperative handle for seeking from an external timeline. */
+  ref?: Ref<SessionReplayHandle>;
+  /** Called once the recording metadata (start epoch and total duration) is ready. */
+  onMeta?: (meta: SessionReplayMeta) => void;
+  /** Called as the playback clock advances or seeks. */
+  onTimeChange?: (ms: number) => void;
+  /** Clickable ticks drawn along the scrubber track (e.g. failed requests, console errors). */
+  markers?: readonly SessionReplayMarker[];
   /** Playback speed to start at: 1, 1.5 or 2 (default 1). Read once, on
    *  mount; after that the viewer's choice holds, across recordings too. */
   defaultSpeed?: ReplaySpeed;
@@ -93,6 +124,10 @@ export function SessionReplay({
   vh,
   credentials = "same-origin",
   className,
+  ref,
+  onMeta,
+  onTimeChange,
+  markers,
   defaultSpeed = 1,
 }: SessionReplayProps) {
   const frameRef = useRef<HTMLDivElement>(null);
@@ -100,6 +135,14 @@ export function SessionReplay({
   const replayerRef = useRef<Replayer | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
   const audioOffsetRef = useRef(0);
+  const onMetaRef = useRef(onMeta);
+  const onTimeChangeRef = useRef(onTimeChange);
+  useEffect(() => {
+    onMetaRef.current = onMeta;
+  }, [onMeta]);
+  useEffect(() => {
+    onTimeChangeRef.current = onTimeChange;
+  }, [onTimeChange]);
   // One load per recording. What a load found (it failed, or the replayer is
   // up) is kept with the recording it belongs to, so handing over another
   // `url` starts clean instead of staying stuck on the last one's error.
@@ -214,7 +257,9 @@ export function SessionReplay({
           showWarning: false,
         });
         replayerRef.current = replayer;
-        setTotal(replayer.getMetaData().totalTime);
+        const meta = replayer.getMetaData();
+        setTotal(meta.totalTime);
+        onMetaRef.current?.({ startTime: meta.startTime, totalTime: meta.totalTime });
         replayer.pause(0); // render the first frame
 
         syncLayout();
@@ -243,8 +288,14 @@ export function SessionReplay({
       setScrubbing(false);
       setPlaying(false);
       setTime(0);
+      onTimeChangeRef.current?.(0);
     };
   }, [load, url, audioUrl, vw, vh, credentials]);
+
+  const updateTime = useCallback((ms: number) => {
+    setTime(ms);
+    onTimeChangeRef.current?.(ms);
+  }, []);
 
   // progress clock while playing; keeps the voice track glued to the replay
   useEffect(() => {
@@ -255,7 +306,7 @@ export function SessionReplay({
       const r = replayerRef.current;
       if (r) {
         const t = Math.min(r.getCurrentTime(), r.getMetaData().totalTime);
-        setTime(t);
+        updateTime(t);
         // Skip idle fast-forwards far past the voice's 2x: hold the voice
         // through the skip and pick it up where the replay lands.
         if (r.speedService.state.matches("skipping")) voice?.pause();
@@ -268,7 +319,7 @@ export function SessionReplay({
       cancelAnimationFrame(raf);
       voice?.pause();
     };
-  }, [running]);
+  }, [running, updateTime]);
 
   const toggle = useCallback(() => {
     const r = replayerRef.current;
@@ -278,28 +329,31 @@ export function SessionReplay({
     setScrubbing(false);
     if (playing) {
       r.pause();
-      setTime(r.getCurrentTime());
+      updateTime(r.getCurrentTime());
       setPlaying(false);
     } else {
       r.play(time >= total ? 0 : time);
       setPlaying(true);
     }
-  }, [playing, time, total]);
+  }, [playing, time, total, updateTime]);
 
   const seek = useCallback(
     (ms: number) => {
       const r = replayerRef.current;
       if (!r) return;
-      setTime(ms);
+      const clamped = total > 0 ? Math.max(0, Math.min(ms, total)) : Math.max(0, ms);
+      updateTime(clamped);
       const scrub = scrubRef.current;
       if (scrub) {
-        scrub.at = ms;
-        r.pause(ms);
-      } else if (playing) r.play(ms);
-      else r.pause(ms);
+        scrub.at = clamped;
+        r.pause(clamped);
+      } else if (playing) r.play(clamped);
+      else r.pause(clamped);
     },
-    [playing],
+    [playing, total, updateTime],
   );
+
+  useImperativeHandle(ref, () => ({ seek }), [seek]);
 
   const applySpeed = useCallback((next: ReplaySpeed) => {
     setSpeed(next);
@@ -470,19 +524,44 @@ export function SessionReplay({
           >
             {playing ? <Pause size={14} /> : <Play size={14} />}
           </button>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(total, 1)}
-            step={1}
-            value={Math.min(time, total)}
-            disabled={!ready}
-            aria-label="Session timeline"
-            aria-valuetext={`${formatClock(time)} of ${formatClock(total)}`}
-            onChange={(e) => seek(Number(e.target.value))}
-            onPointerDown={startScrub}
-            className="bb-replay__range"
-          />
+          <div className="bb-replay__scrubber">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(total, 1)}
+              step={1}
+              value={Math.min(time, total)}
+              disabled={!ready}
+              aria-label="Session timeline"
+              aria-valuetext={`${formatClock(time)} of ${formatClock(total)}`}
+              onChange={(e) => seek(Number(e.target.value))}
+              onPointerDown={startScrub}
+              className="bb-replay__range"
+            />
+            {ready && total > 0 && markers && markers.length > 0 && (
+              <div className="bb-replay__markers" aria-label="Timeline markers">
+                {markers.map((marker, i) => {
+                  const pct = (Math.max(0, Math.min(marker.at, total)) / total) * 100;
+                  const tone = marker.tone ?? "error";
+                  return (
+                    <button
+                      key={`${marker.at}-${i}`}
+                      type="button"
+                      onClick={() => seek(marker.at)}
+                      title={marker.label}
+                      aria-label={marker.label ?? `Jump to ${formatClock(marker.at)}`}
+                      style={{ left: `${pct}%` }}
+                      className={
+                        tone === "error"
+                          ? "bb-replay__marker bb-replay__marker--error"
+                          : "bb-replay__marker"
+                      }
+                    />
+                  );
+                })}
+              </div>
+            )}
+          </div>
           <span className="bb-replay__clock">
             {formatClock(time)} / {formatClock(total)}
           </span>

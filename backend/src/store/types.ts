@@ -12,6 +12,7 @@ import type {
   EmailCaptureMode,
   FeatureStatus,
   Importance,
+  InstallSignalOutcome,
   IntegrationProvider,
   InviteRole,
   IssueCloseReason,
@@ -122,6 +123,20 @@ export interface ProjectRecord {
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
   reviewLinksOnly?: boolean;
+  /** The latest widget access ping (POST /ingest/access) let in, and the
+   *  latest turned away by `allowedOrigins`: its origin (null when it wasn't
+   *  an http(s) one) and when. Absent or null before the first. */
+  installOkOrigin?: string | null;
+  installOkAt?: Date | null;
+  installBlockedOrigin?: string | null;
+  installBlockedAt?: Date | null;
+}
+
+/** A widget access ping, kept for live install verification. */
+export interface InstallSignalWrite {
+  origin: string | null;
+  outcome: InstallSignalOutcome;
+  seenAt: Date;
 }
 
 /** A new project starts with no `sentryOrg`, no AI key, email capture off,
@@ -137,6 +152,10 @@ export type NewProject = Omit<
   | "sendReceiptEmail"
   | "sendResolutionEmail"
   | "teamAlertEmails"
+  | "installOkOrigin"
+  | "installOkAt"
+  | "installBlockedOrigin"
+  | "installBlockedAt"
 > & {
   allowedApps?: string[];
   emailCapture?: EmailCaptureMode;
@@ -462,6 +481,8 @@ export interface ProjectStore {
   /** Records that `email` unsubscribed from automated reporter emails for this
    *  project. Idempotent. */
   unsubscribeEmail(projectId: string, email: string): Promise<void>;
+  /** Keeps a widget access ping as the project's latest of its outcome. */
+  recordInstallSignal(id: string, signal: InstallSignalWrite): Promise<void>;
   /** Also removes its issues, and whatever the store's other modules keep
    *  for them (features, destinations, deliveries, activity). */
   delete(id: string): Promise<void>;

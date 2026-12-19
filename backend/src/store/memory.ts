@@ -96,6 +96,17 @@ export function createMemoryStore(): Store {
       async unsubscribeEmail(projectId, email) {
         unsubscribes.add(unsubKey(projectId, email));
       },
+      async recordInstallSignal(id, signal) {
+        const row = projects.find((p) => p.id === id);
+        if (!row) return;
+        if (signal.outcome === "ok") {
+          row.installOkOrigin = signal.origin;
+          row.installOkAt = new Date(signal.seenAt);
+        } else {
+          row.installBlockedOrigin = signal.origin;
+          row.installBlockedAt = new Date(signal.seenAt);
+        }
+      },
       async delete(id) {
         const deletedIssueIds = new Set(issues.filter((i) => i.projectId === id).map((i) => i.id));
         const deletedTagIds = new Set(projectTags.filter((t) => t.projectId === id).map((t) => t.id));

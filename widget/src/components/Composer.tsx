@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
@@ -33,6 +33,12 @@ export interface ComposerProps {
   emailMode?: EmailCaptureMode;
   /** Prefilled email remembered from an earlier report in this session. */
   defaultEmail?: string;
+  /** Whether the form holds something the user typed or said, each time
+   *  that changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 export function Composer({
@@ -47,6 +53,8 @@ export function Composer({
   caption,
   emailMode = "off",
   defaultEmail = "",
+  onDirtyChange,
+  active = true,
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
@@ -66,6 +74,11 @@ export function Composer({
   const dropMicRequest = () => {
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
+
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const canSend =
     !voiceBusy &&
@@ -140,6 +153,7 @@ export function Composer({
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             autoFocus={!typing}
+            active={active}
           />
         )}
         {typing && (

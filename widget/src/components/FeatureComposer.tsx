@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { Camera, ImageOff, Send, X } from "./icons.tsx";
@@ -39,6 +39,12 @@ export interface FeatureComposerProps {
   emailMode?: EmailCaptureMode;
   /** Prefilled email remembered from an earlier report in this session. */
   defaultEmail?: string;
+  /** Whether the form holds something the user typed, said or picked, each
+   *  time that changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -55,6 +61,8 @@ export function FeatureComposer({
   caption,
   emailMode = "off",
   defaultEmail = "",
+  onDirtyChange,
+  active = true,
 }: FeatureComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
@@ -71,6 +79,11 @@ export function FeatureComposer({
   const dropMicRequest = () => {
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
+
+  const dirty = text.trim().length > 0 || audio !== null || importance !== undefined || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
 
   const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
   const hasShot = !!screenshotUrl || !!capturePending;
@@ -107,6 +120,7 @@ export function FeatureComposer({
           onChange={setAudio}
           prompt="Or say it out loud"
           onPhaseChange={setVoicePhase}
+          active={active}
         />
       </div>
 

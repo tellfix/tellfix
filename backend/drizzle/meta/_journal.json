@@ -236,8 +236,15 @@
     {
       "idx": 33,
       "version": "7",
-      "when": 1797707981652,
-      "tag": "0033_email_capture_and_lifecycle",
+      "when": 1797707208013,
+      "tag": "0033_project_install_signal",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797708759566,
+      "tag": "0034_email_capture_and_lifecycle",
       "breakpoints": true
     }
   ]

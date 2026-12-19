@@ -35,6 +35,10 @@ export const requestEntry = v.object({
   status: v.optional(v.number()),
   ms: v.optional(v.number()),
   failed: v.optional(v.union(v.literal("network"), v.literal("aborted"), v.literal("timeout"))),
+  requestHeaders: v.optional(v.record(v.string(), v.string())),
+  responseHeaders: v.optional(v.record(v.string(), v.string())),
+  requestBody: v.optional(v.string()),
+  responseBody: v.optional(v.string()),
 });
 
 export const capturedMetadata = v.object({
