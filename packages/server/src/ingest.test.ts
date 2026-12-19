@@ -125,6 +125,22 @@ describe("parseIngest", () => {
     });
   });
 
+  it("drops a 0-byte audio file and keeps the rest of the report", async () => {
+    const emptyAudio = new File([], "voice.m4a", { type: "audio/mp4" });
+    const kept = await parse(upload(payload, { screenshot: png(), audio: emptyAudio }));
+    expect(kept.ok).toBe(true);
+    if (kept.ok) expect(kept.files.audio).toBeUndefined();
+    // an untyped empty part (sent as application/octet-stream) is dropped too
+    const untyped = new File([], "voice.webm", { type: "" });
+    expect((await parse(upload(payload, { screenshot: png(), audio: untyped }))).ok).toBe(true);
+    // with nothing else to show, it is a report without content
+    expect(await parse(upload({ ...payload, text: undefined, kind: "bug" }, { audio: emptyAudio }))).toEqual({
+      ok: false,
+      status: 400,
+      body: { error: "Missing screenshot, video, session, text or audio" },
+    });
+  });
+
   it("rejects files over the limit with 413", async () => {
     const small: IngestLimits = { ...DEFAULT_INGEST_LIMITS, screenshotBytes: 3 };
     expect(await parse(upload(payload, { screenshot: png(4) }), small)).toMatchObject({

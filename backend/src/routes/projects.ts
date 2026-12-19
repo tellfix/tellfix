@@ -32,7 +32,7 @@ const appId = z
   .max(255)
   .regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/i, "must be a bundle ID or package name like com.acme.app");
 
-export const createSchema = z.object({
+const createSchema = z.object({
   name: z.string().min(1).max(100),
   teamId: z.string().min(1).optional(),
   allowedOrigins: z.array(origin).max(20).optional(),

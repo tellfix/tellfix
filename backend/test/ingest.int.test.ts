@@ -398,6 +398,92 @@ describe("POST /ingest", () => {
     fd.append("screenshot", pngFile());
     expect((await post(fd)).status).toBe(400);
   });
+
+  it("keeps a report whose audio file is 0 bytes, without the audio", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([], "voice.m4a", { type: "audio/mp4" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.screenshotKey).toBeTruthy();
+    expect(row?.audioKey).toBeNull();
+    expect(row?.audioMime).toBeNull();
+  });
+
+  it("strips codec parameters from audio MIME type and stores under .m4a", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([new Uint8Array([1, 2, 3, 4])], "voice.m4a", { type: "audio/mp4;codecs=mp4a.40.2" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.audioKey).toBe(`${project.id}/${id}/audio.m4a`);
+    expect(row?.audioMime).toBe("audio/mp4");
+  });
+
+  it("sniffs MP4 container magic bytes even when uploaded as audio/webm", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    // ISO BMFF header: size (4 bytes) + "ftyp" + "M4A "
+    const mp4Bytes = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([mp4Bytes], "voice.webm", { type: "audio/webm" }));
+
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.audioKey).toBe(`${project.id}/${id}/audio.m4a`);
+    expect(row?.audioMime).toBe("audio/mp4");
+
+    const cookie = await authCookie(user.id);
+    const served = await app.request(`/api/files/${row?.audioKey}`, { headers: { cookie } });
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("audio/mp4");
+  });
+
+  it("names a codec-qualified video by its container", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key), null);
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.mp4", { type: "video/mp4;codecs=avc1" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.videoKey).toBe(`${project.id}/${id}/recording.mp4`);
+  });
+
+  it("sniffs WebM, Ogg, and WAV container magic bytes over mislabeled client MIME", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const cases = [
+      { bytes: new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x01]), ext: "webm", mime: "audio/webm" },
+      { bytes: new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0x00]), ext: "ogg", mime: "audio/ogg" },
+      {
+        bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45]),
+        ext: "wav",
+        mime: "audio/wav",
+      },
+    ];
+
+    for (const c of cases) {
+      const fd = form(payload(project.key));
+      fd.append("audio", new File([c.bytes], "voice.bin", { type: "audio/mpeg" }));
+      const res = await post(fd);
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      const row = (await stored.issues(id))[0];
+      expect(row?.audioKey).toBe(`${project.id}/${id}/audio.${c.ext}`);
+      expect(row?.audioMime).toBe(c.mime);
+    }
+  });
 });
 
 describe("POST /ingest — voice note transcription", () => {
