@@ -57,6 +57,8 @@ import type {
   TrelloLabel,
   AsanaRef,
   SupportRef,
+  NotionDataSource,
+  NotionSchema,
   TrelloRef,
   ReceivedInvite,
   SignInOptions,
@@ -500,6 +502,17 @@ export const api = {
     }),
   /** The teams (team inboxes) of an Intercom connection's workspace. */
   intercomTeams: (connectionId: string) => req<SupportRef[]>(`/api/integrations/connections/${connectionId}/intercom-teams`),
+  /** Returns Notion's authorize url to send the browser to. */
+  startNotionInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/notion/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Notion connection offers the destination pickers.
+  notionDataSources: (connectionId: string) =>
+    req<NotionDataSource[]>(`/api/integrations/connections/${connectionId}/notion-data-sources`),
+  notionSchema: (connectionId: string, dataSourceId: string) =>
+    req<NotionSchema>(`/api/integrations/connections/${connectionId}/notion-data-sources/${encodeURIComponent(dataSourceId)}`),
   /** Returns Slack's authorize url to send the browser to. */
   startSlackInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/slack/install", {

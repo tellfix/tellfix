@@ -406,6 +406,24 @@ export const env = {
   // address.
   INTERCOM_URL: process.env.INTERCOM_URL ? trimTrailingSlashes(process.env.INTERCOM_URL) : "",
 
+  // Notion public integration ("Any workspace"), made in Notion's developer
+  // portal. Optional: without the client id and secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's tokens) the
+  // Notion section answers 503 and the dashboard hides its Connect button.
+  // The integration's redirect URI is
+  // <PUBLIC_API_URL>/api/integrations/notion/callback.
+  NOTION_CLIENT_ID: process.env.NOTION_CLIENT_ID ?? "",
+  NOTION_CLIENT_SECRET: process.env.NOTION_CLIENT_SECRET ?? "",
+  // The verification token of the integration's one webhook subscription, to
+  // <PUBLIC_API_URL>/webhooks/notion: it signs every event (X-Notion-Signature).
+  // Notion sends it to that address when the subscription is made, and the
+  // backend logs it. Without it status doesn't sync back from Notion.
+  NOTION_WEBHOOK_TOKEN: process.env.NOTION_WEBHOOK_TOKEN ?? "",
+  // Notion itself unless set, e.g. to the local fake (`pnpm fake:notion`,
+  // http://localhost:8803), which serves the sign-in page, the token
+  // endpoint, the API (under /v1) and the pages from one address.
+  NOTION_URL: process.env.NOTION_URL ? trimTrailingSlashes(process.env.NOTION_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

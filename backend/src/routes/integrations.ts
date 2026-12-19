@@ -8,6 +8,8 @@ import {
   GitlabApiError,
   JiraApiError,
   LinearApiError,
+  NotionApiError,
+  type NotionCatalog,
   OAuth2Error,
   ShortcutApiError,
   SlackApiError,
@@ -61,6 +63,7 @@ import {
   type StoredJira,
 } from "../integrations/jira.ts";
 import { linearAccess, linearAppFor, linearCatalogFor, sealLinearTokens } from "../integrations/linear.ts";
+import { isNotionId, notionAccess, notionAppFor, notionCatalogFor, sealNotionTokens } from "../integrations/notion.ts";
 import {
   asanaAccess,
   asanaAppFor,
@@ -517,6 +520,57 @@ function intercomLookup<T>(c: Context<AppEnv>, run: (catalog: IntercomCatalog) =
   );
 }
 
+/** How a Notion sign-in ended, as the dashboard is told in `?notion=`. */
+type NotionInstallResult = "connected" | "cancelled" | "error";
+
+const NOTION_UNAVAILABLE = "Notion is not configured on this deployment";
+const NOTION_REJECTED = "Notion rejected the connection. Connect Notion again.";
+
+/**
+ * One lookup a Notion connection the caller administers makes, as a
+ * response: its token refreshed first if it has run out, Notion's own
+ * message on failure, and a rejected token (or refresh token) marks the
+ * connection. Never a 401, which the dashboard reads as its own session
+ * ending.
+ */
+async function notionLookup<T>(c: Context<AppEnv>, run: (catalog: NotionCatalog) => Promise<T>): Promise<Response> {
+  const deps = c.get("deps");
+  const integrations = requireModule(deps.store, "integrations");
+  const conn = await integrations.getConnection(c.req.param("id") ?? "");
+  if (!conn || conn.provider !== "notion") return c.json({ error: "Not found" }, 404);
+  const access = await teamAccess(c, conn.teamId, "admin");
+  if (access instanceof Response) return access;
+  const settings = deps.integrations.notion;
+  if (!settings) return c.json({ error: NOTION_UNAVAILABLE }, 503);
+  // A data source's id goes into an API path: nothing that could step out of it.
+  const dataSourceId = c.req.param("dataSourceId");
+  if (dataSourceId !== undefined && !isNotionId(dataSourceId)) return c.json({ error: "Not found" }, 404);
+  if (conn.status === "needs_reauth") return c.json({ error: NOTION_REJECTED, code: "needs_reauth" }, 409);
+  let credentials = conn.credentials;
+  try {
+    // The token first, so an unreadable or refused one is told apart from a lookup failing.
+    const fresh = await notionAccess(settings, integrations, conn);
+    credentials = fresh.credentials;
+    return c.json(await run(notionCatalogFor(settings, fresh.token)));
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      // Not marked: restoring the right key has to be enough to heal it.
+      reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
+    }
+    // Notion unreachable, or refusing our integration: ours to fix, nothing marked.
+    if (err instanceof OAuth2Error) return c.json({ error: err.message }, 502);
+    if (!(err instanceof NotionApiError)) throw err;
+    if (err.status === 401) {
+      // Only the tokens this request used: a refresh on the way, or a reconnect since, sealed new ones.
+      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials });
+      return c.json({ error: NOTION_REJECTED, code: "needs_reauth" }, 409);
+    }
+    // A 400 is an id Notion won't take (an old database's, say): a pick to make again, like a 404.
+    return c.json({ error: err.message }, err.status === 404 || err.status === 400 ? 404 : 502);
+  }
+}
+
 const SLACK_UNAVAILABLE = "Slack is not configured on this deployment";
 const SLACK_REJECTED = "Slack rejected the token. Connect Slack again.";
 
@@ -526,14 +580,14 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "zendesk", "intercom"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom"]).optional(),
   /** A Zendesk sign-in's account: where its code is exchanged. */
   subdomain: z.string().optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "zendesk" | "intercom"
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -645,7 +699,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "zendesk" | "intercom">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -655,7 +709,9 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
       ? LinearInstallResult
       : P extends "asana"
         ? AsanaInstallResult
-        : P extends "zendesk"
+        : P extends "notion"
+          ? NotionInstallResult
+          : P extends "zendesk"
           ? ZendeskInstallResult
           : P extends "intercom"
             ? IntercomInstallResult
@@ -813,6 +869,7 @@ export const integrationsRoute = new Hono<AppEnv>()
       asana: { available: integrations.configured("asana") },
       zendesk: { available: integrations.configured("zendesk") },
       intercom: { available: integrations.configured("intercom") },
+      notion: { available: integrations.configured("notion"), webhooks: !!integrations.notion?.webhookToken },
       connections: rows.map(toConnection),
     });
   })
@@ -1342,6 +1399,54 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What an Intercom connection offers the destination picker: the
   // workspace's teams, to assign new conversations to.
   .get("/connections/:id/intercom-teams", (c) => intercomLookup(c, (catalog) => catalog.teams()))
+  // Where to send the browser to approve our Notion integration. Notion has
+  // no PKCE: the code is only worth anything with our client secret. The
+  // state ties what comes back to the person, Team and project that started it.
+  .post("/notion/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.notion) return c.json({ error: NOTION_UNAVAILABLE }, 503);
+    const state = await installState(c, "notion");
+    if (state instanceof Response) return state;
+    return c.json({ url: notionAppFor(integrations.notion, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Notion redirects the browser here once someone approves the integration
+  // and picks the pages and databases it may use. The connection is the
+  // Notion workspace: approving again (a removed connection, or to share
+  // more databases) replaces its tokens and makes it active.
+  .get("/notion/callback", async (c) => {
+    const cb = await oauthCallback(c, "notion", {
+      settings: (d) => d.integrations.notion,
+      onRefusedLog: "[integrations] Notion sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
+
+    try {
+      const tokens = await notionAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const workspaceId = typeof tokens.details?.workspace_id === "string" ? tokens.details.workspace_id : "";
+      if (!workspaceId) throw new Error("Notion's token response named no workspace");
+      const name = typeof tokens.details?.workspace_name === "string" && tokens.details.workspace_name.trim();
+      const identity = { teamId: state.teamId, provider: "notion" as const, externalId: workspaceId };
+      await requireModule(deps.store, "integrations").saveConnection({
+        ...identity,
+        label: name || "Notion workspace",
+        auth: "oauth",
+        credentials: await sealNotionTokens(settings, identity, tokens),
+      });
+    } catch (err) {
+      // The tool's message only: never a token or the client secret.
+      const reason = err instanceof OAuth2Error || err instanceof Error ? err.message : err;
+      console.error("[integrations] Notion sign-in callback failed:", reason);
+      return back("error");
+    }
+    return back("connected");
+  })
+  // What a Notion connection offers the destination pickers: the data
+  // sources shared with it, and one's properties for the mapping step.
+  .get("/connections/:id/notion-data-sources", (c) => notionLookup(c, (catalog) => catalog.dataSources()))
+  .get("/connections/:id/notion-data-sources/:dataSourceId", (c) =>
+    notionLookup(c, (catalog) => catalog.schema(c.req.param("dataSourceId"))),
+  )
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))

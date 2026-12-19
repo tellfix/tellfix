@@ -2,6 +2,9 @@ import {
   asanaCompletedTasks,
   asanaTaskUrl,
   verifyAsanaSignature,
+  notionPropertiesEvent,
+  notionVerificationToken,
+  verifyNotionSignature,
   AZURE_DEVOPS_SECRET_HEADER,
   clickupTaskEvent,
   clickupTaskUrl,
@@ -33,6 +36,7 @@ import {
   staleWebhookKey,
 } from "../integrations/asana.ts";
 import { pullStatusFromAsana } from "../integrations/asana-sync.ts";
+import { pullStatusFromNotion } from "../integrations/notion-sync.ts";
 import { openAdoWebhookSecret } from "../integrations/azure-devops.ts";
 import { pullStatusFromAzureDevops } from "../integrations/azure-devops-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
@@ -1005,3 +1009,63 @@ function subscriptionChange(
     create,
   };
 }
+
+// Notion's one webhook subscription, made in the integration's settings and
+// covering every workspace the integration is in. Making it sends
+// `{ "verification_token": ... }` once: that is logged, to be pasted back in
+// Notion's settings and set as NOTION_WEBHOOK_TOKEN, which then checks every
+// event's `X-Notion-Signature` (`sha256=` and the hex HMAC-SHA256 of the
+// body). A page Tellfix filed having its properties changed moves its
+// report to the side the page is on now, read back from Notion, as events
+// carry only ids (integrations/notion-sync.ts). Notion folds changes made
+// within about a minute into one event and may send it a few minutes late,
+// or again: a change is applied as the page is when it is read, so a late
+// or repeated event changes nothing. Every other event is answered 200.
+export const notionWebhook = new Hono<AppEnv>().post("/notion", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.notion;
+  if (!settings) {
+    console.error("[webhooks] Notion isn't set up (NOTION_CLIENT_ID, NOTION_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const raw = await c.req.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const verification = notionVerificationToken(payload);
+  if (verification !== null) {
+    // Anyone can send one, so it changes nothing: it is only shown to whoever
+    // reads the logs, to paste into Notion, and only while no token is set,
+    // so nobody can fill the logs, or offer a token of their own, later.
+    if (!settings.webhookToken) {
+      console.log(
+        `[webhooks] Notion sent a webhook subscription's verification token: ${verification}. Paste it into the subscription's Verify dialog in Notion's integration settings first (Notion takes only the token it sent), then set NOTION_WEBHOOK_TOKEN to it.`,
+      );
+    }
+    return c.json({ received: true });
+  }
+  if (!settings.webhookToken) {
+    console.error("[webhooks] NOTION_WEBHOOK_TOKEN isn't set - rejecting a Notion event");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  if (!(await verifyNotionSignature(raw, c.req.header("x-notion-signature"), settings.webhookToken))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  const event = notionPropertiesEvent(payload);
+  if (!event) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromNotion(deps, event);
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "notion"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "notion" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync notion page ${event.pageId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});

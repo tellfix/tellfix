@@ -12,13 +12,14 @@ export type IntegrationProvider =
   | "clickup"
   | "trello"
   | "asana"
+  | "notion"
   | "zendesk"
   | "intercom";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Zendesk,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Zendesk,
  *  Intercom), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
@@ -423,6 +424,61 @@ export interface IntercomDestinationConfig {
   syncStatus?: boolean;
 }
 
+/** A Notion data source (a database's table of pages) or workspace, as a
+ *  destination keeps it: Notion is called with the id; the name is what it
+ *  was called when picked, for showing. */
+export interface NotionRef {
+  id: string;
+  name: string;
+}
+
+/** The kinds of database property a destination can map. */
+export type NotionPropertyType = "title" | "status" | "select" | "multi_select" | "checkbox" | "rich_text";
+
+/** One of the data source's properties. Notion is called with its id, so a
+ *  property renamed in Notion keeps working; one deleted is a delivery error. */
+export interface NotionPropertyRef {
+  id: string;
+  name: string;
+  type: NotionPropertyType;
+}
+
+/** An option of a status or select property. Sent and compared by id, so a
+ *  renamed option keeps working. */
+export interface NotionOptionRef {
+  id: string;
+  name: string;
+}
+
+/**
+ * Which property says a page is done, and how. A status or select property:
+ * the page is done while it holds `done`; a new page starts with `open`, and
+ * a reopened report's page goes back to it (a select with no `open` is
+ * cleared). A checkbox: done while checked.
+ */
+export type NotionStatusMapping =
+  | { property: NotionPropertyRef & { type: "status" }; done: NotionOptionRef; open: NotionOptionRef }
+  | { property: NotionPropertyRef & { type: "select" }; done: NotionOptionRef; open?: NotionOptionRef }
+  | { property: NotionPropertyRef & { type: "checkbox" } };
+
+export interface NotionDestinationConfig {
+  /** The Notion workspace the connection is to, for showing. */
+  workspace: NotionRef;
+  /** The data source new pages are made in. */
+  dataSource: NotionRef;
+  /** Where the report's title goes: the data source's title property. */
+  title: NotionPropertyRef;
+  /** Absent: pages are made without one, and status doesn't sync. */
+  status?: NotionStatusMapping;
+  /** A select or multi-select set to "Bug" or "Feature request". */
+  kind?: NotionPropertyRef;
+  /** A select or multi-select set to a feature request's importance. */
+  importance?: NotionPropertyRef;
+  /** Whether the page moving in or out of done does the same to the report,
+   *  and the other way round. Absent means on, once there is a status. */
+  syncStatus?: boolean;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -440,6 +496,7 @@ export interface DestinationConfigs {
   asana: AsanaDestinationConfig;
   zendesk: ZendeskDestinationConfig;
   intercom: IntercomDestinationConfig;
+  notion: NotionDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -521,6 +578,17 @@ export interface DestinationInputs {
   /** The team by id: the backend checks it and keeps its name. The
    *  workspace and the admin come from the connection. */
   intercom: { teamId?: string; syncStatus?: boolean };
+  /** Ids only: the backend reads the data source's schema from Notion, names
+   *  each pick, and checks each property has the right type and each option
+   *  is the property's. */
+  notion: {
+    dataSourceId: string;
+    titlePropertyId: string;
+    status?: { propertyId: string; doneOptionId?: string; openOptionId?: string };
+    kindPropertyId?: string;
+    importancePropertyId?: string;
+    syncStatus?: boolean;
+  };
 }
 
 /** Where one project's reports go. One per provider per project, except
@@ -595,6 +663,11 @@ export interface IntegrationsState {
   /** False without our Intercom app (INTERCOM_CLIENT_ID and
    *  INTERCOM_CLIENT_SECRET). Absent from a backend older than Intercom. */
   intercom?: { available: boolean };
+  /** `available`: false without our Notion public integration
+   *  (NOTION_CLIENT_ID and NOTION_CLIENT_SECRET). `webhooks`: whether its
+   *  webhook subscription is verified here (NOTION_WEBHOOK_TOKEN), so a page
+   *  changed in Notion moves its report. Absent from a backend older than Notion. */
+  notion?: { available: boolean; webhooks?: boolean };
   connections: IntegrationConnection[];
 }
 
@@ -843,6 +916,22 @@ export interface ClickupTag {
 
 // What an Asana connection offers the destination pickers: its workspaces,
 // a workspace's projects and a project's sections, each an `AsanaRef`.
+
+// What a Notion connection offers the destination pickers.
+
+/** A data source the person shared with the integration. */
+export type NotionDataSource = NotionRef;
+
+/** One property of a data source, with its options for a status or select. */
+export interface NotionProperty extends NotionPropertyRef {
+  /** A status's or select's options, in Notion's order. */
+  options?: Array<NotionOptionRef & { color?: string; group?: string }>;
+}
+
+/** A data source's schema: what the mapping step picks from. */
+export interface NotionSchema extends NotionDataSource {
+  properties: NotionProperty[];
+}
 
 export type DeliveryStatus = "pending" | "sent" | "failed";
 

@@ -7,6 +7,9 @@ import {
   CLICKUP_INSTALL_NOTICE,
   TRELLO_INSTALL_NOTICE,
   ASANA_INSTALL_NOTICE,
+  NOTION_INSTALL_NOTICE,
+  notionInstallResult,
+  notionSuggestedMapping,
   asanaFeatureSection,
   asanaInstallResult,
   INTERCOM_INSTALL_NOTICE,
@@ -760,5 +763,49 @@ describe("Zendesk and Intercom setup", () => {
   it("splits Zendesk tags into words, once each", () => {
     expect(zendeskTags(" Feedback, web  feedback ")).toEqual(["feedback", "web"]);
     expect(zendeskTags("")).toEqual([]);
+  });
+});
+
+describe("Notion setup", () => {
+  it("says a report was sent to Notion, linking the page", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "notion", externalId: "p1", url: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54" }),
+    ).toEqual({ text: "Sent to Notion", tone: "ok", href: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54" });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(notionInstallResult(new URLSearchParams("notion=connected"))).toBe("connected");
+    expect(notionInstallResult(new URLSearchParams("notion=cancelled"))).toBe("cancelled");
+    expect(notionInstallResult(new URLSearchParams("notion=other"))).toBeNull();
+    expect(notionInstallResult(new URLSearchParams("asana=connected"))).toBeNull();
+    expect(NOTION_INSTALL_NOTICE.error.error).toBe(true);
+    expect(NOTION_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a mapping: the title, the status with its Complete and To-do options, and selects named like a kind and an importance", () => {
+    const schema = {
+      id: "ds",
+      name: "Bugs",
+      properties: [
+        { id: "t", name: "Name", type: "title" as const },
+        {
+          id: "s",
+          name: "Status",
+          type: "status" as const,
+          options: [
+            { id: "a", name: "Not started", group: "To-do" },
+            { id: "b", name: "In progress", group: "In progress" },
+            { id: "c", name: "Shipped", group: "Complete" },
+          ],
+        },
+        { id: "k", name: "Type", type: "select" as const, options: [] },
+        { id: "p", name: "Priority", type: "multi_select" as const, options: [] },
+        { id: "x", name: "Tags", type: "multi_select" as const, options: [] },
+      ],
+    };
+    expect(notionSuggestedMapping(schema)).toEqual({ titleId: "t", statusId: "s", doneId: "c", openId: "a", kindId: "k", importanceId: "p" });
+    // Without groups, by name; nothing to suggest leaves picks empty.
+    const plain = { id: "ds", name: "Ideas", properties: [{ id: "t", name: "Name", type: "title" as const }] };
+    expect(notionSuggestedMapping(plain)).toEqual({ titleId: "t", statusId: "", doneId: "", openId: "", kindId: "", importanceId: "" });
   });
 });

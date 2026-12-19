@@ -28,6 +28,8 @@ export const FAKE_ASANA_PORT = 8802;
 export const FAKE_ZENDESK_PORT = 8805;
 /** The fake Intercom (backend/scripts/fake-intercom.ts). */
 export const FAKE_INTERCOM_PORT = 8806;
+/** The fake Notion (backend/scripts/fake-notion.ts). */
+export const FAKE_NOTION_PORT = 8803;
 /** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
  *  and a dashboard in front of it: tests/parts.spec.ts. */
 export const PARTS_API_PORT = 8796;
@@ -63,6 +65,7 @@ export const FAKE_TRELLO_URL = `http://localhost:${FAKE_TRELLO_PORT}`;
 export const FAKE_ASANA_URL = `http://localhost:${FAKE_ASANA_PORT}`;
 export const FAKE_ZENDESK_URL = `http://localhost:${FAKE_ZENDESK_PORT}`;
 export const FAKE_INTERCOM_URL = `http://localhost:${FAKE_INTERCOM_PORT}`;
+export const FAKE_NOTION_URL = `http://localhost:${FAKE_NOTION_PORT}`;
 /** The API token the fake Shortcut accepts. */
 export const FAKE_SHORTCUT_TOKEN = "fake-shortcut-token";
 export const FAKE_GITLAB_URL = `http://localhost:${FAKE_GITLAB_PORT}`;
@@ -83,6 +86,15 @@ export const FAKE_ZENDESK_APP = { clientId: "zdg-fake-client", clientSecret: "fa
 /** The Intercom app the fake Intercom knows: the backend installs it, and the
  *  fake signs its webhooks with the secret. */
 export const FAKE_INTERCOM_APP = { clientId: "fake-intercom-client", clientSecret: "fake-intercom-secret" };
+
+/** The Notion public integration the fake Notion knows: the backend signs in
+ *  as it, and the fake signs its webhook events with the subscription's
+ *  verification token. */
+export const FAKE_NOTION_APP = {
+  clientId: "fake-notion-client",
+  clientSecret: "fake-notion-secret",
+  webhookToken: "secret_fake-notion-webhook",
+};
 
 /** The Slack app the fake Slack knows: the backend signs in as it, and the
  *  fake signs its events with the same secret. */
@@ -163,6 +175,12 @@ export const backendEnv: Record<string, string> = {
   INTERCOM_URL: FAKE_INTERCOM_URL,
   INTERCOM_CLIENT_ID: FAKE_INTERCOM_APP.clientId,
   INTERCOM_CLIENT_SECRET: FAKE_INTERCOM_APP.clientSecret,
+  // Notion goes to the fake: its authorize page, token endpoint, API, pages
+  // and the webhook subscription's events.
+  NOTION_URL: FAKE_NOTION_URL,
+  NOTION_CLIENT_ID: FAKE_NOTION_APP.clientId,
+  NOTION_CLIENT_SECRET: FAKE_NOTION_APP.clientSecret,
+  NOTION_WEBHOOK_TOKEN: FAKE_NOTION_APP.webhookToken,
   // Webhooks go to a receiver on localhost, which a shared deployment refuses.
   WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
 };

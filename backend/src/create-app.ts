@@ -47,6 +47,7 @@ import {
   gitlabWebhook,
   jiraWebhook,
   linearWebhook,
+  notionWebhook,
   shortcutWebhook,
   slackWebhook,
   trelloWebhook,
@@ -114,6 +115,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", asanaWebhook);
     app.route("/webhooks", zendeskWebhook);
     app.route("/webhooks", intercomWebhook);
+    app.route("/webhooks", notionWebhook);
   }
 
   const { auth } = deps;

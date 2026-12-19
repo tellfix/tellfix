@@ -3,6 +3,7 @@ import {
   type DeliveryResult,
   GitlabApiError,
   LinearApiError,
+  NotionApiError,
   TrelloApiError,
   type Ticket,
   type WebhookMessage,
@@ -239,9 +240,13 @@ async function sendThrough(
       reportUnreadableToken(conn, err);
       return { ok: false, error: unreadableToken(conn.provider) };
     }
-    // A refresh token Linear, GitLab, Trello or Asana won't take is a rejected token like any other.
+    // A refresh token Linear, GitLab, Trello, Asana or Notion won't take is a rejected token like any other.
     const status =
-      err instanceof LinearApiError || err instanceof GitlabApiError || err instanceof TrelloApiError || err instanceof AsanaApiError
+      err instanceof LinearApiError ||
+      err instanceof GitlabApiError ||
+      err instanceof TrelloApiError ||
+      err instanceof AsanaApiError ||
+      err instanceof NotionApiError
         ? err.status
         : undefined;
     result = { ok: false, ...(status !== undefined && { status }), error: err instanceof Error ? err.message : String(err) };
