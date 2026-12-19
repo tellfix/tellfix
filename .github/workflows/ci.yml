@@ -19,7 +19,9 @@
 # can reach, and run only where the CLOUDFLARE_ACCOUNT_ID variable is set, so
 # a fork checks its main without trying to deploy. A manual run (Actions → CI
 # → Run workflow, on main) checks and deploys, for when a push's own run
-# never started.
+# never started. It also publishes @tellfix/web and @tellfix/cli to npm when
+# their versions are new, with npm's trusted publishing (no npm token; see
+# docs/releasing.md).
 name: CI
 
 on:
@@ -609,3 +611,59 @@ jobs:
     uses: ./.github/workflows/cli-install.yml
     with:
       site: https://tellfix.app
+
+  # Whether npm lacks @tellfix/web's or @tellfix/cli's version, asked on every
+  # push to main rather than only on one that bumps it: a bump whose own run
+  # failed then goes out with the next green run. Cheap, and holds no secret.
+  npm-pending:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'tellfix/tellfix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - id: pending
+        run: node scripts/publish-npm.mjs --pending
+
+  # @tellfix/web and @tellfix/cli on npm: each one whose version npm doesn't
+  # have yet is built, packed by pnpm (which applies publishConfig) and
+  # published with a provenance attestation (scripts/publish-npm.mjs). A
+  # version npm has is left alone. npm's trusted publishing: npm trusts this
+  # job's GitHub OIDC token, for this workflow file and the `npm` environment,
+  # so there is no npm token. It takes only GitHub-hosted runners. Only this
+  # repository publishes: a fork's main skips the job.
+  publish-npm:
+    # After the install test of the web package, when it ran.
+    needs: [checks, test, build, e2e, frameworks, npm-pending]
+    if: >-
+      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.npm-pending.outputs.pending == 'true'
+      && needs.checks.result == 'success' && needs.test.result == 'success'
+      && needs.build.result == 'success' && needs.e2e.result == 'success'
+      && needs.frameworks.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://www.npmjs.com/org/tellfix
+    permissions:
+      contents: read
+      # the OIDC token npm trades for a one-time publish token, and signs provenance with
+      id-token: write
+    concurrency:
+      group: publish-npm
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      # Trusted publishing needs npm 11.5.1 or later; Node 24's own npm may be older.
+      - name: npm 11.5.1 or later
+        run: |
+          if ! node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$(npm --version)"; then
+            npm install --global npm@^11.5.1
+          fi
+          npm --version
+      - run: node scripts/publish-npm.mjs
