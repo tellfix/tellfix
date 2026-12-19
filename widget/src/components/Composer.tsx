@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
+import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
@@ -20,12 +23,22 @@ export interface ComposerProps {
   position: Position;
   /** Throw the report away and close. */
   onCancel: () => void;
-  /** Send the report with what the user typed and the voice note, if any.
-   *  Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null) => void;
+  /** Send the report with what the user typed, the voice note, and their
+   *  optional email. Send is held while a voice note is still recording. */
+  onSubmit: (text: string, audio: Blob | null, email?: string) => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Whether to collect the reporter's email address in this composer. */
+  emailMode?: EmailCaptureMode;
+  /** Prefilled email remembered from an earlier report in this session. */
+  defaultEmail?: string;
+  /** Whether the form holds something the user typed or said, each time
+   *  that changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 export function Composer({
@@ -38,9 +51,14 @@ export function Composer({
   onCancel,
   onSubmit,
   caption,
+  emailMode = "off",
+  defaultEmail = "",
+  onDirtyChange,
+  active = true,
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
+  const [email, setEmail] = useState(defaultEmail);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
@@ -57,8 +75,15 @@ export function Composer({
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
 
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
   const canSend =
-    !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
+    !voiceBusy &&
+    (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
+    isEmailReady(emailMode, email);
 
   return (
     <div
@@ -128,6 +153,7 @@ export function Composer({
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             autoFocus={!typing}
+            active={active}
           />
         )}
         {typing && (
@@ -154,10 +180,14 @@ export function Composer({
         </button>
       )}
 
+      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+
       <button
         onClick={() => {
           dropMicRequest();
-          onSubmit(text, audio);
+          const trimmed = email.trim();
+          if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+          else onSubmit(text, audio);
         }}
         disabled={!canSend}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"

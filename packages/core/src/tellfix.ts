@@ -28,10 +28,11 @@ export interface TellfixOptions {
   consoleErrors?: boolean | ErrorLog;
   /** Keep the page's recent console messages (errors and warnings, unless
    *  asked for every level) and the requests it makes (method, address,
-   *  status and time, never headers or bodies), each with its time, for bug
-   *  reports. Default true. False keeps neither; `consoleErrors: false`
-   *  leaves the console alone here too. Or a trail from `captureTrail()`
-   *  started earlier; the engine then owns it and stops it on `destroy()`. */
+   *  status and time; headers and text bodies only when `capturePayloads` is
+   *  opted in), each with its time, for bug reports. Default true. False keeps
+   *  neither; `consoleErrors: false` leaves the console alone here too. Or a
+   *  trail from `captureTrail()` started earlier; the engine then owns it and
+   *  stops it on `destroy()`. */
   trail?: boolean | TrailOptions | Trail;
   /** Where a bug report's Sentry ids (last error event, replay, trace) come
    *  from, read when the page is captured. Your Sentry namespace (`import *
@@ -69,6 +70,10 @@ export interface Tellfix {
   /** Who files from now on. `null` (or `undefined`) forgets them, for a
    *  sign-out, so later reports carry no identity. */
   identify(identity: Identity | null | undefined): void;
+  /** Current host-supplied identity, if any. */
+  getIdentity?(): Identity | undefined;
+  /** Subscribe to changes made via `identify()`. */
+  subscribeIdentity?(listener: () => void): () => void;
   /** Replaces the details sent with every report from now on. */
   setFields(fields: ReportField[]): void;
   /** Where Sentry ids come from from now on: your Sentry namespace, ids
@@ -111,6 +116,7 @@ export function createTellfix({
   onSubmitted,
 }: TellfixOptions): Tellfix {
   let who = identity;
+  const identityListeners = new Set<() => void>();
   let details = fields;
   let sentrySource = sentry;
   const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
@@ -120,7 +126,18 @@ export function createTellfix({
 
   return {
     identify(next) {
-      if (!destroyed) who = next ?? undefined;
+      if (destroyed) return;
+      who = next ?? undefined;
+      for (const listener of identityListeners) listener();
+    },
+    getIdentity() {
+      return who;
+    },
+    subscribeIdentity(listener) {
+      identityListeners.add(listener);
+      return () => {
+        identityListeners.delete(listener);
+      };
     },
     setFields(next) {
       if (!destroyed) details = next;

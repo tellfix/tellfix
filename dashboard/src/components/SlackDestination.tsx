@@ -1,27 +1,23 @@
 import { useEffect, useEffectEvent, useState } from "react";
-import type { IntegrationConnection, ProjectDestination, SlackChannel } from "@tellfix/shared";
+import type { ProjectDestination, SlackChannel } from "@tellfix/shared";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import {
-  disconnectConfirmationText,
-  pickConnectionId,
   SLACK_INSTALL_NOTICE,
   slackChannelOptions,
   slackInstallResult,
   stopSendingConfirmationText,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
 import {
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
   InlineConfirm,
-  OAuthConnectionHeader,
   SendTest,
   SendToggle,
   StopSending,
   TestReportLink,
 } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { SlackMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
@@ -42,160 +38,64 @@ export function SlackDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "slack",
-    projectId,
-    teamId,
-    result: slackInstallResult,
-    start: api.startSlackInstall,
-  });
-  const said = notice && SLACK_INSTALL_NOTICE[notice];
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.slack?.available ? (
-        <p className="text-sm text-muted">Slack isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <SlackMark className="size-4 shrink-0" /> Slack: post every report in a channel.
+    <OAuthDestinationCard
+      provider="slack"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={slackInstallResult}
+      start={api.startSlackInstall}
+      resolveNotice={(notice) => SLACK_INSTALL_NOTICE[notice]}
+      isAvailable={(state) => Boolean(state.slack?.available)}
+      unavailableText="Slack isn't set up on this deployment."
+      emptyIcon={<SlackMark className="size-4 shrink-0" />}
+      emptyText="Slack: post every report in a channel."
+      buttonIcon={<SlackMark className="size-4" />}
+      connectLabel="Connect Slack"
+      headerIcon={<SlackMark className="size-4 shrink-0" />}
+      selectLabel="Slack workspace"
+      addLabel="Add workspace"
+      showStatusBadge
+      renderReauth={({ connection, busy, connecting, onConnect }) => (
+        <div className="space-y-3">
+          <p className="text-sm text-error">
+            Slack no longer accepts Tellfix in {connection.label}: the app was removed, or its access was revoked.
+            Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <SlackMark className="size-4" /> {connecting ? "Connecting…" : "Connect Slack"}
-          </Button>
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
+              <SlackMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Slack"}
+            </Button>
+          </div>
         </div>
-      ) : (
-        <WorkspaceForm
-          key={loaded.destination?.id ?? "new"}
+      )}
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        setPending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        onChanged,
+      }) => (
+        <ChannelSettings
+          key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
+          connectionId={connectionId}
+          destination={destination}
+          pending={pending}
+          setPending={setPending}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
+          onChanged={onChanged}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function WorkspaceForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: SlackDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const connection = connections.find((c) => c.id === connectionId);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const rejected = connection?.status === "needs_reauth";
-  const saved = destination?.connectionId === connectionId ? destination : null;
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        icon={<SlackMark className="size-4 shrink-0" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="Slack workspace"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
-        addLabel="Add workspace"
-        showAdd={!rejected}
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "slack",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() =>
-            void run("disconnect", async () => {
-              await api.deleteConnection(connectionId);
-              setConfirmAction(null);
-              onChanged();
-            })
-          }
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected ? (
-          <div className="space-y-3">
-            <p className="text-sm text-error">
-              Slack no longer accepts Tellfix in {connection.label}: the app was removed, or its access was revoked.
-              Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.
-            </p>
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-                <SlackMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Slack"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <ChannelSettings
-            key={connectionId}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connectionId={connectionId}
-            destination={saved}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={onChanged}
-          />
-        )}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    />
   );
 }
 

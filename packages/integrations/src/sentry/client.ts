@@ -2,6 +2,7 @@ import type { SentryEventSummary, SentryFrame } from "@tellfix/shared";
 
 import { errorMessage, type FetchLike } from "../destination.ts";
 import { base64url, utf8 } from "../encoding.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
 import { isRecord } from "../json.ts";
 
 // Tellfix as a Sentry public integration (Sentry's "integration platform"):
@@ -280,17 +281,7 @@ function inAppFrames(event: Record<string, unknown>): SentryFrame[] {
  *  HMAC-SHA256 of the raw body under the client secret, in hex. */
 export async function verifySentrySignature(clientSecret: string, rawBody: string, signature: string | null | undefined): Promise<boolean> {
   if (!signature) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(clientSecret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8(rawBody)));
-  const expected = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return timingSafeEqual(expected, signature.trim().toLowerCase());
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
+  return verifyHmacSha256Hex(clientSecret, rawBody, signature.trim());
 }
 
 /** An HS256 JWT. */

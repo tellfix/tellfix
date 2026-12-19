@@ -1,4 +1,4 @@
-import type { Importance } from "@tellfix/shared";
+import type { AzureDevopsStateCategory, AzureDevopsWorkItemState, Importance } from "@tellfix/shared";
 
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
 import { isRecord } from "../json.ts";
@@ -279,4 +279,113 @@ type PatchOp = { op: "add"; path: string; value: unknown };
 
 function add(path: string, value: unknown): PatchOp {
   return { op: "add", path, value };
+}
+
+/** Whether an Azure DevOps state category counts as done for two-way status sync. */
+export function isAzureDevopsDoneCategory(category: AzureDevopsStateCategory): boolean {
+  return category === "Resolved" || category === "Completed" || category === "Removed";
+}
+
+/**
+ * Picks default done and reopen states from a work item type's states using
+ * Azure DevOps state categories, so Basic, Agile, Scrum, CMMI, and custom
+ * inherited processes work without manual state mapping.
+ */
+export function pickAzureDevopsSyncStates(states: readonly AzureDevopsWorkItemState[]): {
+  doneState?: string;
+  reopenState?: string;
+  stateCategories: Record<string, AzureDevopsStateCategory>;
+} {
+  const stateCategories: Record<string, AzureDevopsStateCategory> = {};
+  for (const s of states) stateCategories[s.name] = s.category;
+  const doneState =
+    states.find((s) => s.category === "Completed")?.name ??
+    states.find((s) => s.category === "Resolved")?.name;
+  const reopenState =
+    states.find((s) => s.category === "Proposed")?.name ??
+    states.find((s) => s.category === "InProgress")?.name;
+  return {
+    ...(doneState && { doneState }),
+    ...(reopenState && { reopenState }),
+    stateCategories,
+  };
+}
+
+export interface AzureDevopsWorkItemCall {
+  organization: string;
+  project: string;
+  id: number;
+  auth: AzureDevopsAuth;
+  baseUrl?: string;
+  fetch?: FetchLike;
+}
+
+export interface AzureDevopsWorkItemNow {
+  id: number;
+  state: string;
+  type?: string;
+}
+
+export type AzureDevopsWorkItemRead =
+  | { ok: true; item: AzureDevopsWorkItemNow }
+  | { ok: false; status?: number; error: string };
+
+/** Reads a work item's live `System.State` and `System.WorkItemType`. */
+export async function getAzureDevopsWorkItemState(options: AzureDevopsWorkItemCall): Promise<AzureDevopsWorkItemRead> {
+  let authorization: string;
+  try {
+    authorization = await authorizationHeader(options.auth);
+  } catch (err) {
+    return { ok: false, error: `token: ${errorMessage(err)}` };
+  }
+  const base = options.baseUrl ?? AZURE_DEVOPS_URL;
+  const url = adoUrl(
+    base,
+    [options.organization, options.project, { raw: "_apis/wit/workitems" }, String(options.id)],
+    { fields: "System.State,System.WorkItemType" },
+  );
+  let res;
+  try {
+    res = await adoRequest({ method: "GET", url, authorization, fetch: options.fetch });
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
+  if (res.status !== 200) return { ok: false, status: res.status, error: adoErrorMessage(res.status, res.body) };
+  const body = res.body;
+  const fields = isRecord(body) && isRecord(body.fields) ? body.fields : null;
+  const state = fields ? str(fields["System.State"]) : undefined;
+  const type = fields ? str(fields["System.WorkItemType"]) : undefined;
+  if (!state) return { ok: false, status: res.status, error: "Azure DevOps returned a work item without System.State" };
+  return { ok: true, item: { id: options.id, state, ...(type && { type }) } };
+}
+
+export type AzureDevopsWorkItemUpdate = { ok: true } | { ok: false; status?: number; error: string };
+
+/** Updates a work item's `System.State` via JSON Patch. */
+export async function setAzureDevopsWorkItemState(
+  options: AzureDevopsWorkItemCall & { state: string },
+): Promise<AzureDevopsWorkItemUpdate> {
+  let authorization: string;
+  try {
+    authorization = await authorizationHeader(options.auth);
+  } catch (err) {
+    return { ok: false, error: `token: ${errorMessage(err)}` };
+  }
+  const base = options.baseUrl ?? AZURE_DEVOPS_URL;
+  const url = adoUrl(base, [options.organization, options.project, { raw: "_apis/wit/workitems" }, String(options.id)]);
+  let res;
+  try {
+    res = await adoRequest({
+      method: "PATCH",
+      url,
+      authorization,
+      body: [add("/fields/System.State", options.state)],
+      contentType: "application/json-patch+json",
+      fetch: options.fetch,
+    });
+  } catch (err) {
+    return { ok: false, error: errorMessage(err) };
+  }
+  if (res.status !== 200) return { ok: false, status: res.status, error: adoErrorMessage(res.status, res.body) };
+  return { ok: true };
 }

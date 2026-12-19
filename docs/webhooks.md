@@ -290,7 +290,8 @@ comments on reports, which Tellfix doesn't have yet.
 - `change` for a report is `{from, to, closeReason, actor}`: `closeReason` is
   null unless `to` is `closed`; `actor` is `{type: "user", id, name}` (name,
   else email, as the activity log shows it), `{type: "github", id: null,
-  name: "GitHub"}`, `{type: "linear", id: null, name: "Linear"}`,
+  name: "GitHub"}`, `{type: "azure-devops", id: null, name: "Azure
+  DevOps"}`, `{type: "linear", id: null, name: "Linear"}`,
   `{type: "shortcut", id: null, name: "Shortcut"}`, `{type: "gitlab", id:
   null, name: "GitLab"}`, `{type: "jira", id: null, name: "Jira"}`,
   `{type: "clickup", id: null, name: "ClickUp"}` or `{type: "trello", id:
