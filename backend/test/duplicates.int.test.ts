@@ -94,6 +94,69 @@ describe("merging duplicate reports", () => {
     const body = (await res.json()) as Issue;
     expect(body.status).toBe("open");
     expect(body.duplicateOf).toBeUndefined();
+    expect(body.duplicateTarget).toBeUndefined();
+  });
+
+  it("enriches duplicateTarget on GET/PATCH, activity targetTitle, and batched mergedCount on list", async () => {
+    const { project, cookie } = await signedIn();
+    const kept = await makeIssue(project.id, { text: "Checkout form freezes on invalid coupon" });
+    const dupeA = await makeIssue(project.id, { text: "Promo code locks pay button" });
+    const dupeB = await makeIssue(project.id, { text: "Bad coupon disables submit" });
+    await send("PATCH", `/api/issues/${kept.id}`, cookie, { status: "open" });
+
+    const patched = (await (await send("PATCH", `/api/issues/${dupeA.id}`, cookie, { duplicateOf: kept.id })).json()) as Issue;
+    expect(patched.duplicateTarget).toEqual({
+      id: kept.id,
+      title: "Checkout form freezes on invalid coupon",
+      status: "open",
+    });
+
+    const bulk = (await (
+      await send("PATCH", "/api/issues", cookie, { ids: [dupeB.id], patch: { duplicateOf: kept.id } })
+    ).json()) as Issue[];
+    expect(bulk[0]?.duplicateTarget).toMatchObject({ id: kept.id, title: "Checkout form freezes on invalid coupon" });
+
+    const fetched = (await (await send("GET", `/api/issues/${dupeA.id}`, cookie)).json()) as Issue;
+    expect(fetched.duplicateTarget).toEqual({
+      id: kept.id,
+      title: "Checkout form freezes on invalid coupon",
+      status: "open",
+    });
+
+    const events = (await (await send("GET", `/api/issues/${dupeA.id}/activity`, cookie)).json()) as IssueEvent[];
+    const mergeEvent = events.find((e) => e.kind === "duplicate_of");
+    expect(mergeEvent).toMatchObject({
+      from: null,
+      to: kept.id,
+      targetTitle: "Checkout form freezes on invalid coupon",
+    });
+
+    const listed = (await (await send("GET", `/api/projects/${project.id}/issues`, cookie)).json()) as Issue[];
+    const byId = new Map(listed.map((i) => [i.id, i]));
+    expect(byId.get(kept.id)?.mergedCount).toBe(2);
+    expect(byId.get(dupeA.id)?.mergedCount).toBeUndefined();
+
+    // Deleting the target leaves the activity event intact without crashing or leaking a title.
+    await getStore().retention?.deleteIssues([kept.id]);
+    const afterDelete = (await (await send("GET", `/api/issues/${dupeA.id}/activity`, cookie)).json()) as IssueEvent[];
+    const afterEvent = afterDelete.find((e) => e.kind === "duplicate_of");
+    expect(afterEvent).toMatchObject({ from: null, to: kept.id });
+    expect(afterEvent?.targetTitle).toBeUndefined();
+  });
+
+  it("counts merged reports in bounded reads on a list with no limit", async () => {
+    const { project, cookie } = await signedIn();
+    const kept = await makeIssue(project.id);
+    const many = await Promise.all(Array.from({ length: 205 }, () => makeIssue(project.id)));
+    await send("PATCH", `/api/issues/${many[0]?.id}`, cookie, { duplicateOf: kept.id });
+    const counts = vi.spyOn(getStore().issues, "mergedCounts");
+
+    const listed = (await (await send("GET", `/api/projects/${project.id}/issues`, cookie)).json()) as Issue[];
+    expect(listed).toHaveLength(206);
+    expect(listed.find((i) => i.id === kept.id)?.mergedCount).toBe(1);
+    expect(counts.mock.calls.length).toBeGreaterThan(1);
+    for (const [, ids] of counts.mock.calls) expect(ids.length).toBeLessThanOrEqual(200);
+    counts.mockRestore();
   });
 });
 

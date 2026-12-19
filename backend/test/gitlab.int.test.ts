@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { IssueStatus } from "@tellfix/shared";
 
 import { createApp } from "../src/create-app.ts";
 import { resolveDeps, type AppDeps } from "../src/deps.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { gitlabAccess, gitlabHookSecret, gitlabPkce, SYNC_NEEDS_MAINTAINER } from "../src/integrations/gitlab.ts";
-import { pushStatusToGitlab } from "../src/integrations/gitlab-sync.ts";
+import { gitlabSync } from "../src/integrations/gitlab-sync.ts";
+import { pushStatus } from "../src/integrations/status-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -58,6 +60,7 @@ const settings = { ...configured.gitlab!, fetch: viaGlobalFetch, resolveHost: as
 const input: AppDeps = { ...options, integrations: { ...configured, gitlab: settings } };
 const app = createApp(input);
 const deps = resolveDeps(input);
+const pushToGitlab = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(deps, gitlabSync, before, issue);
 
 const JSON_HEADERS = { "content-type": "application/json" };
 const DASHBOARD = testEnv.DASHBOARD_ORIGIN ?? "http://localhost:5173";
@@ -517,17 +520,17 @@ describe("filing reports in GitLab", () => {
       const issue = await makeIssue(project.id, { text: "Broken", screenshotKey: null });
       const [delivery] = await deliverIssue(deps, issue.id);
       const row = (await getStore().issues.get(issue.id))!;
-      await pushStatusToGitlab(deps, "new", { ...row, status: "in_progress" });
+      await pushToGitlab("new", { ...row, status: "in_progress" });
       gl.set(delivery!.externalUrl!, "closed");
       await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-      await pushStatusToGitlab(deps, "new", (await getStore().issues.get(issue.id))!);
+      await pushToGitlab("new", (await getStore().issues.get(issue.id))!);
       expect(gl.stateEvents()).toEqual([]);
 
       const off = await connected({ syncStatus: false });
       const other = await makeIssue(off.project.id, { text: "Broken", screenshotKey: null });
       await deliverIssue(deps, other.id);
       await getStore().triage.apply([other.id], { status: "resolved" }, null);
-      await pushStatusToGitlab(deps, "new", (await getStore().issues.get(other.id))!);
+      await pushToGitlab("new", (await getStore().issues.get(other.id))!);
       expect(gl.stateEvents()).toEqual([]);
     });
   });
@@ -594,7 +597,7 @@ describe("filing reports in GitLab", () => {
     it("doesn't bounce a change Tellfix made back to the report", async () => {
       const { gl, issue, conn, url, secret } = await filed();
       await getStore().triage.apply([issue.id], { status: "closed", closeReason: "duplicate" }, null);
-      await pushStatusToGitlab(deps, "new", (await getStore().issues.get(issue.id))!);
+      await pushToGitlab("new", (await getStore().issues.get(issue.id))!);
       expect(gl.stateOf(url)).toBe("closed");
       await sendEvent(conn.id, issueEvent(url, "close"), secret);
       const row = await getStore().issues.get(issue.id);

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
+import { resetInstallSignalThrottle } from "../src/lib/install-status.ts";
+import { ACCESS_PER_IP_PER_MINUTE } from "../src/routes/ingest.ts";
 import { getStore } from "../src/store/index.ts";
 import type { Issue } from "@tellfix/shared";
 
@@ -368,5 +370,147 @@ describe("GET /api/projects issue counts", () => {
     const rows = (await res.json()) as { id: string; issueCount: number; featureRequestCount: number }[];
     expect(rows.find((r) => r.id === p.id)).toMatchObject({ issueCount: 2, featureRequestCount: 1 });
     expect(rows.find((r) => r.id === empty.id)).toMatchObject({ issueCount: 0, featureRequestCount: 0 });
+  });
+});
+
+describe("GET /api/projects/:id/install-status", () => {
+  type Status = {
+    allowedOrigins: string[];
+    lastOk: { origin: string | null; seenAt: string } | null;
+    lastBlocked: { origin: string | null; seenAt: string } | null;
+  };
+
+  function ping(key: string, origin?: string) {
+    return app.request("/ingest/access", {
+      method: "POST",
+      headers: { "content-type": "text/plain", ...(origin && { origin }) },
+      body: JSON.stringify({ projectKey: key }),
+    });
+  }
+
+  // The ping is kept after the response; ask until it shows.
+  async function statusWhen(id: string, cookie: string, done: (s: Status) => boolean): Promise<Status> {
+    let last: Status | undefined;
+    await vi.waitFor(async () => {
+      const res = await app.request(`/api/projects/${id}/install-status`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      last = (await res.json()) as Status;
+      expect(done(last)).toBe(true);
+    });
+    return last!;
+  }
+
+  it("keeps the latest ping let in and the latest turned away apart", async () => {
+    resetInstallSignalThrottle();
+    const me = await makeUser();
+    const p = await makeProject(me.id, ["https://allowed.example.com"]);
+    const cookie = await authCookie(me.id);
+
+    const initial = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
+    expect(await initial.json()).toEqual({ allowedOrigins: ["https://allowed.example.com"], lastOk: null, lastBlocked: null });
+
+    expect((await ping(p.key, "https://allowed.example.com")).status).toBe(200);
+    const afterOk = await statusWhen(p.id, cookie, (s) => s.lastOk !== null);
+    expect(afterOk.lastOk?.origin).toBe("https://allowed.example.com");
+    expect(afterOk.lastBlocked).toBeNull();
+
+    // A stray page on another site doesn't wipe out the working install.
+    expect((await ping(p.key, "https://blocked.example.com")).status).toBe(403);
+    const after = await statusWhen(p.id, cookie, (s) => s.lastBlocked !== null);
+    expect(after.lastBlocked?.origin).toBe("https://blocked.example.com");
+    expect(after.lastOk?.origin).toBe("https://allowed.example.com");
+    expect(Number.isNaN(Date.parse(after.lastBlocked?.seenAt ?? ""))).toBe(false);
+  });
+
+  it("keeps nothing for a ping without an Origin (curl, a server), which no browser sends", async () => {
+    resetInstallSignalThrottle();
+    const me = await makeUser();
+    const p = await makeProject(me.id);
+    const cookie = await authCookie(me.id);
+    expect((await ping(p.key)).status).toBe(200);
+    // Then one from a browser, so there is something to wait for.
+    expect((await ping(p.key, "https://shop.example.com")).status).toBe(200);
+    const status = await statusWhen(p.id, cookie, (s) => s.lastOk !== null);
+    expect(status.lastOk?.origin).toBe("https://shop.example.com");
+  });
+
+  it("turns away one address asking too often", async () => {
+    const me = await makeUser();
+    const p = await makeProject(me.id);
+    const env = { incoming: { socket: { remoteAddress: "203.0.113.77" } } };
+    const ask = () =>
+      app.request(
+        "/ingest/access",
+        { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ projectKey: p.key }) },
+        env,
+      );
+    for (let i = 0; i < ACCESS_PER_IP_PER_MINUTE; i++) expect((await ask()).status).toBe(200);
+    const limited = await ask();
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("60");
+  });
+
+  it("writes at most once a window per project, however the Origin changes", async () => {
+    resetInstallSignalThrottle();
+    const me = await makeUser();
+    const p = await makeProject(me.id, ["https://allowed.example.com"]);
+    const cookie = await authCookie(me.id);
+    expect((await ping(p.key, "https://x1.example.com")).status).toBe(403);
+    await statusWhen(p.id, cookie, (s) => s.lastBlocked?.origin === "https://x1.example.com");
+    for (let i = 2; i <= 5; i++) expect((await ping(p.key, `https://x${i}.example.com`)).status).toBe(403);
+    await new Promise((r) => setTimeout(r, 50));
+    const status = await statusWhen(p.id, cookie, () => true);
+    expect(status.lastBlocked?.origin).toBe("https://x1.example.com");
+  });
+
+  it("404s another user's project", async () => {
+    const me = await makeUser();
+    const other = await makeUser();
+    const theirs = await makeProject(other.id);
+    const res = await app.request(`/api/projects/${theirs.id}/install-status`, {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("POST /api/projects/:id/sample-report", () => {
+  it("creates one realistic bug issue in the inbox without dispatching to integrations", async () => {
+    const me = await makeUser();
+    const p = await makeProject(me.id, ["https://staging.acmestore.com"]);
+    const cookie = await authCookie(me.id);
+
+    const res = await app.request(`/api/projects/${p.id}/sample-report`, {
+      method: "POST",
+      headers: { cookie },
+    });
+    expect(res.status).toBe(201);
+    const issue = (await res.json()) as Issue;
+    expect(issue.projectId).toBe(p.id);
+    expect(issue.kind).toBe("bug");
+    expect(issue.text).toMatch(/sample report/i);
+    expect(issue.metadata.url).toBe("https://staging.acmestore.com/checkout");
+    expect(issue.metadata.consoleErrors.length).toBeGreaterThan(0);
+
+    // Confirm it appears in the project's issues list and has no external deliveries.
+    const listRes = await app.request(`/api/projects/${p.id}/issues`, { headers: { cookie } });
+    expect(listRes.status).toBe(200);
+    const list = (await listRes.json()) as Issue[];
+    expect(list.map((i) => i.id)).toContain(issue.id);
+
+    const store = getStore();
+    const deliveries = store.integrations ? await store.integrations.listDeliveries(issue.id) : [];
+    expect(deliveries).toEqual([]);
+  });
+
+  it("404s another user's project", async () => {
+    const me = await makeUser();
+    const other = await makeUser();
+    const theirs = await makeProject(other.id);
+    const res = await app.request(`/api/projects/${theirs.id}/sample-report`, {
+      method: "POST",
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(404);
   });
 });

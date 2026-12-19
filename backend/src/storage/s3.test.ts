@@ -16,6 +16,9 @@ describe("S3Storage", () => {
     expect(url.pathname).toBe("/p/i/screenshot.png");
     expect(url.searchParams.get("X-Amz-Expires")).toBe("3600");
     expect(url.searchParams.get("X-Amz-Credential")).toContain("/eu-west-1/s3/");
+    // Typed by its key, inline, so a screenshot link opens as an image.
+    expect(url.searchParams.get("response-content-type")).toBe("image/png");
+    expect(url.searchParams.get("response-content-disposition")).toBeNull();
   });
 
   it("puts the bucket in the path on a custom endpoint with forcePathStyle", async () => {
@@ -67,6 +70,37 @@ describe("S3Storage", () => {
       expect(requests.map((r) => r.split("?")[0])).toEqual([
         "DELETE /feedback/p/i/screenshot.png",
         "DELETE /feedback/p/i/audio.webm",
+      ]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("coerces active content types like image/svg+xml to application/octet-stream on put", async () => {
+    const contentTypes: string[] = [];
+    const server = createServer((req, res) => {
+      contentTypes.push(req.headers["content-type"] ?? "");
+      req.resume();
+      req.on("end", () => res.writeHead(200).end());
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      const storage = new S3Storage({
+        bucket: "feedback",
+        region: "auto",
+        endpoint: `http://127.0.0.1:${port}`,
+        credentials,
+        forcePathStyle: true,
+        checksumsWhenRequired: true,
+      });
+      await storage.put("p/i/screenshot.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png");
+      await storage.put("p/i/bad.svg", new Uint8Array([60, 115, 118, 103]), "image/svg+xml");
+      await storage.put("p/i/bad.html", new Uint8Array([60, 104, 116, 109]), "text/html; charset=utf-8");
+      expect(contentTypes).toEqual([
+        "image/png",
+        "application/octet-stream",
+        "application/octet-stream",
       ]);
     } finally {
       server.close();
