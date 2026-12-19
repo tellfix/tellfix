@@ -87,10 +87,16 @@ describe("the production Worker config", () => {
     }
   });
 
+  it("runs the Worker for unsubscribe links in reporter emails, not the dashboard's index.html", () => {
+    // Left to the assets, a click would open the dashboard and record nothing.
+    const first = config.assets?.run_worker_first ?? [];
+    expect(first.some((pattern) => matches(pattern, "/unsubscribe/abc.def"))).toBe(true);
+  });
+
   it("routes the same paths to the API in the self-hosted Caddyfile and strips CF-Connecting-IP", () => {
     const caddy = readFileSync(fileURLToPath(new URL("../../deploy/Caddyfile", import.meta.url)), "utf8");
     const api = /@api path ([^\n]+)/.exec(caddy)?.[1]?.split(/\s+/) ?? [];
-    for (const path of ["/shopify/app", "/shopify/auth/callback", "/mcp", "/api/projects"]) {
+    for (const path of ["/shopify/app", "/shopify/auth/callback", "/mcp", "/api/projects", "/unsubscribe/abc.def"]) {
       expect(api.some((pattern) => matches(pattern, path)), path).toBe(true);
     }
     expect(caddy).toMatch(/header_up\s+-CF-Connecting-IP/);

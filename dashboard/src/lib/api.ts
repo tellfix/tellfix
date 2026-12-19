@@ -3,16 +3,19 @@ import type {
   AzureDevopsProject,
   AzureDevopsTeam,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
   BillingPeriod,
   BillingState,
   CreatedApiToken,
   CreatedInvite,
+  CreatedIssueShare,
   CreatedReviewLink,
   Delivery,
   DestinationInputs,
   DeviceGrant,
+  EmailCaptureMode,
   Feature,
   FeatureDetail,
   FeatureStatus,
@@ -24,6 +27,9 @@ import type {
   Issue,
   IssueComment,
   IssueEvent,
+  IssueShare,
+  IssueSharePatch,
+  IssueShareState,
   IssueTriagePatch,
   GitlabProject,
   JiraIssueType,
@@ -36,9 +42,11 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectInstallStatus,
   ProjectTag,
   ReviewLink,
   ReviewLinks,
+  SharedIssue,
   ProjectDestination,
   ClickupList,
   ClickupListDetail,
@@ -240,8 +248,12 @@ async function listIssues(
 /** A report's stored file, as text, by the link the report gave. Not an API
  *  call: the link is presigned, or (with local storage) behind the session
  *  cookie, so a failure is the file's, never a reason to sign in again. */
-export async function fileText(url: string, signal?: AbortSignal): Promise<string> {
-  const res = await fetch(url, { credentials: "include", signal });
+export async function fileText(
+  url: string,
+  signal?: AbortSignal,
+  credentials: RequestCredentials = "include",
+): Promise<string> {
+  const res = await fetch(url, { credentials, signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }
@@ -250,6 +262,9 @@ export const api = {
   // Public: the login page reads it before anyone is signed in. A backend
   // older than this endpoint answers 401, which must not redirect.
   getSignInOptions: () => req<SignInOptions>("/api/sign-in-options", undefined, { redirects: false }),
+  /** Public guest report view: no cookies and never redirects to /login or /billing. */
+  getSharedIssue: (token: string) =>
+    req<SharedIssue>(`/api/shared/${encodeURIComponent(token)}`, { credentials: "omit" }, { redirects: false }),
   /** The signed-in Account, and which optional parts this backend has. */
   getMe: (opts?: RequestOpts) => req<Partial<Me>>("/api/me", undefined, opts),
   listProjects: (opts?: RequestOpts) => req<Project[]>("/api/projects", undefined, opts),
@@ -258,6 +273,8 @@ export const api = {
   createProject: (body: { name: string; allowedOrigins?: string[]; teamId?: string }) =>
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   getProject: (id: string) => req<Project>(`/api/projects/${id}`),
+  getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
+  createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
@@ -267,6 +284,10 @@ export const api = {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: string | null;
+      emailCapture?: EmailCaptureMode;
+      sendReceiptEmail?: boolean;
+      sendResolutionEmail?: boolean;
+      teamAlertEmails?: string[];
     },
   ) =>
     req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
@@ -371,6 +392,9 @@ export const api = {
     req<AzureDevopsWorkItemTypeInfo>(
       `/api/integrations/connections/${connectionId}/work-item-type?${new URLSearchParams({ project, type })}`,
     ),
+  /** The Service Hook URL and secret for an Azure DevOps destination, for the Team's admins. */
+  adoWebhook: (projectId: string) =>
+    req<AzureDevopsWebhookSetup>(`/api/projects/${projectId}/destinations/azure-devops/webhook`),
   /** Connects (or reconnects) a Shortcut workspace with an API token; says
    *  whether Tellfix could add the webhook that syncs status back. */
   // `replaces`: the connection a new token is for, refused for another workspace.
@@ -583,6 +607,21 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ required }),
     }),
+
+  // Per-report guest share links.
+  getIssueShare: (issueId: string) => req<IssueShareState>(`/api/issues/${issueId}/share`),
+  createIssueShare: (issueId: string, input: { includeReporter?: boolean; expiresInDays?: number | null } = {}) =>
+    req<{ share: CreatedIssueShare }>(`/api/issues/${issueId}/share`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateIssueShare: (issueId: string, patch: IssueSharePatch) =>
+    req<{ share: IssueShare }>(`/api/issues/${issueId}/share`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  revokeIssueShare: (issueId: string) =>
+    req<{ revoked: boolean }>(`/api/issues/${issueId}/share`, { method: "DELETE" }),
 
   getBillingState: () => req<BillingState>("/api/billing/subscription"),
   /** Returns the hosted Dodo checkout url to send the browser to. */

@@ -95,6 +95,29 @@ function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/** How many issue ids one deliveries read takes: well under Postgres's bind
+ *  parameter limit and Convex's per-query argument and read limits, however
+ *  long the list asked for. */
+const DELIVERY_BATCH = 100;
+
+/** Every delivery of each issue, by issue id (an issue with none maps to an
+ *  empty list), read a batch at a time; undefined when the store keeps no
+ *  deliveries, so the issues carry no `deliveries` at all. */
+export async function deliveriesForIssues(
+  store: Deps["store"],
+  issueIds: readonly string[],
+): Promise<Map<string, DeliveryRecord[]> | undefined> {
+  const integrations = store.integrations;
+  if (!integrations) return undefined;
+  const unique = [...new Set(issueIds)];
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += DELIVERY_BATCH) batches.push(unique.slice(i, i + DELIVERY_BATCH));
+  const lists = await Promise.all(batches.map((ids) => integrations.listDeliveriesForIssues(ids)));
+  const byIssue = new Map<string, DeliveryRecord[]>(unique.map((id) => [id, []]));
+  for (const d of lists.flat()) byIssue.get(d.issueId)?.push(d);
+  return byIssue;
+}
+
 /** Batch-serializes issues with their normalized tags, unresolved thread counts,
  *  and assignee profiles in O(1) store queries (zero N+1). `duplicateTargets`
  *  also names the report each merged one was merged into (`duplicateTarget`);

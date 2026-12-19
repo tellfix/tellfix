@@ -1,0 +1,147 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Project } from "@tellfix/shared";
+
+const updateProjectMock = vi.fn();
+
+vi.mock("../lib/api", () => ({
+  api: {
+    updateProject: (...args: unknown[]) => updateProjectMock(...args),
+  },
+  isAuthRedirect: () => false,
+}));
+
+import { NotificationsEditor } from "./NotificationsEditor";
+import { ReporterCard } from "./IssueReporter";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+
+function mount(node: React.ReactElement) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => root.render(node));
+  return host;
+}
+
+function makeProject(over: Partial<Project> = {}): Project {
+  return {
+    id: "proj_1",
+    name: "Tellfix Web",
+    key: "pk_live_1",
+    allowedOrigins: [],
+    allowedApps: [],
+    aiKey: false,
+    emailCapture: "optional",
+    sendReceiptEmail: true,
+    sendResolutionEmail: true,
+    teamAlertEmails: ["alex@tellfix.dev", "support@tellfix.dev"],
+    team: { id: "team_1", name: "Core", role: "owner" },
+    createdAt: "2026-01-01T00:00:00Z",
+    ...over,
+  };
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  act(() => {
+    setter?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+afterEach(() => {
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  document.body.innerHTML = "";
+  updateProjectMock.mockReset();
+});
+
+describe("NotificationsEditor", () => {
+  it("updates emailCapture, reporter toggles, and team alert emails", async () => {
+    const project = makeProject();
+    const onChange = vi.fn();
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({
+      ...project,
+      ...patch,
+    }));
+
+    const host = mount(<NotificationsEditor project={project} admin onChange={onChange} />);
+
+    // 1. Segmented control
+    const requiredBtn = host.querySelector<HTMLButtonElement>('button[role="radio"][aria-checked="false"]:last-of-type')!;
+    expect(requiredBtn.textContent).toBe("Required");
+    await act(async () => requiredBtn.click());
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { emailCapture: "required" });
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ emailCapture: "required" }));
+
+    // 2. Toggle switch
+    const receiptSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Send receipt email"]')!;
+    expect(receiptSwitch.getAttribute("aria-checked")).toBe("true");
+    await act(async () => receiptSwitch.click());
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { sendReceiptEmail: false });
+
+    // 3. Remove team alert email
+    const removeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Remove alex@tellfix.dev"]')!;
+    await act(async () => removeBtn.click());
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", {
+      teamAlertEmails: ["support@tellfix.dev"],
+    });
+
+    // 4. Add valid team alert email
+    const emailInput = host.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]')!;
+    const form = emailInput.closest("form")!;
+    setInputValue(emailInput, "QA@Tellfix.dev");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", {
+      teamAlertEmails: ["alex@tellfix.dev", "support@tellfix.dev", "qa@tellfix.dev"],
+    });
+  });
+
+  it("shows validation error on invalid email and enforces 20-recipient cap", async () => {
+    const project = makeProject({ teamAlertEmails: [] });
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    const emailInput = host.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]')!;
+    const form = emailInput.closest("form")!;
+    setInputValue(emailInput, "not-an-email");
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Enter a valid email address.");
+
+    // 20-email limit
+    const full = makeProject({
+      teamAlertEmails: Array.from({ length: 20 }, (_, i) => `user${i}@example.com`),
+    });
+    const host2 = mount(<NotificationsEditor project={full} admin onChange={() => {}} />);
+    expect(host2.textContent).toContain("Maximum of 20 team alert emails reached.");
+    expect(host2.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]')?.disabled).toBe(true);
+  });
+});
+
+describe("ReporterCard email delivery status", () => {
+  it("shows receipt and resolution email delivery status when reporter email is present", () => {
+    const now = new Date().toISOString();
+    const host = mount(
+      <ReporterCard
+        identity={{ name: "Dana", email: "dana@client.com" }}
+        fields={[]}
+        emails={{ receiptSentAt: now, resolutionSentAt: now }}
+      />,
+    );
+    expect(host.textContent).toContain("Receipt email sent");
+    expect(host.textContent).toContain("Resolution email sent");
+
+    const host2 = mount(
+      <ReporterCard identity={{ name: "Dana", email: "dana@client.com" }} fields={[]} />,
+    );
+    expect(host2.textContent).toContain("No automated emails sent");
+  });
+});

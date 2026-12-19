@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
+import type { EmailCaptureMode } from "@tellfix/shared";
 import { Camera, ImageOff, Send, X } from "./icons.tsx";
+import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 const IMPORTANCE: Array<{ value: Importance; label: string }> = [
@@ -28,10 +31,20 @@ export interface FeatureComposerProps {
   onCancel: () => void;
   /** Send it. A feature request needs text or a voice note. Send is held
    *  while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null, importance: Importance | undefined) => void;
+  onSubmit: (text: string, audio: Blob | null, importance: Importance | undefined, email?: string) => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Whether to collect the reporter's email address in this composer. */
+  emailMode?: EmailCaptureMode;
+  /** Prefilled email remembered from an earlier report in this session. */
+  defaultEmail?: string;
+  /** Whether the form holds something the user typed, said or picked, each
+   *  time that changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -46,10 +59,15 @@ export function FeatureComposer({
   onCancel,
   onSubmit,
   caption,
+  emailMode = "off",
+  defaultEmail = "",
+  onDirtyChange,
+  active = true,
 }: FeatureComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>();
+  const [email, setEmail] = useState(defaultEmail);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -62,7 +80,12 @@ export function FeatureComposer({
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
 
-  const canSend = !voiceBusy && (!!text.trim() || !!audio);
+  const dirty = text.trim().length > 0 || audio !== null || importance !== undefined || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
   const hasShot = !!screenshotUrl || !!capturePending;
 
   return (
@@ -97,6 +120,7 @@ export function FeatureComposer({
           onChange={setAudio}
           prompt="Or say it out loud"
           onPhaseChange={setVoicePhase}
+          active={active}
         />
       </div>
 
@@ -161,10 +185,14 @@ export function FeatureComposer({
         </button>
       )}
 
+      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+
       <button
         onClick={() => {
           dropMicRequest();
-          onSubmit(text, audio, importance);
+          const trimmed = email.trim();
+          if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
+          else onSubmit(text, audio, importance);
         }}
         disabled={!canSend}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"

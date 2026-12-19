@@ -26,6 +26,7 @@ import {
   organizationOf,
   parseOrganization,
   patExternalId,
+  removeAzureDevopsHook,
 } from "../integrations/azure-devops.ts";
 import {
   checkGitlabServer,
@@ -1394,6 +1395,15 @@ export const integrationsRoute = new Hono<AppEnv>()
           (d) => d.provider === "gitlab" && d.connectionId === conn.id,
         );
         await removeGitlabHook(c.get("deps").integrations.gitlab, integrations, dest);
+      }
+    }
+    if (conn.provider === "azure-devops") {
+      const store = c.get("store");
+      for (const project of await store.projects.listForTeams([conn.teamId])) {
+        const dest = (await integrations.listDestinations(project.id)).find(
+          (d) => d.provider === "azure-devops" && d.connectionId === conn.id,
+        );
+        await removeAzureDevopsHook(c.get("deps").integrations.azureDevops, integrations, dest);
       }
     }
     // ClickUp's webhooks for this connection's destinations go with it.

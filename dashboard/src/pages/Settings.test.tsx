@@ -33,6 +33,10 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     allowedApps: [],
     sentryOrg: "acme-sentry",
     aiKey: true,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
     ...overrides,
@@ -94,6 +98,9 @@ function mountSettings({
   let latestSearch = "";
   let navigate: NavigateFunction | null = null;
   if (!vi.isMockFunction(api.listProjectTags)) vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+  if (!vi.isMockFunction(api.getInstallStatus)) {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+  }
 
   const context: ProjectOutletContext = {
     project,
@@ -289,13 +296,13 @@ describe("Settings page", () => {
       "Tools",
     ]);
     expect(button("General").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Danger zone"]);
+    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Notifications", "Danger zone"]);
 
     await click("Install");
     await flush();
     expect(search()).toBe("?tab=install");
     expect(button("Install").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Install", "Feature requests", "Review links"]);
+    expect(headings()).toEqual(["Install", "Verify install", "Feature requests", "Review links"]);
 
     await click("Tools");
     expect(search()).toBe("?tab=tools");
@@ -311,7 +318,7 @@ describe("Settings page", () => {
     expect(button("Tools").getAttribute("aria-current")).toBe("page");
     await go(-1);
     expect(search()).toBe("?tab=install");
-    expect(headings()).toEqual(["Install", "Feature requests", "Review links"]);
+    expect(headings()).toEqual(["Install", "Verify install", "Feature requests", "Review links"]);
     await go(1);
     expect(button("Tools").getAttribute("aria-current")).toBe("page");
   });
@@ -336,7 +343,7 @@ describe("Settings page", () => {
     ]);
 
     await click("Install");
-    expect(headings()).toEqual(["Install"]);
+    expect(headings()).toEqual(["Install", "Verify install"]);
   });
 
   it("lets admins rename a project and updates sidebar state via setProject", async () => {

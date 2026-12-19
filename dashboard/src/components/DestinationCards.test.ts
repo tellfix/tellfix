@@ -190,6 +190,84 @@ describe("destination card inline confirmations and per-action busy state", () =
     await flush();
   });
 
+  it("GithubDestination sends a test report, shows the created issue link, and clears it on edit or account switch", async () => {
+    const connections: IntegrationConnection[] = [
+      {
+        id: "gh-1",
+        provider: "github",
+        externalId: "101",
+        label: "acme",
+        auth: "app",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        usedByProjects: [{ id: "p1", name: "Web App" }],
+      },
+      {
+        id: "gh-2",
+        provider: "github",
+        externalId: "102",
+        label: "beta-org",
+        auth: "app",
+        status: "active",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        usedByProjects: [],
+      },
+    ];
+    const dest: ProjectDestination = {
+      id: "d-gh",
+      projectId: "p1",
+      connectionId: "gh-1",
+      provider: "github",
+      config: { owner: "acme", repo: "web-app", labels: ["bug"], featureLabels: ["enhancement"], syncStatus: true },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState(connections));
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "listRepos").mockResolvedValue([
+      { owner: "acme", name: "web-app", fullName: "acme/web-app", private: false },
+    ]);
+    const testGate = deferred<{ externalId: string; url: string }>();
+    const testDest = vi.spyOn(api, "testDestination").mockReturnValue(testGate.promise);
+
+    const { host, button, findButton, click } = mount(
+      createElement(GithubDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    const loads = listDestinations.mock.calls.length;
+    await click("Send a test report");
+    expect(testDest).toHaveBeenCalledWith("p1", "github");
+    expect(findButton("Sending test…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+
+    await act(async () => {
+      testGate.resolve({ externalId: "42", url: "https://github.com/acme/web-app/issues/42" });
+    });
+    await flush();
+    expect(findButton("Send a test report")).not.toBeNull();
+    const link = host.querySelector('a[href="https://github.com/acme/web-app/issues/42"]');
+    expect(link?.textContent).toContain("issue #42");
+    // A test changes nothing saved, so the card doesn't reload.
+    expect(listDestinations.mock.calls.length).toBe(loads);
+
+    // Editing a form field clears the confirmation link.
+    const labelsInput = host.querySelector<HTMLInputElement>('input[placeholder="feedback, bug"]');
+    expect(labelsInput).not.toBeNull();
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setter?.call(labelsInput, "bug, triage");
+      labelsInput?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector('a[href="https://github.com/acme/web-app/issues/42"]')).toBeNull();
+  });
+
   it("SlackDestination shows Sending test… only on test button while Save stays unchanged, and closes confirm on workspace switch", async () => {
     const connections: IntegrationConnection[] = [
       {

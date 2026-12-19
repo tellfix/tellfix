@@ -49,6 +49,8 @@ function report(over: Partial<IssueRecord> & { url?: string; errors?: string[]; 
     audioTranscript: null,
     audioTranscriptStatus: null,
     region: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
     metadata: {
       url: url ?? "https://app.example.com/billing",
       title: "Billing",

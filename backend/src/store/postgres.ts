@@ -8,12 +8,14 @@ import {
   commentMentions,
   deliveries,
   deviceGrants,
+  emailUnsubscribes,
   features,
   ingestKeys,
   integrationConnections,
   issueComments,
   issueEvents,
   issues,
+  issueShares,
   issueTags,
   projectDestinations,
   projects,
@@ -378,10 +380,43 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
             ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
             ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
+            ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
+            ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
+            ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
+            ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
           })
           .where(eq(projects.id, id))
           .returning();
         return row ?? null;
+      },
+      async isEmailUnsubscribed(projectId, email) {
+        const [row] = await db
+          .select({ email: emailUnsubscribes.email })
+          .from(emailUnsubscribes)
+          .where(
+            and(
+              eq(emailUnsubscribes.projectId, projectId),
+              eq(emailUnsubscribes.email, email.trim().toLowerCase()),
+            ),
+          )
+          .limit(1);
+        return row !== undefined;
+      },
+      async unsubscribeEmail(projectId, email) {
+        await db
+          .insert(emailUnsubscribes)
+          .values({ projectId, email: email.trim().toLowerCase() })
+          .onConflictDoNothing();
+      },
+      async recordInstallSignal(id, signal) {
+        await db
+          .update(projects)
+          .set(
+            signal.outcome === "ok"
+              ? { installOkOrigin: signal.origin, installOkAt: signal.seenAt }
+              : { installBlockedOrigin: signal.origin, installBlockedAt: signal.seenAt },
+          )
+          .where(eq(projects.id, id));
       },
       async delete(id) {
         await db.delete(projects).where(eq(projects.id, id));
@@ -501,6 +536,12 @@ export function createPostgresStore(db: DB): FullStore {
               ? { audioTranscriptStatus: outcome.status, ...(text !== undefined && { audioTranscript: text }) }
               : { videoTranscriptStatus: outcome.status, ...(text !== undefined && { videoTranscript: text }) },
           )
+          .where(eq(issues.id, id));
+      },
+      async markEmailSent(id, kind, at) {
+        await db
+          .update(issues)
+          .set(kind === "receipt" ? { receiptEmailSentAt: at } : { resolutionEmailSentAt: at })
           .where(eq(issues.id, id));
       },
     },
@@ -1110,6 +1151,10 @@ export function createPostgresStore(db: DB): FullStore {
       async listDeliveries(issueId) {
         return db.select().from(deliveries).where(eq(deliveries.issueId, issueId));
       },
+      async listDeliveriesForIssues(issueIds) {
+        if (issueIds.length === 0) return [];
+        return db.select().from(deliveries).where(inArray(deliveries.issueId, [...issueIds]));
+      },
       async findSentDelivery(provider, externalUrl) {
         const [row] = await db
           .select()
@@ -1124,7 +1169,7 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
-      async findSentDeliveryByExternalId(provider, externalId) {
+      async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
           .from(deliveries)
@@ -1133,6 +1178,7 @@ export function createPostgresStore(db: DB): FullStore {
               eq(deliveries.provider, provider),
               eq(deliveries.externalId, externalId),
               eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
             ),
           )
           .limit(1);
@@ -1612,6 +1658,65 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async setRequired(projectId, required) {
         await db.update(projects).set({ reviewLinksOnly: required }).where(eq(projects.id, projectId));
+      },
+    },
+
+    shares: {
+      async create(input, now) {
+        return db.transaction(async (tx) => {
+          // Lock the report, so two links made at once for it take turns: the
+          // second revokes the first instead of both staying live (the
+          // partial unique index on active links backs this up).
+          await tx.select({ id: issues.id }).from(issues).where(eq(issues.id, input.issueId)).for("update");
+          await tx
+            .update(issueShares)
+            .set({ revokedAt: now })
+            .where(and(eq(issueShares.issueId, input.issueId), isNull(issueShares.revokedAt)));
+          const [row] = await tx.insert(issueShares).values({ ...input, createdAt: now }).returning();
+          if (!row) throw new Error("issue share insert returned no row");
+          return row;
+        });
+      },
+      async getForIssue(issueId) {
+        const [row] = await db
+          .select()
+          .from(issueShares)
+          .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+          .orderBy(desc(issueShares.createdAt), desc(issueShares.id))
+          .limit(1);
+        return row ?? null;
+      },
+      async findByTokenHash(tokenHash) {
+        const [row] = await db.select().from(issueShares).where(eq(issueShares.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async updateForIssue(issueId, patch) {
+        const set: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+        if (patch.includeReporter !== undefined) set.includeReporter = patch.includeReporter;
+        if (patch.expiresAt !== undefined) set.expiresAt = patch.expiresAt;
+        if (Object.keys(set).length === 0) {
+          const [row] = await db
+            .select()
+            .from(issueShares)
+            .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+            .orderBy(desc(issueShares.createdAt), desc(issueShares.id))
+            .limit(1);
+          return row ?? null;
+        }
+        const [row] = await db
+          .update(issueShares)
+          .set(set)
+          .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+          .returning();
+        return row ?? null;
+      },
+      async revokeForIssue(issueId, at) {
+        const [row] = await db
+          .update(issueShares)
+          .set({ revokedAt: at })
+          .where(and(eq(issueShares.issueId, issueId), isNull(issueShares.revokedAt)))
+          .returning();
+        return row ?? null;
       },
     },
 

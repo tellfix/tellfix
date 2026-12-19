@@ -68,6 +68,7 @@ describe("widget keyboard accessibility and live regions", () => {
       launcher.focus();
       launcher.click();
     });
+    await uiReady();
 
     // the panel's first tabbable element (modal-focus.ts)
     expect(shadow()?.activeElement).toBe(findButton("Close"));
@@ -129,6 +130,7 @@ describe("widget keyboard accessibility and live regions", () => {
 
     // Open Chooser -> Suggest a feature -> Escape dismisses FeatureComposer
     act(() => findButton("Send feedback")!.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")!.click());
     expect(shadow()?.querySelector("textarea")).not.toBeNull();
 

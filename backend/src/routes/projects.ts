@@ -1,4 +1,4 @@
-import type { ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -12,12 +12,14 @@ import {
   type TeamAccess,
 } from "../lib/access.ts";
 import { userHasAccess } from "../lib/billing.ts";
-import { enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
+import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
+import { toInstallStatus } from "../lib/install-status.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
-import { toProject } from "../lib/serialize.ts";
+import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import type { IssueCursor } from "../store/types.ts";
@@ -46,6 +48,12 @@ const createSchema = z.object({
   allowedApps: z.array(appId).max(20).optional(),
 });
 
+const alertEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine(isValidEmail, "must be a valid email address");
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -65,6 +73,14 @@ const updateSchema = z
       .optional(),
     /** The project's own OpenAI key, for duplicate detection; null removes it. */
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
+    emailCapture: z.enum(["off", "optional", "required"]).optional(),
+    sendReceiptEmail: z.boolean().optional(),
+    sendResolutionEmail: z.boolean().optional(),
+    teamAlertEmails: z
+      .array(alertEmail)
+      .max(MAX_TEAM_ALERT_EMAILS)
+      .transform((list) => [...new Set(list)])
+      .optional(),
   })
   .refine(
     (b) =>
@@ -72,7 +88,11 @@ const updateSchema = z
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
       b.sentryOrg !== undefined ||
-      b.aiKey !== undefined,
+      b.aiKey !== undefined ||
+      b.emailCapture !== undefined ||
+      b.sendReceiptEmail !== undefined ||
+      b.sendResolutionEmail !== undefined ||
+      b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );
 
@@ -249,6 +269,60 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     return c.json(toProject(access.project, teamOf(access)));
   })
+  .get("/:id/install-status", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    return c.json(toInstallStatus(access.project));
+  })
+  .post("/:id/sample-report", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const { store, storage } = c.get("deps");
+    const token = c.get("authUser").token;
+    const sampleOrigin = access.project.allowedOrigins.find((o) => !o.includes("*"));
+    const sampleUrl = `${sampleOrigin ?? "https://app.example.com"}/checkout`;
+    const metadata: CapturedMetadata = {
+      url: sampleUrl,
+      title: `Checkout - ${access.project.name}`,
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [
+        "TypeError: Cannot read properties of undefined (reading 'discountTotal') at applyPromoCode (checkout.js:142)",
+      ],
+      identity: {
+        name: token?.name ?? "Sample reporter",
+        ...(token?.email && { email: token.email }),
+      },
+      fields: [{ label: "Source", value: "Sample report" }],
+    };
+    const issueId = crypto.randomUUID();
+    // Created directly in the store without deliverIssue() so sample reports
+    // never auto-dispatch to GitHub, Slack, Azure DevOps, or other integrations.
+    await store.issues.create({
+      id: issueId,
+      projectId: access.project.id,
+      kind: "bug",
+      importance: null,
+      text: "Sample report: Apply promo code button throws a console error on the checkout page.",
+      screenshotKey: null,
+      cropKey: null,
+      videoKey: null,
+      videoMime: null,
+      videoTranscriptStatus: null,
+      sessionKey: null,
+      audioKey: null,
+      audioMime: null,
+      audioTranscriptStatus: null,
+      region: null,
+      metadata,
+    });
+    const created = await store.issues.get(issueId);
+    if (!created) return c.json({ error: "Sample report could not be created" }, 500);
+    return c.json(await toIssue(created, storage, undefined, access.project.sentryOrg), 201);
+  })
   .delete("/:id", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "admin");
     if (access instanceof Response) return access;
@@ -290,10 +364,13 @@ export const projectsRoute = new Hono<AppEnv>()
     // How many open reports look like each open one listed, among the
     // project's newest open reports, and only for those: one bounded read,
     // compared in memory, however long the list.
+    // Each report's deliveries (the Failed delivery filter and badge) are read
+    // alongside the candidates, not after them.
     const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
-    const candidates = listsOpen
-      ? await store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
-      : [];
+    const [candidates, deliveriesByIssue] = await Promise.all([
+      listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
+      deliveriesForIssues(store, rows.map((r) => r.id)),
+    ]);
     const pool = new Set(candidates.map((r) => r.id));
     const similar = similarCounts(
       rows.filter((r) => pool.has(r.id)),
@@ -311,6 +388,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const org = access.project.sentryOrg;
     return c.json(
       await enrichIssues(c.get("deps"), rows, {
+        deliveriesByIssue,
         sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
         similarByIssue: similar,
         mergedByIssue: merged,
