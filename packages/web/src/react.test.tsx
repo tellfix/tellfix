@@ -227,6 +227,8 @@ describe("<Tellfix />", () => {
     const keys: string[] = [];
     const asked: string[] = [];
     vi.stubGlobal("fetch", async (url: string, request: { body: FormData | string }) => {
+      // A widget that has sent a report asks after it on its next mount.
+      if (url.endsWith("/ingest/fixed")) return Response.json({ fixed: [], forget: [], message: null });
       // The widget asking whether to show, next to the endpoint it sends to.
       if (typeof request.body === "string") {
         asked.push(url);

@@ -7,6 +7,13 @@ import { v, type Infer } from "convex/values";
 
 export const nullable = <T extends Parameters<typeof v.union>[0]>(value: T) => v.union(value, v.null());
 
+/** ReporterNotify in @tellfix/shared. */
+export const reporterNotify = v.object({
+  email: v.boolean(),
+  widget: v.boolean(),
+  message: v.union(v.string(), v.null()),
+});
+
 export const componentInfo = v.object({
   stack: v.array(v.string()),
   source: v.optional(v.object({ file: v.string(), line: v.number(), column: v.optional(v.number()) })),

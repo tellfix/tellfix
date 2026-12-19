@@ -48,6 +48,7 @@ beforeEach(() => {
       team: { id: "team_1", name: "Core", role: "owner" },
       createdAt: "2026-01-01T00:00:00Z",
       aiKey: false,
+      reporterNotify: { email: false, widget: false, message: null },
       issueCount: 0,
       featureRequestCount: 0,
     },

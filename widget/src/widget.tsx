@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react
 import { createPortal } from "react-dom";
 import { optInChoice, takeOptInLink } from "@tellfix/core";
 import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
-import type { Tellfix } from "@tellfix/core";
+import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
@@ -102,9 +102,24 @@ export function TellfixWidget({
   // state, e.g. a draft, outlives a close).
   const { isOpen } = useTellfixWidget();
   const [wanted, setWanted] = useState(false);
-  if (!wanted && (launcher || isOpen)) setWanted(true);
-
   const shown = useShown(tellfix);
+  // "Fixed since you reported it", asked once per instance, and only on a
+  // page view that gets the widget. Shown once: it is dismissed as soon as
+  // it is on screen, so the next page doesn't repeat it.
+  const [fixed, setFixed] = useState<FixedReports | null>(null);
+  useEffect(() => {
+    if (!tellfix || !shown) return;
+    let live = true;
+    void tellfix.fixedReports().then((found) => {
+      if (!live || !found) return;
+      found.dismiss();
+      setFixed(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, [tellfix, shown]);
+  if (!wanted && (launcher || isOpen || fixed)) setWanted(true);
 
   if (!tellfix || !host || !wanted || !shown) return null;
   return createPortal(
@@ -120,6 +135,8 @@ export function TellfixWidget({
         draggable={draggable}
         components={components}
         caption={caption}
+        fixed={fixed}
+        onFixedClose={() => setFixed(null)}
       />
     </Suspense>,
     host.container,

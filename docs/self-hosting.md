@@ -526,6 +526,21 @@ of the deploy, saving a destination can fail, because the old code's
 the partial one replaces it. Reports keep flowing, so save it again once the
 deploy has finished.
 
+## Telling reporters their bug was fixed
+
+Each project's settings page has **Tell reporters when it's fixed**, off until
+an admin turns it on. When a bug report moves to `resolved` (from the
+dashboard, `tellfix`, an agent over MCP, or a tracker with status sync, such
+as a GitHub issue closed as completed), Tellfix can email its reporter, at the
+address `identify()` gave or a field of type `email`, and the widget can show
+"Fixed since you reported it" the next time their browser loads it. A report
+closed for another reason (won't fix, a duplicate) tells no one. The project
+may write its own message for both. Emails go through the deployment's emailer
+(`EMAIL_DRIVER`), and each ends with an unsubscribe link to `/unsubscribe/...`
+on the API: a proxy of your own in front of it must forward that path, as it
+does `/f/*`. The widget asks `POST /ingest/fixed` with the ids of the reports
+it sent, so it hears nothing about anyone else's.
+
 ## Keep the dashboard and the API on one site
 
 The dashboard signs in with a cookie the API sets, and browsers block that

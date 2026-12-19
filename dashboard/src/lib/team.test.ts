@@ -19,6 +19,7 @@ function project(id: string, teamId: string, role: TeamRole): Project {
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    reporterNotify: { email: false, widget: false, message: null },
     team: { id: teamId, name: teamId, role },
     createdAt: "2026-07-01T00:00:00Z",
   };

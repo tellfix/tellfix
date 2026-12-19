@@ -6,6 +6,7 @@ import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
+import { notifyFixed } from "../notify/reporter.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
@@ -132,11 +133,10 @@ export const triageRoute = new Hono<AppEnv>()
     const [row] = await triage.apply([access.issue.id], patch, access.uid);
     if (!row) return c.json({ error: "Not found" }, 404);
     const deps = c.get("deps");
-    runInBackground(c, pushStatusEverywhere(deps, access.issue.status, row));
-    runInBackground(
-      c,
-      sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
-    );
+    const moved = { from: access.issue.status, issue: row };
+    runInBackground(c, pushStatusEverywhere(deps, moved.from, row));
+    runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "user", id: access.uid }));
+    runInBackground(c, notifyFixed(deps, [moved]));
     return c.json(await toIssue(row, deps.storage, undefined, access.project.sentryOrg));
   })
   .patch("/", async (c) => {
@@ -166,18 +166,10 @@ export const triageRoute = new Hono<AppEnv>()
     if (patch instanceof Response) return patch;
     const updated = await requireModule(c.get("store"), "triage").apply(unique, patch, access.uid);
     const deps = c.get("deps");
-    runInBackground(
-      c,
-      Promise.all(updated.map((row) => pushStatusEverywhere(deps, before.get(row.id) ?? row.status, row))),
-    );
-    runInBackground(
-      c,
-      sendIssueStatusEvents(
-        deps,
-        updated.map((row) => ({ from: before.get(row.id) ?? row.status, issue: row })),
-        { type: "user", id: uid },
-      ),
-    );
+    const moves = updated.map((row) => ({ from: before.get(row.id) ?? row.status, issue: row }));
+    runInBackground(c, Promise.all(moves.map((move) => pushStatusEverywhere(deps, move.from, move.issue))));
+    runInBackground(c, sendIssueStatusEvents(deps, moves, { type: "user", id: uid }));
+    runInBackground(c, notifyFixed(deps, moves));
     return c.json(
       await Promise.all(updated.map((row) => toIssue(row, deps.storage, undefined, sentryOrgs.get(row.id)))),
     );

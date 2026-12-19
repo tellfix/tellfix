@@ -10,6 +10,7 @@ import {
 import {
   canSessionRecord,
   type CommentTarget,
+  type FixedReports,
   type Tellfix,
   type Mark,
   type Pointed,
@@ -36,6 +37,7 @@ import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
+import { FixedNotice } from "./components/FixedNotice.tsx";
 
 const reason = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -49,6 +51,8 @@ export function App({
   draggable = true,
   components = {},
   caption,
+  fixed = null,
+  onFixedClose,
 }: {
   tellfix: Tellfix;
   /** The shadow host: left out of screenshots. */
@@ -67,6 +71,9 @@ export function App({
   components?: WidgetComponents;
   /** A line under each panel's title: which project reports go to. */
   caption?: string;
+  /** Reports of this browser's fixed since, for the notice; null for none. */
+  fixed?: FixedReports | null;
+  onFixedClose?: () => void;
 }) {
   const Launcher = components.Launcher ?? builtIn.Launcher;
   const Chooser = components.Chooser ?? builtIn.Chooser;
@@ -344,6 +351,15 @@ export function App({
           position={corner}
           onClick={ui.open}
           onMove={movable ? moveLauncher : undefined}
+        />
+      )}
+      {fixed && step.name === "idle" && (
+        <FixedNotice
+          count={fixed.count}
+          message={fixed.message}
+          position={corner}
+          aboveLauncher={trigger === "floating"}
+          onClose={() => onFixedClose?.()}
         />
       )}
       {step.name === "choosing" && (

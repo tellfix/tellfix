@@ -16,6 +16,7 @@ import {
   nullable,
   planId,
   provider,
+  reporterNotify,
   subscriptionStatus,
   teamRole,
   waitlistEmailStatus,
@@ -115,6 +116,8 @@ export default defineSchema({
     // The project's own OpenAI key, sealed by the backend, for duplicate
     // detection. Absent or null without one.
     aiKey: v.optional(nullable(v.string())),
+    // Absent on projects from before it: those read as all off.
+    reporterNotify: v.optional(reporterNotify),
     createdAt: v.number(),
     // Kept up to date by issues.create and project deletion, so listing
     // projects never reads every issue.
@@ -129,6 +132,14 @@ export default defineSchema({
     .index("with_id", ["id"])
     .index("by_key", ["key"])
     .index("by_team", ["teamId"]),
+
+  // Reporters who asked for no more "your bug was fixed" emails, by project
+  // and lower-cased address.
+  reporterOptOuts: defineTable({
+    projectId: v.string(),
+    email: v.string(),
+    createdAt: v.number(),
+  }).index("by_project_email", ["projectId", "email"]),
 
   issues: defineTable(issueFields)
     .index("with_id", ["id"])

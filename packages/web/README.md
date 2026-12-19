@@ -98,6 +98,12 @@ paste the one-line snippet from
 [Errors from before the widget loads](https://tellfix.app/install/html) as the
 first thing in your HTML's `<head>`: `init()` reads what it kept.
 
+When the project turns on **Tell reporters when it's fixed**, a bug report
+sent from this browser that is later resolved shows "Fixed since you reported
+it" in the widget on the next visit, and a reporter `identify()` gave an email
+to is emailed too. The widget keeps the ids of the last 20 bug reports it sent
+in `localStorage` to ask about them.
+
 On a server there is no page, so `init()` returns a handle that does nothing.
 Code that runs in both places (a Nuxt plugin, a SvelteKit layout) can call it
 as it is. A call with no `projectKey` logs an error and returns the same

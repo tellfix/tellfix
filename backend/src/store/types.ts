@@ -22,6 +22,7 @@ import type {
   PlanId,
   ProjectKey,
   Region,
+  ReporterNotify,
   SubscriptionStatus,
   TeamRole,
   TranscriptStatus,
@@ -102,6 +103,9 @@ export interface ProjectRecord {
    *  only to embed reports for duplicate detection. Null without one: then
    *  duplicates are found by heuristics alone. */
   aiKey: SealedCredentials | null;
+  /** Telling reporters their bug was fixed; all off (`REPORTER_NOTIFY_OFF`)
+   *  for a new project. */
+  reporterNotify: ReporterNotify;
   createdAt: Date;
   /** Whether the widget is only for visitors with a working review link, when
    *  the store reads it with the project (`reviewLinks.required` otherwise). */
@@ -109,10 +113,15 @@ export interface ProjectRecord {
 }
 
 /** A new project. `allowedApps` defaults to none (any app). */
-/** A new project starts with no `sentryOrg` and no AI key, and with any app
- *  unless `allowedApps` says otherwise. */
-export type NewProject = Omit<ProjectRecord, "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey"> & {
+/** A new project starts with no `sentryOrg` and no AI key, with any app
+ *  unless `allowedApps` says otherwise, and telling reporters nothing unless
+ *  `reporterNotify` says otherwise. */
+export type NewProject = Omit<
+  ProjectRecord,
+  "id" | "createdAt" | "allowedApps" | "sentryOrg" | "aiKey" | "reporterNotify"
+> & {
   allowedApps?: string[];
+  reporterNotify?: ReporterNotify;
 };
 
 export interface IssueRecord {
@@ -411,11 +420,19 @@ export interface ProjectStore {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
+      reporterNotify?: ReporterNotify;
     },
   ): Promise<ProjectRecord | null>;
-  /** Also removes its issues, and whatever the store's other modules keep
-   *  for them (features, destinations, deliveries, activity). */
+  /** Also removes its issues, its reporters' opt-outs, and whatever the
+   *  store's other modules keep for them (features, destinations,
+   *  deliveries, activity). */
   delete(id: string): Promise<void>;
+  /** Records that this address wants no more "your bug was fixed" emails
+   *  from the project. `email` is lower-cased by the caller. Doing it twice
+   *  is harmless. */
+  optOut(projectId: string, email: string): Promise<void>;
+  /** Whether `optOut` was recorded for this (lower-cased) address. */
+  hasOptedOut(projectId: string, email: string): Promise<boolean>;
 }
 
 /** Which of a project's issues to read. Every part given must match; an

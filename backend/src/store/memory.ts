@@ -1,4 +1,5 @@
 import { issueFilter } from "../lib/issue-search.ts";
+import { REPORTER_NOTIFY_OFF, copyReporterNotify } from "../notify/settings.ts";
 import type { IdempotencyKey, IssueCursor, IssueRecord, ProjectRecord, Store } from "./types.ts";
 
 /**
@@ -18,6 +19,8 @@ export function createMemoryStore(): Store {
     const used = keys.get(keyOf(projectId, once.key));
     return used && used.at >= once.since && issues.some((i) => i.id === used.issueId) ? used.issueId : null;
   };
+  /** `${projectId} ${email}` for each opt-out. */
+  const optOuts = new Set<string>();
 
   return {
     projects: {
@@ -42,6 +45,7 @@ export function createMemoryStore(): Store {
           allowedApps: [...(input.allowedApps ?? [])],
           sentryOrg: null,
           aiKey: null,
+          reporterNotify: copyReporterNotify(input.reporterNotify ?? REPORTER_NOTIFY_OFF),
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -65,12 +69,20 @@ export function createMemoryStore(): Store {
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
+        if (patch.reporterNotify !== undefined) row.reporterNotify = copyReporterNotify(patch.reporterNotify);
         return copyProject(row);
       },
       async delete(id) {
         remove(projects, (p) => p.id === id);
         remove(issues, (i) => i.projectId === id);
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
+        for (const key of optOuts) if (key.startsWith(`${id} `)) optOuts.delete(key);
+      },
+      async optOut(projectId, email) {
+        optOuts.add(`${projectId} ${email}`);
+      },
+      async hasOptedOut(projectId, email) {
+        return optOuts.has(`${projectId} ${email}`);
       },
     },
 
@@ -171,7 +183,12 @@ function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
 }
 
 function copyProject(row: ProjectRecord): ProjectRecord {
-  return { ...row, allowedOrigins: [...row.allowedOrigins], allowedApps: [...row.allowedApps] };
+  return {
+    ...row,
+    allowedOrigins: [...row.allowedOrigins],
+    allowedApps: [...row.allowedApps],
+    reporterNotify: copyReporterNotify(row.reporterNotify),
+  };
 }
 
 function copyIssue(row: IssueRecord): IssueRecord {

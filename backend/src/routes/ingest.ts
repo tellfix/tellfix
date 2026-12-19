@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
-import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
+import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -355,6 +355,45 @@ function tooMany(c: Context<AppEnv>, check: RateCheck & { limited: true }): Resp
     429,
   );
 }
+
+/** The most report ids one check asks about; the widget keeps no more. */
+export const FIXED_QUERY_MAX = 20;
+
+const fixedQuery = z.object({
+  projectKey: z.string().startsWith("pk_").max(100),
+  ids: z.array(z.string().min(1).max(100)).max(FIXED_QUERY_MAX),
+});
+
+/**
+ * The widget, on load, asking which of the reports its browser sent have
+ * been fixed since, for its "Fixed since you reported it" notice. It asks by
+ * the ids `/ingest` answered with, which only that browser has, and hears
+ * nothing but which of them are resolved: never a report's contents, and
+ * nothing at all unless the project shows the notice.
+ */
+ingest.post(
+  "/fixed",
+  // The question is a project key and at most twenty ids.
+  bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+  async (c) => {
+    const parsed = fixedQuery.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const { store } = c.get("deps");
+    const project = await store.projects.getByKey(parsed.data.projectKey as ProjectKey);
+    if (!project) return c.json({ error: "Unknown project key" }, 401);
+    if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+
+    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: null };
+    if (!project.reporterNotify.widget) return c.json(answer);
+    answer.message = project.reporterNotify.message;
+    for (const id of new Set(parsed.data.ids)) {
+      const issue = await store.issues.get(id);
+      if (!issue || issue.projectId !== project.id || issue.status === "closed") answer.forget.push(id);
+      else if (issue.status === "resolved") answer.fixed.push(id);
+    }
+    return c.json(answer);
+  },
+);
 
 /** Transcribes one recording and records the outcome. Never throws, and gives
  *  up after `timeoutMs` (the transcript is then marked failed), so a provider

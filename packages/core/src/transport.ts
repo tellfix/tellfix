@@ -8,6 +8,7 @@ import type {
   WidgetAccess,
 } from "@tellfix/shared";
 import { forgetReviewToken, rememberLinkOnly, rememberedLinkOnly, takeReviewToken } from "./review.ts";
+import { fetchFixedReports, rememberReport, type FixedReports } from "./fixed.ts";
 import { untracked } from "./trail.ts";
 
 /** A finished report, as handed to a `Transport`. Core does not know about
@@ -47,6 +48,10 @@ export interface Transport {
    *  Without it, or when it says no, the launcher shows at once and goes if
    *  `access()` then says to hide it. */
   holdForAccess?(): boolean;
+  /** Bug reports sent from this browser that have been fixed since, for the
+   *  widget's "Fixed since you reported it" notice; null when there are
+   *  none. Optional: a transport without it never shows the notice. */
+  fixedReports?(): Promise<FixedReports | null>;
 }
 
 /** What a widget does when nobody says otherwise: shows. */
@@ -135,6 +140,9 @@ export function tellfixTransport({
       }
       const data: { id?: string } = await res.json();
       if (!data.id) throw new Error("Malformed response");
+      // Kept to ask about on a later visit: did it get fixed? Feature
+      // requests are answered by their Feature, not one by one.
+      if (report.kind !== "feature") rememberReport(projectKey, data.id);
       return { id: data.id };
     },
     holdForAccess() {
@@ -152,6 +160,7 @@ export function tellfixTransport({
       });
       return checked;
     },
+    fixedReports: () => fetchFixedReports(endpoint, projectKey, credentials),
   };
 }
 

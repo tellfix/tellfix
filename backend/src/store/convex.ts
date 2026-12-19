@@ -1,7 +1,8 @@
-import type { ProjectKey } from "@tellfix/shared";
+import type { ProjectKey, ReporterNotify } from "@tellfix/shared";
 
 import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
+import { REPORTER_NOTIFY_OFF, copyReporterNotify } from "../notify/settings.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
 import type {
@@ -100,6 +101,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async delete(id) {
         await convex.mutation(api.projects.remove, { id });
+      },
+      async optOut(projectId, email) {
+        await convex.mutation(api.projects.optOut, { projectId, email });
+      },
+      async hasOptedOut(projectId, email) {
+        return convex.query(api.projects.hasOptedOut, { projectId, email });
       },
     },
 
@@ -546,12 +553,13 @@ function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): Te
 }
 
 function toProject(
-  row: Stamped<Omit<ProjectRecord, "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey">, "createdAt"> & {
+  row: Stamped<Omit<ProjectRecord, "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey" | "reporterNotify">, "createdAt"> & {
     key: string;
     teamId?: string;
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
+    reporterNotify?: ReporterNotify;
   },
 ): ProjectRecord {
   return {
@@ -563,6 +571,7 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    reporterNotify: copyReporterNotify(row.reporterNotify ?? REPORTER_NOTIFY_OFF),
     createdAt: new Date(row.createdAt),
   };
 }

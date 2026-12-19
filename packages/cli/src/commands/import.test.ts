@@ -16,6 +16,7 @@ const PROJECT: Project = {
   allowedOrigins: [],
   allowedApps: [],
   aiKey: false,
+  reporterNotify: { email: false, widget: false, message: null },
   team: { id: "t1", name: "Acme", role: "owner" },
   createdAt: "2026-11-01T09:00:00.000Z",
   issueCount: 0,

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createApp, type AppDeps } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { publicFileUrl } from "../src/lib/public-files.ts";
+import { REPORTER_NOTIFY_OFF } from "../src/notify/settings.ts";
 import type { Storage } from "../src/storage/types.ts";
 import { getStore } from "../src/store/index.ts";
 import type { ProjectRecord, Store, StoreModule } from "../src/store/types.ts";
@@ -158,7 +159,15 @@ function projectsInMemory(): Store["projects"] {
     listForTeams: async (teamIds) =>
       rows.filter((p) => teamIds.includes(p.teamId)).map((p) => ({ ...p, issueCount: 0, featureRequestCount: 0 })),
     create: async (input) => {
-      const row = { ...input, allowedApps: input.allowedApps ?? [], sentryOrg: null, aiKey: null, id: crypto.randomUUID(), createdAt: new Date() };
+      const row = {
+        ...input,
+        allowedApps: input.allowedApps ?? [],
+        sentryOrg: null,
+        aiKey: null,
+        reporterNotify: REPORTER_NOTIFY_OFF,
+        id: crypto.randomUUID(),
+        createdAt: new Date(),
+      };
       rows.unshift(row);
       return row;
     },
@@ -166,6 +175,8 @@ function projectsInMemory(): Store["projects"] {
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
     update: async () => null,
     delete: async () => {},
+    optOut: async () => {},
+    hasOptedOut: async () => false,
   };
 }
 

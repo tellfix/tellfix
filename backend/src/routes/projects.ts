@@ -9,6 +9,7 @@ import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
+import { REPORTER_MESSAGE_MAX } from "../notify/settings.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
@@ -38,6 +39,17 @@ export const createSchema = z.object({
   allowedApps: z.array(appId).max(20).optional(),
 });
 
+/** Telling reporters their bug was fixed. A blank message means the default. */
+const reporterNotify = z.object({
+  email: z.boolean(),
+  widget: z.boolean(),
+  message: z
+    .string()
+    .max(REPORTER_MESSAGE_MAX)
+    .nullable()
+    .transform((m) => (m?.trim() ? m.trim() : null)),
+});
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -57,6 +69,7 @@ const updateSchema = z
       .optional(),
     /** The project's own OpenAI key, for duplicate detection; null removes it. */
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
+    reporterNotify: reporterNotify.optional(),
   })
   .refine(
     (b) =>
@@ -64,7 +77,8 @@ const updateSchema = z
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
       b.sentryOrg !== undefined ||
-      b.aiKey !== undefined,
+      b.aiKey !== undefined ||
+      b.reporterNotify !== undefined,
     { message: "nothing to update" },
   );
 

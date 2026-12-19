@@ -76,6 +76,45 @@ afterEach(() => {
 });
 
 describe("TellfixWidget", () => {
+  it("says once that a report this browser sent was fixed, even with no launcher of its own", async () => {
+    const dismiss = vi.fn();
+    const fixedTransport: Transport = {
+      send: async () => ({ id: "r1" }),
+      fixedReports: async () => ({ count: 1, message: "Shipped in 2.4.", dismiss }),
+    };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={fixedTransport}>
+          <TellfixWidget trigger="manual" />
+        </TellfixProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await uiReady();
+    const notice = shadow()?.querySelector('[role="status"]');
+    expect(notice?.textContent).toContain("Fixed since you reported it");
+    expect(notice?.textContent).toContain("Shipped in 2.4.");
+    // dismissed as soon as it shows, so the next page doesn't repeat it
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    act(() => findButton("Dismiss")?.click());
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("shows no notice when the transport has nothing fixed to tell", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ send: transport.send, fixedReports: async () => null }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+    expect(buttons()).toEqual(["Send feedback"]);
+  });
+
   it("renders into a shadow host on <body> that recordings skip, and removes it on unmount", async () => {
     act(() => {
       root.render(
@@ -161,6 +200,35 @@ describe("TellfixWidget", () => {
     await act(async () => answer(true));
     await uiReady();
     expect(buttons()).toEqual(["Send feedback"]);
+  });
+
+  it("asks after fixed reports only on a page view that gets the widget", async () => {
+    let answer: (show: boolean) => void = () => {};
+    const dismiss = vi.fn();
+    const fixedReports = vi.fn(async () => ({ count: 1, message: null, dismiss }));
+    const holding: Transport = {
+      ...transport,
+      holdForAccess: () => true,
+      access: () =>
+        new Promise((resolve) => {
+          answer = (show) => resolve({ show, review: "none" });
+        }),
+      fixedReports,
+    };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={holding}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    await act(async () => answer(false));
+    await uiReady();
+    // Nothing asked, so nothing dismissed unseen: a later page view still tells.
+    expect(fixedReports).not.toHaveBeenCalled();
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
   });
 
   it("opens from a host button anywhere under the provider, and closes again", async () => {

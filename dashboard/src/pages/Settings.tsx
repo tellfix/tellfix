@@ -19,6 +19,7 @@ import { SlackDestination } from "../components/SlackDestination";
 import { WebhookDestination } from "../components/WebhookDestination";
 import { DiscordDestination, TeamsDestination } from "../components/ChatDestination";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { ReporterNotifyEditor } from "../components/ReporterNotifyEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
@@ -252,6 +253,23 @@ export function Settings() {
                   projectId={project.id}
                   hasKey={project.aiKey}
                   onChange={(aiKey) => setProject({ ...project, aiKey })}
+                />
+              </div>
+            </SettingsSection>
+          )}
+
+          {has("triage") && (
+            <SettingsSection
+              variant="heading"
+              label="Tell reporters when it's fixed"
+              hint="When a bug report is resolved, from here, the CLI, an agent or a tracker, its reporter hears about it. Off until you turn it on."
+            >
+              <div className="rounded-xl bg-elevated px-4 py-3.5">
+                <ReporterNotifyEditor
+                  key={`notify:${project.id}`}
+                  projectId={project.id}
+                  notify={project.reporterNotify}
+                  onChange={(reporterNotify) => setProject({ ...project, reporterNotify })}
                 />
               </div>
             </SettingsSection>

@@ -11,6 +11,7 @@ function project(id: string): Project {
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    reporterNotify: { email: false, widget: false, message: null },
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00Z",
   };

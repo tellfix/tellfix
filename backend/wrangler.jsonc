@@ -27,6 +27,7 @@
       "/waitlist/*",
       "/webhooks/*",
       "/f/*",
+      "/unsubscribe/*",
       "/auth-error",
       // The MCP server and the OAuth metadata MCP clients discover it by.
       "/mcp",

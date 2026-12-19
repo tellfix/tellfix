@@ -1,5 +1,6 @@
 import type { Identity, ReportField, WidgetAccess } from "@tellfix/shared";
 import type { ScreenshotOptions } from "./capture.ts";
+import type { FixedReports } from "./fixed.ts";
 import { createDraft, type BeforeSend, type Draft, type DraftOptions } from "./draft.ts";
 import { defaultCaptureLoader, preloadCapture, type CaptureLoader } from "./loader.ts";
 import { captureErrors, type ErrorLog } from "./metadata.ts";
@@ -77,6 +78,10 @@ export interface Tellfix {
   /** A new report. Throws once the instance is destroyed: its drafts would
    *  have no console-error log and nothing to cancel them. */
   draft(options?: DraftOptions): Draft;
+  /** Bug reports this browser sent that have been fixed since, when the
+   *  transport can tell and the project shows it; null otherwise. Never
+   *  rejects. */
+  fixedReports(): Promise<FixedReports | null>;
   /** Start loading the capture libraries through this instance's loader, so
    *  the first capture isn't waiting on the network. A UI calls this when it
    *  opens. */
@@ -152,6 +157,14 @@ export function createTellfix({
       );
       drafts.add(draft);
       return draft;
+    },
+    async fixedReports() {
+      if (destroyed || !transport.fixedReports) return null;
+      try {
+        return await transport.fixedReports();
+      } catch {
+        return null;
+      }
     },
     preloadCapture() {
       if (!destroyed) preloadCapture(loader);

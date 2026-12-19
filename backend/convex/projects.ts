@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { nullable } from "./validators.ts";
+import { nullable, reporterNotify } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
 
@@ -28,6 +28,7 @@ export const create = serverMutation({
     key: v.string(),
     allowedOrigins: v.array(v.string()),
     allowedApps: v.optional(v.array(v.string())),
+    reporterNotify: v.optional(reporterNotify),
   },
   handler: async (ctx, { allowedApps, ...input }) => {
     const taken = await ctx.db
@@ -77,8 +78,9 @@ export const update = serverMutation({
     allowedApps: v.optional(v.array(v.string())),
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     aiKey: v.optional(nullable(v.string())),
+    reporterNotify: v.optional(reporterNotify),
   },
-  handler: async (ctx, { id, name, allowedOrigins, allowedApps, sentryOrg, aiKey }) => {
+  handler: async (ctx, { id, name, allowedOrigins, allowedApps, sentryOrg, aiKey, reporterNotify }) => {
     const row = await ctx.db
       .query("projects")
       .withIndex("with_id", (q) => q.eq("id", id))
@@ -90,6 +92,7 @@ export const update = serverMutation({
       ...(allowedApps !== undefined && { allowedApps }),
       ...(sentryOrg !== undefined && { sentryOrg }),
       ...(aiKey !== undefined && { aiKey }),
+      ...(reporterNotify !== undefined && { reporterNotify }),
     });
     const updated = await ctx.db.get(row._id);
     return updated && strip(updated);
@@ -154,7 +157,34 @@ export const remove = serverMutation({
       .withIndex("by_project", (q) => q.eq("projectId", id))
       .collect();
     for (const link of reviewLinks) await ctx.db.delete(link._id);
+    const optOuts = await ctx.db
+      .query("reporterOptOuts")
+      .withIndex("by_project_email", (q) => q.eq("projectId", id))
+      .collect();
+    for (const optOut of optOuts) await ctx.db.delete(optOut._id);
 
     await ctx.db.delete(row._id);
+  },
+});
+
+export const optOut = serverMutation({
+  args: { projectId: v.string(), email: v.string() },
+  handler: async (ctx, { projectId, email }) => {
+    const existing = await ctx.db
+      .query("reporterOptOuts")
+      .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", email))
+      .first();
+    if (!existing) await ctx.db.insert("reporterOptOuts", { projectId, email, createdAt: Date.now() });
+  },
+});
+
+export const hasOptedOut = serverQuery({
+  args: { projectId: v.string(), email: v.string() },
+  handler: async (ctx, { projectId, email }) => {
+    const existing = await ctx.db
+      .query("reporterOptOuts")
+      .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", email))
+      .first();
+    return existing !== null;
   },
 });

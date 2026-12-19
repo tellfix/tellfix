@@ -45,6 +45,7 @@ import type {
   TrelloLabel,
   TrelloRef,
   ReceivedInvite,
+  ReporterNotify,
   SignInOptions,
   ShortcutGroup,
   ShortcutLabel,
@@ -225,6 +226,7 @@ export const api = {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: string | null;
+      reporterNotify?: ReporterNotify;
     },
   ) =>
     req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),

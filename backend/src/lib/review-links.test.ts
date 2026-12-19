@@ -40,6 +40,7 @@ describe("checkReview", () => {
     allowedApps: [],
     aiKey: null,
     sentryOrg: null,
+    reporterNotify: { email: false, widget: false, message: null },
     createdAt: new Date(),
   };
 

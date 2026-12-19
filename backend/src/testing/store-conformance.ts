@@ -328,6 +328,36 @@ function projectTests(get: () => Store) {
     expect(await store.projects.update(project.id, { aiKey: null })).toMatchObject({ name: "Renamed", aiKey: null });
   });
 
+  it("starts a project telling reporters nothing, and keeps what it is told", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project.reporterNotify).toEqual({ email: false, widget: false, message: null });
+    const notify = { email: true, widget: true, message: "Fixed, thanks!" };
+    const updated = await store.projects.update(project.id, { reporterNotify: notify });
+    expect(updated).toEqual({ ...project, reporterNotify: notify });
+    notify.message = "changed after";
+    expect((await store.projects.get(project.id))?.reporterNotify.message).toBe("Fixed, thanks!");
+    expect((await store.projects.getByKey(project.key))?.reporterNotify).toEqual({
+      email: true,
+      widget: true,
+      message: "Fixed, thanks!",
+    });
+  });
+
+  it("records a reporter's opt-out for one project, once, and forgets it with the project", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store, project.teamId);
+    expect(await store.projects.hasOptedOut(project.id, "ana@example.test")).toBe(false);
+    await store.projects.optOut(project.id, "ana@example.test");
+    await store.projects.optOut(project.id, "ana@example.test");
+    expect(await store.projects.hasOptedOut(project.id, "ana@example.test")).toBe(true);
+    expect(await store.projects.hasOptedOut(project.id, "ben@example.test")).toBe(false);
+    expect(await store.projects.hasOptedOut(other.id, "ana@example.test")).toBe(false);
+    await store.projects.delete(project.id);
+    expect(await store.projects.hasOptedOut(project.id, "ana@example.test")).toBe(false);
+  });
+
   it("lists a set of Teams' projects newest first, with their counts", async () => {
     const store = get();
     const [teamA, teamB, teamC] = [await newTeamId(store), await newTeamId(store), await newTeamId(store)];

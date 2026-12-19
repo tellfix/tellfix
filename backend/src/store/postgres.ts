@@ -15,6 +15,7 @@ import {
   projectDestinations,
   projects,
   reviewLinks,
+  reporterOptOuts,
   sessions,
   shopifyShops,
   signInAttempts,
@@ -353,6 +354,7 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
             ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
             ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
+            ...(patch.reporterNotify !== undefined && { reporterNotify: patch.reporterNotify }),
           })
           .where(eq(projects.id, id))
           .returning();
@@ -360,6 +362,17 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async delete(id) {
         await db.delete(projects).where(eq(projects.id, id));
+      },
+      async optOut(projectId, email) {
+        await db.insert(reporterOptOuts).values({ projectId, email }).onConflictDoNothing();
+      },
+      async hasOptedOut(projectId, email) {
+        const [row] = await db
+          .select({ email: reporterOptOuts.email })
+          .from(reporterOptOuts)
+          .where(and(eq(reporterOptOuts.projectId, projectId), eq(reporterOptOuts.email, email)))
+          .limit(1);
+        return row !== undefined;
       },
     },
 

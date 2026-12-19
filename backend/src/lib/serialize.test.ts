@@ -34,6 +34,7 @@ describe("toProject", () => {
       allowedApps: ["com.acme.app"],
       sentryOrg: null,
       aiKey: null,
+      reporterNotify: { email: true, widget: false, message: "Fixed!" },
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
     const team = { id: "t1", name: "Acme", role: "member" as const };
@@ -44,6 +45,7 @@ describe("toProject", () => {
       allowedOrigins: ["a.com"],
       allowedApps: ["com.acme.app"],
       aiKey: false,
+      reporterNotify: { email: true, widget: false, message: "Fixed!" },
       team,
       createdAt: "2024-01-01T00:00:00.000Z",
     });

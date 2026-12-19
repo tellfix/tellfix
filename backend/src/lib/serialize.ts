@@ -151,6 +151,7 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     allowedApps: row.allowedApps,
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
     aiKey: row.aiKey !== null,
+    reporterNotify: row.reporterNotify,
     team,
     createdAt: row.createdAt.toISOString(),
   };
