@@ -19,6 +19,8 @@ const PROJECT: Project = {
   emailCapture: "off",
   sendReceiptEmail: false,
   sendResolutionEmail: false,
+  showFixedNotice: false,
+  resolutionMessage: null,
   teamAlertEmails: [],
   team: { id: "t1", name: "Acme", role: "owner" },
   createdAt: "2026-11-01T09:00:00.000Z",

@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { OptInChoice } from "@tellfix/core";
+import type { FixedReports, OptInChoice } from "@tellfix/core";
 import type { Position } from "./position.ts";
 import type { ShadowHost } from "./shadow-host.ts";
 
@@ -18,6 +18,10 @@ export interface LoaderHandoff {
   /** Where the user dragged `widget.js`'s launcher, for storage that didn't
    *  keep it; null for the tag's own corner. */
   corner?: Position | null;
+  /** What `widget.js` heard when it asked which of this browser's reports
+   *  are fixed (null: none), so the UI doesn't ask again. Absent when it
+   *  didn't ask. */
+  fixed?: FixedReports | null;
 }
 
 /** Internal: how `mount()` gets a `LoaderHandoff` to `<TellfixWidget />`

@@ -134,6 +134,40 @@ describe("/api/projects", () => {
     expect((await get("status=lost")).status).toBe(400);
   });
 
+  it("counts a project's issues by status with the list's filters, for members only", async () => {
+    const me = await makeUser();
+    const other = await makeUser();
+    const project = await makeProject(me.id);
+    await makeIssue(project.id, { text: "checkout broken" });
+    await makeIssue(project.id, { text: "checkout slow" });
+    await makeIssue(project.id, { text: "idea", kind: "feature" });
+    const done = await makeIssue(project.id, { text: "checkout fixed" });
+    const cookie = await authCookie(me.id);
+    await app.request(`/api/issues/${done.id}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "resolved" }),
+    });
+    const counts = async (query = "", as = cookie) => {
+      const res = await app.request(`/api/projects/${project.id}/issues/counts?${query}`, { headers: { cookie: as } });
+      return { status: res.status, body: res.status === 200 ? await res.json() : null };
+    };
+
+    expect(await counts("kind=bug")).toEqual({
+      status: 200,
+      body: { byStatus: { new: 2, open: 0, in_progress: 0, resolved: 1, closed: 0 }, total: 3 },
+    });
+    expect((await counts()).body).toMatchObject({ byStatus: { new: 3 }, total: 4 });
+    expect((await counts(`q=${encodeURIComponent("CHECKOUT")}`)).body).toMatchObject({
+      byStatus: { new: 2, resolved: 1 },
+      total: 3,
+    });
+    expect((await counts("status=resolved")).body).toMatchObject({ byStatus: { new: 0, resolved: 1 }, total: 1 });
+    expect((await counts("status=lost")).status).toBe(400);
+    // no existence leak for someone else's project
+    expect((await counts("", await authCookie(other.id))).status).toBe(404);
+  });
+
   it("pages through the issues with the cursor each page gives", async () => {
     const me = await makeUser();
     const project = await makeProject(me.id);
