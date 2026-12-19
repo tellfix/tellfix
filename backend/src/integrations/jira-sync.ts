@@ -3,9 +3,9 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord, IssueRecord } from "../store/types.ts";
+import type { ConnectionRecord } from "../store/types.ts";
 import { closeReasonForResolution, jiraAccess, openJira, type JiraSettings } from "./jira.ts";
-import { isDone, pullStatus, pushStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -113,12 +113,6 @@ export const jiraSync: StatusSync = {
     throw new JiraApiError(now.status ?? 502, null, `could not read ${found.url}: ${now.error}`);
   },
 };
-
-/** After a triage change: move each Jira issue `issue` was filed as
- *  (`pushStatus`). Never throws. */
-export function pushStatusToJira(deps: Deps, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  return pushStatus(deps, jiraSync, before, issue);
-}
 
 /** What a webhook delivery says about the issue: its key, and where it
  *  came from (`issue.self`). */

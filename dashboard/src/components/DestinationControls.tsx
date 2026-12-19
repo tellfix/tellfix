@@ -2,13 +2,14 @@ import type { ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import type { IntegrationConnection } from "@tellfix/shared";
 
+import type { DestinationAction } from "../lib/use-destination-action";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
 // Shared destination card primitives (GitHub, Azure DevOps, Linear, Shortcut, Slack, Webhook).
 
 export const DESTINATION_SELECT_CLASS =
-  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 export function DestinationStatusBadge({ errorLabel, active, enabled = true }: { errorLabel?: string | null; active: boolean; enabled?: boolean }) {
   if (errorLabel) return <span className="text-xs text-error">{errorLabel}</span>;
@@ -178,5 +179,85 @@ export function InlineConfirm({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Section heading inside a destination's settings form. */
+export function DestinationHeading({ children }: { children: ReactNode }) {
+  return <div className="pt-3 pb-1 text-xs font-bold text-default">{children}</div>;
+}
+
+/** Shared action row, stop confirmation, error display, and test report link for destination settings forms. */
+export function DestinationSettingsFooter({
+  saved,
+  ready,
+  busy,
+  pending,
+  createLabel,
+  onTest,
+  confirmingStop,
+  stopMessage,
+  onRequestStop,
+  onConfirmStop,
+  onCancelStop,
+  error,
+  sent,
+  draftKey,
+  testLinkPrefix = "Test report created:",
+  testLinkText,
+  testLinkSuffix = ". It's safe to close.",
+}: {
+  saved: boolean;
+  ready: boolean;
+  busy: boolean;
+  pending: DestinationAction | null;
+  createLabel: string;
+  onTest: () => void;
+  confirmingStop: boolean;
+  stopMessage: ReactNode;
+  onRequestStop: () => void;
+  onConfirmStop: () => void;
+  onCancelStop: () => void;
+  error: string | null;
+  sent: { url: string; draft: string } | null;
+  draftKey: string;
+  testLinkPrefix?: string;
+  testLinkText: string;
+  testLinkSuffix?: string;
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+        {saved && (
+          <>
+            <StopSending disabled={busy} onStop={onRequestStop} />
+            <SendTest disabled={busy} pending={pending === "test"} onTest={onTest} />
+          </>
+        )}
+        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
+          {pending === "save" ? "Saving…" : saved ? "Save" : createLabel}
+        </Button>
+      </div>
+      {confirmingStop && saved && (
+        <div className="pt-2">
+          <InlineConfirm
+            message={stopMessage}
+            confirmLabel="Stop sending"
+            busyLabel="Stopping…"
+            busy={pending === "stop"}
+            onConfirm={onConfirmStop}
+            onCancel={onCancelStop}
+          />
+        </div>
+      )}
+      {error && <p className="text-xs text-error">{error}</p>}
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix={testLinkPrefix}
+        linkText={testLinkText}
+        suffix={testLinkSuffix}
+      />
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { SLACK_API, SlackApiError, slackCall, str } from "./client.ts";
 
 const SLACK_AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";

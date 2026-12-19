@@ -1,7 +1,7 @@
 import type { ClickupList, ClickupListDetail, ClickupRef, ClickupStatus, ClickupStatusType, ClickupTag } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { ClickupApiError, arrayOf, clickupGet, clickupRequest, idOf, seg, str } from "./client.ts";
 
 export interface ClickupCatalogOptions {

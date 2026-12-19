@@ -225,6 +225,41 @@
       "when": 1797520914066,
       "tag": "0031_webhook_auto_pause",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1797698554781,
+      "tag": "0032_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797707208013,
+      "tag": "0033_project_install_signal",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797708759566,
+      "tag": "0034_email_capture_and_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1797709666126,
+      "tag": "0035_issue_shares",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1797714049823,
+      "tag": "0036_fixed_notice",
+      "breakpoints": true
     }
   ]
 }

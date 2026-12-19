@@ -2,7 +2,9 @@
 // gets published, and that every setting the backend reads is documented.
 // Run with `pnpm test:repo` (part of `pnpm verify`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -15,6 +17,7 @@ type Manifest = {
   files?: string[];
   scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
 };
 
@@ -26,11 +29,12 @@ const manifest = (dir: string): Manifest => JSON.parse(read(`${dir}/package.json
 const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
 
 /** The packages on npm: the web SDK and the CLI. Everything else stays in the
- *  monorepo: the web package's build bundles core, react, widget and shared
- *  into it, and the CLI uses shared for types only. */
+ *  monorepo: the web package's build bundles core, the framework bindings
+ *  (react, vue, svelte, angular), widget and shared into it, and the CLI uses
+ *  shared for types only. */
 const PUBLISHED = ["packages/web", "packages/cli"];
 const PRIVATE = [
-  ...["shared", "core", "react", "server", "integrations", "replay", "vscode"].map((name) => `packages/${name}`),
+  ...["shared", "core", "react", "vue", "svelte", "angular", "server", "integrations", "replay", "vscode"].map((name) => `packages/${name}`),
   "widget",
   "extension",
   "integrations/segment",
@@ -92,15 +96,48 @@ describe("what each library may depend on", () => {
     expect(Object.keys(manifest("packages/react").peerDependencies ?? {})).toContain("react");
   });
 
+  it("vue, svelte and angular take their framework as a peer, and web's init() as an argument, not a dependency", () => {
+    const frameworks: Record<string, string[]> = {
+      vue: ["vue"],
+      svelte: ["svelte"],
+      angular: ["@angular/common", "@angular/core"],
+    };
+    for (const [name, peers] of Object.entries(frameworks)) {
+      const dir = `packages/${name}`;
+      // Only core, for its types: web bundles these packages, so depending
+      // on web would be a cycle.
+      expect(deps(dir), dir).toEqual(["@tellfix/core"]);
+      expect(Object.keys(manifest(dir).peerDependencies ?? {}).toSorted(), dir).toEqual(peers);
+      expect(read(`${dir}/src/index.ts`), dir).not.toMatch(/from "@tellfix\/web/);
+    }
+  });
+
   it("web bundles the browser packages, so a host installs only the libraries they use", () => {
-    const m = manifest("packages/web");
+    const m = manifest("packages/web") as Manifest & {
+      devDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+    };
     expect(deps("packages/web").toSorted()).toEqual(["modern-screenshot", "rrweb"]);
-    expect(Object.keys(m.peerDependencies ?? {}).toSorted()).toEqual(["react", "react-dom"]);
-    const dev = Object.keys((m as Manifest & { devDependencies?: Record<string, string> }).devDependencies ?? {});
+    expect(Object.keys(m.peerDependencies ?? {}).toSorted()).toEqual([
+      "@angular/common",
+      "@angular/core",
+      "react",
+      "react-dom",
+      "svelte",
+      "vue",
+    ]);
+    // An app has the framework it is written in: npm installs no other. React
+    // is not optional: the widget draws its own UI with it.
+    const optional = Object.entries(m.peerDependenciesMeta ?? {}).flatMap(([name, meta]) => (meta.optional ? [name] : []));
+    expect(optional.toSorted()).toEqual(["@angular/common", "@angular/core", "svelte", "vue"]);
+    const dev = Object.keys(m.devDependencies ?? {});
     expect(dev.filter((name) => name.startsWith("@tellfix/")).toSorted()).toEqual([
+      "@tellfix/angular",
       "@tellfix/core",
       "@tellfix/react",
       "@tellfix/shared",
+      "@tellfix/svelte",
+      "@tellfix/vue",
       "@tellfix/widget",
     ]);
   });
@@ -296,13 +333,98 @@ describe("steps that can't be taken back", () => {
     expect(job.slice(migrate)).toMatch(/^\s*run: .*\n\s*env:\n(?:\s*#.*\n)*\s*DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}/);
   });
 
+  type LintConfig = {
+    categories?: Record<string, unknown>;
+    rules: Record<string, unknown>;
+    overrides?: { rules?: Record<string, unknown> }[];
+  };
+  // oxlint takes "error"/"deny"/2 for error and "warn"/1 for warn; compare one spelling.
+  const severity = (v: unknown) => {
+    const s = Array.isArray(v) ? v[0] : v;
+    if (s === 2 || s === "deny") return "error";
+    if (s === 1) return "warn";
+    return s;
+  };
+
   it("never switches a lint rule off: the rule count only goes up", () => {
-    const config = JSON.parse(read(".oxlintrc.json")) as { rules: Record<string, unknown> };
-    const on = Object.values(config.rules).filter((v) => v === "error" || (Array.isArray(v) && v[0] === "error"));
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const on = Object.values(config.rules).filter((v) => severity(v) === "error");
     // Raise this when a rule comes on; never lower it.
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
   });
+
+  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const all = [
+      ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
+      ...Object.entries(config.rules),
+      ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
+    ];
+    expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
+  });
 });
+
+type WorkflowJob = {
+  id: string;
+  hasRunsOn: boolean;
+  timeoutMinutes: string | undefined;
+};
+
+function parseWorkflowJobs(source: string): WorkflowJob[] {
+  const jobs: WorkflowJob[] = [];
+  let inJobs = false;
+  let jobIndent: number | undefined;
+  let propIndent: number | undefined;
+  let blockIndent: number | undefined;
+  let current: WorkflowJob | undefined;
+
+  for (const rawLine of source.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (blockIndent !== undefined) {
+      if (indent > blockIndent) continue;
+      blockIndent = undefined;
+    }
+
+    if (!inJobs) {
+      if (indent === 0 && /^jobs:\s*(?:#.*)?$/.test(trimmed)) inJobs = true;
+      continue;
+    }
+
+    if (indent === 0) break;
+
+    if (jobIndent === undefined) jobIndent = indent;
+    if (indent === jobIndent) {
+      const match = /^(["']?)([A-Za-z0-9_-]+)\1:\s*(?:#.*)?$/.exec(trimmed);
+      // A key this parser can't read must fail loudly: skipping it would
+      // credit that job's runs-on and timeout to the job before it.
+      if (!match) throw new Error(`unrecognised workflow job key: ${trimmed}`);
+      current = { id: match[2] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
+      jobs.push(current);
+      propIndent = undefined;
+      continue;
+    }
+
+    if (!current || indent < jobIndent) continue;
+    if (propIndent === undefined) propIndent = indent;
+
+    if (indent === propIndent) {
+      if (/^runs-on:(?:\s|$)/.test(trimmed)) current.hasRunsOn = true;
+      const timeout = /^timeout-minutes:\s*(.*)$/.exec(trimmed);
+      if (timeout) {
+        current.timeoutMinutes = (timeout[1] ?? "").replace(/\s+#.*$/, "").trim();
+      }
+    }
+
+    if (/:\s*[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmed)) {
+      blockIndent = indent;
+    }
+  }
+
+  return jobs;
+}
 
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
@@ -329,6 +451,124 @@ describe("GitHub Actions", () => {
     expect(external).toBeGreaterThan(0);
     expect(offences).toEqual([]);
   });
+
+  it("sets a positive integer timeout-minutes on every runnable workflow job", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) =>
+      parseWorkflowJobs(read(file)).flatMap((job) => {
+        if (!job.hasRunsOn) return [];
+        checked.push(`${file}: jobs.${job.id}`);
+        return job.timeoutMinutes !== undefined && /^[1-9]\d*$/.test(job.timeoutMinutes)
+          ? []
+          : [`${file}: jobs.${job.id} (timeout-minutes: ${job.timeoutMinutes ?? "missing"})`];
+      }),
+    );
+    // Named jobs, not a count: proves the parser reads each workflow without
+    // breaking whenever a job is added or removed.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.scope",
+        ".github/workflows/ci.yml: jobs.changes",
+        ".github/workflows/ci.yml: jobs.release-cli",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.tag",
+        ".github/workflows/wordpress.yml: jobs.verify",
+        ".github/workflows/wordpress.yml: jobs.publish",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("reads the WordPress plugin's version from its header, TELLFIX_VERSION and readme, as the release checks the tag against", () => {
+    // The release workflow's own lines, run against the plugin as it is, so a
+    // reformatted header or define fails here instead of on a release tag.
+    const reads = read(".github/workflows/wordpress.yml")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => /^(header|constant|stable)="\$\(sed /.test(line));
+    expect(reads.length).toBe(3);
+    const out = execFileSync("sh", ["-c", `${reads.join("\n")}\nprintf '%s\\n' "$header" "$constant" "$stable"`], {
+      cwd: fileURLToPath(ROOT),
+      env: { ...process.env, PLUGIN_DIR: "integrations/wordpress" },
+      encoding: "utf8",
+    });
+    const [header, constant, stable] = out.split("\n");
+    expect(header).toMatch(/^\d+\.\d+\.\d+$/);
+    expect([constant, stable]).toEqual([header, header]);
+  });
+
+  it("keeps the token out of git config in the WordPress release, whose publish job holds the SVN password", () => {
+    const lines = read(".github/workflows/wordpress.yml").split("\n");
+    const checkouts = lines.flatMap((line, i) => (/^\s*-\s+uses:\s*actions\/checkout@/.test(line) ? [i] : []));
+    expect(checkouts.length).toBe(3);
+    for (const at of checkouts) {
+      const indent = (/^\s*/.exec(lines[at] ?? "")?.[0].length ?? 0) + 2;
+      const step: string[] = [];
+      for (const line of lines.slice(at + 1)) {
+        if (line.trim() !== "" && (/^\s*/.exec(line)?.[0].length ?? 0) < indent) break;
+        step.push(line);
+      }
+      expect(step.some((line) => /^\s*persist-credentials:\s*false\s*$/.test(line))).toBe(true);
+    }
+  });
+
+  it("ignores reusable workflow callers, step-level timeouts, and block scalars when parsing workflow jobs", () => {
+    const jobs = parseWorkflowJobs(`
+name: Example
+jobs:
+  step-only-timeout:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run
+        timeout-minutes: 5
+        run: |
+          echo "timeout-minutes: 10"
+  reusable-caller:
+    uses: ./.github/workflows/other.yml
+  valid-job:
+    if: >-
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5 # inline comment
+`);
+    expect(jobs).toEqual([
+      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined },
+      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+  });
+
+  it("reads quoted job keys and refuses job keys it can't read", () => {
+    expect(
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  "b":
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+`),
+    ).toEqual([
+      { id: "a", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "b", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+    expect(() =>
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  ? b
+  : runs-on: ubuntu-latest
+`),
+    ).toThrow("unrecognised workflow job key");
+  });
 });
 
 describe("typecheck", () => {
@@ -337,5 +577,647 @@ describe("typecheck", () => {
     expect(scripts.typecheck).toContain("bun check -p tsconfig.json");
     expect(scripts.typecheck).toContain("bun check -p convex/tsconfig.json");
     expect(scripts["typecheck:convex"]).toBe("bun check -p convex/tsconfig.json");
+  });
+});
+
+describe("Node version parity", () => {
+  it("keeps Dockerfile, CI setup action, and @types/node on the same Node major version", () => {
+    const dockerfileMajors = [...read("Dockerfile").matchAll(/^FROM\s+(?:--\S+\s+)*node:(\d+)\b/gm)].map((m) => m[1]);
+    expect(dockerfileMajors.length).toBeGreaterThanOrEqual(2);
+
+    const setupMatch = /^\s*node-version:\s*["']?(\d+)\b/m.exec(read(".github/actions/setup/action.yml"));
+    expect(setupMatch).not.toBeNull();
+    const ciMajor = setupMatch?.[1];
+
+    const typesMatch = /^\s*["']?@types\/node["']?:\s*["']?[~^>=]*(\d+)\./m.exec(read("pnpm-workspace.yaml"));
+    expect(typesMatch).not.toBeNull();
+    const typesMajor = typesMatch?.[1];
+
+    expect(ciMajor).toBeDefined();
+    expect(typesMajor).toBe(ciMajor);
+    for (const major of dockerfileMajors) {
+      expect(major).toBe(ciMajor);
+    }
+  });
+});
+
+describe("git hooks", () => {
+  // Git's mode in the index, not the file system's: Windows and core.fileMode=false lose the bit.
+  it("tracks executable pre-commit and pre-push POSIX scripts with strict mode", () => {
+    const modes = execFileSync("git", ["ls-files", "-s", "--", ".githooks", "scripts/install-githooks.sh"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    });
+    for (const file of [".githooks/pre-commit", ".githooks/pre-push", "scripts/install-githooks.sh"]) {
+      expect(modes, file).toMatch(new RegExp(`^100755 \\S+ 0\\t${file}$`, "m"));
+      expect(read(file), file).toMatch(/^#!\/bin\/sh\n(#.*\n)*set -eu\n/);
+    }
+    expect(read(".githooks/pre-commit")).toMatch(/\npnpm lint\npnpm test:repo\n$/);
+    expect(read(".githooks/pre-push")).toMatch(/\npnpm typecheck\n$/);
+  });
+
+  it("installs them from prepare, and only in a local checkout with no hooks of its own", () => {
+    expect(manifest(".").scripts?.prepare).toBe("sh scripts/install-githooks.sh");
+    const script = fileURLToPath(new URL("scripts/install-githooks.sh", ROOT));
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-hooks-"));
+    const globalConfig = join(dir, "global.gitconfig");
+    const repo = join(dir, "repo");
+    // Nothing from the calling git leaks in: inside a hook (in a worktree, say) git
+    // sets GIT_DIR, which would point every call here at this repository instead.
+    const env = (extra: Record<string, string> = {}) => ({
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "CI")),
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      ...extra,
+    });
+    const prepare = (extra?: Record<string, string>) =>
+      spawnSync("/bin/sh", [script], { cwd: repo, env: env(extra), encoding: "utf8" });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: env(), encoding: "utf8" });
+    const hooksPath = () => spawnSync("git", ["config", "--get", "core.hooksPath"], { cwd: repo, env: env(), encoding: "utf8" }).stdout.trim();
+    try {
+      writeFileSync(globalConfig, "");
+      mkdirSync(repo);
+      // No .git (a Docker build, a tarball): nothing to do.
+      expect(prepare().status).toBe(0);
+
+      git("init", "-q");
+      for (const ci of ["true", "1"]) {
+        expect(prepare({ CI: ci }).status).toBe(0);
+        expect(hooksPath(), `CI=${ci}`).toBe("");
+      }
+      expect(prepare({ PATH: "" }).status).toBe(0);
+      expect(hooksPath(), "without git").toBe("");
+
+      // A hooksPath someone already set stays, and they're told how to switch.
+      git("config", "--file", globalConfig, "core.hooksPath", "~/.git-hooks");
+      const kept = prepare();
+      expect(kept.status).toBe(0);
+      expect(kept.stderr).toContain("core.hooksPath is already ~/.git-hooks");
+      expect(hooksPath()).toBe("~/.git-hooks");
+      writeFileSync(globalConfig, "");
+
+      // So do hooks in .git/hooks, which a hooksPath would switch off; samples don't count.
+      writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\n");
+      expect(prepare().stderr).toContain("pre-commit would stop running");
+      expect(hooksPath()).toBe("");
+      rmSync(join(repo, ".git/hooks/pre-commit"));
+
+      expect(prepare({ CI: "false" }).status).toBe(0);
+      expect(hooksPath()).toBe(".githooks");
+      const again = prepare();
+      expect([again.status, again.stderr]).toEqual([0, ""]);
+      expect(hooksPath()).toBe(".githooks");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("installs them from a worktree, whose .git is a file", () => {
+    const script = fileURLToPath(new URL("scripts/install-githooks.sh", ROOT));
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-hooks-"));
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "CI")),
+      GIT_CONFIG_GLOBAL: join(dir, "global.gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
+    try {
+      writeFileSync(join(dir, "global.gitconfig"), "");
+      mkdirSync(join(dir, "main"));
+      git(join(dir, "main"), "init", "-q");
+      git(join(dir, "main"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
+      git(join(dir, "main"), "worktree", "add", "-q", join(dir, "wt"));
+      expect(spawnSync("/bin/sh", [script], { cwd: join(dir, "wt"), env }).status).toBe(0);
+      expect(git(join(dir, "main"), "config", "--get", "core.hooksPath").trim()).toBe(".githooks");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+
+// What CI runs for a pull request's files. `scope` turns paths filters into
+// outputs, each job runs on one of them, and pnpm adds the changed packages'
+// dependents. A file a package reads without depending on the package that
+// holds it reaches that package's tests only through a filter, so the tests
+// below read ci.yml the way GitHub runs it and check both ends: every filter
+// and output leads to a job, and every read across packages is covered.
+
+type WorkflowStep = {
+  id: string | undefined;
+  uses: string | undefined;
+  run: string | undefined;
+  env: Map<string, string>;
+  /** a dorny/paths-filter step's filters: name to patterns */
+  filters: Map<string, string[]> | undefined;
+};
+
+type WorkflowJobWiring = {
+  id: string;
+  /** the job's lines, without comment lines */
+  text: string;
+  needs: string[];
+  if: string | undefined;
+  outputs: Map<string, string>;
+  steps: WorkflowStep[];
+};
+
+const indentOf = (line: string) => line.length - line.trimStart().length;
+
+/** The lines under the first one `key` matches, up to the next at its indent or less. */
+function linesUnder(lines: string[], key: RegExp): string[] | undefined {
+  const at = lines.findIndex((line) => key.test(line));
+  if (at < 0) return undefined;
+  const indent = indentOf(lines[at] ?? "");
+  const end = lines.findIndex((line, i) => i > at && line.trim() !== "" && indentOf(line) <= indent);
+  return lines.slice(at + 1, end < 0 ? undefined : end);
+}
+
+/** A key's value: the rest of its line and any block (`|`, `>-`) under it. */
+function valueOf(lines: string[], key: RegExp): string | undefined {
+  const at = lines.findIndex((line) => key.test(line));
+  if (at < 0) return undefined;
+  const rest = (lines[at] ?? "").replace(key, "").trim();
+  return [rest, ...(linesUnder(lines, key) ?? [])].join("\n");
+}
+
+/** One level of `key: value` pairs. */
+function mappingOf(lines: string[] | undefined): Map<string, string> {
+  const items = (lines ?? []).filter((line) => line.trim() !== "");
+  const indent = Math.min(...items.map(indentOf));
+  const pairs = new Map<string, string>();
+  for (const line of items) {
+    const pair = indentOf(line) === indent ? /^([\w-]+):\s*(.*)$/.exec(line.trim()) : null;
+    if (pair) pairs.set(pair[1] ?? "", pair[2] ?? "");
+  }
+  return pairs;
+}
+
+/** dorny/paths-filter's `filters: |` block. The matcher below reads `*`, `**`
+ *  and `?` only, so anything else in a pattern fails here instead of matching nothing. */
+function parsePathsFilters(lines: string[]): Map<string, string[]> {
+  const filters = new Map<string, string[]>();
+  let current: string[] | undefined;
+  for (const line of lines.map((l) => l.trim()).filter((l) => l !== "")) {
+    const name = /^([\w-]+):$/.exec(line);
+    if (name) {
+      current = [];
+      filters.set(name[1] ?? "", current);
+      continue;
+    }
+    const item = /^-\s+(.+)$/.exec(line);
+    if (!item || !current) throw new Error(`unreadable paths filter line: ${line}`);
+    const pattern = (item[1] ?? "").replace(/\s+#.*$/, "").replace(/^(["'])(.*)\1$/, "$2");
+    if (/[{}[\]!]/.test(pattern)) throw new Error(`paths filter pattern this test can't match: ${pattern}`);
+    current.push(pattern);
+  }
+  return filters;
+}
+
+function parseWorkflowWiring(source: string): WorkflowJobWiring[] {
+  const lines = source.split(/\r?\n/).filter((line) => !/^\s*#/.test(line));
+  const body = linesUnder(lines, /^jobs:\s*$/) ?? [];
+  const jobs: WorkflowJobWiring[] = [];
+  for (const [at, line] of body.entries()) {
+    const key = /^ {2}([\w-]+):\s*$/.exec(line);
+    if (!key) continue;
+    const end = body.findIndex((l, i) => i > at && /^ {2}\S/.test(l));
+    const job = body.slice(at + 1, end < 0 ? undefined : end);
+    const needs = (valueOf(job, /^ {4}needs:/) ?? "").replace(/[[\]]/g, "").split(",").map((n) => n.trim()).filter((n) => n !== "");
+    const stepLines = linesUnder(job, /^ {4}steps:\s*$/) ?? [];
+    const starts = stepLines.flatMap((l, i) => (/^\s*- /.test(l) && indentOf(l) === indentOf(stepLines[0] ?? "") ? [i] : []));
+    const steps = starts.map((start, i) => {
+      // `- uses: x` becomes `  uses: x`, so the step's keys share one indent
+      const step = stepLines.slice(start, starts[i + 1]).map((l, j) => (j === 0 ? l.replace("- ", "  ") : l));
+      const prop = (name: string) => new RegExp(`^ {${indentOf(step[0] ?? "")}}${name}:`);
+      const uses = valueOf(step, prop("uses"))?.replace(/\s+#.*$/, "");
+      const filters = uses?.startsWith("dorny/paths-filter@") ? linesUnder(step, /^\s*filters:\s*\|/) : undefined;
+      return {
+        id: valueOf(step, prop("id")),
+        uses,
+        run: valueOf(step, prop("run")),
+        env: mappingOf(linesUnder(step, new RegExp(`${prop("env").source}\\s*$`))),
+        filters: filters === undefined ? undefined : parsePathsFilters(filters),
+      };
+    });
+    jobs.push({
+      id: key[1] ?? "",
+      text: job.join("\n"),
+      needs,
+      if: valueOf(job, /^ {4}if:/),
+      outputs: mappingOf(linesUnder(job, /^ {4}outputs:\s*$/)),
+      steps,
+    });
+  }
+  return jobs;
+}
+
+/** What a step writes to its outputs, when this can tell: a paths filter's
+ *  filters, or a script's `echo "name=..." >> "$GITHUB_OUTPUT"` lines. */
+function stepOutputNames(step: WorkflowStep): Set<string> | undefined {
+  if (step.filters) return new Set(step.filters.keys());
+  const names = [...(step.run ?? "").matchAll(/echo "([\w-]+)=[^"]*" >> "\$GITHUB_OUTPUT"/g)].map((m) => m[1] ?? "");
+  return names.length > 0 ? new Set(names) : undefined;
+}
+
+/** A filter, an output or a job condition that leads nowhere, or reads something that isn't there. */
+function workflowWiringOffences(file: string, source: string): string[] {
+  const jobs = parseWorkflowWiring(source);
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  const offences: string[] = [];
+  for (const job of jobs) {
+    const where = `${file}: jobs.${job.id}`;
+    for (const m of job.text.matchAll(/steps\.([\w-]+)\.outputs\.([\w-]+)/g)) {
+      const step = job.steps.find((s) => s.id === m[1]);
+      const written = step === undefined ? undefined : stepOutputNames(step);
+      if (step === undefined) offences.push(`${where} reads steps.${m[1]}, a step it doesn't have`);
+      else if (written !== undefined && !written.has(m[2] ?? "")) offences.push(`${where} reads steps.${m[1]}.outputs.${m[2]}, which that step never sets`);
+    }
+    for (const step of job.steps) {
+      for (const name of step.run === undefined ? [] : (stepOutputNames(step) ?? [])) {
+        if (!job.text.includes(`steps.${step.id}.outputs.${name}`)) offences.push(`${where}: steps.${step.id ?? "?"} sets ${name}, which nothing reads`);
+      }
+      for (const name of step.filters?.keys() ?? []) {
+        if (!job.text.includes(`steps.${step.id}.outputs.${name}`)) offences.push(`${where}: paths filter ${name} feeds nothing`);
+      }
+      // a filter read into a script's env and then never used feeds nothing either
+      for (const [name, value] of step.env) {
+        if (step.run === undefined || !/steps\.[\w-]+\.outputs\./.test(value)) continue;
+        if (!new RegExp(`\\$\\{?${name}\\b`).test(step.run)) offences.push(`${where}: env ${name} is never used by its script`);
+      }
+    }
+    for (const m of job.text.matchAll(/needs\.([\w-]+)\.outputs\.([\w-]+)/g)) {
+      if (!job.needs.includes(m[1] ?? "")) offences.push(`${where} reads needs.${m[1]}, a job it doesn't need`);
+      else if (!byId.get(m[1] ?? "")?.outputs.has(m[2] ?? "")) offences.push(`${where} reads needs.${m[1]}.outputs.${m[2]}, which that job doesn't have`);
+    }
+    for (const name of job.outputs.keys()) {
+      if (!jobs.some((other) => other.text.includes(`needs.${job.id}.outputs.${name}`))) offences.push(`${where}: output ${name} is read by no job`);
+    }
+  }
+  return offences;
+}
+
+/** Whether a repo-relative path matches a paths filter pattern (picomatch, as dorny/paths-filter uses). */
+function matchesFilterPattern(filePath: string, pattern: string): boolean {
+  const source = pattern.replace(/\*\*\/|\/\*\*$|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token) => {
+    if (token === "**/") return "(?:.*/)?";
+    if (token === "/**") return "(?:/.*)?";
+    if (token === "**") return ".*";
+    if (token === "*") return "[^/]*";
+    if (token === "?") return "[^/]";
+    return `\\${token}`;
+  });
+  return new RegExp(`^${source}$`).test(filePath);
+}
+
+const CODE_FILE = /\.[cm]?[jt]sx?$/;
+
+/** Every path a file names outside its own folder: `../` paths (from the
+ *  file, or for a cwd and a bare readFileSync from its package, the working
+ *  directory its tests run in), the paths it joins onto `import.meta` folders,
+ *  and `git` pathspecs. Repo-relative; may point outside the repository. */
+function pathsNamedBy(file: string, pkgDir: string): string[] {
+  const source = read(file)
+    .split("\n")
+    .filter((line) => !/^\s*(?:\/\/|\*|\/\*)/.test(line))
+    .join("\n");
+  const dir = posix.dirname(file);
+  const named = new Set<string>();
+  const literals = (text: string) => [...text.matchAll(/"([^"\n]*)"|'([^'\n]*)'|`([^`$\n]*)`/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
+
+  // `../x` literals: imports, new URL, vi.mock; a server's cwd and a bare
+  // readFileSync are from the working directory, the package's
+  for (const m of source.matchAll(/["'`]((?:\.\.\/)+[^"'`$\n?#]*)/g)) named.add(posix.join(dir, m[1] ?? ""));
+  const fromCwd = /(?:\bcwd:\s*|\b(?:readFileSync|readFile|existsSync|statSync|readdirSync|createReadStream)\(\s*)["'`]((?:\.\.\/)+[^"'`$\n?#]*)/g;
+  for (const m of source.matchAll(fromCwd)) named.add(posix.join(pkgDir, m[1] ?? ""));
+
+  // folders named after import.meta (`const ROOT = join(import.meta.dirname, "../..")`), and joins onto them
+  const bases = new Map<string, string>();
+  const joined = (name: string, args: string) => {
+    const base = bases.get(name);
+    return base === undefined ? undefined : posix.join(base, ...literals(args));
+  };
+  for (const m of source.matchAll(/\b(?:const|let)\s+(\w+)\s*=\s*([^;\n]+)/g)) {
+    const [, name = "", value = ""] = m;
+    const join = /^(?:join|resolve)\(\s*(\w+)\s*((?:,\s*["'`][^"'`$]*["'`]\s*)+)\)/.exec(value);
+    const folder = /^(?:join|resolve|dirname|fileURLToPath|new URL)\(/.test(value) && /import\.meta\.(?:dirname|url)/.test(value);
+    if (folder) bases.set(name, posix.join(dir, ...literals(value)));
+    else if (join) {
+      const path = joined(join[1] ?? "", join[2] ?? "");
+      if (path !== undefined) bases.set(name, path);
+    }
+  }
+  for (const m of source.matchAll(/\b(?:join|resolve)\(\s*(\w+)\s*((?:,\s*["'`][^"'`$]*["'`]\s*)+)[,)]/g)) {
+    const path = joined(m[1] ?? "", m[2] ?? "");
+    if (path !== undefined) named.add(path);
+  }
+  for (const m of source.matchAll(/new URL\(\s*["'`]([^"'`$]*)["'`]\s*,\s*(\w+)\s*\)/g)) {
+    const base = bases.get(m[2] ?? "");
+    if (base !== undefined) named.add(posix.join(base, m[1] ?? ""));
+  }
+  for (const m of source.matchAll(/\$\{(\w+)\}\/([^`$]*)/g)) {
+    const base = bases.get(m[1] ?? "");
+    if (base !== undefined) named.add(posix.join(base, m[2] ?? ""));
+  }
+
+  // git pathspecs: `"git", ["ls-files", "--", "a", ...PATHS], { cwd: ROOT }`
+  const arrays = new Map(
+    [...source.matchAll(/\b(?:const|let)\s+(\w+)\s*=\s*\[([^\]]*)\]/g)].map((m) => [m[1] ?? "", literals(m[2] ?? "")] as const),
+  );
+  for (const m of source.matchAll(/["']git["']\s*,\s*\[((?:\s*(?:"[^"]*"|'[^']*'|\.\.\.\w+|\w+)\s*,?)*)\]([^)]*)/g)) {
+    const args = [...(m[1] ?? "").matchAll(/"([^"]*)"|'([^']*)'|\.\.\.(\w+)/g)].flatMap((a) =>
+      a[3] === undefined ? [a[1] ?? a[2] ?? ""] : (arrays.get(a[3]) ?? []),
+    );
+    const sub = args.find((a) => !a.startsWith("-"));
+    if (sub !== "grep" && sub !== "ls-files") continue;
+    const dash = args.indexOf("--");
+    const specs = dash >= 0 ? args.slice(dash + 1) : sub === "ls-files" ? args.slice(args.indexOf(sub) + 1).filter((a) => !a.startsWith("-")) : [];
+    const cwd = /\bcwd:\s*(?:fileURLToPath\()?(\w+)/.exec(m[2] ?? "")?.[1];
+    const from = (cwd === undefined ? undefined : bases.get(cwd)) ?? pkgDir;
+    for (const spec of specs) {
+      if (spec.startsWith(":")) continue;
+      // a glob names the folder it starts in
+      const fixed = spec.split(/[*?[]/)[0] ?? "";
+      named.add(posix.join(from, fixed === spec ? spec : posix.dirname(`${fixed}x`)));
+    }
+  }
+  return [...named].map((path) => posix.normalize(path).replace(/\/+$/, ""));
+}
+
+/** The paths a file reads outside its package, each with the tracked files
+ *  it stands for (a folder's files, or the one file). */
+function crossPackageReads(file: string, pkgDir: string, trackedFiles: string[], topDirs: Set<string>): Map<string, string[]> {
+  const reads = new Map<string, string[]>();
+  const exists = (path: string) => existsSync(new URL(path, ROOT));
+  const outside = (path: string) => path !== pkgDir && !path.startsWith(`${pkgDir}/`);
+  for (const named of pathsNamedBy(file, pkgDir)) {
+    if (named === "" || named === "." || named === ".." || named.startsWith("../") || !outside(named)) continue;
+    // an import without its extension, or .js for .ts
+    const path = [named, `${named}.ts`, `${named}.tsx`, `${named}/index.ts`, named.replace(/\.js$/, ".ts"), named.replace(/\.jsx?$/, ".tsx")].find(exists);
+    if (path === undefined) {
+      // not there: a build's output (widget/dist/widget.js) counts when its top folder does; other strings don't
+      if (topDirs.has(named.split("/")[0] ?? "")) reads.set(named, [named]);
+    } else if (!statSync(new URL(path, ROOT)).isDirectory()) {
+      reads.set(path, [path]);
+    } else {
+      const inside = trackedFiles.filter((f) => f.startsWith(`${path}/`) && !f.includes("/node_modules/") && outside(f));
+      reads.set(path, inside.length > 0 ? inside : [`${path}/x`]);
+    }
+  }
+  return reads;
+}
+
+/** Files a package's tests read that a change to wouldn't run them, and filter patterns no test reads. */
+function scopeOffences(ci: string): { offences: string[]; reads: string[]; jobs: string[] } {
+  const trackedFiles = execFileSync("git", ["ls-files"], { cwd: fileURLToPath(ROOT), encoding: "utf8" }).split("\n").filter((f) => f !== "");
+  const topDirs = new Set(trackedFiles.filter((f) => f.includes("/")).map((f) => f.split("/")[0] ?? ""));
+  const jobs = parseWorkflowWiring(ci);
+  const job = (id: string) => {
+    const found = jobs.find((j) => j.id === id);
+    if (!found) throw new Error(`ci.yml has no ${id} job`);
+    return found;
+  };
+
+  // scope: paths filters, read into the pick step's env, written to outputs
+  const scope = job("scope");
+  const filterStep = scope.steps.find((s) => s.filters !== undefined);
+  const pick = scope.steps.find((s) => s.id === "pick");
+  if (!filterStep?.filters || !pick?.run) throw new Error("scope has no paths filter step and pick step");
+  const filters = filterStep.filters;
+  const filtersOf = (name: string) => {
+    const value = pick.env.get(name);
+    if (value === undefined) throw new Error(`pick has no env ${name}`);
+    return [...value.matchAll(new RegExp(`steps\\.${filterStep.id}\\.outputs\\.([\\w-]+)`, "g"))].map((m) => m[1] ?? "");
+  };
+  const matches = (name: string) => (file: string) =>
+    filtersOf(name).some((filter) => (filters.get(filter) ?? []).some((pattern) => matchesFilterPattern(file, pattern)));
+
+  // `if [ "$ALL" = true ]; then <everything> else <a pull request's files> fi`
+  const run = pick.run.split("\n");
+  const ifAt = run.findIndex((l) => /^\s*if \[ "\$\w+" = true \]; then$/.test(l));
+  const allVar = /"\$(\w+)"/.exec(run[ifAt] ?? "")?.[1] ?? "";
+  const at = (word: string, after: number) =>
+    run.findIndex((l, i) => i > after && l.trim() === word && indentOf(l) === indentOf(run[ifAt] ?? ""));
+  const elseAt = at("else", ifAt);
+  const fiAt = at("fi", elseAt);
+  if (ifAt < 0 || elseAt < 0 || fiAt < 0) throw new Error("can't read scope's pick step");
+  const allBranch = run.slice(ifAt + 1, elseAt).join("\n");
+  const prBranch = run.slice(elseAt + 1, fiAt).join("\n");
+  const everything = matches(allVar);
+
+  /** When a branch of pick sets `output` true for a changed file. */
+  const sets = (branch: string, output: string): ((file: string) => boolean) => {
+    const values = [...branch.matchAll(new RegExp(`echo "${output}=([^"]*)"`, "g"))].map((m) => m[1] ?? "");
+    const fromVar = values.length === 1 ? /^\$(\w+)$/.exec(values[0] ?? "") : null;
+    if (values.length === 1 && values[0] === "true") return () => true;
+    if (fromVar) return matches(fromVar[1] ?? "");
+    // `if [ "$A$B" = falsefalse ]; then echo "o=false"; else echo "o=true"; fi`
+    const none = new RegExp(`if \\[ "((?:\\$\\w+)+)" = (?:false)+ \\]; then\\s*echo "${output}=false"`).exec(branch);
+    if (none && values.toSorted().join(",") === "false,true") {
+      const vars = (none[1] ?? "").split("$").filter((v) => v !== "");
+      return (file) => vars.some((v) => matches(v)(file));
+    }
+    throw new Error(`can't read how scope's pick step sets ${output}`);
+  };
+  const runsOn = (output: string) => (file: string) => (everything(file) ? sets(allBranch, output)(file) : sets(prBranch, output)(file));
+  const gate = (j: WorkflowJobWiring) => {
+    const output = /^needs\.scope\.outputs\.([\w-]+) == 'true'$/.exec(j.if ?? "")?.[1];
+    if (output === undefined) throw new Error(`jobs.${j.id} doesn't run on one of scope's outputs`);
+    return output;
+  };
+
+  // pnpm's packages: all of them on `-r`, else the changed ones and their
+  // dependents (...[HEAD^1]) and the ones a filter adds
+  if (!allBranch.includes(`echo "packages=-r"`) || !prBranch.includes(`packages="--filter=...[HEAD^1]"`)) {
+    throw new Error("can't read how scope's pick step picks packages");
+  }
+  const addedBy = new Map<string, string[]>();
+  for (const m of prBranch.matchAll(/\[ "\$(\w+)" = true \] && packages="\$packages --filter=([^"\s]+)"/g)) {
+    addedBy.set(m[2] ?? "", [...(addedBy.get(m[2] ?? "") ?? []), m[1] ?? ""]);
+  }
+  const test = job("test");
+  if (!test.steps.some((s) => s.env.get("PACKAGES") === "${{ needs.scope.outputs.packages }}" && /pnpm \$PACKAGES .*\btest\b/.test(s.run ?? ""))) {
+    throw new Error("jobs.test doesn't run pnpm $PACKAGES test");
+  }
+  const testGate = runsOn(gate(test));
+
+  const allPackages = [...PUBLISHED, ...PRIVATE];
+  const dirOf = new Map(allPackages.map((dir) => [manifest(dir).name, dir]));
+  const nameOf = (dir: string) => manifest(dir).name;
+  const depsOf = (start: string) => {
+    const seen = new Set([start]);
+    for (const dir of seen) {
+      const m = manifest(dir);
+      for (const name of Object.keys({ ...m.dependencies, ...m.devDependencies, ...m.peerDependencies })) {
+        const dep = dirOf.get(name);
+        if (dep !== undefined) seen.add(dep);
+      }
+    }
+    return seen;
+  };
+  const tracked = new Set(trackedFiles);
+  const ownFile = (dir: string, f: string) =>
+    f.startsWith(`${dir}/`) &&
+    CODE_FILE.test(f) &&
+    !f.startsWith(FRAMEWORK_APPS) &&
+    !allPackages.some((other) => other !== dir && other.startsWith(`${dir}/`) && f.startsWith(`${other}/`));
+  /** Test files and the package's own files they import, transitively: the helpers, and the code under test. */
+  const withImports = (dir: string, roots: string[]) => {
+    const files = new Set(roots);
+    for (const file of files) {
+      for (const m of read(file).matchAll(/["'`]((?:\.\.?\/)+[^"'`$\n?#]*)["'`]/g)) {
+        const path = posix.join(posix.dirname(file), m[1] ?? "");
+        const found = [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`, path.replace(/\.js$/, ".ts")].find((p) => tracked.has(p));
+        if (found !== undefined && ownFile(dir, found)) files.add(found);
+      }
+    }
+    return files;
+  };
+
+  const offences: string[] = [];
+  const reads: string[] = [];
+  const check = (file: string, pkgDir: string, covered: (read: string) => boolean, how: string, seen?: string[]) => {
+    for (const [path, files] of crossPackageReads(file, pkgDir, trackedFiles, topDirs)) {
+      reads.push(`${file} -> ${path}`);
+      seen?.push(...files);
+      const missed = files.filter((f) => !covered(f));
+      const more = missed.length > 1 ? ` (and ${missed.length - 1} more in ${path})` : "";
+      if (missed.length > 0) offences.push(`${file} reads ${missed[0]}${more}, and a change to it doesn't run ${how}`);
+    }
+  };
+
+  // every package but the browser tests runs in jobs.test
+  for (const dir of allPackages.filter((d) => d !== "e2e")) {
+    const name = nameOf(dir);
+    const deps = depsOf(dir);
+    const adders = addedBy.get(name) ?? [];
+    const selected = (file: string) =>
+      everything(file) || [...deps].some((d) => file.startsWith(`${d}/`)) || adders.some((v) => matches(v)(file));
+    const seen: string[] = [];
+    const tests = trackedFiles.filter((f) => ownFile(dir, f) && /\.(?:test|spec)\.tsx?$/.test(f));
+    for (const file of withImports(dir, tests)) {
+      check(file, dir, (read) => testGate(read) && selected(read), `${name}'s tests (jobs.test)`, seen);
+    }
+    // and a filter that adds a package lists only what it reads
+    const listed = adders.flatMap((v) => filtersOf(v).flatMap((filter) => (filters.get(filter) ?? []).map((pattern) => [filter, pattern] as const)));
+    for (const [filter, pattern] of listed) {
+      if (!seen.some((read) => matchesFilterPattern(read, pattern))) offences.push(`scope's ${filter} filter lists ${pattern}, which nothing in ${dir} reads`);
+    }
+  }
+
+  // the browser tests: each job running a Playwright config, on its own output (no pnpm graph)
+  const e2eScripts = manifest("e2e").scripts ?? {};
+  const browserJobs: string[] = [];
+  for (const j of jobs) {
+    const script = j.steps.map((s) => /^pnpm -F @tellfix\/e2e ([\w:-]+)$/.exec(s.run ?? "")?.[1]).find((s) => s !== undefined);
+    const command = script === undefined ? undefined : e2eScripts[script];
+    if (command === undefined || !command.startsWith("playwright test")) continue;
+    browserJobs.push(j.id);
+    const config = `e2e/${/ -c (\S+)/.exec(command)?.[1] ?? "playwright.config.ts"}`;
+    const text = read(config);
+    const testDir = posix.join("e2e", /testDir:\s*"([^"]+)"/.exec(text)?.[1] ?? ".");
+    const testMatch = /testMatch:\s*"([^"]+)"/.exec(text)?.[1];
+    // the config (its global setup and servers too) and its tests
+    const files = withImports("e2e", [
+      config,
+      ...trackedFiles.filter(
+        (f) => ownFile("e2e", f) && f.startsWith(`${testDir}/`) && (testMatch === undefined ? f.endsWith(".spec.ts") : posix.basename(f) === testMatch),
+      ),
+    ]);
+    const on = runsOn(gate(j));
+    const known = KNOWN_SCOPE_GAPS[j.id] ?? [];
+    for (const file of files) check(file, "e2e", (r) => on(r) || known.some((p) => matchesFilterPattern(r, p)), `jobs.${j.id}`);
+  }
+
+  return { offences: [...new Set(offences)], reads, jobs: browserJobs };
+}
+
+/** Reads a job doesn't rerun on, on purpose. The frameworks test installs
+ *  eleven apps from npm, so it reruns only when what it installs changes; it
+ *  starts the backend and the dashboard too, which the e2e job covers. */
+const KNOWN_SCOPE_GAPS: Record<string, string[]> = {
+  frameworks: ["backend/**", "dashboard/**"],
+};
+
+describe("CI scope", () => {
+  it("wires every paths filter to a job, and every job's condition to an output that exists", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml"], { cwd: fileURLToPath(ROOT), encoding: "utf8" })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files).toContain(".github/workflows/ci.yml");
+    expect(files.flatMap((file) => workflowWiringOffences(file, read(file)))).toEqual([]);
+    // it reads what it should: both paths filter steps, and the jobs that run on them
+    const ci = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    expect(ci.filter((job) => job.steps.some((s) => s.filters !== undefined)).map((job) => job.id)).toEqual(["scope", "changes"]);
+    expect(ci.find((job) => job.id === "e2e")?.if).toBe("needs.scope.outputs.e2e == 'true'");
+  });
+
+  it("fails a filter that feeds nothing, an output no job reads, and a condition on an output that isn't there", () => {
+    const workflow = (filters: string, pick: string, jobIf: string) => `
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      e2e: \${{ steps.pick.outputs.e2e }}
+    steps:
+      - id: filter
+        uses: dorny/paths-filter@0000000000000000000000000000000000000000
+        with:
+          filters: |
+${filters}
+      - id: pick
+        env:
+          E2E: \${{ steps.filter.outputs.e2e == 'true' }}
+        run: |
+${pick}
+  e2e:
+    needs: scope
+    if: ${jobIf}
+    runs-on: ubuntu-latest
+`;
+    const filters = "            e2e:\n              - e2e/**";
+    const pick = '          echo "e2e=$E2E" >> "$GITHUB_OUTPUT"';
+    expect(workflowWiringOffences("w.yml", workflow(filters, pick, "needs.scope.outputs.e2e == 'true'"))).toEqual([]);
+    expect(workflowWiringOffences("w.yml", workflow(`${filters}\n            docs:\n              - docs/**`, pick, "needs.scope.outputs.e2e == 'true'"))).toEqual([
+      "w.yml: jobs.scope: paths filter docs feeds nothing",
+    ]);
+    expect(workflowWiringOffences("w.yml", workflow(filters, "          echo hi", "needs.scope.outputs.e2e == 'true'"))).toEqual([
+      "w.yml: jobs.scope: env E2E is never used by its script",
+    ]);
+    expect(workflowWiringOffences("w.yml", workflow(filters, pick, "needs.scope.outputs.browser == 'true'"))).toEqual([
+      "w.yml: jobs.scope: output e2e is read by no job",
+      "w.yml: jobs.e2e reads needs.scope.outputs.browser, which that job doesn't have",
+    ]);
+    expect(() => parsePathsFilters(["e2e:", "  - integrations/{gtm,shopify}/**"])).toThrow("can't match");
+  });
+
+  // AGENTS.md: a test that reads another package's files without depending on
+  // it needs those paths in the scope job's filters.
+  it("runs a package's tests when a file they read in another package changes", () => {
+    const { offences, reads, jobs } = scopeOffences(read(".github/workflows/ci.yml"));
+    expect(jobs).toEqual(["e2e", "frameworks"]);
+    // helpers and configs, folders joined onto the repository's root, a server's cwd, extensionless imports
+    expect(reads).toEqual(
+      expect.arrayContaining([
+        "e2e/frameworks/pack.ts -> packages/web",
+        "e2e/servers.ts -> backend",
+        "e2e/tests/cli.spec.ts -> packages/cli",
+        "widget/src/wordpress-plugin.test.ts -> integrations/wordpress",
+        "integrations/segment/test/destination.test.ts -> widget/src/lib/config.ts",
+        "packages/cli/src/skill.test.ts -> e2e/tests/cli.spec.ts",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("fails a read a filter misses, and a filter pattern nothing reads", () => {
+    const ci = read(".github/workflows/ci.yml");
+    const without = ci.replace("              - integrations/gtm/**\n", "");
+    expect(without).not.toBe(ci);
+    expect(scopeOffences(without).offences).toEqual([
+      "widget/src/gtm-template.test.ts reads integrations/gtm/template.tpl, and a change to it doesn't run @tellfix/widget's tests (jobs.test)",
+    ]);
+    const extra = ci.replace("              - deploy/Caddyfile\n", "              - deploy/Caddyfile\n              - deploy/nothing/**\n");
+    expect(scopeOffences(extra).offences).toEqual(["scope's backend filter lists deploy/nothing/**, which nothing in backend reads"]);
   });
 });

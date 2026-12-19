@@ -76,7 +76,8 @@ accounts let past the paywall without a subscription).
 | A Reply-To on the email Tellfix sends | `EMAIL_REPLY_TO` |
 | A waitlist form on your own site | `MARKETING_ORIGIN`, the comma-separated origins allowed to POST `/waitlist` |
 | Bigger or smaller uploads | `MAX_SCREENSHOT_BYTES` (5 MB), `MAX_AUDIO_BYTES` (10 MB), `MAX_VIDEO_BYTES` (50 MB), `MAX_SESSION_BYTES` (15 MB) |
-| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas. The client IP comes from `CF-Connecting-IP` or `X-Forwarded-For`, so put a proxy that sets it in front |
+| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas |
+| Client IP extraction behind a reverse proxy | `TRUSTED_PROXY`: `none` (default, ignores proxy headers and uses the socket peer address), `cloudflare` (trusts `CF-Connecting-IP`, set automatically on Cloudflare Workers), or a positive whole number of trusted reverse proxies appending to `X-Forwarded-For`. `compose.yaml` sets `1` (Caddy in front) and `compose.behind-proxy.yaml` `2` (your proxy, then Caddy); change it in the root `.env`, since compose overrides `backend/.env`. Unset on Azure Functions (the host sets `FUNCTIONS_WORKER_RUNTIME`) means `1`. With Cloudflare's proxy in front of the bundled Caddy, add [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) to `trusted_proxies` in `deploy/Caddyfile` and set `2`: Caddy drops `CF-Connecting-IP`, since anyone could send it. Before this setting existed the headers were always read; with `none`, everyone behind a proxy shares one IP, and the API logs a warning once |
 | Another port for the Node server | `PORT` (default 8787) |
 | Delete old reports | `RETENTION_DAYS` (below; default 0, which keeps every report) |
 | Delete old webhook de-duplication ids | `WEBHOOK_EVENTS_RETENTION_DAYS` (below; default 30; 0 keeps them forever) |
@@ -317,7 +318,8 @@ it. Tellfix talks to Notion's API version `2026-12-01`, pinned in one constant
 
 Notion's tokens carry no expiry: Tellfix keeps the access and refresh tokens
 sealed together with `INTEGRATIONS_ENCRYPTION_KEY` (above), refreshes them
-daily, and stores the new pair each time (Notion rotates both). Without
+daily, and stores the new pair each time (Notion rotates both). A grant that
+comes with no refresh token is kept as it is, and used until Notion rejects it. Without
 `NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` the dashboard says Notion isn't
 set up. When Notion rejects the token or the refresh (the connection was
 removed in Notion), deliveries stop and the dashboard asks to connect again.
@@ -340,9 +342,12 @@ To set it up:
    the backend's log (`Notion sent a webhook subscription's verification
    token`). Anyone can post to that address, so expect exactly one such line
    right after you add the subscription; if there are more, delete the
-   subscription and add it again. Set `NOTION_WEBHOOK_TOKEN` to the token,
-   deploy, then paste it into Notion's **Verify** dialog. To make a new
-   subscription later, unset `NOTION_WEBHOOK_TOKEN` first.
+   subscription and add it again. Paste the token into Notion's **Verify**
+   dialog first: Notion takes only the token it sent, so a token someone else
+   posted is caught there. Then set `NOTION_WEBHOOK_TOKEN` to it and deploy
+   (Notion retries the events it sent in between). Until it is set, the
+   Notion card in Settings says changes made in Notion don't come back yet.
+   To make a new subscription later, unset `NOTION_WEBHOOK_TOKEN` first.
 
 Status syncs both ways while "Mark pages and reports done, and not done, on
 both sides" is on and a status property is mapped: resolving or closing a
@@ -643,6 +648,27 @@ of the deploy, saving a destination can fail, because the old code's
 the partial one replaces it. Reports keep flowing, so save it again once the
 deploy has finished.
 
+## Telling reporters their bug was fixed
+
+A project's **Notifications** settings, all off until an admin turns them on,
+can tell the person who sent a report that it was resolved, whichever way it
+got there: the dashboard, `tellfix`, an agent over MCP, or a tracker with
+status sync.
+
+- **Email reporter when resolved** emails the address `identify()` gave or
+  the widget's email field asked for, once per report, through the
+  deployment's emailer (`EMAIL_DRIVER`). Each email ends with an unsubscribe
+  link to `/unsubscribe/...` on the API: a proxy of your own in front of it
+  must forward that path, as it does `/f/*`.
+- **Show fixed notice in the widget** shows "Fixed since you reported it" the
+  next time the browser that sent a bug report loads the widget. The widget
+  asks `POST /ingest/fixed` with the ids of the reports it sent, so it hears
+  nothing about anyone else's. It follows the bug reports sent while it is
+  on; a report closed for another reason (won't fix, a duplicate) shows
+  nothing.
+- **Message when resolved** is the project's own words, added to the email and
+  shown in the notice in place of its default.
+
 ## Keep the dashboard and the API on one site
 
 The dashboard signs in with a cookie the API sets, and browsers block that
@@ -894,6 +920,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

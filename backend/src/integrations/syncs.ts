@@ -3,6 +3,7 @@ import type { IntegrationProvider, IssueStatus } from "@tellfix/shared";
 import type { Deps } from "../deps.ts";
 import type { IssueRecord } from "../store/types.ts";
 import { asanaSync } from "./asana-sync.ts";
+import { azureDevopsSync } from "./azure-devops-sync.ts";
 import { clickupSync } from "./clickup-sync.ts";
 import { githubSync } from "./github-sync.ts";
 import { gitlabSync } from "./gitlab-sync.ts";
@@ -14,7 +15,18 @@ import { trelloSync } from "./trello-sync.ts";
 import { pushStatus, type StatusSync } from "./status-sync.ts";
 
 /** Every tracker with two-way status sync (status-sync.ts). */
-const SYNCS: readonly StatusSync[] = [githubSync, linearSync, shortcutSync, gitlabSync, jiraSync, clickupSync, trelloSync, asanaSync, notionSync];
+const SYNCS: readonly StatusSync[] = [
+  githubSync,
+  azureDevopsSync,
+  linearSync,
+  shortcutSync,
+  gitlabSync,
+  jiraSync,
+  clickupSync,
+  trelloSync,
+  asanaSync,
+  notionSync,
+];
 
 /**
  * After a triage change: move what `issue` was sent as in every tracker

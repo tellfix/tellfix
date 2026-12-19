@@ -1,5 +1,5 @@
-import { boolean, jsonb, pgTable, text, timestamp } from "drizzle-orm/pg-core";
-import type { ProjectKey } from "@tellfix/shared";
+import { boolean, jsonb, pgTable, primaryKey, text, timestamp } from "drizzle-orm/pg-core";
+import type { EmailCaptureMode, ProjectKey } from "@tellfix/shared";
 
 import type { SealedCredentials } from "../../store/credentials.ts";
 
@@ -34,7 +34,45 @@ export const projects = pgTable("projects", {
   // The widget shows only to visitors who came through a working review link
   // (review-links.ts), and reports without one are refused.
   reviewLinksOnly: boolean("review_links_only").notNull().default(false),
+  // Whether the widget asks unauthenticated visitors for an email address.
+  emailCapture: text("email_capture").$type<EmailCaptureMode>().notNull().default("off"),
+  // Automated confirmation email sent to reporters who supply an email.
+  sendReceiptEmail: boolean("send_receipt_email").notNull().default(false),
+  // Automated resolution email sent to reporters when an issue is resolved.
+  sendResolutionEmail: boolean("send_resolution_email").notNull().default(false),
+  // "Fixed since you reported it" in the widget, on the reporter's next visit.
+  showFixedNotice: boolean("show_fixed_notice").notNull().default(false),
+  // The project's own words for a resolved report (email and widget notice).
+  resolutionMessage: text("resolution_message"),
+  // Team alert email recipients notified when a new report arrives (max 20).
+  teamAlertEmails: jsonb("team_alert_emails")
+    .$type<string[]>()
+    .notNull()
+    .default([]),
+  // The latest widget access pings (POST /ingest/access) let in and turned
+  // away by allowedOrigins, at most one write a minute each
+  // (lib/install-status.ts). Overwritten in place: never more than one each.
+  installOkOrigin: text("install_ok_origin"),
+  installOkAt: timestamp("install_ok_at", { mode: "date", withTimezone: true }),
+  installBlockedOrigin: text("install_blocked_origin"),
+  installBlockedAt: timestamp("install_blocked_at", { mode: "date", withTimezone: true }),
   createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
     .notNull()
     .defaultNow(),
 });
+
+// Reporters who clicked a one-click unsubscribe link for a project. Emails are
+// stored lower-cased so matching is case-insensitive.
+export const emailUnsubscribes = pgTable(
+  "email_unsubscribes",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.email] })],
+);

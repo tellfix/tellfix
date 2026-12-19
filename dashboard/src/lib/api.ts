@@ -3,16 +3,19 @@ import type {
   AzureDevopsProject,
   AzureDevopsTeam,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
   BillingPeriod,
   BillingState,
   CreatedApiToken,
   CreatedInvite,
+  CreatedIssueShare,
   CreatedReviewLink,
   Delivery,
   DestinationInputs,
   DeviceGrant,
+  EmailCaptureMode,
   Feature,
   FeatureDetail,
   FeatureStatus,
@@ -22,7 +25,13 @@ import type {
   IntegrationsState,
   InviteRole,
   Issue,
+  IssueComment,
   IssueEvent,
+  IssueCounts,
+  IssueShare,
+  IssueSharePatch,
+  IssueShareState,
+  IssueStatus,
   IssueTriagePatch,
   GitlabProject,
   JiraIssueType,
@@ -35,8 +44,11 @@ import type {
   Me,
   PlanId,
   Project,
+  ProjectInstallStatus,
+  ProjectTag,
   ReviewLink,
   ReviewLinks,
+  SharedIssue,
   ProjectDestination,
   ClickupList,
   ClickupListDetail,
@@ -119,12 +131,36 @@ function redirectOnce(to: string, message: string): never {
   throw new AuthRedirectError(message);
 }
 
+/** Apply the 401/402 navigation policy used by `send(..., { redirects: true })`.
+ *  Used when a component consumes a speculative `redirects: false` prefetch that
+ *  failed with an auth or subscription error. */
+export function handleAuthStatus(status: number): void {
+  if (status === 401) {
+    redirectOnce("/login", "Unauthorized");
+  }
+  // 402 means signed in but unpaid. Distinct from 401 so the user lands on the
+  // plan picker instead of being bounced back through sign-in, which would
+  // look like the login failed. /api/billing/* is never gated, so this cannot
+  // loop.
+  if (status === 402) {
+    if (window.location.pathname.startsWith("/billing")) {
+      throw new Error("Subscription required");
+    }
+    redirectOnce("/billing", "Subscription required");
+  }
+}
+
+export interface RequestOpts {
+  redirects?: boolean;
+}
+
 /**
- * `redirects: false` is for public calls made before anyone is signed in: a
- * 401 or 402 then throws like any other error instead of navigating. The login
- * page needs it, since sending it to /login on a 401 would reload it forever.
+ * `redirects: false` is for public or speculative boot calls made before auth
+ * or invite checks finish: a 401 or 402 throws a structured `ApiError` instead
+ * of navigating. The login page needs it, since sending it to /login on a 401
+ * would reload it forever.
  */
-async function req<T>(path: string, init?: RequestInit, opts?: { redirects?: boolean }): Promise<T> {
+async function req<T>(path: string, init?: RequestInit, opts?: RequestOpts): Promise<T> {
   return (await send(path, init, opts)).json() as Promise<T>;
 }
 
@@ -135,21 +171,8 @@ async function send(path: string, init?: RequestInit, { redirects = true } = {})
     headers: { "Content-Type": "application/json", ...init?.headers },
     ...init,
   });
-  if (!redirects && !res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  if (res.status === 401) {
-    redirectOnce("/login", "Unauthorized");
-  }
-  // 402 means signed in but unpaid. Distinct from 401 so the user lands on the
-  // plan picker instead of being bounced back through sign-in, which would
-  // look like the login failed. /api/billing/* is never gated, so this cannot
-  // loop.
-  if (res.status === 402) {
-    if (window.location.pathname.startsWith("/billing")) {
-      throw new Error("Subscription required");
-    }
-    redirectOnce("/billing", "Subscription required");
+  if (redirects) {
+    handleAuthStatus(res.status);
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
@@ -161,17 +184,50 @@ async function send(path: string, init?: RequestInit, { redirects = true } = {})
 /** How many reports one request reads: the most the API serves at once. */
 export const ISSUE_PAGE_SIZE = 100;
 
+/** One page of a project's reports, newest first, along with its next cursor
+ *  and total matching count (reported on the first page). */
+export interface IssuePage {
+  issues: Issue[];
+  next: string | null;
+  total: number | null;
+}
+
+export interface ListIssuesPageOptions {
+  kind?: Issue["kind"];
+  status?: readonly IssueStatus[];
+  q?: string;
+  cursor?: string;
+  limit?: number;
+  assigneeId?: string;
+  tagId?: string;
+  unresolved?: boolean;
+  signal?: AbortSignal;
+  redirects?: boolean;
+}
+
 /** One page of a project's reports, newest first, and the cursor of the next
  *  page when there is one. */
 async function listIssuesPage(
   id: string,
-  { kind, cursor }: { kind?: Issue["kind"]; cursor?: string },
-): Promise<{ issues: Issue[]; next: string | null }> {
-  const query = new URLSearchParams({ limit: String(ISSUE_PAGE_SIZE) });
+  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
+): Promise<IssuePage> {
+  const query = new URLSearchParams({ limit: String(limit ?? ISSUE_PAGE_SIZE) });
   if (kind) query.set("kind", kind);
+  if (status?.length) query.set("status", status.join(","));
+  const trimmed = q?.trim();
+  if (trimmed) query.set("q", trimmed);
   if (cursor) query.set("cursor", cursor);
-  const res = await send(`/api/projects/${id}/issues?${query}`);
-  return { issues: (await res.json()) as Issue[], next: res.headers.get("X-Next-Cursor") };
+  if (assigneeId) query.set("assigneeId", assigneeId);
+  if (tagId) query.set("tagId", tagId);
+  if (unresolved !== undefined) query.set("unresolved", String(unresolved));
+  const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined, { redirects });
+  const rawTotal = res.headers.get("X-Total-Count");
+  const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
+  return {
+    issues: (await res.json()) as Issue[],
+    next: res.headers.get("X-Next-Cursor"),
+    total: Number.isFinite(parsedTotal) ? parsedTotal : null,
+  };
 }
 
 /** Every report of a project (or only its bugs, or only its feature requests),
@@ -183,14 +239,26 @@ async function listIssues(
   id: string,
   {
     kind,
+    assigneeId,
+    tagId,
+    unresolved,
     onPage,
     stopped,
-  }: { kind?: Issue["kind"]; onPage?: (sofar: Issue[]) => void; stopped?: () => boolean } = {},
+    redirects,
+  }: {
+    kind?: Issue["kind"];
+    assigneeId?: string;
+    tagId?: string;
+    unresolved?: boolean;
+    onPage?: (sofar: Issue[]) => void;
+    stopped?: () => boolean;
+    redirects?: boolean;
+  } = {},
 ): Promise<Issue[]> {
   const issues: Issue[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const page = await listIssuesPage(id, { kind, cursor });
+    const page = await listIssuesPage(id, { kind, cursor, assigneeId, tagId, unresolved, redirects });
     issues.push(...page.issues);
     if (!page.next || stopped?.()) return issues;
     onPage?.([...issues]);
@@ -201,8 +269,12 @@ async function listIssues(
 /** A report's stored file, as text, by the link the report gave. Not an API
  *  call: the link is presigned, or (with local storage) behind the session
  *  cookie, so a failure is the file's, never a reason to sign in again. */
-export async function fileText(url: string, signal?: AbortSignal): Promise<string> {
-  const res = await fetch(url, { credentials: "include", signal });
+export async function fileText(
+  url: string,
+  signal?: AbortSignal,
+  credentials: RequestCredentials = "include",
+): Promise<string> {
+  const res = await fetch(url, { credentials, signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.text();
 }
@@ -211,14 +283,19 @@ export const api = {
   // Public: the login page reads it before anyone is signed in. A backend
   // older than this endpoint answers 401, which must not redirect.
   getSignInOptions: () => req<SignInOptions>("/api/sign-in-options", undefined, { redirects: false }),
+  /** Public guest report view: no cookies and never redirects to /login or /billing. */
+  getSharedIssue: (token: string) =>
+    req<SharedIssue>(`/api/shared/${encodeURIComponent(token)}`, { credentials: "omit" }, { redirects: false }),
   /** The signed-in Account, and which optional parts this backend has. */
-  getMe: () => req<Partial<Me>>("/api/me"),
-  listProjects: () => req<Project[]>("/api/projects"),
+  getMe: (opts?: RequestOpts) => req<Partial<Me>>("/api/me", undefined, opts),
+  listProjects: (opts?: RequestOpts) => req<Project[]>("/api/projects", undefined, opts),
   /** Into `teamId` when given; otherwise into the Team the caller owns, made
    *  for them when they own none. */
   createProject: (body: { name: string; allowedOrigins?: string[]; teamId?: string }) =>
     req<Project>("/api/projects", { method: "POST", body: JSON.stringify(body) }),
   getProject: (id: string) => req<Project>(`/api/projects/${id}`),
+  getInstallStatus: (id: string) => req<ProjectInstallStatus>(`/api/projects/${id}/install-status`),
+  createSampleReport: (id: string) => req<Issue>(`/api/projects/${id}/sample-report`, { method: "POST" }),
   /** `aiKey`: the project's own OpenAI key for duplicate detection; null removes it. */
   updateProject: (
     id: string,
@@ -228,12 +305,23 @@ export const api = {
       allowedApps?: string[];
       sentryOrg?: string | null;
       aiKey?: string | null;
+      emailCapture?: EmailCaptureMode;
+      sendReceiptEmail?: boolean;
+      sendResolutionEmail?: boolean;
+      showFixedNotice?: boolean;
+      resolutionMessage?: string | null;
+      teamAlertEmails?: string[];
     },
   ) =>
     req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  listIssuesPage,
   listIssues,
-  getIssue: (id: string) => req<Issue>(`/api/issues/${id}`),
+  /** How many of a project's reports are in each status, and in all, with the
+   *  list's filters: the Reports tabs' counts, in one read. */
+  issueCounts: (id: string, { kind }: { kind?: Issue["kind"] } = {}) =>
+    req<IssueCounts>(`/api/projects/${id}/issues/counts${kind ? `?kind=${kind}` : ""}`),
+  getIssue: (id: string, opts?: RequestOpts) => req<Issue>(`/api/issues/${id}`, undefined, opts),
   /** Open reports that look like the same problem, most alike first. */
   getSimilarIssues: (id: string) => req<SimilarIssue[]>(`/api/issues/${id}/similar`),
   /** The reports merged into this one. */
@@ -252,6 +340,30 @@ export const api = {
   triageIssues: (ids: string[], patch: IssueTriagePatch) =>
     req<Issue[]>("/api/issues", { method: "PATCH", body: JSON.stringify({ ids, patch }) }),
   getIssueActivity: (id: string) => req<IssueEvent[]>(`/api/issues/${id}/activity`),
+  listProjectTags: (projectId: string) => req<ProjectTag[]>(`/api/projects/${projectId}/tags`),
+  createProjectTag: (projectId: string, body: { name: string; description?: string | null }) =>
+    req<ProjectTag>(`/api/projects/${projectId}/tags`, { method: "POST", body: JSON.stringify(body) }),
+  updateProjectTag: (projectId: string, tagId: string, body: { name?: string; description?: string | null }) =>
+    req<ProjectTag>(`/api/projects/${projectId}/tags/${tagId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteProjectTag: (projectId: string, tagId: string) =>
+    req<{ ok: boolean }>(`/api/projects/${projectId}/tags/${tagId}`, { method: "DELETE" }),
+  listIssueComments: (issueId: string) => req<IssueComment[]>(`/api/issues/${issueId}/comments`),
+  createIssueComment: (
+    issueId: string,
+    body: { body: string; parentCommentId?: string | null; mentionedUserIds?: string[] },
+  ) => req<IssueComment>(`/api/issues/${issueId}/comments`, { method: "POST", body: JSON.stringify(body) }),
+  updateIssueComment: (issueId: string, commentId: string, body: { body: string; mentionedUserIds?: string[] }) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  deleteIssueComment: (issueId: string, commentId: string) =>
+    req<{ ok: boolean }>(`/api/issues/${issueId}/comments/${commentId}`, { method: "DELETE" }),
+  resolveIssueComment: (issueId: string, commentId: string, resolved: boolean) =>
+    req<IssueComment>(`/api/issues/${issueId}/comments/${commentId}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ resolved }),
+    }),
   /** Attach a feature request to a feature, or send it back to waiting with null. */
   setIssueFeature: (id: string, featureId: string | null) =>
     req<Issue>(`/api/issues/${id}/feature`, { method: "PUT", body: JSON.stringify({ featureId }) }),
@@ -308,6 +420,9 @@ export const api = {
     req<AzureDevopsWorkItemTypeInfo>(
       `/api/integrations/connections/${connectionId}/work-item-type?${new URLSearchParams({ project, type })}`,
     ),
+  /** The Service Hook URL and secret for an Azure DevOps destination, for the Team's admins. */
+  adoWebhook: (projectId: string) =>
+    req<AzureDevopsWebhookSetup>(`/api/projects/${projectId}/destinations/azure-devops/webhook`),
   /** Connects (or reconnects) a Shortcut workspace with an API token; says
    *  whether Tellfix could add the webhook that syncs status back. */
   // `replaces`: the connection a new token is for, refused for another workspace.
@@ -505,7 +620,7 @@ export const api = {
     req<{ ok: boolean }>(`/api/teams/${teamId}/invites/${inviteId}`, { method: "DELETE" }),
 
   // The invited person's side. Never behind the paywall.
-  myInvites: () => req<ReceivedInvite[]>("/api/invites"),
+  myInvites: (opts?: RequestOpts) => req<ReceivedInvite[]>("/api/invites", undefined, opts),
   getInvite: (inviteId: string) => req<ReceivedInvite>(`/api/invites/${inviteId}`),
   acceptInvite: (inviteId: string) =>
     req<{ teamId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" }),
@@ -543,6 +658,21 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ required }),
     }),
+
+  // Per-report guest share links.
+  getIssueShare: (issueId: string) => req<IssueShareState>(`/api/issues/${issueId}/share`),
+  createIssueShare: (issueId: string, input: { includeReporter?: boolean; expiresInDays?: number | null } = {}) =>
+    req<{ share: CreatedIssueShare }>(`/api/issues/${issueId}/share`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateIssueShare: (issueId: string, patch: IssueSharePatch) =>
+    req<{ share: IssueShare }>(`/api/issues/${issueId}/share`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  revokeIssueShare: (issueId: string) =>
+    req<{ revoked: boolean }>(`/api/issues/${issueId}/share`, { method: "DELETE" }),
 
   getBillingState: () => req<BillingState>("/api/billing/subscription"),
   /** Returns the hosted Dodo checkout url to send the browser to. */

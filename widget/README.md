@@ -517,15 +517,25 @@ Tellfix Cloud; see `@tellfix/core` for pointing one at your own backend.
 
 ## Build
 
-`pnpm build` emits `dist/widget.js` (the script-tag IIFE, everything bundled
-except the capture libraries), `dist/widget-capture.js` (rrweb and
-modern-screenshot, which `widget.js` loads from beside itself the first time the
-widget opens - serve the two files from the same folder), `dist/index.js`, `dist/ui.js` and `dist/markup.js` (ES modules of the
-library entries, sharing their chunks, with React and the other
-`@tellfix/*` packages external) and the `.d.ts` files. The main
-entry is a few KB: the screens and their stylesheet are a split chunk that
-`<TellfixWidget />` loads when its launcher first shows or, with
-`trigger="manual"`, when you first `open()` or `start()` it. Inside
+`pnpm build` emits the script tag's files, which are served from one folder:
+`dist/widget.js` (a few KB: it reads the tag, starts hearing the console and
+requests, draws the launcher and publishes `window.Tellfix`),
+`dist/widget-app.js` (React, the screens and their stylesheet, which
+`widget.js` loads from beside itself the first time the widget opens),
+`dist/widget-capture-screenshot.js` (modern-screenshot) and
+`dist/widget-capture-record.js` (rrweb), which load as the widget opens, and
+`dist/widget-capture.js` (both capture libraries, for a page still running a
+`widget.js` from before this split). `widget.js` keeps its name; it asks for
+each of the others with a hash of its contents (`widget-app.js?v=...`), so a
+release busts caches, and inserts them as classic scripts from the same host,
+with its own nonce, so a Content Security Policy that lets `widget.js` run
+lets them run too. It also emits `dist/index.js`, `dist/ui.js` and
+`dist/markup.js` (ES modules of the library entries, sharing their chunks,
+with React and the other `@tellfix/*` packages external) and the `.d.ts`
+files. The main entry is a few KB: the screens and their stylesheet are a
+split chunk that `<TellfixWidget />` loads the first time the widget opens,
+from its launcher or your `open()` or `start()` (at once with a
+`components.Launcher` of your own, which needs the stylesheet). Inside
 the monorepo the package is consumed from source; `@tellfix/web`'s build
 bundles these ES modules. `react` and `react-dom` are peer
-dependencies of the library; the IIFE still bundles them.
+dependencies of the library; `widget-app.js` still bundles them.

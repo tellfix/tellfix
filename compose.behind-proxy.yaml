@@ -7,6 +7,12 @@
 # (An http:// host makes the inner Caddy serve plain HTTP and skip certificates.)
 
 services:
+  # Two proxies now sit in front of the api (the edge one, then the inner
+  # Caddy), so the client is the second X-Forwarded-For entry from the right.
+  api:
+    environment:
+      TRUSTED_PROXY: ${TRUSTED_PROXY:-2}
+
   web:
     ports: !reset []
     networks:
