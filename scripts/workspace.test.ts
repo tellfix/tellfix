@@ -296,21 +296,34 @@ describe("steps that can't be taken back", () => {
     expect(job.slice(migrate)).toMatch(/^\s*run: .*\n\s*env:\n(?:\s*#.*\n)*\s*DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}/);
   });
 
+  type LintConfig = {
+    categories?: Record<string, unknown>;
+    rules: Record<string, unknown>;
+    overrides?: { rules?: Record<string, unknown> }[];
+  };
+  // oxlint takes "error"/"deny"/2 for error and "warn"/1 for warn; compare one spelling.
+  const severity = (v: unknown) => {
+    const s = Array.isArray(v) ? v[0] : v;
+    if (s === 2 || s === "deny") return "error";
+    if (s === 1) return "warn";
+    return s;
+  };
+
   it("never switches a lint rule off: the rule count only goes up", () => {
-    const config = JSON.parse(read(".oxlintrc.json")) as {
-      rules: Record<string, unknown>;
-      overrides?: { rules?: Record<string, unknown> }[];
-    };
-    const severity = (v: unknown) => (Array.isArray(v) ? v[0] : v);
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
     const on = Object.values(config.rules).filter((v) => severity(v) === "error");
     // Raise this when a rule comes on; never lower it.
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
-    const allRules = [
+  });
+
+  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const all = [
+      ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
       ...Object.entries(config.rules),
       ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
     ];
-    const warnings = allRules.filter(([, v]) => severity(v) === "warn" || severity(v) === 1).map(([rule]) => rule);
-    expect(warnings).toEqual([]);
+    expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
   });
 });
 
