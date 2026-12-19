@@ -583,7 +583,7 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     expect(viewed.stdout).toContain("Sent to:");
     expect(viewed.stdout).toContain(`azure-devops: sent ${line?.[1]}`);
 
-    expect((await tellfix(["issue", "send", bug, "--to", "trello"])).code).toBe(2);
+    expect((await tellfix(["issue", "send", bug, "--to", "asana"])).code).toBe(2);
   });
 
   await test.step("init puts the widget in an app, with the project's key", async () => {
