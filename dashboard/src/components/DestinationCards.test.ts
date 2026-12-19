@@ -390,6 +390,10 @@ describe("destination card inline confirmations and per-action busy state", () =
       hasPriority: true,
       required: [],
     });
+    vi.spyOn(api, "testDestination").mockResolvedValue({
+      externalId: "42",
+      url: "https://dev.azure.com/acme/_workitems/edit/42",
+    });
     const disconnectGate = deferred<{ ok: true }>();
     const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
 
@@ -402,6 +406,13 @@ describe("destination card inline confirmations and per-action busy state", () =
       }),
     );
     await flush();
+
+    // A test report links to the work item it made
+    await click("Send a test report");
+    await flush();
+    expect(host.querySelector('a[href="https://dev.azure.com/acme/_workitems/edit/42"]')?.textContent).toContain(
+      "work item 42",
+    );
 
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
@@ -723,7 +734,7 @@ describe("destination card inline confirmations and per-action busy state", () =
       createdAt: "2026-01-01T00:00:00.000Z",
     };
 
-    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue({
       ...makeState([conn]),
       shortcut: { available: true },
     });
@@ -794,6 +805,8 @@ describe("destination card inline confirmations and per-action busy state", () =
     await click("Disconnect");
     expect(findButton("Change token")).not.toBeNull();
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.querySelector('input[type="password"]')).toBeNull();
+    expect(findButton("Reconnect")).toBeNull();
 
     await click("Cancel");
     expect(host.querySelector('[role="alert"]')).toBeNull();
@@ -823,10 +836,15 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(deleteConn).toHaveBeenCalledWith("sc-1");
     expect(findButton("Disconnecting…")).not.toBeNull();
 
+    const loadsBefore = getIntegrations.mock.calls.length;
     await act(async () => {
       disconnectGate.resolve({ ok: true });
     });
     await flush();
+    // Done: the confirmation closes and the card loads again
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(findButton("Disconnecting…")).toBeNull();
+    expect(getIntegrations.mock.calls.length).toBeGreaterThan(loadsBefore);
   });
 
   it("ShortcutDestination shows reauth error copy and token form when connection needs_reauth", async () => {
@@ -859,5 +877,66 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(host.textContent).toContain("Needs a new token");
     expect(host.textContent).toContain("Shortcut rejected the token for Acme Shortcut");
     expect(host.textContent).toContain("Reconnect");
+  });
+
+  it("AzureDevopsDestination shows reauth copy and a token form for the same organization when needs_reauth", async () => {
+    const conn: IntegrationConnection = {
+      id: "ado-2",
+      provider: "azure-devops",
+      externalId: "pat:acme",
+      label: "acme",
+      auth: "pat",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [],
+    };
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const adoProjects = vi.spyOn(api, "adoProjects").mockResolvedValue([]);
+
+    const { host, findButton, click } = mount(
+      createElement(AzureDevopsDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs a new token");
+    expect(host.textContent).toContain(
+      "Azure DevOps rejected the token for acme: it expired or was revoked. Reports aren't being sent. Paste a new one; the settings below stay as they are.",
+    );
+    expect(findButton("Reconnect")).not.toBeNull();
+    const organization = host.querySelector<HTMLInputElement>('input[placeholder="https://dev.azure.com/acme"]');
+    expect(organization?.value).toBe("https://dev.azure.com/acme");
+    expect(organization?.disabled).toBe(true);
+    expect(adoProjects).not.toHaveBeenCalled();
+
+    // Change token toggles the same form, and Cancel goes back to the reauth view
+    await click("Change token");
+    expect(host.textContent).not.toContain("Azure DevOps rejected the token");
+    expect(findButton("Reconnect")).not.toBeNull();
+    await click("Cancel");
+    expect(host.textContent).toContain("Azure DevOps rejected the token for acme");
+  });
+
+  it("AzureDevopsDestination says so when Azure DevOps isn't set up on this deployment", async () => {
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({ ...makeState([]), azureDevops: { available: false } });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host } = mount(
+      createElement(AzureDevopsDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Azure DevOps isn't set up on this deployment.");
+    expect(host.querySelector('input[type="password"]')).toBeNull();
   });
 });
