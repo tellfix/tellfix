@@ -3,7 +3,8 @@ import { Link, Outlet, useLocation, useParams } from "react-router-dom";
 import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { isAuthRedirect } from "../lib/api";
+import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
@@ -67,14 +68,14 @@ function MobileTab({ to, active, label }: { to: string; active: boolean; label: 
 export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
   const [error, setError] = useState<string | null>(null);
   const { has } = useModules();
 
   useEffect(() => {
+    if (cachedProjects()) return;
     let cancelled = false;
-    api
-      .listProjects()
+    loadProjects()
       .then((next) => {
         if (!cancelled) setProjects(next);
       })
@@ -130,8 +131,15 @@ export function ProjectLayout() {
     );
   }
 
+  const syncProjects = (updater: (prev: Project[] | null) => Project[] | null) =>
+    setProjects((prev) => {
+      const next = updater(prev);
+      if (next) setCachedProjects(next);
+      return next;
+    });
+
   const onCreated = (next: Project) =>
-    setProjects((prev) => (prev ? [next, ...prev] : [next]));
+    syncProjects((prev) => (prev ? [next, ...prev] : [next]));
 
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
@@ -145,11 +153,11 @@ export function ProjectLayout() {
     project: project ?? null,
     projects,
     setProject: (next) =>
-      setProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
+      syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
     removeProject: (id) =>
-      setProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
+      syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
     setTeamName: (teamId, name) =>
-      setProjects(
+      syncProjects(
         (prev) =>
           prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
       ),

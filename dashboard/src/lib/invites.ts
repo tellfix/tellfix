@@ -1,4 +1,5 @@
 import { api, isAuthRedirect } from "./api";
+import { setCachedProjects } from "./boot-cache";
 import { LAST_PROJECT_KEY } from "./useProject";
 
 /** Where the dashboard goes after joining a Team: its newest project, or the
@@ -13,6 +14,7 @@ export async function landingFor(teamId: string): Promise<string> {
   let projects;
   try {
     projects = await api.listProjects();
+    setCachedProjects(projects);
   } catch (e) {
     if (isAuthRedirect(e)) throw e;
     return `/teams/${teamId}`;

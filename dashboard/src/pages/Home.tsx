@@ -9,6 +9,7 @@ import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
+import { consumeInvites, setCachedProjects } from "../lib/boot-cache";
 import { landingFor } from "../lib/invites";
 import { logout } from "../lib/logout";
 import { homeTarget, LAST_PROJECT_KEY } from "../lib/useProject";
@@ -49,6 +50,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
         ...(allowedOrigins ? { allowedOrigins } : {}),
         ...(into ? { teamId: into.id } : {}),
       });
+      setCachedProjects([project]);
       track("project_created", { first: true });
       navigate(`/projects/${project.id}`, { replace: true });
     } catch (err) {
@@ -190,7 +192,7 @@ export function Home() {
   useEffect(() => {
     let cancelled = false;
     // Without Teams there is nothing to be invited to.
-    (teamsOn ? api.myInvites() : Promise.resolve([]))
+    (teamsOn ? consumeInvites() : Promise.resolve([]))
       .then((next) => {
         if (!cancelled) setInvites(next);
       })
@@ -209,6 +211,7 @@ export function Home() {
     Promise.all([api.listProjects(), teamsOn ? api.listTeams() : []])
       .then(([nextProjects, nextTeams]) => {
         if (cancelled) return;
+        setCachedProjects(nextProjects);
         setTeams(nextTeams);
         setProjects(nextProjects);
       })

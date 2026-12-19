@@ -7,7 +7,7 @@ import { Toaster } from "sonner";
 import "@tellfix/replay/styles.css";
 import "./index.css";
 import "./lib/authConfig";
-import { router } from "./App";
+import { createAppRouter } from "./App";
 import { initAnalytics, trackPageview } from "./lib/analytics";
 import { movedTo } from "./lib/moved-host";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -17,6 +17,7 @@ if (moved) {
   // Don't render: the page is leaving, and its API calls would go out unsigned.
   window.location.replace(moved);
 } else {
+  const router = createAppRouter();
   initAnalytics();
   trackPageview();
   let path = window.location.pathname;

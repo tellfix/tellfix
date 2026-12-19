@@ -1,8 +1,22 @@
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import {
+  createBrowserRouter,
+  Navigate,
+  type RouteObject,
+  type ShouldRevalidateFunction,
+} from "react-router-dom";
 
 import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
+import {
+  defaultIssueKind,
+  prefetchBootIssue,
+  prefetchInvites,
+  prefetchIssues,
+  prefetchMe,
+  prefetchProjects,
+} from "./lib/boot-cache";
+import { ALL_PROJECTS } from "./lib/useProject";
 import { Billing } from "./pages/Billing";
 import { BillingReturn } from "./pages/BillingReturn";
 import { CliLogin } from "./pages/CliLogin";
@@ -19,7 +33,13 @@ import { Settings } from "./pages/Settings";
 import { StandaloneTeam, Team } from "./pages/Team";
 import { Tokens } from "./pages/Tokens";
 
-export const router = createBrowserRouter([
+/** Only re-run a boot prefetch loader when the pathname changes so same-path
+ *  state replacements (like Reports noting the opened row before Link clicks)
+ *  commit synchronously instead of being aborted by the following navigation. */
+const onPathnameChange: ShouldRevalidateFunction = ({ currentUrl, nextUrl }) =>
+  currentUrl.pathname !== nextUrl.pathname;
+
+export const appRoutes: RouteObject[] = [
   {
     path: "/login",
     element: (
@@ -30,6 +50,11 @@ export const router = createBrowserRouter([
   },
   {
     element: <ProtectedRoute />,
+    loader: () => {
+      prefetchMe();
+      return null;
+    },
+    shouldRevalidate: () => false,
     children: [
       // Signed in but not necessarily paid. These must stay outside anything
       // that redirects on 402, or the paywall would have no exit.
@@ -61,13 +86,46 @@ export const router = createBrowserRouter([
         ],
       },
 
-      { path: "/", element: <Home /> },
+      {
+        path: "/",
+        element: <Home />,
+        loader: () => {
+          prefetchInvites();
+          return null;
+        },
+        shouldRevalidate: onPathnameChange,
+      },
       {
         path: "/projects/:projectId",
         element: <ProjectLayout />,
+        loader: () => {
+          prefetchProjects();
+          return null;
+        },
+        shouldRevalidate: () => false,
         children: [
-          { index: true, element: <Reports /> },
-          { path: "issues/:issueId", element: <Report /> },
+          {
+            index: true,
+            element: <Reports />,
+            loader: ({ params }) => {
+              if (params.projectId && params.projectId !== ALL_PROJECTS) {
+                prefetchIssues(params.projectId, defaultIssueKind());
+              }
+              return null;
+            },
+            shouldRevalidate: onPathnameChange,
+          },
+          {
+            path: "issues/:issueId",
+            element: <Report />,
+            loader: ({ params }) => {
+              if (params.issueId && params.projectId !== ALL_PROJECTS) {
+                prefetchBootIssue(params.issueId);
+              }
+              return null;
+            },
+            shouldRevalidate: onPathnameChange,
+          },
           {
             element: <RequireModule module="features" />,
             children: [
@@ -87,4 +145,8 @@ export const router = createBrowserRouter([
     ],
   },
   { path: "*", element: <Navigate to="/" replace /> },
-]);
+];
+
+export function createAppRouter() {
+  return createBrowserRouter(appRoutes);
+}
