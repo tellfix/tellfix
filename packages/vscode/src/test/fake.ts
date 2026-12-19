@@ -66,6 +66,10 @@ export function project(over: Partial<Project> = {}): Project {
     team: { id: "team_1", name: "Acme", role: "owner" } as unknown as Project["team"],
     createdAt: "2026-12-01T00:00:00.000Z",
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
     ...over,
   };
 }

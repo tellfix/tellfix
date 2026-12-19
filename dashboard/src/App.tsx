@@ -40,6 +40,7 @@ const pages = {
   Report: () => import("./pages/Report"),
   Reports: () => import("./pages/Reports"),
   Settings: () => import("./pages/Settings"),
+  SharedReport: () => import("./pages/SharedReport"),
   Team: () => import("./pages/Team"),
   Tokens: () => import("./pages/Tokens"),
 };
@@ -68,6 +69,13 @@ export const appRoutes: RouteObject[] = [
     errorElement: <RouteErrorFallback />,
     HydrateFallback: PageLoading,
     children: [{ index: true, lazy: () => pages.Login().then((m) => ({ Component: m.Login })) }],
+  },
+  // A guest's view of one shared report: no session, so outside ProtectedRoute.
+  {
+    path: "/share/:token",
+    errorElement: <RouteErrorFallback />,
+    HydrateFallback: PageLoading,
+    lazy: () => pages.SharedReport().then((m) => ({ Component: m.SharedReport })),
   },
   {
     element: <ProtectedRoute />,

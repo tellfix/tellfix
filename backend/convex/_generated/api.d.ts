@@ -21,6 +21,7 @@ import type * as projects from "../projects.js";
 import type * as rateLimits from "../rateLimits.js";
 import type * as shopify from "../shopify.js";
 import type * as reviewLinks from "../reviewLinks.js";
+import type * as shares from "../shares.js";
 import type * as signIn from "../signIn.js";
 import type * as teams from "../teams.js";
 import type * as testing from "../testing.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   rateLimits: typeof rateLimits;
   shopify: typeof shopify;
   reviewLinks: typeof reviewLinks;
+  shares: typeof shares;
   signIn: typeof signIn;
   teams: typeof teams;
   testing: typeof testing;
