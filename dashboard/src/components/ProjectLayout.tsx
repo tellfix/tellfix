@@ -3,7 +3,8 @@ import { Link, Outlet, useLocation, useParams } from "react-router";
 import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { isAuthRedirect } from "../lib/api";
+import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
@@ -67,15 +68,18 @@ function MobileTab({ to, active, label }: { to: string; active: boolean; label: 
 export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .listProjects()
+    // Joins the loader's prefetch, or reuses a list that already landed, so
+    // this costs no second request. Not skipped when the first render found
+    // nothing cached: the prefetch can land between that render and this
+    // effect, and skipping then would leave the spinner up for good.
+    loadProjects()
       .then((next) => {
         if (!cancelled) setProjects(next);
       })
@@ -135,8 +139,15 @@ export function ProjectLayout() {
     );
   }
 
+  const syncProjects = (updater: (prev: Project[] | null) => Project[] | null) =>
+    setProjects((prev) => {
+      const next = updater(prev);
+      if (next) setCachedProjects(next);
+      return next;
+    });
+
   const onCreated = (next: Project) =>
-    setProjects((prev) => (prev ? [next, ...prev] : [next]));
+    syncProjects((prev) => (prev ? [next, ...prev] : [next]));
 
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
@@ -150,11 +161,11 @@ export function ProjectLayout() {
     project: project ?? null,
     projects,
     setProject: (next) =>
-      setProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
+      syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
     removeProject: (id) =>
-      setProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
+      syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
     setTeamName: (teamId, name) =>
-      setProjects(
+      syncProjects(
         (prev) =>
           prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
       ),

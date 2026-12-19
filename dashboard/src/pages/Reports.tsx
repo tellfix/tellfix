@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Camera, ChevronDown, Copy, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import { Camera, ChevronDown, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssuePriority, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
@@ -20,6 +20,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect } from "../lib/api";
+import { consumeIssues } from "../lib/boot-cache";
 import {
   type IndexedIssue,
   indexIssue,
@@ -240,6 +241,16 @@ const ReportRow = memo(function ReportRow({
           </Chip>
         )}
       </span>
+      {issue.mergedCount !== undefined && issue.mergedCount > 0 && (
+        <Tip label="Duplicate reports merged into this one">
+          <span className="flex">
+            <Chip>
+              <GitMerge className="h-2.5 w-2.5" aria-hidden />
+              {issue.mergedCount} <span className="sr-only sm:not-sr-only">merged</span>
+            </Chip>
+          </span>
+        </Tip>
+      )}
       {issue.similarCount !== undefined && issue.similarCount > 0 && (
         <Tip label="Open reports that look like the same problem">
           <span className="flex">
@@ -661,19 +672,17 @@ export function Reports() {
       });
     void Promise.allSettled(
       shown.map((p) =>
-        api
-          .listIssues(p.id, {
-            kind,
-            stopped,
-            onPage: (issues) => {
-              if (cancelled) return;
-              sofar.set(p.id, issues);
-              show(true);
-            },
-          })
-          .then((issues) => {
+        consumeIssues(p.id, {
+          kind,
+          stopped,
+          onPage: (issues) => {
+            if (cancelled) return;
             sofar.set(p.id, issues);
-          }),
+            show(true);
+          },
+        }).then((issues) => {
+          sofar.set(p.id, issues);
+        }),
       ),
     ).then((outcomes) => {
       if (cancelled) return;

@@ -7,11 +7,13 @@ import type { Emailer } from "./email/types.ts";
 import { createIntegrations, type Integrations, type IntegrationsOptions } from "./integrations/registry.ts";
 import { billingConfigured, type DodoSettings } from "./lib/dodo.ts";
 import { openAiEmbedder, type Embedder } from "./lib/embeddings.ts";
-import { memoryHitCounter, type HitCounter, type RateRule } from "./lib/rate-limit.ts";
+import { memoryHitCounter, type HitCounter, type ProxyTrust, type RateRule } from "./lib/rate-limit.ts";
 import type { ShopifyOptions } from "./lib/shopify.ts";
 import type { Storage } from "./storage/types.ts";
 import type { AuthStore, BillingStore, Store } from "./store/types.ts";
 import type { Transcriber } from "./transcription/index.ts";
+
+export type { ProxyTrust };
 
 /** Settings every deployment has. */
 export interface AppOptions {
@@ -36,6 +38,9 @@ export interface AppOptions {
    *  (in memory, per instance, without one); `null` turns one off.
    *  Default `DEFAULT_INGEST_RATE_LIMIT`. */
   ingestRateLimit?: Partial<IngestRateLimit>;
+  /** How `clientIp()` finds who is asking. Default `{ mode: "none" }`
+   *  (ignores proxy headers and uses the socket peer address). */
+  proxyTrust?: ProxyTrust;
 }
 
 /** How many reports `/ingest` takes before it answers 429. */
@@ -171,6 +176,7 @@ export interface ResolvedOptions extends AppOptions {
   limits: IngestLimits;
   transcriptionTimeoutMs: number;
   ingestRateLimit: IngestRateLimit;
+  proxyTrust: ProxyTrust;
 }
 
 /** Fills in defaults and refuses combinations that cannot work. */
@@ -250,6 +256,11 @@ export function resolveDeps(deps: AppDeps): Deps {
     shopify = deps.shopify;
   }
 
+  const proxyTrust = options.proxyTrust ?? { mode: "none" };
+  if (proxyTrust.mode === "forwarded" && (!Number.isInteger(proxyTrust.hops) || proxyTrust.hops < 1)) {
+    throw new Error(`options.proxyTrust.hops must be a positive whole number; got ${String(proxyTrust.hops)}`);
+  }
+
   return {
     store,
     storage: deps.storage,
@@ -267,6 +278,7 @@ export function resolveDeps(deps: AppDeps): Deps {
       limits: { ...DEFAULT_INGEST_LIMITS, ...options.limits },
       transcriptionTimeoutMs: options.transcriptionTimeoutMs ?? DEFAULT_TRANSCRIPTION_TIMEOUT_MS,
       ingestRateLimit: { ...DEFAULT_INGEST_RATE_LIMIT, ...options.ingestRateLimit },
+      proxyTrust,
     },
   };
 }

@@ -3,6 +3,7 @@ import type {
   ApiToken,
   Delivery,
   DeviceGrant,
+  DuplicateTarget,
   Feature,
   IntegrationConnection,
   Issue,
@@ -17,6 +18,7 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
+import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
@@ -45,6 +47,19 @@ export interface ToIssuesOptions {
   sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);
   /** Optional deliveries keyed by issue id. */
   deliveries?: ReadonlyMap<string, DeliveryRow[]>;
+  /** Optional duplicate target lookup for each row. */
+  duplicateTarget?: (row: IssueRow) => DuplicateTarget | undefined;
+}
+
+/** One-line label for a report, as the dashboard titles it. */
+export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+  return sharedIssueTitle(row);
+}
+
+export function toDuplicateTarget(
+  row: Pick<IssueRow, "id" | "text" | "metadata" | "crash" | "status">,
+): DuplicateTarget {
+  return { id: row.id, title: issueTitle(row), status: row.status };
 }
 
 /** Collect every storage key that `buildIssue` will turn into a signed URL. */
@@ -72,6 +87,7 @@ function buildIssue(
   urls: ReadonlyMap<string, string>,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
+  duplicateTarget?: DuplicateTarget,
 ): Issue {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const screenshot = row.screenshotKey
@@ -116,6 +132,7 @@ function buildIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    ...(duplicateTarget && { duplicateTarget }),
     assigneeId: row.assigneeId ?? undefined,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
@@ -146,9 +163,10 @@ export async function toIssue(
   storage: Storage,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
+  duplicateTarget?: DuplicateTarget,
 ): Promise<Issue> {
   const urls = await presignGetMany(storage, issueAttachmentKeys(row));
-  return buildIssue(row, urls, deliveryRows, sentryOrg);
+  return buildIssue(row, urls, deliveryRows, sentryOrg, duplicateTarget);
 }
 
 /** Map many DB issue rows → shared Issues, resolving all attachment URLs in a
@@ -164,20 +182,32 @@ export async function toIssues(
   const orgOption = options?.sentryOrg;
   return rows.map((row) => {
     const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
-    return buildIssue(row, urls, options?.deliveries?.get(row.id), org);
+    return buildIssue(
+      row,
+      urls,
+      options?.deliveries?.get(row.id),
+      org,
+      options?.duplicateTarget?.(row),
+    );
   });
 }
 
 /** `names` maps actor ids to display names; an actor missing from it shows
- *  by id alone. */
-export function toIssueEvent(row: IssueEventRow, names: ReadonlyMap<string, string>): IssueEvent {
+ *  by id alone. `targetTitles` maps merged-target report ids to their titles. */
+export function toIssueEvent(
+  row: IssueEventRow,
+  names: ReadonlyMap<string, string>,
+  targetTitles?: ReadonlyMap<string, string>,
+): IssueEvent {
   const name = row.actorId ? names.get(row.actorId) : undefined;
+  const targetTitle = row.kind === "duplicate_of" && row.to ? targetTitles?.get(row.to) : undefined;
   return {
     id: row.id,
     issueId: row.issueId,
     kind: row.kind,
     from: row.from,
     to: row.to,
+    ...(targetTitle && { targetTitle }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
   };

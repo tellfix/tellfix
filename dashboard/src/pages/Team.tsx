@@ -24,6 +24,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
+import { forgetProjects } from "../lib/boot-cache";
 import { assignableRoles, canAdmin, inviteExpired, mayManage, ROLE_HINTS, ROLE_LABELS } from "../lib/team";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { timeAgo, userInitial } from "../lib/utils";
@@ -404,7 +405,15 @@ export function StandaloneTeam() {
       ) : team === null ? (
         <p className="p-8 text-center text-sm text-default">This team doesn't exist, or you're not in it.</p>
       ) : (
-        <TeamSettings key={team.name} team={team} onRenamed={(name) => setTeam({ ...team, name })} />
+        <TeamSettings
+          key={team.name}
+          team={team}
+          onRenamed={(name) => {
+            // the projects' copy of the Team's name, kept for the project pages
+            forgetProjects();
+            setTeam({ ...team, name });
+          }}
+        />
       )}
     </StandaloneSettingsShell>
   );
