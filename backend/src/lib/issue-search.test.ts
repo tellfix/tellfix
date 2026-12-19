@@ -45,6 +45,27 @@ describe("issueMatches", () => {
     expect(issueMatches(withFields, searchWords("clinic"))).toBe(false);
   });
 
+  it("reads a crash's headline and the app's name, which title a report with no note", () => {
+    const crashed = row({
+      crash: {
+        kind: "crash",
+        at: 1000,
+        reason: "REASON_CRASH",
+        exception: "java.lang.IllegalStateException",
+        signal: "SIGABRT",
+        appVersion: "2.3.0",
+        build: "45",
+        stackHead: "at Main",
+        stackLines: 1,
+      },
+    });
+    crashed.metadata = { ...crashed.metadata, app: { id: "com.acme.shop", name: "Acme Shop", version: "2.3.0", build: "45" } };
+    expect(issueMatches(crashed, searchWords("illegalstateexception sigabrt"))).toBe(true);
+    expect(issueMatches(crashed, searchWords("reason_crash"))).toBe(true);
+    expect(issueMatches(crashed, searchWords("acme shop"))).toBe(true);
+    expect(issueMatches(row({}), searchWords("sigabrt"))).toBe(false);
+  });
+
   it("reads the app version and build and the device a report from an app came from", () => {
     const fromApp = row({});
     fromApp.metadata = {

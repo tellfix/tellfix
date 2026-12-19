@@ -515,6 +515,47 @@ function issueTests(get: () => Store) {
     expect(await count({ q: "checkout", kind: "bug" })).toBe(3);
   });
 
+  it("searches the reporter's phone, the host's fields, a crash and the app's name", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const base = issueInput(project.id).metadata;
+    const at = (day: number) => new Date(`2026-05-0${day}T00:00:00Z`);
+    const withFields = await newIssue(store, project.id, {
+      createdAt: at(1),
+      metadata: {
+        ...base,
+        identity: { ...base.identity, phone: "+1 555 201 8842" },
+        fields: [{ label: "Clinic", value: "Acme Vet" }],
+      },
+    });
+    const crashed = await newIssue(store, project.id, {
+      createdAt: at(2),
+      text: null,
+      crash: {
+        kind: "crash",
+        at: 1000,
+        reason: "REASON_CRASH",
+        exception: "java.lang.IllegalStateException",
+        signal: "SIGABRT",
+        appVersion: "2.3.0",
+        build: "45",
+        stackHead: "at Main",
+        stackLines: 1,
+      },
+      metadata: { ...base, app: { id: "com.acme.shop", name: "Acme Shop", version: "2.3.0", build: "45" } },
+    });
+    const ids = async (q: string) => (await store.issues.listForProject(project.id, { q })).map((r) => r.id);
+
+    expect(await ids("201 8842")).toEqual([withFields.id]);
+    expect(await ids("ACME VET")).toEqual([withFields.id]);
+    // a field's label is not what was entered
+    expect(await ids("clinic")).toEqual([]);
+    expect(await ids("IllegalStateException sigabrt")).toEqual([crashed.id]);
+    expect(await ids("reason_crash")).toEqual([crashed.id]);
+    expect(await ids("acme shop")).toEqual([crashed.id]);
+    expect(await store.issues.countForProject(project.id, { q: "acme" })).toBe(2);
+  });
+
   it("lists only the issues sent to an agent, with forAgent", async () => {
     const store = get();
     const project = await newProject(store);

@@ -198,6 +198,15 @@ async function mountReports(
   };
 }
 
+/** Lets the list's own follow-up reads (timers, then their answers) land. */
+async function settle(rounds = 6) {
+  for (let i = 0; i < rounds; i += 1) {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+}
+
 function setInputValue(input: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
   setter?.call(input, value);
@@ -296,7 +305,7 @@ describe("Reports", () => {
     expect(newestFirstSpy).not.toHaveBeenCalled();
     expect(host.querySelectorAll("li[data-issue]").length).toBe(ISSUE_PAGE_SIZE);
     expect(indexSpy).toHaveBeenCalledTimes(ISSUE_PAGE_SIZE);
-    expect(host.textContent).toContain("Showing 100 of 250 loaded reports");
+    expect(host.textContent).toContain("Showing 100 of 250 reports");
 
     // Clicking Load more fetches page 2 only and indexes only the 100 newly arrived issues
     indexSpy.mockClear();
@@ -315,7 +324,7 @@ describe("Reports", () => {
     expect(host.querySelectorAll("li[data-issue]").length).toBe(200);
     expect(indexSpy).toHaveBeenCalledTimes(100);
     expect(newestFirstSpy).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Showing 200 of 250 loaded reports");
+    expect(host.textContent).toContain("Showing 200 of 250 reports");
   });
 
   it("debounces search input, queries backend with q to find historical issues beyond page 1, and aborts stale requests", async () => {
@@ -363,7 +372,7 @@ describe("Reports", () => {
     // One bounded page per project on mount
     expect(listPageSpy).toHaveBeenCalledTimes(2);
     expect(host.querySelectorAll("li[data-issue]").length).toBe(130);
-    expect(host.textContent).toContain("Showing 130 of 150 loaded reports");
+    expect(host.textContent).toContain("Showing 130 of 150 reports");
 
     // Load more fetches only p1 (p2 already exhausted its cursor)
     listPageSpy.mockClear();
@@ -378,6 +387,198 @@ describe("Reports", () => {
     expect(host.querySelectorAll("li[data-issue]").length).toBe(150);
     // No remaining cursors -> Load more button disappears
     expect([...host.querySelectorAll("button")].find((b) => b.textContent.includes("Load more"))).toBeUndefined();
+  });
+
+  it("keeps the loaded reports when Load more fails, says so beside it, and tries again", async () => {
+    const issues = Array.from({ length: 250 }, (_, i) => makeIssue(i));
+    const { host, listPageSpy } = await mountReports(issues);
+    listPageSpy.mockRejectedValueOnce(new Error("Server unavailable"));
+    const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent.includes(label));
+
+    await act(async () => {
+      button("Load more")!.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(100);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Server unavailable");
+    expect(host.textContent).not.toContain("Couldn't load reports");
+
+    await act(async () => {
+      button("Try again")!.click();
+      await Promise.resolve();
+    });
+    expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ cursor: "offset_100" }));
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(200);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("in the all view, holds back a quiet project's old reports until the busy one's newer pages are read", async () => {
+    const busy = Array.from({ length: 150 }, (_, i) => makeIssue(i, { id: `busy_${i}`, projectId: "p1" }));
+    const yearAgo = new Date(Date.now() - 365 * 24 * 3600_000).toISOString();
+    const quiet = [
+      makeIssue(0, { id: "quiet_new", projectId: "p2", createdAt: new Date(Date.now() - 30_000).toISOString() }),
+      makeIssue(1, { id: "quiet_old", projectId: "p2", createdAt: yearAgo }),
+    ];
+    const { host } = await mountReports([...busy, ...quiet], null);
+    const ids = () => [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+
+    expect(ids()).toContain("quiet_new");
+    expect(ids()).not.toContain("quiet_old");
+    expect(ids().at(-1)).toBe("busy_99");
+
+    await act(async () => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Load more"))!.click();
+      await Promise.resolve();
+    });
+    expect(ids()).toHaveLength(152);
+    expect(ids().slice(-2)).toEqual(["busy_149", "quiet_old"]);
+  });
+
+  it("reads the next page when every loaded Inbox report is triaged, rather than calling the Inbox empty", async () => {
+    const issues = Array.from({ length: 150 }, (_, i) => makeIssue(i));
+    vi.spyOn(api, "triageIssues").mockImplementation(async (ids) =>
+      issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, status: "resolved" as const })),
+    );
+    const { host, listPageSpy } = await mountReports(issues);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    await act(async () => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    await settle();
+
+    expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ cursor: "offset_100" }));
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
+    expect(host.textContent).not.toContain("Inbox zero");
+  });
+
+  it("a triage that lands after a switch to another tab leaves that tab's reports listed", async () => {
+    const issues = [
+      makeIssue(0, { id: "new_a", status: "new" }),
+      makeIssue(1, { id: "open_a", status: "open" }),
+      makeIssue(2, { id: "open_b", status: "in_progress" }),
+    ];
+    let land: (updated: Issue[]) => void = () => {};
+    vi.spyOn(api, "triageIssues").mockImplementation(() => new Promise<Issue[]>((resolve) => (land = resolve)));
+    const { host } = await mountReports(issues);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    act(() => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const openTab = [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent.startsWith("Open"))!;
+    await act(async () => {
+      openTab.click();
+      await Promise.resolve();
+    });
+    const ids = () => [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+    expect(ids()).toEqual(["open_a", "open_b"]);
+
+    await act(async () => {
+      land([{ ...issues[0]!, status: "resolved" }]);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(ids()).toEqual(["open_a", "open_b"]);
+    expect(openTab.textContent).toContain("2");
+  });
+
+  it("opens on Open when no tab is picked and nothing is new", async () => {
+    const issues = [makeIssue(0, { id: "a", status: "open" }), makeIssue(1, { id: "b", status: "in_progress" })];
+    const { host, listPageSpy } = await mountReports(issues);
+    const tab = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
+
+    expect(tab("Open")?.getAttribute("aria-pressed")).toBe("true");
+    expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ status: ["open", "in_progress"] }));
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
+  });
+
+  it("back from a report in an older page, reads on to its row", async () => {
+    // jsdom has no CSS.escape (these ids need no escaping) nor scrolling
+    vi.stubGlobal("CSS", { escape: (s: string) => s });
+    const scrolled = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { value: scrolled, configurable: true });
+    const issues = Array.from({ length: 250 }, (_, i) => makeIssue(i));
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), {
+      pathname: "/projects/p1",
+      state: { tab: "inbox", from: "iss_240" },
+    });
+    await settle();
+
+    expect(listPageSpy).toHaveBeenCalledTimes(3);
+    const li = host.querySelector('li[data-issue="iss_240"]');
+    expect(li?.hasAttribute("data-returned")).toBe(true);
+    expect(document.activeElement).toBe(li?.querySelector("a[data-row]"));
+    expect(scrolled).toHaveBeenCalledTimes(1);
+    delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+  });
+
+  it("applies the Failed delivery filter to every report of the tab, not only the first page", async () => {
+    const failed = {
+      id: "d1",
+      issueId: "iss_240",
+      destinationId: "dest1",
+      provider: "github",
+      status: "failed",
+      attempts: 3,
+      createdAt: new Date().toISOString(),
+    } as NonNullable<Issue["deliveries"]>[number];
+    const issues = Array.from({ length: 250 }, (_, i) => makeIssue(i, i === 240 ? { deliveries: [failed] } : {}));
+    const { host, listPageSpy } = await mountReports(issues, makeProject(), "/projects/p1?filter=failed_delivery");
+    await settle();
+
+    expect(listPageSpy).toHaveBeenCalledTimes(3);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "iss_240",
+    ]);
+  });
+
+  it("keeps the list on screen while a narrower search is on its way", async () => {
+    vi.useFakeTimers();
+    const issues = Array.from({ length: 20 }, (_, i) => makeIssue(i));
+    const { host, listPageSpy } = await mountReports(issues);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    let answer: (page: IssuePage) => void = () => {};
+    listPageSpy.mockImplementationOnce(() => new Promise<IssuePage>((resolve) => (answer = resolve)));
+
+    act(() => {
+      setInputValue(search, "orders/1");
+    });
+    act(() => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+    });
+    expect(listPageSpy).toHaveBeenLastCalledWith("p1", expect.objectContaining({ q: "orders/1" }));
+    // searched here among the ones already listed, no spinner in between
+    expect(host.textContent).not.toContain("Loading");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(
+      [1, ...Array.from({ length: 10 }, (_, i) => 10 + i)].map((i) => `iss_${i}`),
+    );
+
+    await act(async () => {
+      answer({ issues: [issues[1]!], next: null, total: 1 });
+      await Promise.resolve();
+    });
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["iss_1"]);
   });
 
   it("skips untouched row renders and avoids URL parsing on checkbox toggles", async () => {
@@ -994,7 +1195,7 @@ describe("Reports", () => {
       state: { tab: "inbox" },
     });
     const tab = (label: string) =>
-      [...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
+      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
     expect(tab("Inbox")?.getAttribute("aria-pressed")).toBe("true");
 
     const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
@@ -1098,7 +1299,8 @@ describe("Reports", () => {
       roots.shift()?.unmount();
     });
     first.host.remove();
-    const second = await mountReports(applied);
+    // the Inbox picked: with nothing new, the list would open on Open
+    const second = await mountReports(applied, makeProject(), "/projects/p1?tab=inbox");
     const count = (label: string) =>
       [...second.host.querySelectorAll("button")].find((b) => b.textContent.startsWith(label))?.textContent;
     expect(count("Inbox")).toContain("0");

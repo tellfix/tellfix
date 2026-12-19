@@ -1,7 +1,8 @@
 import type { IssueFilter, IssueRecord } from "../store/types.ts";
 
 /** What a search reads of an issue. */
-type Searchable = Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript" | "metadata">;
+type Searchable = Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript" | "metadata"> &
+  Partial<Pick<IssueRecord, "crash">>;
 
 /** The words of a search, as typed. Empty when there are none. A store that
  *  folds case itself (Postgres `lower()`) folds these, so the words and what
@@ -16,8 +17,9 @@ export function searchWords(query: string): string[] {
 }
 
 /** Whether every word appears in what the user said or spoke, the page they
- *  were on, its console errors, who they are, or the app version and device
- *  a report from an app came from. Read from the stored row,
+ *  were on, its console errors, who they are, the host's fields, a crash's
+ *  headline, or the app and device a report from an app came from: at least
+ *  what the dashboard's list searches (and titles a report by). Read from the stored row,
  *  so a search serializes only the reports it finds. */
 export function issueMatches(row: Searchable, words: readonly string[]): boolean {
   const { metadata } = row;
@@ -32,7 +34,12 @@ export function issueMatches(row: Searchable, words: readonly string[]): boolean
     metadata.identity?.name,
     metadata.identity?.phone,
     ...(metadata.fields ?? []).map((field) => field.value),
+    // a crash names a report with no note: "IllegalStateException" finds it
+    row.crash?.exception,
+    row.crash?.reason,
+    row.crash?.signal,
     // a report from an app: "2.3.0", "45" or "Pixel" finds it
+    metadata.app?.name,
     metadata.app?.id,
     metadata.app?.version,
     metadata.app?.build,
