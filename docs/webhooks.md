@@ -297,8 +297,9 @@ comments on reports, which Tellfix doesn't have yet.
   null, name: "Trello"}`, `{type: "asana", id: null, name: "Asana"}`,
   `{type: "notion", id: null, name: "Notion"}`,
   `{type: "monday", id: null, name: "Monday.com"}`,
-  `{type: "basecamp", id: null, name: "Basecamp"}` or
-  `{type: "wrike", id: null, name: "Wrike"}`.
+  `{type: "basecamp", id: null, name: "Basecamp"}`,
+  `{type: "wrike", id: null, name: "Wrike"}` or
+  `{type: "teamwork", id: null, name: "Teamwork"}`.
 - `change` for a feature is `{from, to, actor}`. The feature is `{id,
   projectId, title, description, status, requestCount, createdAt, updatedAt,
   links: {dashboard}}`.

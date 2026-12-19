@@ -54,6 +54,7 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   monday: "Monday.com",
   basecamp: "Basecamp",
   wrike: "Wrike",
+  teamwork: "Teamwork",
 };
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
@@ -115,6 +116,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "basecamp") return { text: "Sent to Basecamp", tone: "ok", href: d.url };
       // And a Wrike task's permalink.
       if (d.provider === "wrike") return { text: "Sent to Wrike", tone: "ok", href: d.url };
+      // And a Teamwork task's page.
+      if (d.provider === "teamwork") return { text: "Sent to Teamwork", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -691,6 +694,27 @@ export function missingJiraFields(required: readonly JiraField[], values: Record
 export function isDeliveryInFlight(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && err.body.code === "delivery_in_flight";
 }
+
+export type TeamworkInstallResult = "connected" | "cancelled" | "error";
+
+const TEAMWORK_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Teamwork sign-in round-trip, from the `?teamwork=` the backend redirects with. */
+export function teamworkInstallResult(search: URLSearchParams): TeamworkInstallResult | null {
+  const v = search.get("teamwork");
+  return v !== null && TEAMWORK_INSTALL_RESULTS.includes(v) ? (v as TeamworkInstallResult) : null;
+}
+
+/** What to tell someone who came back from Teamwork's sign-in. */
+export const TEAMWORK_INSTALL_NOTICE: Record<TeamworkInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Teamwork connected. Pick a project below.", error: false },
+  cancelled: { text: "Teamwork wasn't connected: the request was declined on Teamwork's screen.", error: false },
+  error: { text: "Teamwork didn't connect. Try again.", error: true },
+};
+
+/** The task list feature requests go to unless someone picks: one named
+ *  for them, as Asana's sections are. */
+export const teamworkFeatureTasklist = asanaFeatureSection;
 
 /** Confirmation copy for disconnecting a team-level integration connection. */
 export function disconnectConfirmationText({

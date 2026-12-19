@@ -106,6 +106,12 @@ export const FAKE_BASECAMP_APP = { clientId: "fake-basecamp-client", clientSecre
 /** The App Console app the fake Wrike knows: the backend signs in as it. */
 export const FAKE_WRIKE_APP = { clientId: "fake-wrike-client", clientSecret: "fake-wrike-secret" };
 
+/** The fake Teamwork.com (backend/scripts/fake-teamwork.ts). */
+export const FAKE_TEAMWORK_PORT = 8807;
+export const FAKE_TEAMWORK_URL = `http://localhost:${FAKE_TEAMWORK_PORT}`;
+/** The Developer Portal app the fake Teamwork knows: the backend signs in as it. */
+export const FAKE_TEAMWORK_APP = { clientId: "fake-teamwork-client", clientSecret: "fake-teamwork-secret" };
+
 /** The Slack app the fake Slack knows: the backend signs in as it, and the
  *  fake signs its events with the same secret. */
 export const FAKE_SLACK_APP = {
@@ -198,6 +204,11 @@ export const backendEnv: Record<string, string> = {
   WRIKE_URL: FAKE_WRIKE_URL,
   WRIKE_CLIENT_ID: FAKE_WRIKE_APP.clientId,
   WRIKE_CLIENT_SECRET: FAKE_WRIKE_APP.clientSecret,
+  // Teamwork goes to the fake: the sign-in page and token endpoint, the API
+  // (the installation names the fake as its site), task pages and webhooks.
+  TEAMWORK_URL: FAKE_TEAMWORK_URL,
+  TEAMWORK_CLIENT_ID: FAKE_TEAMWORK_APP.clientId,
+  TEAMWORK_CLIENT_SECRET: FAKE_TEAMWORK_APP.clientSecret,
   // Webhooks go to a receiver on localhost, which a shared deployment refuses.
   WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
 };

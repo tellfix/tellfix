@@ -1250,6 +1250,64 @@ function wrikeLink(href: string, text: string): string {
   return `<a href="${escapeHtml(href)}" rel="nofollow">${escapeHtml(text)}</a>`;
 }
 
+// Teamwork HTML
+
+/**
+ * The same ticket as the HTML a Teamwork task's description is kept in
+ * (sent with `descriptionContentType: "HTML"`; Teamwork's editor writes and
+ * shows plain HTML: paragraphs, line breaks, headings, bold, italic, links,
+ * lists and preformatted text). This keeps to those: `p`, `br`, `h3`,
+ * `strong`, `em`, `a`, `ul`, `li` and `pre`; no tables or inline images.
+ * The screenshot is attached once the task exists, so the description links
+ * it too, which is what the task has if the upload fails. Every value from
+ * the report is escaped, and links are web links only.
+ */
+export function renderTicketTeamwork(ticket: Ticket): RenderedTicket {
+  const c = contentOf(ticket);
+  const parts: string[] = [];
+  if (c.image) parts.push(`<p><strong>${escapeHtml(c.image.alt)}:</strong> ${teamworkLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`)}</p>`);
+  if (c.text) parts.push(paragraphs(truncate(c.text, TEAMWORK_TEXT_MAX)));
+  if (c.transcript) {
+    parts.push(`<h3>Voice note</h3><p><em>${lines(truncate(c.transcript, TEAMWORK_TEXT_MAX))}</em></p>`);
+  } else if (c.audio) {
+    parts.push(`<p><strong>Voice note:</strong> ${teamworkLink(c.audio, "Listen to the voice note")}</p>`);
+  }
+  if (c.video) parts.push(`<p><strong>Screen recording:</strong> ${teamworkLink(c.video, "Watch the recording")}</p>`);
+  parts.push(
+    `<ul>${c.details
+      .map(([k, v]) => `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? teamworkLink(v.href, v.text) : escapeHtml(v.text)}</li>`)
+      .join("")}</ul>`,
+  );
+  if (c.stack) parts.push(teamworkPre(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(teamworkPre("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(teamworkPre(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(teamworkPre(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest = c.steps.shown.length < c.steps.total ? `<p>${teamworkLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>` : "";
+    parts.push(`${teamworkPre(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(`<p>${c.links.map((l) => teamworkLink(l.url, l.label)).join(" · ")}</p>`);
+  return { title: titleFor(ticket), body: parts.join("\n") };
+}
+
+/** What a report's own words may take of a task's description. */
+const TEAMWORK_TEXT_MAX = 20_000;
+
+function teamworkPre(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const text = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+  return `<h3>${escapeHtml(label)}</h3><pre>${escapeHtml(text)}</pre>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function teamworkLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
+}
+
 // Slack blocks
 
 /** Block Kit's limits: characters in a header, in a section's text and in

@@ -15,12 +15,13 @@ export type IntegrationProvider =
   | "notion"
   | "monday"
   | "basecamp"
-  | "wrike";
+  | "wrike"
+  | "teamwork";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Basecamp, Wrike), or, for a webhook,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Basecamp, Wrike, Teamwork), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -516,6 +517,40 @@ export interface WrikeDestinationConfig {
   webhook?: WrikeWebhookRef;
 }
 
+/** Something in Teamwork a destination names (a project or a task list):
+ *  Teamwork is called with the id (a number, kept as a string); the name is
+ *  what it was called when picked, for showing. */
+export interface TeamworkRef {
+  id: string;
+  name: string;
+}
+
+/** The webhooks Teamwork tells Tellfix about the project's tasks through:
+ *  one per event (a task completed, a task reopened), at one address that
+ *  ends in `key`. They are signed with a token Tellfix made for them, kept
+ *  sealed (`token`); the dashboard is only ever sent the ids. */
+export interface TeamworkWebhookRef {
+  ids: string[];
+  key?: string;
+  token?: string;
+}
+
+export interface TeamworkDestinationConfig {
+  project: TeamworkRef;
+  /** The task list new tasks go in. */
+  tasklist: TeamworkRef;
+  /** The task list feature requests go in instead. Absent: `tasklist`. */
+  featureTasklist?: TeamworkRef;
+  /** Whether completing or reopening a task does the same to the report
+   *  (resolved, or open again), and the other way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Teamwork wouldn't add them. */
+  webhook?: TeamworkWebhookRef;
+  /** Why sync was turned off when the destination was saved: Teamwork
+   *  refused the webhooks (they need a paid plan). */
+  syncRefused?: string;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -535,6 +570,7 @@ export interface DestinationConfigs {
   monday: MondayDestinationConfig;
   basecamp: BasecampDestinationConfig;
   wrike: WrikeDestinationConfig;
+  teamwork: TeamworkDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -649,6 +685,14 @@ export interface DestinationInputs {
     featureFolderId?: string;
     syncStatus?: boolean;
   };
+  /** Ids only: the backend reads each one's name from Teamwork, and checks
+   *  the task lists are the project's. */
+  teamwork: {
+    projectId: string;
+    tasklistId: string;
+    featureTasklistId?: string;
+    syncStatus?: boolean;
+  };
 }
 
 /** Where one project's reports go. One per provider per project, except
@@ -729,6 +773,9 @@ export interface IntegrationsState {
   /** False without our Wrike app (WRIKE_CLIENT_ID and WRIKE_CLIENT_SECRET).
    *  Absent from a backend older than Wrike. */
   wrike?: { available: boolean };
+  /** False without our Teamwork app (TEAMWORK_CLIENT_ID and
+   *  TEAMWORK_CLIENT_SECRET). Absent from a backend older than Teamwork. */
+  teamwork?: { available: boolean };
   connections: IntegrationConnection[];
 }
 

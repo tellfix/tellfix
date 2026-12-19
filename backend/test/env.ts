@@ -170,4 +170,8 @@ export const testEnv: Record<string, string> = {
   // A Wrike App Console app, against a stubbed fetch (test/wrike-fake.ts).
   WRIKE_CLIENT_ID: "wrike-test-client",
   WRIKE_CLIENT_SECRET: "wrike-client-secret-test",
+
+  // A Teamwork Developer Portal app, against a stubbed fetch (test/teamwork-fake.ts).
+  TEAMWORK_CLIENT_ID: "teamwork-test-client",
+  TEAMWORK_CLIENT_SECRET: "teamwork-client-secret-test",
 };

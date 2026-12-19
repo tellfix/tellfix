@@ -15,6 +15,7 @@ import {
   teamsMessages,
   trelloCards,
   wrikeTasks,
+  teamworkTasks,
   notionPages,
   webhook as webhookDestination,
   type Destination,
@@ -38,6 +39,7 @@ import { issuesOptions as jiraIssuesOptions, jiraToken, type JiraSettings } from
 import { messagesOptions, type SlackSettings } from "./slack.ts";
 import { cardsOptions, trelloAccess, type TrelloSettings } from "./trello.ts";
 import { tasksOptions as wrikeTasksOptions, wrikeGrant, type WrikeSettings } from "./wrike.ts";
+import { tasksOptions as teamworkTasksOptions, teamworkGrant, type TeamworkSettings } from "./teamwork.ts";
 import { openToken } from "./tokens.ts";
 import { openEndpoint, type WebhookSettings, webhookTransport } from "./webhook.ts";
 
@@ -74,6 +76,7 @@ export interface IntegrationsOptions {
   monday?: MondaySettings;
   basecamp?: BasecampSettings;
   wrike?: WrikeSettings;
+  teamwork?: TeamworkSettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
@@ -101,6 +104,7 @@ export interface Integrations {
   readonly monday: MondaySettings | null;
   readonly basecamp: BasecampSettings | null;
   readonly wrike: WrikeSettings | null;
+  readonly teamwork: TeamworkSettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
   configured(provider: IntegrationProvider): boolean;
   /** Throws when GitHub isn't configured. */
@@ -142,6 +146,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const monday = options.monday ?? null;
   const basecamp = options.basecamp ?? null;
   const wrike = options.wrike ?? null;
+  const teamwork = options.teamwork ?? null;
   let app: GithubApp | null = null;
 
   const integrations: Integrations = {
@@ -160,6 +165,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     monday,
     basecamp,
     wrike,
+    teamwork,
     configured(provider) {
       switch (provider) {
         case "github":
@@ -198,6 +204,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return basecamp !== null;
         case "wrike":
           return wrike !== null;
+        case "teamwork":
+          return teamwork !== null;
       }
     },
     githubApp() {
@@ -314,6 +322,13 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Trello's are.
           const grant = await wrikeGrant(wrike, store, context.publicUrl, conn);
           return wrikeTasks(wrikeTasksOptions(dest.config, grant));
+        }
+        case "teamwork": {
+          if (!teamwork) throw new Error("Teamwork is not configured");
+          // A site this server won't send the token to throws as a refused
+          // token does, and the send marks the connection.
+          const grant = await teamworkGrant(teamwork, conn);
+          return teamworkTasks(teamworkTasksOptions(dest.config, grant));
         }
       }
     },

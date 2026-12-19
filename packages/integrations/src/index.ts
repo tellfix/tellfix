@@ -16,6 +16,7 @@ export {
   renderTicketMonday,
   renderTicketBasecamp,
   renderTicketWrike,
+  renderTicketTeamwork,
   kindLabel,
   importanceLabel,
   renderTicketHtml,
@@ -406,3 +407,19 @@ export {
   type SentryGrant,
   type SentryInstallation,
 } from "./sentry/client.ts";
+export {
+  getTeamworkTask,
+  setTeamworkTaskDone,
+  teamworkTaskIdOf,
+  teamworkTaskUrl,
+  teamworkTasks,
+  uploadPending as teamworkUploadPending,
+  type TeamworkResult,
+  type TeamworkTaskRef,
+  type TeamworkTaskState,
+  type TeamworkTasksOptions,
+} from "./teamwork/tasks.ts";
+export { teamwork, TEAMWORK_WEBHOOK_EVENTS, type TeamworkCatalog, type TeamworkCatalogOptions, type TeamworkWebhookInfo } from "./teamwork/catalog.ts";
+export { teamworkApp, teamworkIdentity, TEAMWORK_LOGIN_URL, type TeamworkApp, type TeamworkAppOptions, type TeamworkGrant, type TeamworkIdentity } from "./teamwork/oauth.ts";
+export { teamworkSign, teamworkTaskEvent, verifyTeamworkSignature } from "./teamwork/webhook.ts";
+export { TeamworkApiError, teamworkApiBase } from "./teamwork/client.ts";

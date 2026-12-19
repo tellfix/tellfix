@@ -23,6 +23,8 @@ import {
   TrelloApiError,
   type TrelloCatalog,
   WrikeApiError,
+  TeamworkApiError,
+  teamworkIdentity,
 } from "@tellfix/integrations";
 import type { IntegrationProvider, IntegrationRepo } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
@@ -120,6 +122,18 @@ import {
   wrikeGrant,
   wrikeIdentityFor,
 } from "../integrations/wrike.ts";
+import {
+  isTeamworkId,
+  markRejected as markTeamworkRejected,
+  removeConnectionWebhooks as removeTeamworkWebhooks,
+  sealTeamworkGrant,
+  signInError as teamworkSignInError,
+  teamworkAppFor,
+  teamworkCatalogFor,
+  teamworkExternalId,
+  teamworkGrant,
+  type TeamworkGrant,
+} from "../integrations/teamwork.ts";
 import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "../integrations/tokens.ts";
 import { newChatConnection, type ChatProvider } from "../integrations/chat.ts";
 import { newEndpoint, openEndpoint, rolledEndpoint } from "../integrations/webhook.ts";
@@ -649,6 +663,57 @@ async function wrikeLookup<T>(c: Context<AppEnv>, run: (catalog: ReturnType<type
   }
 }
 
+/** How a Teamwork sign-in ended, as the dashboard is told in `?teamwork=`. */
+type TeamworkInstallResult = "connected" | "cancelled" | "error";
+
+const TEAMWORK_UNAVAILABLE = "Teamwork is not configured on this deployment";
+const TEAMWORK_REJECTED = "Teamwork rejected the connection. Connect Teamwork again.";
+
+/**
+ * One lookup a Teamwork connection the caller administers makes, as a
+ * response: Teamwork's own message on failure, and a rejected token marks
+ * the connection. Never a 401, which the dashboard reads as its own
+ * session ending.
+ */
+async function teamworkLookup<T>(c: Context<AppEnv>, run: (catalog: ReturnType<typeof teamworkCatalogFor>) => Promise<T>): Promise<Response> {
+  const deps = c.get("deps");
+  const integrations = requireModule(deps.store, "integrations");
+  const conn = await integrations.getConnection(c.req.param("id") ?? "");
+  if (!conn || conn.provider !== "teamwork") return c.json({ error: "Not found" }, 404);
+  const access = await teamAccess(c, conn.teamId, "admin");
+  if (access instanceof Response) return access;
+  const settings = deps.integrations.teamwork;
+  if (!settings) return c.json({ error: TEAMWORK_UNAVAILABLE }, 503);
+  // A project's id goes into an API path: nothing that could step out of it.
+  const projectId = c.req.param("projectId");
+  if (projectId !== undefined && !isTeamworkId(projectId)) return c.json({ error: "Not found" }, 404);
+  if (conn.status === "needs_reauth") return c.json({ error: TEAMWORK_REJECTED, code: "needs_reauth" }, 409);
+  let grant: TeamworkGrant;
+  try {
+    // A site this server won't send the token to is marked, as a refused token is.
+    grant = await teamworkGrant(settings, conn, integrations);
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      // Not marked: restoring the right key has to be enough to heal it.
+      reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
+    }
+    if (err instanceof TeamworkApiError && err.status === 401) return c.json({ error: TEAMWORK_REJECTED, code: "needs_reauth" }, 409);
+    throw err;
+  }
+  try {
+    return c.json(await run(teamworkCatalogFor(grant)));
+  } catch (err) {
+    if (!(err instanceof TeamworkApiError)) throw err;
+    if (err.status === 401) {
+      // Only the token this request used: a reconnect since has sealed a new one.
+      await markTeamworkRejected(integrations, conn);
+      return c.json({ error: TEAMWORK_REJECTED, code: "needs_reauth" }, 409);
+    }
+    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
+  }
+}
+
 const SLACK_UNAVAILABLE = "Slack is not configured on this deployment";
 const SLACK_REJECTED = "Slack rejected the token. Connect Slack again.";
 
@@ -658,12 +723,12 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "monday", "basecamp", "wrike"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "monday", "basecamp", "wrike", "teamwork"]).optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday" | "basecamp" | "wrike"
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday" | "basecamp" | "wrike" | "teamwork"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -900,6 +965,7 @@ export const integrationsRoute = new Hono<AppEnv>()
       monday: { available: integrations.configured("monday") },
       basecamp: { available: integrations.configured("basecamp") },
       wrike: { available: integrations.configured("wrike") },
+      teamwork: { available: integrations.configured("teamwork") },
       connections: rows.map(toConnection),
     });
   })
@@ -1623,6 +1689,67 @@ export const integrationsRoute = new Hono<AppEnv>()
   // a space's folders and projects.
   .get("/connections/:id/wrike-spaces", (c) => wrikeLookup(c, (catalog) => catalog.spaces()))
   .get("/connections/:id/wrike-spaces/:spaceId/folders", (c) => wrikeLookup(c, (catalog) => catalog.folders(c.req.param("spaceId"))))
+  // Where to send the browser to sign in to Teamwork and approve our app.
+  // The state ties what comes back to the person, Team and project that
+  // started it.
+  .post("/teamwork/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.teamwork) return c.json({ error: TEAMWORK_UNAVAILABLE }, 503);
+    const state = await installState(c, "teamwork");
+    if (state instanceof Response) return state;
+    return c.json({ url: teamworkAppFor(integrations.teamwork, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Teamwork redirects the browser here once someone approves the app. The
+  // code is only worth anything with our client secret. The connection is
+  // the Teamwork user on the site they chose, with that site's API base
+  // (`installation.apiEndPoint`): approving again (a revoked token) replaces
+  // its token and makes it active.
+  .get("/teamwork/callback", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    const deps = c.get("deps");
+    const state = readState(c.req.query("state"), deps.options.secret, "teamwork");
+    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+
+    const back = (result: TeamworkInstallResult) =>
+      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?teamwork=${result}`, 302);
+
+    const settings = deps.integrations.teamwork;
+    if (!settings) return back("error");
+    const refused = c.req.query("error");
+    if (refused === "access_denied" || refused === "declined") return back("cancelled");
+    if (refused) {
+      // Quoted so a line break in it can't forge a log line.
+      console.error("[integrations] Teamwork sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
+      return back("error");
+    }
+    const code = c.req.query("code");
+    if (!code) return back("cancelled");
+    // Still an admin of the Team: a role can change while Teamwork is open.
+    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+
+    try {
+      const signedIn = await teamworkAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const grant = { token: signedIn.accessToken, apiBase: signedIn.apiBase };
+      const who = await teamworkIdentity({ token: grant.token, apiBase: grant.apiBase });
+      const identity = { teamId: state.teamId, provider: "teamwork" as const, externalId: teamworkExternalId(signedIn.installation.id, who.userId) };
+      await requireModule(deps.store, "integrations").saveConnection({
+        ...identity,
+        label: `${who.name} (${signedIn.installation.name})`,
+        auth: "oauth",
+        credentials: await sealTeamworkGrant(settings.encryptionKey, identity, grant),
+      });
+    } catch (err) {
+      // The tool's message only: never a token or the client secret.
+      console.error("[integrations] Teamwork sign-in callback failed:", teamworkSignInError(err));
+      return back("error");
+    }
+    return back("connected");
+  })
+  // What a Teamwork connection offers the destination pickers: its
+  // projects, and a project's task lists.
+  .get("/connections/:id/teamwork-projects", (c) => teamworkLookup(c, (catalog) => catalog.projects()))
+  .get("/connections/:id/teamwork-projects/:projectId/tasklists", (c) => teamworkLookup(c, (catalog) => catalog.tasklists(c.req.param("projectId"))))
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -2084,6 +2211,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     // And Wrike's, one per folder each destination files into.
     if (conn.provider === "wrike" && deps.integrations.wrike && conn.status === "active") {
       await removeWrikeWebhooks(deps.integrations.wrike, deps.store, deps.options.publicUrl, conn);
+    }
+    // And Teamwork's, two on each destination's project.
+    if (conn.provider === "teamwork" && deps.integrations.teamwork && conn.status === "active") {
+      await removeTeamworkWebhooks(deps.integrations.teamwork, deps.store, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });

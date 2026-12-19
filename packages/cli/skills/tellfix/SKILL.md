@@ -44,7 +44,7 @@ tellfix issue update <id> --reason duplicate   # closes it; also wont_fix, not_r
 tellfix issue update <id> --priority high      # none, low, medium, high, urgent
 tellfix issue similar <id>                  # open reports that look like the same problem
 tellfix issue merge <id>... --into <id>     # close them as duplicates of the one kept
-tellfix issue send <id>                     # file it in the project's GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Basecamp or Wrike, or post it in Slack, Teams or Discord
+tellfix issue send <id>                     # file it in the project's GitHub, GitLab, Azure DevOps, Linear, Shortcut, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Basecamp, Wrike or Teamwork, or post it in Slack, Teams or Discord
 tellfix issue import <file> --dry-run       # read a BugHerd/Marker.io CSV or Tellfix JSON export; then without --dry-run to import
 tellfix api <path>                          # any other API request, e.g. /api/projects/<id>/features
 tellfix init --project <name> --dry-run     # where the widget would go in the app in this folder, as a diff

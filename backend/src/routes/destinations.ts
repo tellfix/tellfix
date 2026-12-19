@@ -33,6 +33,13 @@ import {
   removeWebhooks as removeWrikeWebhooks,
   syncWebhook as syncWrikeWebhook,
 } from "../integrations/wrike.ts";
+import {
+  isTeamworkId,
+  prepareTeamworkDestination,
+  projectWebhookRemover as teamworkWebhookRemover,
+  removeWebhooks as removeTeamworkWebhooks,
+  syncWebhook as syncTeamworkWebhook,
+} from "../integrations/teamwork.ts";
 import { prepareClickupDestination, projectWebhookRemover, removeWebhook, syncWebhook } from "../integrations/clickup.ts";
 import { prepareGitlabDestination, removeGitlabHook } from "../integrations/gitlab.ts";
 import { isJiraId, prepareJiraDestination, syncJiraWebhook } from "../integrations/jira.ts";
@@ -53,7 +60,7 @@ import type { AppEnv } from "../types.ts";
  *  the response, so the number is bounded. */
 export const MAX_WEBHOOKS_PER_PROJECT = 5;
 
-const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "monday", "basecamp", "wrike"]);
+const provider = z.enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "monday", "basecamp", "wrike", "teamwork"]);
 
 const ghName = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.-]+$/);
 
@@ -262,6 +269,16 @@ const wrikeConfig = z.object({
 /** A destination to save: the body (`DestinationInputs` for its config) plus
  *  the provider from the path, so `config` narrows on it. */
 
+/** A Teamwork id: a positive whole number. It goes into an API path. */
+const teamworkId = z.string().trim().refine(isTeamworkId, "Not a Teamwork id");
+
+const teamworkConfig = z.object({
+  projectId: teamworkId,
+  tasklistId: teamworkId,
+  featureTasklistId: teamworkId.optional(),
+  syncStatus: z.boolean().optional(),
+});
+
 const destinationSchema = z.discriminatedUnion("provider", [
   z.object({
     provider: z.literal("github"),
@@ -348,6 +365,12 @@ const destinationSchema = z.discriminatedUnion("provider", [
     enabled: z.boolean().default(true),
   }),
   z.object({
+    provider: z.literal("teamwork"),
+    connectionId: z.string().min(1),
+    config: teamworkConfig,
+    enabled: z.boolean().default(true),
+  }),
+  z.object({
     provider: z.literal("webhook"),
     connectionId: z.string().min(1),
     // The connection is the endpoint; all a project picks is what it's sent.
@@ -396,6 +419,7 @@ const NOTION_REJECTED = { error: "Notion rejected the connection. Connect Notion
 const MONDAY_REJECTED = { error: "monday.com rejected the connection. Connect monday.com again.", code: "needs_reauth" };
 const BASECAMP_REJECTED = { error: "Basecamp rejected the connection. Connect Basecamp again.", code: "needs_reauth" };
 const WRIKE_REJECTED = { error: "Wrike rejected the connection. Connect Wrike again.", code: "needs_reauth" };
+const TEAMWORK_REJECTED = { error: "Teamwork rejected the connection. Connect Teamwork again.", code: "needs_reauth" };
 
 /** A project's destinations: /api/projects/:id/destinations. Mounted with the
  *  integrations module. */
@@ -618,6 +642,40 @@ export const destinationsRoute = new Hono<AppEnv>()
         throw err;
       }
       if (obsolete) await removeBasecampWebhook(settings, integrations, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId);
+      return c.json(toDestination(row));
+    }
+    if (input.provider === "teamwork") {
+      const settings = deps.integrations.teamwork;
+      if (!settings) return c.json({ error: "Teamwork is not configured on this deployment" }, 503);
+      if (conn.status === "needs_reauth") return c.json(TEAMWORK_REJECTED, 409);
+      const publicUrl = deps.options.publicUrl;
+      const prepared = await prepareTeamworkDestination(settings, integrations, conn, input.config);
+      if (!prepared.ok) {
+        if (prepared.unreadable) return c.json({ error: prepared.error, code: "credentials_unreadable" }, prepared.status);
+        // A rejected token has marked the connection already.
+        if (prepared.rejected) return c.json(TEAMWORK_REJECTED, 409);
+        return c.json({ error: prepared.error }, prepared.status);
+      }
+      const previous = (await integrations.deliveryTargets(access.project.id, { includePaused: true })).find(
+        (t): t is typeof t & { destination: { provider: "teamwork" } } => t.destination.provider === "teamwork",
+      );
+      const { config, obsolete } = await syncTeamworkWebhook(
+        settings,
+        publicUrl,
+        { projectId: access.project.id, conn, config: prepared.config, grant: prepared.grant },
+        previous ?? null,
+      );
+      let row;
+      try {
+        row = await integrations.saveDestination({ ...common, provider: "teamwork", config });
+      } catch (err) {
+        // Webhooks just made, that nothing stored names, would never be removed.
+        const kept = new Set(previous?.destination.config.webhook?.ids);
+        const made = (config.webhook?.ids ?? []).filter((id) => !kept.has(id));
+        await removeTeamworkWebhooks(settings, conn, made);
+        throw err;
+      }
+      if (obsolete) await removeTeamworkWebhooks(settings, obsolete.conn, obsolete.webhookIds);
       return c.json(toDestination(row));
     }
     if (input.provider === "wrike") {
@@ -855,6 +913,11 @@ export const destinationsRoute = new Hono<AppEnv>()
       prov.data === "wrike"
         ? await wrikeWebhookRemover(deps.store, deps.integrations.wrike, deps.options.publicUrl, access.project.id, connectionId)
         : null;
+    // And a Teamwork destination's.
+    const removeTeamworkHooks =
+      prov.data === "teamwork"
+        ? await teamworkWebhookRemover(deps.store, deps.integrations.teamwork, access.project.id, connectionId)
+        : null;
     if (connectionId === undefined) {
       const before = (await integrations.listDestinations(access.project.id)).find((d) => d.provider === prov.data);
       await integrations.deleteDestination(access.project.id, prov.data);
@@ -863,6 +926,7 @@ export const destinationsRoute = new Hono<AppEnv>()
       await removeMondayHook?.();
       await removeBasecampHook?.();
       await removeWrikeHooks?.();
+      await removeTeamworkHooks?.();
       // Its project leaves the site's webhook.
       if (before?.provider === "jira") await syncJiraWebhook(c.get("deps"), before.connectionId);
       return c.json({ ok: true });
@@ -876,6 +940,7 @@ export const destinationsRoute = new Hono<AppEnv>()
     if (dest) await removeMondayHook?.();
     if (dest) await removeBasecampHook?.();
     if (dest) await removeWrikeHooks?.();
+    if (dest) await removeTeamworkHooks?.();
     if (dest?.provider === "jira") await syncJiraWebhook(c.get("deps"), dest.connectionId);
     return c.json({ ok: true });
   });

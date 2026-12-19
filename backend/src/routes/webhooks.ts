@@ -30,6 +30,10 @@ import {
   verifyShortcutSignature,
   verifySlackSignature,
   verifyTrelloSignature,
+  TeamworkApiError,
+  teamworkTaskEvent,
+  teamworkTaskUrl,
+  verifyTeamworkSignature,
 } from "@tellfix/integrations";
 import { Hono } from "hono";
 import { Webhook } from "standardwebhooks";
@@ -55,6 +59,12 @@ import {
   wrikeWebhookSecret,
 } from "../integrations/wrike.ts";
 import { pullStatusFromWrike } from "../integrations/wrike-sync.ts";
+import {
+  openWebhookToken as openTeamworkWebhookToken,
+  staleWebhookKey as staleTeamworkWebhookKey,
+  teamworkGrant,
+} from "../integrations/teamwork.ts";
+import { pullStatusFromTeamwork } from "../integrations/teamwork-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -1096,3 +1106,98 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
   }
   return c.json({ received: true });
 });
+
+// A Teamwork destination's webhooks on its project, one for TASK.COMPLETED
+// and one for TASK.REOPENED: the path names the connection, the project,
+// and the webhooks' key. Every delivery is signed with the token Tellfix
+// made for them (`X-Projects-Signature`, HMAC-SHA256 of the raw body, kept
+// sealed in the destination's config); one that isn't is refused. A key the
+// project's Teamwork destination doesn't keep is answered 410 once it is
+// past being saved (Teamwork tries three times, then drops the event, and
+// turns off a webhook that drops three); one still being saved is answered
+// 200. A completed or reopened task only says which task to look at: one
+// Tellfix filed moves its report to the side the task is on now, read back
+// from Teamwork (integrations/teamwork-sync.ts). Only a 200 counts as
+// delivered, so anything Tellfix can't use is answered 200, and a change is
+// applied as the task is when it is read, so one handled twice changes
+// nothing.
+export const teamworkWebhook = new Hono<AppEnv>().post("/teamwork/:connectionId/:projectId/:key", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.teamwork;
+  if (!settings) {
+    console.error("[webhooks] Teamwork isn't set up (TEAMWORK_CLIENT_ID, TEAMWORK_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const { connectionId, projectId, key } = c.req.param();
+  const raw = await c.req.text();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find((t) => t.destination.provider === "teamwork");
+  const config = target?.destination.provider === "teamwork" ? target.destination.config : null;
+  if (!target || !config?.webhook || target.connection.id !== connectionId || config.webhook.key !== key) {
+    // One whose destination is still being saved is kept; any other
+    // (replaced, or its destination changed or went) Teamwork turns off.
+    return staleTeamworkWebhookKey(key, config?.webhook?.key) ? c.json({ error: "Unknown webhook" }, 410) : c.json({ received: true });
+  }
+  let token: string;
+  try {
+    token = await openTeamworkWebhookToken(settings, target.connection, projectId, config.webhook);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // 500 so Teamwork sends it again once the key is put back.
+    reportUnreadableToken(target.connection, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  if (!(await verifyTeamworkSignature(raw, c.req.header("x-projects-signature"), token))) {
+    return c.json({ error: "Invalid signature" }, 401);
+  }
+  // Nothing can be read until someone connects again.
+  if (target.connection.status === "needs_reauth") return c.json({ received: true });
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ received: true });
+  }
+  const event = teamworkTaskEvent(payload, c.req.header("x-projects-event"));
+  if (!event) return c.json({ received: true });
+  let apiBase: string;
+  try {
+    apiBase = (await teamworkGrant(settings, target.connection, integrations)).apiBase;
+  } catch (err) {
+    // A site this server won't send the token to: the connection is marked
+    // now, and sending the event again won't change that.
+    if (err instanceof TeamworkApiError && err.status === 401) return c.json({ received: true });
+    if (err instanceof UnreadableCredentialsError) reportUnreadableToken(target.connection, err);
+    else console.error("[webhooks] could not open the Teamwork connection:", err instanceof Error ? err.message : err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  // Teamwork counts a delivery as failed when it takes over 5 seconds (a
+  // rate-limited read can), so a slow one is answered 200 and finished
+  // after; one that fails in time is answered 500, to be sent again.
+  const work = pullStatusFromTeamwork(deps, { connectionId, taskUrl: teamworkTaskUrl(apiBase, event.taskId) }).then(
+    (moved) => {
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "teamwork"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "teamwork" }));
+      }
+      return true;
+    },
+    (err: unknown) => {
+      console.error(`[webhooks] failed to sync Teamwork task ${event.taskId}'s status:`, err);
+      return false;
+    },
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), TEAMWORK_ANSWER_MS);
+  });
+  const outcome = await Promise.race([work, late]);
+  clearTimeout(timer);
+  if (outcome === "late") runInBackground(c, work);
+  else if (!outcome) return c.json({ error: "Processing failed" }, 500);
+  return c.json({ received: true });
+});
+
+/** How long a Teamwork delivery is worked on before it is answered. */
+const TEAMWORK_ANSWER_MS = 4_000;
+

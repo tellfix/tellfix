@@ -225,6 +225,10 @@ export function toDestination(row: DestinationRow): ProjectDestination {
   if (out.provider === "wrike" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { hooks: out.config.webhook.hooks } } };
   }
+  // A Teamwork webhook's signing token and key stay in the backend too.
+  if (out.provider === "teamwork" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { ids: out.config.webhook.ids } } };
+  }
   return out;
 }
 
