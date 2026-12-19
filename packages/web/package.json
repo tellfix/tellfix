@@ -1,7 +1,7 @@
 {
   "name": "@tellfix/web",
   "version": "0.5.0",
-  "description": "The Tellfix web SDK in one package: init() for any page, a component for React and Next.js, and the capture engine and screens for a UI of your own.",
+  "description": "The Tellfix web SDK in one package: init() for any page, components for React, Vue, Svelte and Angular, and the capture engine and screens for a UI of your own.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -21,6 +21,11 @@
     "session-replay",
     "react",
     "nextjs",
+    "vue",
+    "nuxt",
+    "svelte",
+    "sveltekit",
+    "angular",
     "coding-agents"
   ],
   "type": "module",
@@ -33,6 +38,18 @@
     "./react": {
       "types": "./src/react.tsx",
       "default": "./src/react.tsx"
+    },
+    "./vue": {
+      "types": "./src/vue.ts",
+      "default": "./src/vue.ts"
+    },
+    "./svelte": {
+      "types": "./src/svelte.ts",
+      "default": "./src/svelte.ts"
+    },
+    "./angular": {
+      "types": "./src/angular.ts",
+      "default": "./src/angular.ts"
     },
     "./core": {
       "types": "./src/core.ts",
@@ -75,6 +92,18 @@
         "types": "./dist/react.d.ts",
         "default": "./dist/react.js"
       },
+      "./vue": {
+        "types": "./dist/vue.d.ts",
+        "default": "./dist/vue.js"
+      },
+      "./svelte": {
+        "types": "./dist/svelte.d.ts",
+        "default": "./dist/svelte.js"
+      },
+      "./angular": {
+        "types": "./dist/angular.d.ts",
+        "default": "./dist/angular.js"
+      },
       "./core": {
         "types": "./dist/core.d.ts",
         "default": "./dist/core.js"
@@ -107,13 +136,36 @@
     "rrweb": "^2.1.0"
   },
   "peerDependencies": {
+    "@angular/common": ">=19.0.0",
+    "@angular/core": ">=19.0.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "svelte": "^5.0.0",
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "@angular/common": {
+      "optional": true
+    },
+    "@angular/core": {
+      "optional": true
+    },
+    "svelte": {
+      "optional": true
+    },
+    "vue": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@angular/common": "22.3.2",
+    "@angular/core": "22.3.2",
+    "@tellfix/angular": "workspace:*",
     "@tellfix/core": "workspace:*",
     "@tellfix/react": "workspace:*",
     "@tellfix/shared": "workspace:*",
+    "@tellfix/svelte": "workspace:*",
+    "@tellfix/vue": "workspace:*",
     "@tellfix/widget": "workspace:*",
     "@types/node": "catalog:",
     "@types/react": "^19.2.16",
@@ -122,6 +174,7 @@
     "jsdom": "catalog:",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
+    "rxjs": "7.8.2",
     "typescript": "catalog:",
     "vite": "^8.0.16"
   }

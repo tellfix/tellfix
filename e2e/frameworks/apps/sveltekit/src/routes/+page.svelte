@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { tellfix } from "#lib/tellfix";
+  import { useTellfix } from "@tellfix/web/svelte";
+
+  const tellfix = useTellfix();
 </script>
 
 <main>
