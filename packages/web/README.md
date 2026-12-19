@@ -252,9 +252,12 @@ import { defineConfig } from "vite";
 export default defineConfig({ plugins: [react(), tellfixNames()] });
 ```
 
-Next.js, with Turbopack (the default) or `next build --webpack`. It wraps
-your config and adds a loader for your own files in the browser bundle of a
-production build:
+Next.js 16 or later, with Turbopack (the default) or `next build --webpack`.
+It wraps your config, an object or a function of the phase, and adds a
+loader for your own files in the browser bundle of a production build. On a
+Pages Router page with `getServerSideProps`, `getStaticProps` or
+`getStaticPaths`, only the components the page exports are named, so nothing
+those functions use alone is pulled into the browser bundle:
 
 ```ts
 // next.config.ts

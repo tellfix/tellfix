@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { componentNames, nameComponents, NAMES_LOADER, tellfixNames, withTellfixNames } from "./build.ts";
+import { componentNames, nameComponents, NAMES_LOADER, type NextConfigLike, tellfixNames, withTellfixNames } from "./build.ts";
 import tellfixNamesLoader from "./names-loader.ts";
 
 /** Runs `code` as a module body and returns what it binds to `names`. */
@@ -80,6 +80,24 @@ describe("nameComponents", () => {
     expect(Named?.displayName).toBe("Mine");
   });
 
+  it("leaves an element alone: React freezes it in development", () => {
+    const code = "const Spinner = Object.freeze({ $$typeof: Symbol.for('react.transitional.element'), props: {} });";
+    const { Spinner } = run(nameComponents(code, "a.tsx") as string, ["Spinner"]);
+    expect(Spinner?.displayName).toBeUndefined();
+  });
+
+  it("on a page with a data function, names only what the page exports", () => {
+    const code = [
+      "import { Pool } from 'pg';",
+      "const DB = new Pool();",
+      "function Row() { return null; }",
+      "export default function Orders() { return null; }",
+      "export async function getServerSideProps() { return { props: { rows: await DB.query('x') } }; }",
+    ].join("\n");
+    expect(componentNames(code)).toEqual(["Orders"]);
+    expect(nameComponents(code, "/app/pages/orders.tsx")).not.toMatch(/\bDB\b.*displayName|\bRow\b.*displayName/);
+  });
+
   it("leaves plain objects, strings and unset bindings as they are", () => {
     const code = "const Config = { a: 1 };\nconst API_URL = 'x';\nconst Title = 'Hi';\nlet Later;\nconst Empty = null;";
     const { Config, Later, Empty } = run(nameComponents(code, "a.tsx") as string, ["Config", "Later", "Empty"]);
@@ -137,6 +155,13 @@ describe("withTellfixNames", () => {
       { loaders: ["my-loader", { loader: "other" }] },
       { loaders: [NAMES_LOADER], condition: { all: ["production", "browser", { not: "foreign" }] } },
     ]);
+  });
+
+  it("wraps a config written as a function of the phase", async () => {
+    const config = withTellfixNames(async (phase: string): Promise<NextConfigLike & { basePath: string }> => ({ basePath: `/${phase}` }));
+    const resolved = await config("app");
+    expect(resolved.basePath).toBe("/app");
+    expect(Object.keys(resolved.turbopack?.rules ?? {})).toEqual(["*.jsx", "*.tsx"]);
   });
 
   it("works with no config at all", () => {
