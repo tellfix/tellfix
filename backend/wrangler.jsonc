@@ -36,6 +36,8 @@
       "/.well-known/oauth-authorization-server",
       // The Shopify app: its app URL and OAuth pages, webhooks and admin API.
       "/shopify/*",
+      // Signed unsubscribe links in reporter emails: open without signing in.
+      "/unsubscribe/*",
     ],
   },
 

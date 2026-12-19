@@ -1,0 +1,152 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import type { CreatedIssueShare, IssueShare, IssueShareState } from "@tellfix/shared";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const getIssueShareMock = vi.fn<(id: string) => Promise<IssueShareState>>();
+const createIssueShareMock = vi.fn<
+  (id: string, input?: { includeReporter?: boolean; expiresInDays?: number | null }) => Promise<{ share: CreatedIssueShare }>
+>();
+const updateIssueShareMock = vi.fn<
+  (id: string, patch: { includeReporter?: boolean; expiresInDays?: number | null }) => Promise<{ share: IssueShare }>
+>();
+const revokeIssueShareMock = vi.fn<(id: string) => Promise<{ revoked: boolean }>>();
+
+vi.mock("../lib/api", () => ({
+  api: {
+    getIssueShare: (id: string) => getIssueShareMock(id),
+    createIssueShare: (id: string, input?: { includeReporter?: boolean; expiresInDays?: number | null }) =>
+      createIssueShareMock(id, input),
+    updateIssueShare: (id: string, patch: { includeReporter?: boolean; expiresInDays?: number | null }) =>
+      updateIssueShareMock(id, patch),
+    revokeIssueShare: (id: string) => revokeIssueShareMock(id),
+  },
+  isAuthRedirect: () => false,
+}));
+
+import { ShareLinkPopover } from "./ShareLinkPopover";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+const writeTextMock = vi.fn<(text: string) => Promise<void>>();
+
+beforeEach(() => {
+  getIssueShareMock.mockReset();
+  createIssueShareMock.mockReset();
+  updateIssueShareMock.mockReset();
+  revokeIssueShareMock.mockReset();
+  writeTextMock.mockReset();
+  writeTextMock.mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    value: { writeText: writeTextMock },
+    configurable: true,
+  });
+});
+
+afterEach(() => {
+  act(() => roots.splice(0).forEach((r) => r.unmount()));
+  document.body.innerHTML = "";
+});
+
+function render(issueId: string) {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(createElement(ShareLinkPopover, { issueId }));
+  });
+  return host;
+}
+
+describe("ShareLinkPopover", () => {
+  it("creates, copies, toggles reporter details, and revokes a guest share link", async () => {
+    getIssueShareMock.mockResolvedValue({ share: null });
+    createIssueShareMock.mockResolvedValue({
+      share: {
+        id: "sh_1",
+        issueId: "iss_1",
+        includeReporter: false,
+        createdAt: "2026-12-17T10:00:00Z",
+        expiresAt: "2027-01-16T10:00:00Z",
+        token: "tfs_abc123",
+        url: "https://app.tellfix.dev/share/tfs_abc123",
+      },
+    });
+    updateIssueShareMock.mockResolvedValue({
+      share: {
+        id: "sh_1",
+        issueId: "iss_1",
+        includeReporter: true,
+        createdAt: "2026-12-17T10:00:00Z",
+        expiresAt: "2027-01-16T10:00:00Z",
+      },
+    });
+    revokeIssueShareMock.mockResolvedValue({ revoked: true });
+
+    const host = render("iss_1");
+
+    // Click 1: open Share popover
+    const shareBtn = host.querySelector("button")!;
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(getIssueShareMock).toHaveBeenCalledWith("iss_1");
+    expect(host.textContent).toContain("Guest share link");
+
+    // Click 2: Create link (creates and copies automatically)
+    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    await act(async () => {
+      createBtn.click();
+    });
+    expect(createIssueShareMock).toHaveBeenCalledWith("iss_1", { includeReporter: false, expiresInDays: 30 });
+    expect(writeTextMock).toHaveBeenCalledWith("https://app.tellfix.dev/share/tfs_abc123");
+
+    const urlInput = host.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
+    expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_abc123");
+
+    // Toggle Include reporter details
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    await act(async () => {
+      toggle.click();
+    });
+    expect(updateIssueShareMock).toHaveBeenCalledWith("iss_1", { includeReporter: true });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    // Revoke link
+    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
+    await act(async () => {
+      revokeBtn.click();
+    });
+    expect(revokeIssueShareMock).toHaveBeenCalledWith("iss_1");
+    expect(host.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
+    expect(host.textContent).toContain("Create link");
+  });
+
+  it("reloads the link's state each time it opens, so a link revoked elsewhere shows as gone", async () => {
+    getIssueShareMock.mockResolvedValueOnce({
+      share: { id: "sh_2", issueId: "iss_2", includeReporter: false, createdAt: "2026-12-17T10:00:00Z" },
+    });
+    getIssueShareMock.mockResolvedValueOnce({ share: null });
+
+    const host = render("iss_2");
+    const shareBtn = host.querySelector("button")!;
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(host.textContent).toContain("Revoke link");
+
+    // Close, then a teammate revokes it; opening again asks the server.
+    await act(async () => {
+      shareBtn.click();
+    });
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(getIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Create link");
+    expect(host.textContent).not.toContain("Revoke link");
+  });
+});

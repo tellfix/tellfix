@@ -1,7 +1,15 @@
 import type { CapturedMetadata, ConsoleLevel } from "@tellfix/shared";
-import { duration, requestAddress, requestFailed, signedClock, untrailedErrors } from "@tellfix/cli/src/timeline.ts";
+import {
+  ago,
+  duration,
+  interactionName,
+  requestAddress,
+  requestFailed,
+  signedClock,
+  untrailedErrors,
+} from "@tellfix/cli/src/timeline.ts";
 
-// The page's trail (its console messages and requests) as the report's side
+// The page's trail (its console messages, requests and slow interactions) as the report's side
 // panel lists them. The words come from the CLI's timeline, so the dashboard,
 // the CLI and an agent over MCP describe a request the same way.
 
@@ -80,9 +88,41 @@ export function requestRows(metadata: CapturedMetadata): RequestRow[] {
   }));
 }
 
+export interface SlowInteractionRow {
+  /** Epoch milliseconds when the input came. */
+  at: number;
+  /** `Click`, `Key press`. */
+  kind: string;
+  /** CSS path of the element, when the browser could still name it. */
+  target?: string;
+  /** `480 ms`, `1.5 s`. */
+  took: string;
+  /** `12 s before`, said against `reportedAt`; absent without it, or when a
+   *  clock out of step puts it after the report. */
+  before?: string;
+}
+
+/** The interactions the page was slow to answer, oldest first. */
+export function slowInteractionRows(metadata: CapturedMetadata, reportedAt?: string): SlowInteractionRow[] {
+  const reported = reportedAt ? Date.parse(reportedAt) : Number.NaN;
+  return (metadata.slowInteractions ?? []).map((slow) => {
+    const before = Number.isNaN(reported) ? undefined : ago(reported - slow.at);
+    const name = interactionName(slow.type);
+    return {
+      at: slow.at,
+      kind: name.charAt(0).toUpperCase() + name.slice(1),
+      ...(slow.target && { target: slow.target }),
+      took: duration(slow.ms),
+      ...(before && { before: `${before} before` }),
+    };
+  });
+}
+
 /** When each timed trail entry happened (epoch ms), in order. */
 export function trailTimes(metadata: CapturedMetadata): number[] {
-  return [...(metadata.console ?? []), ...(metadata.requests ?? [])].map((entry) => entry.at).sort((x, y) => x - y);
+  return [...(metadata.console ?? []), ...(metadata.requests ?? []), ...(metadata.slowInteractions ?? [])]
+    .map((entry) => entry.at)
+    .sort((x, y) => x - y);
 }
 
 /** The replay clock `time` (ms from `startTime`) moved back to the last trail

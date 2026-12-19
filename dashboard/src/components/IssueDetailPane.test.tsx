@@ -101,6 +101,10 @@ const PROJECT: Project = {
   allowedOrigins: [],
   allowedApps: [],
   aiKey: false,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  teamAlertEmails: [],
   team: { id: "t1", name: "Team", role: "owner" },
   createdAt: "2026-07-01T00:00:00.000Z",
 };
@@ -113,12 +117,8 @@ const OUTLET: ProjectOutletContext = {
   setTeamName: () => {},
 };
 
-function renderPane(issueId: string) {
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  roots.push(root);
-  act(() => {
-    root.render(
+function paneTree(issueId: string) {
+  return (
       <ModulesContext.Provider value={TEST_MODULES}>
         <TooltipProvider>
           <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
@@ -129,8 +129,16 @@ function renderPane(issueId: string) {
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
-      </ModulesContext.Provider>,
-    );
+      </ModulesContext.Provider>
+  );
+}
+
+function renderPane(issueId: string) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(paneTree(issueId));
   });
   return host;
 }
@@ -286,6 +294,36 @@ describe("IssueDetailPane", () => {
 
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.querySelector('[data-testid="replay-ok"]')).not.toBeNull();
+  });
+});
+
+describe("IssueDetailPane Notify reporter", () => {
+  it("starts ticked again on the next report after it was unticked on one", async () => {
+    // Resolve moves on to the next report in the same pane: unticking it for
+    // one report must not silence the next reporter too.
+    const identity = { email: "reporter@example.com" };
+    vi.spyOn(api, "getIssue").mockImplementation(async (id: string) =>
+      makeIssue(id, { status: "open", metadata: { ...makeIssue(id).metadata, identity } }),
+    );
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    linkIds.push("iss_notify_a", "iss_notify_b");
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => root.render(paneTree("iss_notify_a")));
+    await flush();
+    const box = () =>
+      [...host.querySelectorAll("label")]
+        .find((l) => l.textContent?.includes("Notify reporter"))
+        ?.querySelector<HTMLInputElement>("input[type=checkbox]");
+    expect(box()?.checked).toBe(true);
+    act(() => box()?.click());
+    expect(box()?.checked).toBe(false);
+
+    act(() => root.render(paneTree("iss_notify_b")));
+    await flush();
+    expect(box()?.checked).toBe(true);
   });
 });
 

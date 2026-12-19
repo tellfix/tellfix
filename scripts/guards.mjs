@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 export function releaseRefusal(env) {
   return env.TELLFIX_RELEASE === "publish"
     ? null
-    : "Nothing is published to npm until we decide to. When we do: TELLFIX_RELEASE=publish pnpm release";
+    : "CI publishes to npm when a version bump reaches main (docs/releasing.md). To publish by hand, as a fix while Actions is down: TELLFIX_RELEASE=publish pnpm release";
 }
 
 /** Why a deploy must not run now, or null when it may. CI deploys on a push

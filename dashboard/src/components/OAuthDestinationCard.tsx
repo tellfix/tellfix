@@ -181,7 +181,8 @@ function OAuthConnectionShell<P extends InstallProvider>({
     run(kind, async () => {
       await action();
       setConfirmAction(null);
-      onChanged();
+      // A test report changes nothing saved: reloading would only flicker.
+      if (kind !== "test") onChanged();
     });
 
   return (
