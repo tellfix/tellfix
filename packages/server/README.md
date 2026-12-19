@@ -309,7 +309,15 @@ check lets through.
 ### Limits
 
 `DEFAULT_INGEST_LIMITS` is 5 MB screenshot, 50 MB video, 15 MB session,
-10 MB audio, 1 MB events, 1 MB crash. Pass your own `IngestLimits` to change them.
+10 MB audio, 1 MB events, 1 MB crash, 2 MB json. Pass your own `IngestLimits` to change them.
+The whole body may be their sum plus 64 KB (`maxIngestBodyBytes`), or
+`totalBytes` when set: a declared `Content-Length` over it is a 413 before
+anything is read. A part over its cap is a 413 naming the part.
+
+Page and host metadata the widget sends as it finds it (the address, title,
+selector, console errors, reporter identity) is cut to `METADATA_LIMITS`
+and `TRAIL_LIMITS` rather than refused, so a long address never costs a
+user their report.
 
 ## CORS
 

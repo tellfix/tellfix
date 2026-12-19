@@ -3,7 +3,7 @@ import type { z } from "zod";
 import { appEventLogSchema, crashSchema, withoutTypedText } from "./app-events.ts";
 import { feedbackSchema } from "./schema.ts";
 
-/** Upload caps in bytes, one per file part. */
+/** Upload caps in bytes, one per part. */
 export interface IngestLimits {
   screenshotBytes: number;
   videoBytes: number;
@@ -13,10 +13,22 @@ export interface IngestLimits {
   eventsBytes: number;
   /** A native app's crash context (`crash`). */
   crashBytes: number;
+  /** The structured `json` part. Optional so a full set of limits written
+   *  before it existed still type-checks; absent means 2MB. */
+  jsonBytes?: number;
+  /** Optional ceiling on the entire multipart request body; when omitted,
+   *  derived from the sum of part limits plus modest framing overhead. */
+  totalBytes?: number;
 }
 
+/** The `json` part's cap when `IngestLimits.jsonBytes` is absent. The web
+ *  widget's largest is a few hundred KB (50 console lines of 2,000
+ *  characters, 50 requests, 20 errors, 10,000 characters of text, escaped and
+ *  UTF-8 encoded); this leaves room above that. */
+const DEFAULT_JSON_BYTES = 2 * 1024 * 1024;
+
 /** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash
- *  1MB each. */
+ *  1MB each, structured `json` part 2MB. */
 export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   screenshotBytes: 5 * 1024 * 1024,
   videoBytes: 50 * 1024 * 1024,
@@ -24,7 +36,31 @@ export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   audioBytes: 10 * 1024 * 1024,
   eventsBytes: 1024 * 1024,
   crashBytes: 1024 * 1024,
+  jsonBytes: DEFAULT_JSON_BYTES,
 };
+
+/** Modest multipart framing overhead (boundaries, part headers, and small
+ *  host-defined parts such as `context`). */
+const MULTIPART_OVERHEAD_BYTES = 64 * 1024;
+
+const utf8 = new TextEncoder();
+
+/** Maximum total multipart request body size in bytes for `limits`:
+ *  `limits.totalBytes` when set, otherwise the sum of all part limits plus
+ *  modest multipart framing overhead. */
+export function maxIngestBodyBytes(limits: IngestLimits): number {
+  if (limits.totalBytes !== undefined) return limits.totalBytes;
+  return (
+    limits.screenshotBytes +
+    limits.videoBytes +
+    limits.sessionBytes +
+    limits.audioBytes +
+    limits.eventsBytes +
+    limits.crashBytes +
+    (limits.jsonBytes ?? DEFAULT_JSON_BYTES) +
+    MULTIPART_OVERHEAD_BYTES
+  );
+}
 
 /** The file parts of an upload. A bug report needs at least one of a
  *  capture (screenshot, session recording, video, or an app's crash),
@@ -112,6 +148,18 @@ export type IngestResult =
  * decision once it knows the payload.
  */
 export async function parseIngest(request: Request, limits: IngestLimits): Promise<IngestResult> {
+  // Fast-reject declared oversized bodies before buffering multipart data.
+  // Hosts behind Hono also enforce actual streamed bytes via `bodyLimit` for
+  // chunked requests without a `Content-Length` header.
+  const maxBodyBytes = maxIngestBodyBytes(limits);
+  const contentLength = request.headers.get("content-length");
+  if (contentLength !== null) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > maxBodyBytes) {
+      return reject(413, "Body too large");
+    }
+  }
+
   let form: FormData;
   try {
     form = await request.formData();
@@ -122,6 +170,8 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   // --- structured json part ---
   const jsonRaw = form.get("json");
   if (typeof jsonRaw !== "string") return reject(400, "Missing json part");
+  const jsonLimit = limits.jsonBytes ?? DEFAULT_JSON_BYTES;
+  if (exceedsUtf8Bytes(jsonRaw, jsonLimit)) return reject(413, "json too large");
   let parsed: unknown;
   try {
     parsed = JSON.parse(jsonRaw);
@@ -239,6 +289,12 @@ async function readJson<T>(
 function file(form: FormData, name: string): File | undefined {
   const value = form.get(name);
   return value instanceof File ? value : undefined;
+}
+
+function exceedsUtf8Bytes(text: string, maxBytes: number): boolean {
+  if (text.length > maxBytes) return true;
+  if (text.length * 3 <= maxBytes) return false;
+  return utf8.encode(text).byteLength > maxBytes;
 }
 
 function reject(status: 400 | 413, error: string): IngestRejection {
