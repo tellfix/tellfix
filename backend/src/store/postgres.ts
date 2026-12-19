@@ -383,6 +383,16 @@ export function createPostgresStore(db: DB): FullStore {
           .returning();
         return row ?? null;
       },
+      async recordInstallSignal(id, signal) {
+        await db
+          .update(projects)
+          .set(
+            signal.outcome === "ok"
+              ? { installOkOrigin: signal.origin, installOkAt: signal.seenAt }
+              : { installBlockedOrigin: signal.origin, installBlockedAt: signal.seenAt },
+          )
+          .where(eq(projects.id, id));
+      },
       async delete(id) {
         await db.delete(projects).where(eq(projects.id, id));
       },
@@ -408,6 +418,20 @@ export function createPostgresStore(db: DB): FullStore {
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
         return row?.n ?? 0;
+      },
+      async mergedCounts(projectId, ids) {
+        const counts = new Map<string, number>();
+        if (ids.length === 0) return counts;
+        const unique = [...new Set(ids)];
+        const rows = await db
+          .select({ parentId: issues.duplicateOf, n: count() })
+          .from(issues)
+          .where(and(eq(issues.projectId, projectId), inArray(issues.duplicateOf, unique)))
+          .groupBy(issues.duplicateOf);
+        for (const row of rows) {
+          if (row.parentId && row.n > 0) counts.set(row.parentId, row.n);
+        }
+        return counts;
       },
       async get(id) {
         const [row] = await db.select().from(issues).where(eq(issues.id, id)).limit(1);
@@ -1110,7 +1134,7 @@ export function createPostgresStore(db: DB): FullStore {
           .limit(1);
         return row ?? null;
       },
-      async findSentDeliveryByExternalId(provider, externalId) {
+      async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         const [row] = await db
           .select()
           .from(deliveries)
@@ -1119,6 +1143,7 @@ export function createPostgresStore(db: DB): FullStore {
               eq(deliveries.provider, provider),
               eq(deliveries.externalId, externalId),
               eq(deliveries.status, "sent"),
+              destinationId === undefined ? undefined : eq(deliveries.destinationId, destinationId),
             ),
           )
           .limit(1);

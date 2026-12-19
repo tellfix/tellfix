@@ -183,6 +183,9 @@ importers:
       '@tellfix/shared':
         specifier: workspace:*
         version: link:../packages/shared
+      '@tellfix/widget':
+        specifier: workspace:*
+        version: link:../widget
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1

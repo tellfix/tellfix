@@ -13,20 +13,37 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount() {
+function mount(projectId?: string) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(InstallSnippet, { projectKey: "pk_abc123" })));
+  act(() => root.render(createElement(InstallSnippet, { projectKey: "pk_abc123", projectId })));
   return host;
 }
 
 describe("InstallSnippet", () => {
-  it("shows the project's tag first, open", () => {
-    const host = mount();
+  it("shows the project's tag first, open, with a tab per channel the self-hosted server can take", () => {
+    // Tests run against a local API: the hosted-only WordPress plugin is left out.
+    const host = mount("p-1");
+    const tabs = [...host.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
+    expect(tabs).toEqual(["HTML", "CLI", "Shopify", "GTM"]);
     const first = host.querySelector("code");
     expect(first?.textContent).toContain('data-project="pk_abc123"');
     expect(first?.closest("details")).toBeNull();
+  });
+
+  it("switches to CLI and other channel tabs and hides early-errors outside HTML", () => {
+    const host = mount("p-1");
+    const tab = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === label);
+    act(() => tab("CLI")?.click());
+    const cli = host.querySelector("code")?.textContent ?? "";
+    expect(cli).toContain("npx -y @tellfix/cli login --url ");
+    expect(cli).toContain("npx -y @tellfix/cli init --project p-1 --url ");
+    expect(host.querySelector("details")).toBeNull();
+
+    act(() => tab("GTM")?.click());
+    expect(host.querySelector("code")?.textContent).toContain("project=pk_abc123");
   });
 
   it("offers the early-errors snippet folded away, with the CSP hash that allows it", () => {

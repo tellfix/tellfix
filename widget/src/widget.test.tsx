@@ -540,6 +540,67 @@ describe("TellfixWidget flow", () => {
   }
   const settle = (ms = 0) => act(() => new Promise((resolve) => setTimeout(resolve, ms)));
 
+  it("puts a report with the user's work in it away on the host's close(), and brings it back on open()", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <HostControls />
+          <HostStart modes={["feature"]} label="Idea" />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    const textarea = () => shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+    const visibleTextarea = () => {
+      const el = textarea();
+      return el && !el.closest("[hidden]") ? el : null;
+    };
+
+    // A bug report's screenshot alone is the flow's, not the user's: close() throws it out.
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    expect(findButton("Send")).toBeDefined();
+    act(() => hostClick("Never mind"));
+    expect(hostSees()).toBe("closed");
+    act(() => hostClick("Report a problem"));
+    expect(findButton("Screenshot")).toBeDefined();
+    expect(textarea()).toBeFalsy();
+
+    // Words typed: close() puts the composer away, the launcher comes back...
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    act(() => findButton("Prefer to type?")?.click());
+    act(() => typeInto(textarea()!, "Checkout button stays disabled"));
+    act(() => hostClick("Never mind"));
+    expect(hostSees()).toBe("closed");
+    expect(visibleTextarea()).toBeNull();
+    expect(buttons()).toContain("Send feedback");
+    expect(document.getElementById("tellfix-widget")?.getAttribute("role")).toBeNull();
+
+    // ...and open(), even a start(mode), brings it back as it was.
+    act(() => hostClick("Idea"));
+    expect(hostSees()).toBe("open");
+    expect(visibleTextarea()?.value).toBe("Checkout button stays disabled");
+    expect(shadow()?.textContent).toContain("Send feedback");
+
+    // The user's own Close still throws it away.
+    act(() => findButton("Close")?.click());
+    expect(hostSees()).toBe("closed");
+    act(() => hostClick("Report a problem"));
+    expect(findButton("Screenshot")).toBeDefined();
+    expect(textarea()).toBeFalsy();
+
+    // The same for an idea.
+    act(() => findButton("Suggest a feature")?.click());
+    act(() => typeInto(textarea()!, "Add keyboard shortcuts"));
+    act(() => hostClick("Never mind"));
+    expect(visibleTextarea()).toBeNull();
+    act(() => hostClick("Report a problem"));
+    expect(visibleTextarea()?.value).toBe("Add keyboard shortcuts");
+  });
+
   it("starts one report when a host calls start() twice in one tick", async () => {
     act(() => {
       root.render(

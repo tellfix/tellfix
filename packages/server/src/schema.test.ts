@@ -145,10 +145,20 @@ describe("feedbackSchema", () => {
     }
   });
 
-  it("accepts the page's console messages and requests, as the widget sends them", () => {
+  it("accepts the page's console messages and requests, with or without opt-in payloads", () => {
     const console = [{ at: 1, level: "warn", text: "deprecated", repeats: 3 }];
     const requests = [
-      { at: 2, method: "POST", url: "https://shop.test/api/pay", status: 500, ms: 120 },
+      {
+        at: 2,
+        method: "POST",
+        url: "https://shop.test/api/pay",
+        status: 500,
+        ms: 120,
+        requestHeaders: { "content-type": "application/json", authorization: "redacted" },
+        responseHeaders: { "content-type": "application/json" },
+        requestBody: '{"promoCode":"SAVE20"}',
+        responseBody: '{"error":"Promo validation failed","token":"redacted"}',
+      },
       { at: 3, method: "GET", url: "https://shop.test/api/cart", ms: 30, failed: "aborted" },
       { at: 4, method: "GET", url: "https://shop.test/api/slow" },
     ];
@@ -158,10 +168,22 @@ describe("feedbackSchema", () => {
 
   it("caps the trail so one report cannot carry unbounded data", () => {
     const entry = { at: 1, method: "GET", url: "https://shop.test/" };
+    const tooManyHeaders = Object.fromEntries(
+      Array.from({ length: TRAIL_LIMITS.headers + 1 }, (_, i) => [`x-h-${i}`, "v"]),
+    );
     const bad = [
       { requests: Array.from({ length: TRAIL_LIMITS.entries + 1 }, () => entry) },
       { requests: [{ ...entry, url: `https://x.test/${"a".repeat(TRAIL_LIMITS.url)}` }] },
       { requests: [{ ...entry, failed: "dns" }] },
+      { requests: [{ ...entry, requestBody: "a".repeat(TRAIL_LIMITS.body + 1) }] },
+      { requests: [{ ...entry, responseBody: "a".repeat(TRAIL_LIMITS.body + 1) }] },
+      { requests: [{ ...entry, requestHeaders: tooManyHeaders }] },
+      { requests: [{ ...entry, responseHeaders: { ["a".repeat(TRAIL_LIMITS.headerName + 1)]: "v" } }] },
+      { requests: [{ ...entry, requestHeaders: { "x-big": "v".repeat(TRAIL_LIMITS.headerValue + 1) } }] },
+      { requests: [{ ...entry, requestHeaders: { "": "v" } }] },
+      { requests: [{ ...entry, requestHeaders: { _csrf: "v" } }] },
+      { requests: [{ ...entry, responseHeaders: { $where: "v" } }] },
+      { requests: [{ ...entry, responseHeaders: { "x-caf\u00e9": "v" } }] },
       { console: [{ at: 1, level: "trace", text: "x" }] },
       { console: [{ at: 1, level: "log", text: "a".repeat(TRAIL_LIMITS.text + 1) }] },
     ];

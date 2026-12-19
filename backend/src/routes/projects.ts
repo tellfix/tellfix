@@ -1,4 +1,4 @@
-import type { ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -14,10 +14,11 @@ import {
 import { userHasAccess } from "../lib/billing.ts";
 import { enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
+import { toInstallStatus } from "../lib/install-status.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
-import { toProject } from "../lib/serialize.ts";
+import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import type { IssueCursor } from "../store/types.ts";
@@ -82,6 +83,10 @@ const updateSchema = z
  *  X-Next-Cursor, when more follow, is the `cursor` that reads the next page.
  *  A page read with a cursor leaves out X-Total-Count: the first page said it,
  *  and counting again on every page would read the whole history after all. */
+/** Ids per `mergedCounts` read: well under Convex's array-argument and
+ *  Postgres's bind-parameter caps. */
+const MERGED_COUNT_CHUNK = 200;
+
 const issueQuerySchema = z.object({
   status: z
     .string()
@@ -245,6 +250,60 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     return c.json(toProject(access.project, teamOf(access)));
   })
+  .get("/:id/install-status", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    return c.json(toInstallStatus(access.project));
+  })
+  .post("/:id/sample-report", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const { store, storage } = c.get("deps");
+    const token = c.get("authUser").token;
+    const sampleOrigin = access.project.allowedOrigins.find((o) => !o.includes("*"));
+    const sampleUrl = `${sampleOrigin ?? "https://app.example.com"}/checkout`;
+    const metadata: CapturedMetadata = {
+      url: sampleUrl,
+      title: `Checkout - ${access.project.name}`,
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 2,
+      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [
+        "TypeError: Cannot read properties of undefined (reading 'discountTotal') at applyPromoCode (checkout.js:142)",
+      ],
+      identity: {
+        name: token?.name ?? "Sample reporter",
+        ...(token?.email && { email: token.email }),
+      },
+      fields: [{ label: "Source", value: "Sample report" }],
+    };
+    const issueId = crypto.randomUUID();
+    // Created directly in the store without deliverIssue() so sample reports
+    // never auto-dispatch to GitHub, Slack, Azure DevOps, or other integrations.
+    await store.issues.create({
+      id: issueId,
+      projectId: access.project.id,
+      kind: "bug",
+      importance: null,
+      text: "Sample report: Apply promo code button throws a console error on the checkout page.",
+      screenshotKey: null,
+      cropKey: null,
+      videoKey: null,
+      videoMime: null,
+      videoTranscriptStatus: null,
+      sessionKey: null,
+      audioKey: null,
+      audioMime: null,
+      audioTranscriptStatus: null,
+      region: null,
+      metadata,
+    });
+    const created = await store.issues.get(issueId);
+    if (!created) return c.json({ error: "Sample report could not be created" }, 500);
+    return c.json(await toIssue(created, storage, undefined, access.project.sentryOrg), 201);
+  })
   .delete("/:id", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "admin");
     if (access instanceof Response) return access;
@@ -295,11 +354,21 @@ export const projectsRoute = new Hono<AppEnv>()
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
+    // How many reports are merged into each one listed. A list without a
+    // limit can hold every report in the project, so ask in bounded chunks.
+    const merged = new Map<string, number>();
+    if (!filter.duplicateOf) {
+      for (let i = 0; i < rows.length; i += MERGED_COUNT_CHUNK) {
+        const ids = rows.slice(i, i + MERGED_COUNT_CHUNK).map((r) => r.id);
+        for (const [id, n] of await store.issues.mergedCounts(projectId, ids)) merged.set(id, n);
+      }
+    }
     const org = access.project.sentryOrg;
     return c.json(
       await enrichIssues(c.get("deps"), rows, {
         sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
         similarByIssue: similar,
+        mergedByIssue: merged,
         teamIds: [access.project.teamId],
       }),
     );
