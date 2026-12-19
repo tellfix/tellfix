@@ -448,6 +448,20 @@ describe("Reports", () => {
     expect(indexSpy.mock.calls.length).toBe(ISSUE_PAGE_SIZE * 2);
   });
 
+  it("guards hover-only checkbox hiding with @media (hover: hover) and reserves mobile bulk bar padding", async () => {
+    const { host } = await mountReports([makeIssue(0)]);
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    const classes = checkbox?.className.split(/\s+/) ?? [];
+    expect(classes).toContain("[@media(hover:hover)]:opacity-0");
+    expect(classes).not.toContain("opacity-0");
+
+    const listWrapper = host.querySelector("ul")?.parentElement;
+    // the bar sits above the home indicator on phones, so the room under the list does too
+    expect(listWrapper?.className).toContain("pb-[calc(9rem+env(safe-area-inset-bottom))]");
+    expect(listWrapper?.className).toContain("sm:pb-24");
+  });
+
   it("keeps healthy projects visible with an inline retry banner when 1 of 3 projects fails and retries only the failed project", async () => {
     const p1 = makeProject("p1", "Web App");
     const p2 = makeProject("p2", "Mobile API");

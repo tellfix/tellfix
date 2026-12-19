@@ -67,3 +67,17 @@ describe("fromEnv: INGEST_RATE_LIMIT_*", () => {
     });
   });
 });
+
+describe("fromEnv: TRUSTED_PROXY", () => {
+  const proxyTrust = async (vars: Record<string, string>) =>
+    resolveDeps((await loadFromEnv({ AUTH_SECRET: "test-secret", ...vars }))()).options.proxyTrust;
+
+  it("defaults to none when unset", async () => {
+    expect(await proxyTrust({ TRUSTED_PROXY: "" })).toEqual({ mode: "none" });
+  });
+
+  it("forwards cloudflare and hop counts into options.proxyTrust", async () => {
+    expect(await proxyTrust({ TRUSTED_PROXY: "cloudflare" })).toEqual({ mode: "cloudflare" });
+    expect(await proxyTrust({ TRUSTED_PROXY: "2" })).toEqual({ mode: "forwarded", hops: 2 });
+  });
+});

@@ -3,6 +3,7 @@
 export {
   DEFAULT_INGEST_LIMITS,
   detectRasterImageMime,
+  maxIngestBodyBytes,
   parseIngest,
   type IngestFiles,
   type IngestLimits,
@@ -17,6 +18,7 @@ export {
   sdkInfoSchema,
   feedbackSchema,
   metadataSchema,
+  METADATA_LIMITS,
   regionSchema,
   componentSchema,
   COMPONENT_LIMITS,

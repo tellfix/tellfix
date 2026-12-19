@@ -31,11 +31,15 @@ import type { Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
-import { useDismissLayer } from "./lib/use-dismiss-layer.ts";
+import { FormHiddenContext, useDismissLayer } from "./lib/use-dismiss-layer.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
+
+/** The longest a recording runs. Given to `startRecording` and to the
+ *  recording bar, so the clock's cap is the one that actually stops it. */
+const RECORDING_MAX_MS = 60_000;
 
 const reason = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -126,6 +130,7 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
+  const [commentPicked, setCommentPicked] = useState(false);
 
   // Closing the store notifies the listener below, which resets: the guard
   // keeps a reset from running itself a second time on the way.
@@ -136,6 +141,7 @@ export function App({
     try {
       draft.cancel();
       pointed.current = null;
+      setCommentPicked(false);
       dispatch({ type: "reset" });
       ui.close();
     } finally {
@@ -150,13 +156,22 @@ export function App({
     if (open) tellfix.preloadCapture();
   }, [open, tellfix]);
 
-  // Not a dialog while recording or commenting: then the user is working in
-  // the host page.
-  const modal = open && step.name !== "recording" && step.name !== "commenting";
+  // Not a dialog while recording, or while picking a comment target on the
+  // host page. Once a target is picked, the built-in comment popover is modal
+  // (it covers the page with its backdrop). A host's own CommentOverlay keeps
+  // the page usable after a pick, as it always has.
+  const modal =
+    open &&
+    step.name !== "recording" &&
+    (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) draft.captureScreenshot();
   }, [draft, dispatch]);
+
+  const retryCapture = useCallback(() => {
+    draft.captureScreenshot();
+  }, [draft]);
 
   const onMarksDone = useCallback(
     (marks: Mark[]) => {
@@ -181,6 +196,7 @@ export function App({
       const at = draft.pointAt(target);
       if (!at) draft.cancel();
       pointed.current = at;
+      setCommentPicked(!!at);
       return at?.comment ?? null;
     },
     [draft],
@@ -189,6 +205,7 @@ export function App({
   const unpickComment = useCallback(() => {
     draft.cancel();
     pointed.current = null;
+    setCommentPicked(false);
   }, [draft]);
 
   // Back to the form without the screenshot. The draft holds nothing else of a
@@ -217,7 +234,10 @@ export function App({
     if (!canStart(flowRef.current)) return;
     let rec: Recording;
     try {
-      rec = draft.startRecording({ onAutoStop: () => void finishRecording(rec) });
+      rec = draft.startRecording({
+        maxMs: RECORDING_MAX_MS,
+        onAutoStop: () => void finishRecording(rec),
+      });
     } catch {
       dispatch({ type: "open" });
       return;
@@ -284,6 +304,7 @@ export function App({
         // Sent: a fresh draft for the next comment, which the user picks now.
         draft.cancel();
         pointed.current = null;
+        setCommentPicked(false);
         if (!at) return;
         pins.add({
           id: id || `local-${pins.list().length + 1}`,
@@ -337,8 +358,10 @@ export function App({
         commitKey={`${open}:${modal}:${step.name}:${formHidden}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot. */}
-      {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          Keyed by step, so a card left open closes when a panel opens and
+          never takes that panel's Escape. */}
+      {step.name !== "marking" && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
       {trigger === "floating" && step.name === "idle" && (
         <Launcher
           position={corner}
@@ -363,6 +386,7 @@ export function App({
           screenshotUrl={report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
+          onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : reset}
         />
@@ -371,22 +395,26 @@ export function App({
         <RecordOverlay
           annotations={step.recording.annotations}
           onStop={() => void finishRecording(step.recording)}
+          onCancel={reset}
+          maxMs={RECORDING_MAX_MS}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
         />
       )}
       {flow.comment && showForm && (
-        <div hidden={formHidden}>
-          <CommentOverlay
-            // Afresh for each comment: picking again, its form empty.
-            key={flow.commentsSent ?? 0}
-            sent={flow.commentsSent ?? 0}
-            onPick={pickForComment}
-            onUnpick={unpickComment}
-            onSubmit={sendComment}
-            onCancel={reset}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <CommentOverlay
+              // Afresh for each comment: picking again, its form empty.
+              key={flow.commentsSent ?? 0}
+              sent={flow.commentsSent ?? 0}
+              onPick={pickForComment}
+              onUnpick={unpickComment}
+              onSubmit={sendComment}
+              onCancel={reset}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {kind === "bug" && !flow.comment && showForm && (
         <div hidden={formHidden}>

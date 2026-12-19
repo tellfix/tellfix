@@ -119,12 +119,36 @@ function redirectOnce(to: string, message: string): never {
   throw new AuthRedirectError(message);
 }
 
+/** Apply the 401/402 navigation policy used by `send(..., { redirects: true })`.
+ *  Used when a component consumes a speculative `redirects: false` prefetch that
+ *  failed with an auth or subscription error. */
+export function handleAuthStatus(status: number): void {
+  if (status === 401) {
+    redirectOnce("/login", "Unauthorized");
+  }
+  // 402 means signed in but unpaid. Distinct from 401 so the user lands on the
+  // plan picker instead of being bounced back through sign-in, which would
+  // look like the login failed. /api/billing/* is never gated, so this cannot
+  // loop.
+  if (status === 402) {
+    if (window.location.pathname.startsWith("/billing")) {
+      throw new Error("Subscription required");
+    }
+    redirectOnce("/billing", "Subscription required");
+  }
+}
+
+export interface RequestOpts {
+  redirects?: boolean;
+}
+
 /**
- * `redirects: false` is for public calls made before anyone is signed in: a
- * 401 or 402 then throws like any other error instead of navigating. The login
- * page needs it, since sending it to /login on a 401 would reload it forever.
+ * `redirects: false` is for public or speculative boot calls made before auth
+ * or invite checks finish: a 401 or 402 throws a structured `ApiError` instead
+ * of navigating. The login page needs it, since sending it to /login on a 401
+ * would reload it forever.
  */
-async function req<T>(path: string, init?: RequestInit, opts?: { redirects?: boolean }): Promise<T> {
+async function req<T>(path: string, init?: RequestInit, opts?: RequestOpts): Promise<T> {
   return (await send(path, init, opts)).json() as Promise<T>;
 }
 
@@ -135,21 +159,8 @@ async function send(path: string, init?: RequestInit, { redirects = true } = {})
     headers: { "Content-Type": "application/json", ...init?.headers },
     ...init,
   });
-  if (!redirects && !res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  if (res.status === 401) {
-    redirectOnce("/login", "Unauthorized");
-  }
-  // 402 means signed in but unpaid. Distinct from 401 so the user lands on the
-  // plan picker instead of being bounced back through sign-in, which would
-  // look like the login failed. /api/billing/* is never gated, so this cannot
-  // loop.
-  if (res.status === 402) {
-    if (window.location.pathname.startsWith("/billing")) {
-      throw new Error("Subscription required");
-    }
-    redirectOnce("/billing", "Subscription required");
+  if (redirects) {
+    handleAuthStatus(res.status);
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as ApiErrorBody | null;
@@ -179,13 +190,14 @@ export interface ListIssuesPageOptions {
   tagId?: string;
   unresolved?: boolean;
   signal?: AbortSignal;
+  redirects?: boolean;
 }
 
 /** One page of a project's reports, newest first, and the cursor of the next
  *  page when there is one. */
 async function listIssuesPage(
   id: string,
-  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal }: ListIssuesPageOptions = {},
+  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
 ): Promise<IssuePage> {
   const query = new URLSearchParams({ limit: String(limit ?? ISSUE_PAGE_SIZE) });
   if (kind) query.set("kind", kind);
@@ -196,7 +208,7 @@ async function listIssuesPage(
   if (assigneeId) query.set("assigneeId", assigneeId);
   if (tagId) query.set("tagId", tagId);
   if (unresolved !== undefined) query.set("unresolved", String(unresolved));
-  const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined);
+  const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined, { redirects });
   const rawTotal = res.headers.get("X-Total-Count");
   const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
   return {
@@ -220,6 +232,7 @@ async function listIssues(
     unresolved,
     onPage,
     stopped,
+    redirects,
   }: {
     kind?: Issue["kind"];
     assigneeId?: string;
@@ -227,12 +240,13 @@ async function listIssues(
     unresolved?: boolean;
     onPage?: (sofar: Issue[]) => void;
     stopped?: () => boolean;
+    redirects?: boolean;
   } = {},
 ): Promise<Issue[]> {
   const issues: Issue[] = [];
   let cursor: string | undefined;
   for (;;) {
-    const page = await listIssuesPage(id, { kind, cursor, assigneeId, tagId, unresolved });
+    const page = await listIssuesPage(id, { kind, cursor, assigneeId, tagId, unresolved, redirects });
     issues.push(...page.issues);
     if (!page.next || stopped?.()) return issues;
     onPage?.([...issues]);
@@ -254,8 +268,8 @@ export const api = {
   // older than this endpoint answers 401, which must not redirect.
   getSignInOptions: () => req<SignInOptions>("/api/sign-in-options", undefined, { redirects: false }),
   /** The signed-in Account, and which optional parts this backend has. */
-  getMe: () => req<Partial<Me>>("/api/me"),
-  listProjects: () => req<Project[]>("/api/projects"),
+  getMe: (opts?: RequestOpts) => req<Partial<Me>>("/api/me", undefined, opts),
+  listProjects: (opts?: RequestOpts) => req<Project[]>("/api/projects", undefined, opts),
   /** Into `teamId` when given; otherwise into the Team the caller owns, made
    *  for them when they own none. */
   createProject: (body: { name: string; allowedOrigins?: string[]; teamId?: string }) =>
@@ -276,7 +290,7 @@ export const api = {
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listIssuesPage,
   listIssues,
-  getIssue: (id: string) => req<Issue>(`/api/issues/${id}`),
+  getIssue: (id: string, opts?: RequestOpts) => req<Issue>(`/api/issues/${id}`, undefined, opts),
   /** Open reports that look like the same problem, most alike first. */
   getSimilarIssues: (id: string) => req<SimilarIssue[]>(`/api/issues/${id}/similar`),
   /** The reports merged into this one. */
@@ -549,7 +563,7 @@ export const api = {
     req<{ ok: boolean }>(`/api/teams/${teamId}/invites/${inviteId}`, { method: "DELETE" }),
 
   // The invited person's side. Never behind the paywall.
-  myInvites: () => req<ReceivedInvite[]>("/api/invites"),
+  myInvites: (opts?: RequestOpts) => req<ReceivedInvite[]>("/api/invites", undefined, opts),
   getInvite: (inviteId: string) => req<ReceivedInvite>(`/api/invites/${inviteId}`),
   acceptInvite: (inviteId: string) =>
     req<{ teamId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" }),

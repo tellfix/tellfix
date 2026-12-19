@@ -7,6 +7,7 @@ import type { Issue, IssueComment, IssueEvent, IssueTriagePatch, ProjectTag, Tea
 import { SessionReplay } from "@tellfix/replay";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { consumeBootIssue } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
@@ -15,6 +16,7 @@ import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem
 import { applyTriage, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
+import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
@@ -440,8 +442,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   useEffect(() => {
     let cancelled = false;
     const ticket = issueGate.next();
-    api
-      .getIssue(issueId)
+    consumeBootIssue(issueId)
       .then((loaded) => {
         if (!cancelled && issueGate.isCurrent(ticket)) {
           setIssue(loaded);
@@ -557,15 +558,20 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }
 
   const m = issue.metadata;
+  const trimmedNote = issue.text?.trim() ?? "";
+  const showNoteFigure = trimmedNote.length > 140 || /[\r\n]/.test(trimmedNote);
+  // a short one-line note is read in full as the title, so it isn't clamped;
+  // anything else in the title (a long note, a page title, a URL, a crash) is
+  const noteIsTitle = trimmedNote !== "" && !showNoteFigure;
   // one transcript panel beside the media: a report has voice OR a recording
   const transcript = issue.audio?.transcriptStatus
     ? { label: "Voice transcript", text: issue.audio.transcript, status: issue.audio.transcriptStatus }
     : issue.video?.transcriptStatus
       ? { label: "Recording transcript", text: issue.video.transcript, status: issue.video.transcriptStatus }
       : null;
-  // A web report links its page. One from an app names its screen, and links
-  // it only when the app gave a web address: a deep link opens nothing here.
-  const pageHref = isAppReport(m) ? openableUrl(m) : m.url;
+  // Link the page or screen only when its URL is a valid http(s) address:
+  // deep links, custom schemes, relative paths, and unparseable values stay plain text.
+  const pageHref = openableUrl(m);
   const pageText = isAppReport(m) ? m.title.trim() || m.url : pageLabel(m.url);
   const pageLink = pageHref ? (
     <a
@@ -592,7 +598,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h2 className="line-clamp-2 text-lg tracking-tight text-emphasis wrap-anywhere">
+        <h2 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
           {issueTitle(issue)}
         </h2>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -686,11 +692,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               />
             </Figure>
           )}
-          {/* short notes already read in full as the header title */}
-          {issue.text && issue.text.trim().length > 140 && (
+          {/* single-line notes up to 140 chars already read in full as the header title */}
+          {showNoteFigure && (
             <Figure label="Note">
               {/* a pasted URL or stack trace has nowhere to break; break it anyway */}
-              <p className="rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
+              <p className="whitespace-pre-wrap rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
                 {issue.text}
               </p>
             </Figure>

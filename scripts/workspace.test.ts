@@ -510,6 +510,27 @@ describe("typecheck", () => {
   });
 });
 
+describe("Node version parity", () => {
+  it("keeps Dockerfile, CI setup action, and @types/node on the same Node major version", () => {
+    const dockerfileMajors = [...read("Dockerfile").matchAll(/^FROM\s+(?:--\S+\s+)*node:(\d+)\b/gm)].map((m) => m[1]);
+    expect(dockerfileMajors.length).toBeGreaterThanOrEqual(2);
+
+    const setupMatch = /^\s*node-version:\s*["']?(\d+)\b/m.exec(read(".github/actions/setup/action.yml"));
+    expect(setupMatch).not.toBeNull();
+    const ciMajor = setupMatch?.[1];
+
+    const typesMatch = /^\s*["']?@types\/node["']?:\s*["']?[~^>=]*(\d+)\./m.exec(read("pnpm-workspace.yaml"));
+    expect(typesMatch).not.toBeNull();
+    const typesMajor = typesMatch?.[1];
+
+    expect(ciMajor).toBeDefined();
+    expect(typesMajor).toBe(ciMajor);
+    for (const major of dockerfileMajors) {
+      expect(major).toBe(ciMajor);
+    }
+  });
+});
+
 describe("git hooks", () => {
   // Git's mode in the index, not the file system's: Windows and core.fileMode=false lose the bit.
   it("tracks executable pre-commit and pre-push POSIX scripts with strict mode", () => {

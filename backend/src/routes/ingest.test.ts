@@ -253,6 +253,25 @@ describe("POST /ingest parallel uploads and region crop", () => {
     expect(stub.stored.size).toBe(6);
   });
 
+  it("keeps a report whose PNG is too large to crop, without the crop", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    // A header claiming 300000x300000 RGBA (360 GB decoded) over a tiny body.
+    const header = new Uint8Array(33);
+    header.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+    new DataView(header.buffer).setUint32(16, 300_000);
+    new DataView(header.buffer).setUint32(20, 300_000);
+    header.set([8, 6, 0, 0, 0], 24);
+    const { app, store, project } = await makeHarness();
+
+    const res = await app.request("/ingest", { method: "POST", body: makeFullForm(project.key, header) });
+
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect(errSpy).toHaveBeenCalledWith("[ingest] region crop failed:", expect.any(Error));
+    const [issue] = await store.issues.listForProject(project.id);
+    expect(issue).toMatchObject({ id, screenshotKey: `${project.id}/${id}/screenshot.png`, cropKey: null });
+  });
+
   it("on a failed upload, waits for the others and removes every file, storing no issue", async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => {

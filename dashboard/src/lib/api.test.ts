@@ -122,6 +122,22 @@ describe("402 handling", () => {
     expect(isAuthRedirect(err)).toBe(false);
     expect((err as Error).message).toBe("Subscription required");
   });
+  it("returns structured ApiError without redirecting when redirects: false is set", async () => {
+    const loc = stubLocation("/projects/p1");
+    vi.stubGlobal("fetch", respondWith(402));
+    const { ApiError, api, isAuthRedirect } = await freshApi();
+
+    const prefetchErr = await api.listProjects({ redirects: false }).catch((e: unknown) => e);
+    expect(loc.href).toBe("http://localhost/projects/p1");
+    expect(isAuthRedirect(prefetchErr)).toBe(false);
+    expect(prefetchErr).toBeInstanceOf(ApiError);
+    expect((prefetchErr as InstanceType<typeof ApiError>).status).toBe(402);
+
+    // The redirect latch must remain un-tripped so a real redirecting call still navigates.
+    const liveErr = await api.listProjects().catch((e: unknown) => e);
+    expect(loc.href).toBe("/billing");
+    expect(isAuthRedirect(liveErr)).toBe(true);
+  });
 });
 
 describe("ordinary failures", () => {
