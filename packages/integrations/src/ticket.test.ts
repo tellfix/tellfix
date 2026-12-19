@@ -1192,4 +1192,11 @@ describe("renderTicketAsana", () => {
     expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
     expect(body).not.toContain('href="javascript:');
   });
+
+  it("drops half an emoji that a long report's cut leaves, keeping whole ones", () => {
+    // No space to cut at: the cut falls inside the emoji.
+    const { body } = renderTicketAsana(ticket({ text: `${"a".repeat(19_998)}\u{1F600}${"b".repeat(5_000)}` }));
+    expect(renderTicketAsana(ticket({ text: "ok \u{1F44D}" })).body).toContain("ok \u{1F44D}");
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body)).toBe(false);
+  });
 });

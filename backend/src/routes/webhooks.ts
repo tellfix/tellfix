@@ -819,6 +819,7 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "asana"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "asana" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync asana task ${taskId}'s status:`, err);

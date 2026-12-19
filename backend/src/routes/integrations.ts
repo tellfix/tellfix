@@ -63,6 +63,7 @@ import {
   asanaPkce,
   isAsanaId,
   removeConnectionWebhooks as removeAsanaWebhooks,
+  resyncConnectionWebhooks as resyncAsanaWebhooks,
   sealAsanaTokens,
 } from "../integrations/asana.ts";
 import { clickupAppFor, clickupCatalogFor, removeConnectionWebhooks } from "../integrations/clickup.ts";
@@ -561,7 +562,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -569,7 +570,9 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
     ? SlackInstallResult
     : P extends "linear"
       ? LinearInstallResult
-      : GitlabInstallResult;
+      : P extends "asana"
+        ? AsanaInstallResult
+        : GitlabInstallResult;
 
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
@@ -1089,36 +1092,21 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Asana user: approving again (a revoked grant) replaces its tokens and
   // makes it active.
   .get("/asana/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const stateToken = c.req.query("state");
-    const state = readState(stateToken, deps.options.secret, "asana");
-    if (!stateToken || !state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+    const cb = await oauthCallback(c, "asana", {
+      settings: (d) => d.integrations.asana,
+      onRefusedLog: "[integrations] Asana sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
 
-    const back = (result: AsanaInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?asana=${result}`, 302);
-
-    const settings = deps.integrations.asana;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Asana sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Asana is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
-
+    const store = requireModule(deps.store, "integrations");
+    let row;
     try {
       const { verifier } = await asanaPkce(deps.options.secret, stateToken);
       const tokens = await asanaAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
       const user = await asanaCatalogFor(settings, tokens.accessToken).me();
       const identity = { teamId: state.teamId, provider: "asana" as const, externalId: user.id };
-      await requireModule(deps.store, "integrations").saveConnection({
+      row = await store.saveConnection({
         ...identity,
         label: user.name,
         auth: "oauth",
@@ -1130,6 +1118,8 @@ export const integrationsRoute = new Hono<AppEnv>()
       console.error("[integrations] Asana sign-in callback failed:", reason);
       return back("error");
     }
+    // Connected again: the old grant's webhooks may have gone with its token.
+    runInBackground(c, resyncAsanaWebhooks(settings, store, deps.options.publicUrl, row));
     return back("connected");
   })
   // What an Asana connection offers the destination pickers: the user's

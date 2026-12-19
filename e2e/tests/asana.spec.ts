@@ -14,7 +14,8 @@ import { seed } from "./seed.ts";
 // lands as a task in the Bugs section, its screenshot uploaded and shown in
 // the description; marking the task complete in Asana resolves the report,
 // and reopening the report in Tellfix marks the task incomplete. Revoking
-// the app marks the connection, and connecting again brings it back.
+// the app marks the connection and removes its webhook, and connecting again
+// brings both back.
 
 test("a report becomes an Asana task, and its status syncs both ways", async ({ browser, request }, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-asana.ts");
@@ -28,13 +29,14 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
   });
 
   await test.step("deny on Asana's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await dorothy.say("starts connecting Asana, then denies it on Asana's screen");
     await card.getByRole("button", { name: "Connect Asana" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix would like to access your Asana account" })).toBeVisible();
     await expect(page.getByText("webhooks:write")).toBeVisible();
     await page.getByRole("link", { name: "Deny" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Asana wasn't connected")).toBeVisible();
   });
 
@@ -63,7 +65,8 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
     await page.goto(`${FAKE_ASANA_URL}/apps`);
     await dorothy.say("Asana has the webhook Tellfix added to the project");
     await expect(page.getByText("Webhooks: 1")).toBeVisible();
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -133,11 +136,13 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
     await dorothy.say("revokes Tellfix's access to Asana");
     await page.getByRole("button", { name: "Revoke access" }).click();
     await expect(page.getByText("Not connected.")).toBeVisible();
+    await expect(page.getByText("Webhooks: 0")).toBeVisible();
 
     await dorothy.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 
@@ -148,6 +153,12 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
     await expect(card.getByRole("combobox", { name: "Project" })).toHaveText("Website");
     await expect(card.getByRole("combobox", { name: "Bugs go to" })).toHaveText("Bugs");
+
+    await dorothy.say("Asana has the project's webhook again");
+    await expect(async () => {
+      await page.goto(`${FAKE_ASANA_URL}/apps`);
+      await expect(page.getByText("Webhooks: 1")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
   });
 
   await dorothy.context.close();

@@ -924,10 +924,15 @@ function asanaLink(href: string, text: string): string {
   return `<a href="${xml(href)}">${xml(text)}</a>`;
 }
 
-/** Escaped for XML, without the characters XML 1.0 can't hold. */
+/** Escaped for XML, without the characters XML 1.0 can't hold: control
+ *  characters, and half an emoji (a lone surrogate, which a cut can leave). */
 function xml(s: string): string {
-  // eslint-disable-next-line no-control-regex -- these are exactly the control characters XML 1.0 forbids
-  return escapeHtml(s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ""));
+  return escapeHtml(
+    s
+      // eslint-disable-next-line no-control-regex -- these are exactly the control characters XML 1.0 forbids
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ""),
+  );
 }
 
 // Slack blocks

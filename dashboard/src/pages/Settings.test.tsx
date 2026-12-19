@@ -414,7 +414,7 @@ describe("Settings page", () => {
 
     // Expand GitHub
     const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(12);
+    expect(configureButtons.length).toBe(13);
     await act(async () => {
       configureButtons[0]?.click();
     });
@@ -487,7 +487,7 @@ describe("Settings page", () => {
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
 
     // Open Webhook, then Hide: the reload after it fails.
     const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
@@ -504,7 +504,7 @@ describe("Settings page", () => {
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {
