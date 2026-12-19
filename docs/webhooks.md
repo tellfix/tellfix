@@ -298,8 +298,8 @@ comments on reports, which Tellfix doesn't have yet.
   DevOps"}`, `{type: "linear", id: null, name: "Linear"}`,
   `{type: "shortcut", id: null, name: "Shortcut"}`, `{type: "gitlab", id:
   null, name: "GitLab"}`, `{type: "jira", id: null, name: "Jira"}`,
-  `{type: "clickup", id: null, name: "ClickUp"}` or `{type: "trello", id:
-  null, name: "Trello"}`.
+  `{type: "clickup", id: null, name: "ClickUp"}`, `{type: "trello", id:
+  null, name: "Trello"}` or `{type: "asana", id: null, name: "Asana"}`.
 - `change` for a feature is `{from, to, actor}`. The feature is `{id,
   projectId, title, description, status, requestCount, createdAt, updatedAt,
   links: {dashboard}}`.

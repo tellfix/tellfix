@@ -1189,7 +1189,7 @@ describe("issue send", () => {
   });
 
   it("takes one id and a tracker it knows", async () => {
-    for (const argv of [["issue", "send"], ["issue", "send", "i1", "i2"], ["issue", "send", "i1", "--to", "asana"]]) {
+    for (const argv of [["issue", "send"], ["issue", "send", "i1", "i2"], ["issue", "send", "i1", "--to", "carrier-pigeon"]]) {
       const io = loggedIn(fakeIo());
       expect(await run(argv, io)).toBe(EXIT.usage);
       expect(io.calls).toEqual([]);

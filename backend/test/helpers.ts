@@ -3,6 +3,7 @@ import type { BillingPeriod, PlanId, SubscriptionStatus, TeamRole } from "@tellf
 
 import { generateProjectKey } from "../src/lib/projectKey.ts";
 import type {
+  AsanaDestinationConfig,
   AzureDevopsDestinationConfig,
   ClickupDestinationConfig,
   TrelloDestinationConfig,
@@ -14,6 +15,7 @@ import type {
 } from "@tellfix/shared";
 
 import { hashToken, newToken } from "../src/auth/tokens.ts";
+import { sealWebhookSecret as sealAsanaWebhookSecret } from "../src/integrations/asana.ts";
 import { patExternalId } from "../src/integrations/azure-devops.ts";
 import { sealWebhookSecret } from "../src/integrations/clickup.ts";
 import { gitlabExternalId, gitlabLabel, sealGitlabCredentials } from "../src/integrations/gitlab.ts";
@@ -567,6 +569,58 @@ export function makeTrelloDestination(
     connectionId: conn.id,
     provider: "trello",
     config: { ...TRELLO_CONFIG, ...over.config },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** An Asana connection for the Team `userId` owns, its tokens sealed as the
+ *  callback seals them. The defaults are the fake's user and the tokens it
+ *  accepts (test/asana-fake.ts), good for an hour. */
+export async function makeAsanaConnection(
+  userId: string,
+  tokens: { accessToken?: string; refreshToken?: string; expiresAt?: number } = {},
+  externalId = "1100",
+) {
+  const identity = { teamId: await teamOf(userId), provider: "asana" as const, externalId };
+  return getStore().integrations.saveConnection({
+    ...identity,
+    label: "Ada Lovelace",
+    auth: "oauth",
+    credentials: await sealStoredTokens(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, identity, {
+      accessToken: tokens.accessToken ?? "as-access-1",
+      refreshToken: tokens.refreshToken ?? "as-refresh-1",
+      expiresAt: tokens.expiresAt ?? Date.now() + 3_600_000,
+    }),
+  });
+}
+
+/** The fake's Website project in the Fabrikam workspace, new tasks in Inbox. */
+export const ASANA_CONFIG: AsanaDestinationConfig = {
+  workspace: { id: "1001", name: "Fabrikam" },
+  project: { id: "2001", name: "Website" },
+  section: { id: "2101", name: "Inbox" },
+};
+
+export async function makeAsanaDestination(
+  projectId: string,
+  conn: { id: string; teamId: string; externalId: string },
+  over: { config?: Partial<AsanaDestinationConfig>; enabled?: boolean; webhook?: { id: string; key: string; secret: string } } = {},
+) {
+  const webhook = over.webhook && {
+    id: over.webhook.id,
+    key: over.webhook.key,
+    secret: await sealAsanaWebhookSecret(
+      { clientId: "", clientSecret: "", encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
+      { teamId: conn.teamId, provider: "asana", externalId: conn.externalId },
+      projectId,
+      over.webhook.secret,
+    ),
+  };
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "asana",
+    config: { ...ASANA_CONFIG, ...over.config, ...(webhook && { webhook }) },
     enabled: over.enabled ?? true,
   });
 }

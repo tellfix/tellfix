@@ -1,6 +1,7 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import type { ReactNode } from "react";
 
+import { formatShortcutHint, useShortcutMode } from "@/lib/keys";
 import { cn } from "@/lib/utils";
 
 /**
@@ -44,6 +45,14 @@ export function Tip({
   onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
+  const mode = useShortcutMode();
+  const formattedKeys = keys
+    ? keys
+        .split(" ")
+        .map((k) => (k.length === 1 ? formatShortcutHint(k, mode) : k))
+        .filter((k): k is string => Boolean(k))
+    : [];
+
   return (
     <TooltipPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
@@ -55,9 +64,9 @@ export function Tip({
           className="z-50 flex select-none items-center gap-2 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl"
         >
           {label}
-          {keys && (
+          {formattedKeys.length > 0 && (
             <span className="flex gap-1">
-              {keys.split(" ").map((k) => (
+              {formattedKeys.map((k) => (
                 <Kbd key={k}>{k}</Kbd>
               ))}
             </span>

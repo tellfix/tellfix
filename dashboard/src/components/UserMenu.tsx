@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
 import { cn, userInitial } from "../lib/utils";
+import { ShortcutModeRadioItems } from "./ShortcutModeMenu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -103,7 +104,8 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
             </Link>
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
+        <ShortcutModeRadioItems className="mt-2" />
+        <DropdownMenuItem className="mt-2" onSelect={() => void logout()}>
           <LogOut />
           Log out
         </DropdownMenuItem>

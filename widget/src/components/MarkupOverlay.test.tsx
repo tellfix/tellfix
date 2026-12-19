@@ -1,13 +1,16 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Mark } from "@tellfix/core";
+import { SHORTCUT_MODE_KEY, shortcutModePreference, type Mark } from "@tellfix/core";
+import { ShortcutModeContext } from "../lib/shortcut-mode.ts";
 import { MarkupOverlay } from "./MarkupOverlay.tsx";
 
 let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  shortcutModePreference().set("single");
+  localStorage.clear();
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -16,6 +19,9 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  shortcutModePreference().set("single");
+  localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 /** Arm the text tool, click the surface and type into the box that opens. */
@@ -218,6 +224,239 @@ describe("MarkupOverlay", () => {
     expect(onDone.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ kind: "blur", x: 15, y: 25, width: 100, height: 40 }),
     ]);
+  });
+
+  it("disables character tool and color shortcuts in off mode while keeping Escape, Cmd/Ctrl+Z, Backspace, and Delete active", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const onCancel = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={onCancel} />);
+    });
+
+    const surface = container.firstElementChild as HTMLElement;
+    const boxBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box"]')!;
+    const selectBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Select"]')!;
+    const colorBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Colour"]')!;
+    const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+
+    // Default single mode hints and aria-keyshortcuts
+    expect(boxBtn.getAttribute("title")).toBe("Box (r)");
+    expect(boxBtn.getAttribute("aria-keyshortcuts")).toBe("r");
+    expect(colorBtn.getAttribute("title")).toBe("Colour (c)");
+    expect(colorBtn.getAttribute("aria-keyshortcuts")).toBe("c");
+
+    // Open shortcuts popover and choose Off
+    act(() => shortcutsBtn.click());
+    const offRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
+      (b) => b.textContent?.trim() === "Off",
+    );
+    expect(offRadio).toBeTruthy();
+    act(() => offRadio?.click());
+
+    expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBe("off");
+    expect(boxBtn.getAttribute("title")).toBe("Box");
+    expect(boxBtn.getAttribute("aria-keyshortcuts")).toBeNull();
+    expect(colorBtn.getAttribute("title")).toBe("Colour");
+    expect(colorBtn.getAttribute("aria-keyshortcuts")).toBeNull();
+
+    const initialColor = colorBtn.querySelector("span")?.style.background;
+    // Pressing v, r, a, p, t, b, c does not switch tool or cycle color
+    for (const key of ["v", "a", "p", "t", "b", "c"]) {
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key }));
+      });
+    }
+    expect(boxBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(colorBtn.querySelector("span")?.style.background).toBe(initialColor);
+
+    // Draw two boxes, undo one with Cmd+Z, select remaining via button click and delete with Backspace/Delete
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 10, 10);
+    pointerAs(surface, "pointermove", mouse, 80, 60);
+    pointerAs(surface, "pointerup", mouse, 80, 60);
+
+    pointerAs(surface, "pointerdown", mouse, 100, 100);
+    pointerAs(surface, "pointermove", mouse, 180, 160);
+    pointerAs(surface, "pointerup", mouse, 180, 160);
+
+    const overlaySvg = surface.querySelector(":scope > svg");
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
+
+    // Cmd+Z still undoes
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
+
+    // Select via toolbar button and delete with Delete key
+    act(() => selectBtn.click());
+    pointerAs(surface, "pointerdown", mouse, 10, 30);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete" }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(0);
+
+    // Escape still cancels
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires Alt modifier in alt mode (including macOS Option codes) and updates hints", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+
+    const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+    act(() => shortcutsBtn.click());
+    const altRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
+      (b) => b.textContent?.trim() === "Alt + key",
+    );
+    act(() => altRadio?.click());
+
+    const boxBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box"]')!;
+    const arrowBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Arrow"]')!;
+    const colorBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Colour"]')!;
+
+    expect(boxBtn.getAttribute("title")).toBe("Box (Alt+R)");
+    expect(boxBtn.getAttribute("aria-keyshortcuts")).toBe("Alt+R");
+    expect(colorBtn.getAttribute("title")).toBe("Colour (Alt+C)");
+    expect(colorBtn.getAttribute("aria-keyshortcuts")).toBe("Alt+C");
+
+    const initialColor = colorBtn.querySelector("span")?.style.background;
+
+    // Unmodified presses do nothing
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "c" }));
+    });
+    expect(boxBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(arrowBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(colorBtn.querySelector("span")?.style.background).toBe(initialColor);
+
+    // Alt+A (macOS Option+A produces "å" with code "KeyA") switches to Arrow
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "å", code: "KeyA", altKey: true }));
+    });
+    expect(arrowBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Alt+C cycles colour
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "ç", code: "KeyC", altKey: true }));
+    });
+    expect(colorBtn.querySelector("span")?.style.background).not.toBe(initialColor);
+  });
+
+  it("persists shortcut mode across remounts and degrades cleanly when localStorage throws", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+
+    const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+    act(() => shortcutsBtn.click());
+    const offRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
+      (b) => b.textContent?.trim() === "Off",
+    );
+    act(() => offRadio?.click());
+    expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBe("off");
+
+    // Remount and verify preference persisted
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const remountedBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+    expect(remountedBtn.getAttribute("aria-label")).toBe("Keyboard shortcuts: Off");
+
+    // Simulate storage throwing (private mode / sandboxed iframe)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+
+    act(() => remountedBtn.click());
+    const altRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
+      (b) => b.textContent?.trim() === "Alt + key",
+    );
+    expect(() => {
+      act(() => altRadio?.click());
+    }).not.toThrow();
+    expect(remountedBtn.getAttribute("aria-label")).toBe("Keyboard shortcuts: Alt + key");
+  });
+
+  it("keeps the mode in the store it is given, the project's own", () => {
+    const project = shortcutModePreference("pk_markup");
+    act(() => {
+      root.render(
+        <ShortcutModeContext.Provider value={project}>
+          <MarkupOverlay onDone={() => {}} onCancel={() => {}} />
+        </ShortcutModeContext.Provider>,
+      );
+    });
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!.click());
+    const off = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
+      (b) => b.textContent?.trim() === "Off",
+    );
+    act(() => off?.click());
+    expect(localStorage.getItem("tellfix:shortcut-mode:pk_markup")).toBe("off");
+    expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBeNull();
+    expect(shortcutModePreference().get()).toBe("single");
+    project.set("single");
+  });
+
+  it("ignores tool keys typed into a field, in a shadow root too, or composed by an IME", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const arrow = container.querySelector<HTMLButtonElement>('button[aria-label="Arrow"]')!;
+    const host = document.createElement("div");
+    container.appendChild(host);
+    const input = document.createElement("input");
+    host.attachShadow({ mode: "open" }).appendChild(input);
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", isComposing: true }));
+    });
+    expect(arrow.getAttribute("aria-pressed")).toBe("false");
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    });
+    expect(arrow.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens the shortcuts menu on the mode in use and moves between modes with the arrow keys", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+    expect(toggle.getAttribute("aria-haspopup")).toBe("menu");
+    act(() => toggle.click());
+    const menu = container.querySelector<HTMLElement>('[role="menu"][aria-label="Keyboard shortcuts"]')!;
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(items.map((b) => b.textContent?.trim())).toEqual(["Single keys", "Alt + key", "Off"]);
+    expect(document.activeElement).toBe(items[0]);
+    expect(items.map((b) => b.tabIndex)).toEqual([0, -1, -1]);
+
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    press("ArrowDown");
+    expect(document.activeElement).toBe(items[1]);
+    press("End");
+    expect(document.activeElement).toBe(items[2]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(items[0]);
+    press("ArrowUp");
+    expect(document.activeElement).toBe(items[2]);
+    // moving isn't choosing
+    expect(toggle.getAttribute("aria-label")).toBe("Keyboard shortcuts: Single keys");
   });
 
   it("supports redo via Cmd/Ctrl+Shift+Z, Ctrl+Y, and the Redo button, and clears redo on new marks", () => {
