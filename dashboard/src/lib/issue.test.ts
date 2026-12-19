@@ -11,6 +11,8 @@ import {
   placeLine,
   issueTitle,
   matchesIssue,
+  matchesSearch,
+  narrowsSearch,
   newestFirst,
   pageLabel,
   importanceLabel,
@@ -172,6 +174,18 @@ describe("pageLabel", () => {
   });
 });
 
+describe("narrowsSearch", () => {
+  it("is true only when every word of the earlier search sits inside one of the later", () => {
+    expect(narrowsSearch("", "anything")).toBe(true);
+    expect(narrowsSearch("check", "checkout")).toBe(true);
+    expect(narrowsSearch("check", "checkout error")).toBe(true);
+    expect(narrowsSearch("Check ERR", "checkout error")).toBe(true);
+    expect(narrowsSearch("checkout", "check")).toBe(false);
+    expect(narrowsSearch("checkout", "")).toBe(false);
+    expect(narrowsSearch("checkout error", "checkout")).toBe(false);
+  });
+});
+
 describe("matchesIssue", () => {
   const issue = {
     text: "The save button is dead",
@@ -202,6 +216,12 @@ describe("matchesIssue", () => {
     expect(matchesIssue(fromClinic, "201 8842")).toBe(true);
     expect(matchesIssue(fromClinic, "acme vet")).toBe(true);
     expect(matchesIssue(fromClinic, "clinic")).toBe(false);
+  });
+
+  it("matches every word in any order, as the API searches", () => {
+    expect(matchesIssue(issue, "dead save")).toBe(true);
+    expect(matchesIssue(issue, "  save   DANA777 ")).toBe(true);
+    expect(matchesIssue(issue, "save checkout")).toBe(false);
   });
 
   it("matches everything on an empty or whitespace query", () => {
@@ -355,9 +375,7 @@ describe("indexIssue", () => {
     for (const sample of samples) {
       const indexed = indexIssue(sample);
       for (const query of queries) {
-        const q = query.trim().toLowerCase();
-        const indexedMatch = !q || indexed.searchHaystack.includes(q);
-        expect(indexedMatch).toBe(matchesIssue(sample, query));
+        expect(matchesSearch(indexed.searchHaystack, query)).toBe(matchesIssue(sample, query));
       }
     }
   });

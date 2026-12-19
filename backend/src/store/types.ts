@@ -117,6 +117,12 @@ export interface ProjectRecord {
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
   sendResolutionEmail: boolean;
+  /** Show "Fixed since you reported it" in the widget, on the reporter's next
+   *  visit after a bug report their browser sent is resolved. */
+  showFixedNotice: boolean;
+  /** The project's own words for a resolved report, in the resolution email
+   *  and the widget's fixed notice. Plain text; null for none. */
+  resolutionMessage: string | null;
   /** Team email addresses alerted when a new report arrives (max 20). */
   teamAlertEmails: string[];
   createdAt: Date;
@@ -151,6 +157,8 @@ export type NewProject = Omit<
   | "emailCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
+  | "showFixedNotice"
+  | "resolutionMessage"
   | "teamAlertEmails"
   | "installOkOrigin"
   | "installOkAt"
@@ -161,6 +169,8 @@ export type NewProject = Omit<
   emailCapture?: EmailCaptureMode;
   sendReceiptEmail?: boolean;
   sendResolutionEmail?: boolean;
+  showFixedNotice?: boolean;
+  resolutionMessage?: string | null;
   teamAlertEmails?: string[];
 };
 
@@ -472,6 +482,9 @@ export interface ProjectStore {
       emailCapture?: EmailCaptureMode;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
+      showFixedNotice?: boolean;
+      /** null clears it. */
+      resolutionMessage?: string | null;
       teamAlertEmails?: string[];
     },
   ): Promise<ProjectRecord | null>;
@@ -543,6 +556,9 @@ export interface IssueStore {
   listForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueRecord[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
+  /** How many of the project's issues that match the filter are in each
+   *  status (every status listed, 0 for none): one read, not one per status. */
+  countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[]): Promise<Map<string, number>>;

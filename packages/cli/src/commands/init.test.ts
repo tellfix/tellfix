@@ -23,6 +23,8 @@ function project(id: string, name: string, key: Project["key"]): Project {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
   };
 }

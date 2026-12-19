@@ -40,6 +40,10 @@ export const projects = pgTable("projects", {
   sendReceiptEmail: boolean("send_receipt_email").notNull().default(false),
   // Automated resolution email sent to reporters when an issue is resolved.
   sendResolutionEmail: boolean("send_resolution_email").notNull().default(false),
+  // "Fixed since you reported it" in the widget, on the reporter's next visit.
+  showFixedNotice: boolean("show_fixed_notice").notNull().default(false),
+  // The project's own words for a resolved report (email and widget notice).
+  resolutionMessage: text("resolution_message"),
   // Team alert email recipients notified when a new report arrives (max 20).
   teamAlertEmails: jsonb("team_alert_emails")
     .$type<string[]>()
