@@ -31,9 +31,23 @@ export const create = serverMutation({
     emailCapture: v.optional(emailCaptureMode),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
+    showFixedNotice: v.optional(v.boolean()),
+    resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),
   },
-  handler: async (ctx, { allowedApps, emailCapture, sendReceiptEmail, sendResolutionEmail, teamAlertEmails, ...input }) => {
+  handler: async (
+    ctx,
+    {
+      allowedApps,
+      emailCapture,
+      sendReceiptEmail,
+      sendResolutionEmail,
+      showFixedNotice,
+      resolutionMessage,
+      teamAlertEmails,
+      ...input
+    },
+  ) => {
     const taken = await ctx.db
       .query("projects")
       .withIndex("by_key", (q) => q.eq("key", input.key))
@@ -45,6 +59,8 @@ export const create = serverMutation({
       emailCapture: emailCapture ?? ("off" as const),
       sendReceiptEmail: sendReceiptEmail ?? false,
       sendResolutionEmail: sendResolutionEmail ?? false,
+      showFixedNotice: showFixedNotice ?? false,
+      resolutionMessage: resolutionMessage ?? null,
       teamAlertEmails: teamAlertEmails ?? [],
       id: crypto.randomUUID(),
       createdAt: Date.now(),
@@ -88,11 +104,26 @@ export const update = serverMutation({
     emailCapture: v.optional(emailCaptureMode),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
+    showFixedNotice: v.optional(v.boolean()),
+    resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),
   },
   handler: async (
     ctx,
-    { id, name, allowedOrigins, allowedApps, sentryOrg, aiKey, emailCapture, sendReceiptEmail, sendResolutionEmail, teamAlertEmails },
+    {
+      id,
+      name,
+      allowedOrigins,
+      allowedApps,
+      sentryOrg,
+      aiKey,
+      emailCapture,
+      sendReceiptEmail,
+      sendResolutionEmail,
+      showFixedNotice,
+      resolutionMessage,
+      teamAlertEmails,
+    },
   ) => {
     const row = await ctx.db
       .query("projects")
@@ -108,6 +139,8 @@ export const update = serverMutation({
       ...(emailCapture !== undefined && { emailCapture }),
       ...(sendReceiptEmail !== undefined && { sendReceiptEmail }),
       ...(sendResolutionEmail !== undefined && { sendResolutionEmail }),
+      ...(showFixedNotice !== undefined && { showFixedNotice }),
+      ...(resolutionMessage !== undefined && { resolutionMessage }),
       ...(teamAlertEmails !== undefined && { teamAlertEmails }),
     });
     const updated = await ctx.db.get(row._id);

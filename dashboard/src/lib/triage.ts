@@ -44,10 +44,20 @@ export const closeReasonLabel = (r: IssueCloseReason): string =>
 /** The Reports page's triage views. Inbox is what nobody has looked at yet;
  *  Done holds both outcomes, fixed and not acted on. */
 export const TRIAGE_TABS = [
-  { key: "inbox", label: "Inbox", match: (i: Issue) => i.status === "new" },
-  { key: "open", label: "Open", match: (i: Issue) => i.status === "open" || i.status === "in_progress" },
-  { key: "done", label: "Done", match: (i: Issue) => i.status === "resolved" || i.status === "closed" },
-  { key: "all", label: "All", match: () => true },
+  { key: "inbox", label: "Inbox", statuses: ["new"] as const, match: (i: Issue) => i.status === "new" },
+  {
+    key: "open",
+    label: "Open",
+    statuses: ["open", "in_progress"] as const,
+    match: (i: Issue) => i.status === "open" || i.status === "in_progress",
+  },
+  {
+    key: "done",
+    label: "Done",
+    statuses: ["resolved", "closed"] as const,
+    match: (i: Issue) => i.status === "resolved" || i.status === "closed",
+  },
+  { key: "all", label: "All", statuses: undefined, match: () => true },
 ] as const;
 
 export type TriageTabKey = (typeof TRIAGE_TABS)[number]["key"];

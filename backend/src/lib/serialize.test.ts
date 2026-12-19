@@ -52,6 +52,8 @@ describe("toProject", () => {
       emailCapture: "off",
       sendReceiptEmail: false,
       sendResolutionEmail: false,
+      showFixedNotice: false,
+      resolutionMessage: null,
       teamAlertEmails: [],
       createdAt: new Date("2024-01-01T00:00:00Z"),
     };
@@ -66,6 +68,8 @@ describe("toProject", () => {
       emailCapture: "off",
       sendReceiptEmail: false,
       sendResolutionEmail: false,
+      showFixedNotice: false,
+      resolutionMessage: null,
       teamAlertEmails: [],
       team,
       createdAt: "2024-01-01T00:00:00.000Z",

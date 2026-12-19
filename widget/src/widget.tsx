@@ -10,7 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
-import type { Tellfix } from "@tellfix/core";
+import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
@@ -126,8 +126,6 @@ export function TellfixWidget({
   const { isOpen, open } = useTellfixWidget();
   const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
-  if (!wanted && (isOpen || ownLauncher)) setWanted(true);
-
   const [moved, setMoved] = useState<Position | null>(loadCorner);
   const movable = draggable && launcher;
   const corner = movable ? (moved ?? position) : position;
@@ -141,6 +139,27 @@ export function TellfixWidget({
   );
 
   const access = useAccess(tellfix);
+  // "Fixed since you reported it", asked once per instance, and only on a
+  // page view that gets the widget, for a user who hasn't opted out. The UI
+  // dismisses it once it is on screen, so the next page doesn't repeat it.
+  // `widget.js` may have asked already, and hands over what it heard.
+  const tells = !optIn || enabled;
+  const [fixed, setFixed] = useState<FixedReports | null>(handoff?.fixed ?? null);
+  const asked = handoff?.fixed !== undefined;
+  useEffect(() => {
+    if (!tellfix || !access.show || !tells || asked) return;
+    let live = true;
+    void tellfix.fixedReports().then((found) => {
+      if (live && found) setFixed(found);
+    });
+    return () => {
+      live = false;
+    };
+  }, [tellfix, access.show, tells, asked]);
+  const clearFixed = useCallback(() => setFixed(null), []);
+  const notice = tells ? fixed : null;
+  // The notice is drawn by the UI, so a fixed report loads it too.
+  if (!wanted && (isOpen || ownLauncher || notice)) setWanted(true);
 
   if (!tellfix || !host || !access.show) return null;
 
@@ -178,6 +197,8 @@ export function TellfixWidget({
         caption={caption}
         emailCapture={emailCapture ?? access.emailCapture ?? "off"}
         reviewerEmail={access.reviewerEmail}
+        fixed={notice}
+        onFixedClose={clearFixed}
         draftScope={optInScope ?? "default"}
       />
       </ShortcutModeContext.Provider>

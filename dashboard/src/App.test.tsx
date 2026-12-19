@@ -31,6 +31,8 @@ const PROJECT_1: Project = {
   emailCapture: "off",
   sendReceiptEmail: false,
   sendResolutionEmail: false,
+  showFixedNotice: false,
+  resolutionMessage: null,
   teamAlertEmails: [],
   issueCount: 1,
   featureRequestCount: 0,

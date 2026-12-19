@@ -111,6 +111,11 @@ come from the browser's Event Timing API, which also keeps the ones from
 before `init()` ran; Safari has none, and sends none. `slowInteractions: false`
 turns it off.
 
+When the project turns on **Show fixed notice in the widget**, a bug report
+sent from this browser that is later resolved shows "Fixed since you reported
+it" in the widget on the next visit. The widget keeps the ids of the last 20
+bug reports it sent in `localStorage` to ask about them.
+
 On a server there is no page, so `init()` returns a handle that does nothing.
 Code that runs in both places (a Nuxt plugin, a SvelteKit layout) can call it
 as it is. A call with no `projectKey` logs an error and returns the same

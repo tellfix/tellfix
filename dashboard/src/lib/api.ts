@@ -27,9 +27,11 @@ import type {
   Issue,
   IssueComment,
   IssueEvent,
+  IssueCounts,
   IssueShare,
   IssueSharePatch,
   IssueShareState,
+  IssueStatus,
   IssueTriagePatch,
   GitlabProject,
   JiraIssueType,
@@ -53,6 +55,7 @@ import type {
   ClickupRef,
   ClickupTag,
   TrelloLabel,
+  AsanaRef,
   TrelloRef,
   ReceivedInvite,
   SignInOptions,
@@ -179,34 +182,50 @@ async function send(path: string, init?: RequestInit, { redirects = true } = {})
 /** How many reports one request reads: the most the API serves at once. */
 export const ISSUE_PAGE_SIZE = 100;
 
+/** One page of a project's reports, newest first, along with its next cursor
+ *  and total matching count (reported on the first page). */
+export interface IssuePage {
+  issues: Issue[];
+  next: string | null;
+  total: number | null;
+}
+
+export interface ListIssuesPageOptions {
+  kind?: Issue["kind"];
+  status?: readonly IssueStatus[];
+  q?: string;
+  cursor?: string;
+  limit?: number;
+  assigneeId?: string;
+  tagId?: string;
+  unresolved?: boolean;
+  signal?: AbortSignal;
+  redirects?: boolean;
+}
+
 /** One page of a project's reports, newest first, and the cursor of the next
  *  page when there is one. */
 async function listIssuesPage(
   id: string,
-  {
-    kind,
-    cursor,
-    assigneeId,
-    tagId,
-    unresolved,
-    redirects,
-  }: {
-    kind?: Issue["kind"];
-    cursor?: string;
-    assigneeId?: string;
-    tagId?: string;
-    unresolved?: boolean;
-    redirects?: boolean;
-  },
-): Promise<{ issues: Issue[]; next: string | null }> {
-  const query = new URLSearchParams({ limit: String(ISSUE_PAGE_SIZE) });
+  { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
+): Promise<IssuePage> {
+  const query = new URLSearchParams({ limit: String(limit ?? ISSUE_PAGE_SIZE) });
   if (kind) query.set("kind", kind);
+  if (status?.length) query.set("status", status.join(","));
+  const trimmed = q?.trim();
+  if (trimmed) query.set("q", trimmed);
   if (cursor) query.set("cursor", cursor);
   if (assigneeId) query.set("assigneeId", assigneeId);
   if (tagId) query.set("tagId", tagId);
   if (unresolved !== undefined) query.set("unresolved", String(unresolved));
-  const res = await send(`/api/projects/${id}/issues?${query}`, undefined, { redirects });
-  return { issues: (await res.json()) as Issue[], next: res.headers.get("X-Next-Cursor") };
+  const res = await send(`/api/projects/${id}/issues?${query}`, signal ? { signal } : undefined, { redirects });
+  const rawTotal = res.headers.get("X-Total-Count");
+  const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
+  return {
+    issues: (await res.json()) as Issue[],
+    next: res.headers.get("X-Next-Cursor"),
+    total: Number.isFinite(parsedTotal) ? parsedTotal : null,
+  };
 }
 
 /** Every report of a project (or only its bugs, or only its feature requests),
@@ -287,12 +306,19 @@ export const api = {
       emailCapture?: EmailCaptureMode;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
+      showFixedNotice?: boolean;
+      resolutionMessage?: string | null;
       teamAlertEmails?: string[];
     },
   ) =>
     req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
+  listIssuesPage,
   listIssues,
+  /** How many of a project's reports are in each status, and in all, with the
+   *  list's filters: the Reports tabs' counts, in one read. */
+  issueCounts: (id: string, { kind }: { kind?: Issue["kind"] } = {}) =>
+    req<IssueCounts>(`/api/projects/${id}/issues/counts${kind ? `?kind=${kind}` : ""}`),
   getIssue: (id: string, opts?: RequestOpts) => req<Issue>(`/api/issues/${id}`, undefined, opts),
   /** Open reports that look like the same problem, most alike first. */
   getSimilarIssues: (id: string) => req<SimilarIssue[]>(`/api/issues/${id}/similar`),
@@ -445,6 +471,18 @@ export const api = {
     req<TrelloRef[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/lists`),
   trelloLabels: (connectionId: string, boardId: string) =>
     req<TrelloLabel[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/labels`),
+  /** Returns Asana's authorize url to send the browser to. */
+  startAsanaInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/asana/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What an Asana connection offers the destination pickers.
+  asanaWorkspaces: (connectionId: string) => req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces`),
+  asanaProjects: (connectionId: string, workspaceId: string) =>
+    req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces/${encodeURIComponent(workspaceId)}/projects`),
+  asanaSections: (connectionId: string, projectId: string) =>
+    req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-projects/${encodeURIComponent(projectId)}/sections`),
   /** Returns Slack's authorize url to send the browser to. */
   startSlackInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/slack/install", {

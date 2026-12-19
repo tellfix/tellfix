@@ -1,7 +1,8 @@
-import type { BackendModule, Issue, Me, Project, ReceivedInvite } from "@tellfix/shared";
+import type { BackendModule, Issue, IssueStatus, Me, Project, ReceivedInvite } from "@tellfix/shared";
 
-import { ApiError, api, handleAuthStatus } from "./api";
+import { ApiError, api, handleAuthStatus, type IssuePage, type ListIssuesPageOptions } from "./api";
 import { modulesFrom } from "./modules";
+import { TRIAGE_TABS, type TriageTabKey } from "./triage";
 
 /**
  * Short-lived in-memory boot prefetch and project cache, modeled on
@@ -35,6 +36,7 @@ let knownModules: ReadonlySet<BackendModule> | null = null;
 let generation = 0;
 
 const issueListEntries = new Map<string, IssueListEntry>();
+const issuePageEntries = new Map<string, CacheEntry<IssuePage>>();
 const issueDetailEntries = new Map<string, CacheEntry<Issue>>();
 
 function isFresh(at: number, now: number): boolean {
@@ -63,6 +65,15 @@ function sweepMap<T extends { at: number }>(map: Map<string, T>, now: number): v
  *  before `/api/me` resolves (matching Tellfix's default `features` module). */
 export function defaultIssueKind(): Issue["kind"] | undefined {
   return knownModules === null || knownModules.has("features") ? "bug" : undefined;
+}
+
+/** Status filter expected by `Reports` on the next route load: defaults to
+ *  `"inbox"` (`["new"]`) before `/api/me` resolves (matching Tellfix's default
+ *  `triage` module), or `undefined` when `triage` is known to be disabled. */
+export function defaultIssueStatuses(tab?: TriageTabKey | null): readonly IssueStatus[] | undefined {
+  if (knownModules !== null && !knownModules.has("triage")) return undefined;
+  const activeTab: TriageTabKey = tab ?? "inbox";
+  return (TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0]).statuses;
 }
 
 /** Starts a non-redirecting `/api/me` prefetch unless one is already fresh. */
@@ -288,6 +299,77 @@ export function consumeIssues(
   return api.listIssues(projectId, opts);
 }
 
+function issuePageKey(
+  projectId: string,
+  opts: Pick<
+    ListIssuesPageOptions,
+    "kind" | "status" | "q" | "cursor" | "limit" | "assigneeId" | "tagId" | "unresolved"
+  >,
+): string {
+  return JSON.stringify([
+    projectId,
+    opts.kind ?? null,
+    opts.status ? [...opts.status] : null,
+    opts.q?.trim() || null,
+    opts.cursor ?? null,
+    opts.limit ?? null,
+    opts.assigneeId ?? null,
+    opts.tagId ?? null,
+    opts.unresolved ?? null,
+  ]);
+}
+
+/** Starts a non-redirecting single-page `api.listIssuesPage` prefetch unless
+ *  one for the same query is still on its way. One that already answered is
+ *  replaced, not reused: nobody took it, so it may be from before a change. */
+export function prefetchIssuesPage(
+  projectId: string,
+  opts: Omit<ListIssuesPageOptions, "redirects" | "signal"> = {},
+  now = Date.now(),
+): void {
+  sweepMap(issuePageEntries, now);
+  const key = issuePageKey(projectId, opts);
+  const existing = issuePageEntries.get(key);
+  if (existing && !existing.settled && isFresh(existing.at, now)) return;
+
+  const entry: CacheEntry<IssuePage> = {
+    at: now,
+    promise: api.listIssuesPage(projectId, { ...opts, redirects: false }),
+  };
+  issuePageEntries.set(key, entry);
+  entry.promise.then(
+    (page) => {
+      entry.settled = true;
+      if (issuePageEntries.get(key) === entry) entry.value = page;
+    },
+    () => {
+      entry.settled = true;
+      if (issuePageEntries.get(key) === entry) issuePageEntries.delete(key);
+    },
+  );
+  swallowUnhandled(entry.promise);
+}
+
+/** Consumes a matching prefetched `listIssuesPage` promise once (evicting via
+ *  microtask so StrictMode double-effects share it while later navigations
+ *  fetch fresh), or calls `api.listIssuesPage` directly. */
+export function consumeIssuesPage(
+  projectId: string,
+  opts: Omit<ListIssuesPageOptions, "redirects"> = {},
+  now = Date.now(),
+): Promise<IssuePage> {
+  const key = issuePageKey(projectId, opts);
+  const entry = issuePageEntries.get(key);
+  if (entry && isFresh(entry.at, now)) {
+    queueMicrotask(() => {
+      if (issuePageEntries.get(key) === entry) issuePageEntries.delete(key);
+    });
+    return entry.promise.catch(rethrowWithRedirects);
+  }
+  issuePageEntries.delete(key);
+  return api.listIssuesPage(projectId, opts);
+}
+
 /** Starts a non-redirecting `api.getIssue` prefetch unless one for the same
  *  report is still on its way. One that already answered is replaced: nobody
  *  took it, and the report may have been triaged since. */
@@ -340,6 +422,7 @@ export function forgetBootIssue(id: string): void {
  *  or its undo) the list it would show was read before. */
 export function forgetIssueLists(): void {
   issueListEntries.clear();
+  issuePageEntries.clear();
 }
 
 /** Drops the project list, so the next screen to need it fetches it again: for
@@ -356,5 +439,6 @@ export function clearBootCache(): void {
   projectsEntry = undefined;
   knownModules = null;
   issueListEntries.clear();
+  issuePageEntries.clear();
   issueDetailEntries.clear();
 }

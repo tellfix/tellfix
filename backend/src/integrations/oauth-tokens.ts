@@ -9,7 +9,7 @@ import type { ConnectionRecord, IntegrationStore } from "../store/types.ts";
 
 // Short-lived OAuth tokens kept on a connection, for any tool whose access
 // token expires and whose refresh token is used up refreshing it (Jira and
-// Trello, and Linear the same way). What is stored is a JSON object with at least the
+// Trello, and Linear and Asana the same way). What is stored is a JSON object with at least the
 // token pair, sealed like any connection's credentials; a tool keeps what
 // else it needs beside them (Jira: the site and its webhook).
 //

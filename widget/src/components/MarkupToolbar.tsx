@@ -187,7 +187,7 @@ export function MarkupToolbar({
               aria-pressed={!disabled && t === tool}
               disabled={disabled}
               onClick={() => onTool(t)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
+              className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
                 !disabled && t === tool
                   ? "bg-brand text-on-brand"
                   : "text-default hover:bg-interactive-hover hover:text-emphasis"
@@ -215,7 +215,7 @@ export function MarkupToolbar({
               setShortcutsOpen(false);
               setPickerOpen((o) => !o);
             }}
-            className="flex h-9 w-9 items-center justify-center rounded-xl outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
+            className="flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <span
               className="h-5 w-5 rounded-full border border-default"
@@ -237,7 +237,7 @@ export function MarkupToolbar({
                     onColor(c);
                     setPickerOpen(false);
                   }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus ${
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
                     c === color ? "bg-interactive-hover" : ""
                   }`}
                 >
@@ -280,7 +280,7 @@ export function MarkupToolbar({
               setPickerOpen(false);
               setShortcutsOpen((o) => !o);
             }}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus ${
+            className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
               shortcutsOpen
                 ? "bg-interactive-hover text-emphasis"
                 : shortcutMode === "off"
@@ -316,7 +316,7 @@ export function MarkupToolbar({
                     setShortcutsOpen(false);
                     shortcutsToggleRef.current?.focus();
                   }}
-                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus ${
+                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
                     m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
                   }`}
                 >
@@ -338,7 +338,7 @@ export function MarkupToolbar({
         <button
           type="button"
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
         >
           Next
         </button>
@@ -371,7 +371,7 @@ function IconButton({
       disabled={disabled}
       data-autofocus={autoFocusTarget ? "" : undefined}
       onClick={onClick}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-default focus-ring hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

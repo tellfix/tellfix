@@ -1,4 +1,5 @@
 import {
+  asanaTasks,
   azureDevopsWorkItems,
   clickupTasks,
   discordMessages,
@@ -19,6 +20,7 @@ import {
 import type { IntegrationProvider } from "@tellfix/shared";
 
 import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
+import { asanaAccess, tasksOptions as asanaTasksOptions, type AsanaSettings } from "./asana.ts";
 import { openChatEndpoint } from "./chat.ts";
 import { authFor, workItemsOptions, type AzureDevopsSettings } from "./azure-devops.ts";
 import { tasksOptions, type ClickupSettings } from "./clickup.ts";
@@ -59,10 +61,12 @@ export interface IntegrationsOptions {
   gitlab?: GitlabSettings;
   jira?: JiraSettings;
   trello?: TrelloSettings;
+  asana?: AsanaSettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
- *  its own address, where a Trello card's webhook calls back. */
+ *  its own address, where a Trello card's webhook calls back and what
+ *  Asana wants named when a token is refreshed. */
 export interface IntegrationsContext {
   publicUrl: string;
 }
@@ -80,13 +84,14 @@ export interface Integrations {
   readonly gitlab: GitlabSettings | null;
   readonly jira: JiraSettings | null;
   readonly trello: TrelloSettings | null;
+  readonly asana: AsanaSettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
   configured(provider: IntegrationProvider): boolean;
   /** Throws when GitHub isn't configured. */
   githubApp(): GithubApp;
   /** The `Destination` that sends to a stored destination, as its connection.
    *  Throws when the connection's credentials can't be read. `store` keeps
-   *  the tokens a Linear, gitlab.com, Jira or Trello connection refreshes on the way
+   *  the tokens a Linear, gitlab.com, Jira, Trello or Asana connection refreshes on the way
    *  (and Jira hands a refresh to the Team's other sites signed in with it). */
   destinationFor(
     dest: DestinationRecord,
@@ -116,6 +121,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const gitlab = options.gitlab ?? null;
   const jira = options.jira ?? null;
   const trello = options.trello ?? null;
+  const asana = options.asana ?? null;
   let app: GithubApp | null = null;
 
   const integrations: Integrations = {
@@ -129,6 +135,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     gitlab,
     jira,
     trello,
+    asana,
     configured(provider) {
       switch (provider) {
         case "github":
@@ -157,6 +164,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return jira !== null;
         case "trello":
           return trello !== null;
+        case "asana":
+          return asana !== null;
       }
     },
     githubApp() {
@@ -239,6 +248,13 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Linear's are.
           const access = await trelloAccess(trello, store, conn);
           return trelloCards(cardsOptions(trello, context.publicUrl, conn, dest.config, access.token));
+        }
+        case "asana": {
+          if (!asana) throw new Error("Asana is not configured");
+          if (!context) throw new Error("Asana needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await asanaAccess(asana, store, context.publicUrl, conn);
+          return asanaTasks(asanaTasksOptions(asana, dest.config, access.token));
         }
       }
     },

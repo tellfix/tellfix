@@ -32,6 +32,17 @@ vi.mock("../lib/api", () => ({
   api: {
     listProjects: () => listProjectsMock(),
     listIssues: () => listIssuesMock(),
+    listIssuesPage: async () => {
+      const issues = await listIssuesMock();
+      return { issues, next: null, total: issues.length };
+    },
+    issueCounts: async () => {
+      const byStatus = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+      for (const issue of await listIssuesMock()) byStatus[issue.status] += 1;
+      return { byStatus, total: Object.values(byStatus).reduce((a, b) => a + b, 0) };
+    },
+    listProjectTags: () => Promise.resolve([]),
+    listMembers: () => Promise.resolve([]),
     getIssue: () => getIssueMock(),
     getIssueActivity: () => getEventsMock(),
     getSimilarIssues: () => Promise.resolve([]),
@@ -68,6 +79,8 @@ const project: Project = {
   teamAlertEmails: [],
   issueCount: 2,
   featureRequestCount: 0,
+  showFixedNotice: false,
+  resolutionMessage: null,
 };
 
 function makeIssue(id: string, status: Issue["status"] = "new"): Issue {

@@ -7,6 +7,8 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
 const MAX_TEAM_ALERT_EMAILS = 20;
+/** The backend's limit (RESOLUTION_MESSAGE_MAX). */
+const RESOLUTION_MESSAGE_MAX = 1000;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const CAPTURE_OPTIONS: Array<{ value: EmailCaptureMode; label: string }> = [
@@ -32,19 +34,32 @@ export function NotificationsEditor({
   onChange: (next: Project) => void;
 }) {
   const [input, setInput] = useState("");
+  const [message, setMessage] = useState(project.resolutionMessage ?? "");
+  const messageDirty = message.trim() !== (project.resolutionMessage ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const atLimit = project.teamAlertEmails.length >= MAX_TEAM_ALERT_EMAILS;
 
   async function patch(
-    body: Partial<Pick<Project, "emailCapture" | "sendReceiptEmail" | "sendResolutionEmail" | "teamAlertEmails">>,
+    body: Partial<
+      Pick<
+        Project,
+        | "emailCapture"
+        | "sendReceiptEmail"
+        | "sendResolutionEmail"
+        | "showFixedNotice"
+        | "resolutionMessage"
+        | "teamAlertEmails"
+      >
+    >,
   ) {
     setSaving(true);
     setError(null);
     try {
       const updated = await api.updateProject(project.id, body);
       onChange(updated);
+      if (body.resolutionMessage !== undefined) setMessage(updated.resolutionMessage ?? "");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -104,7 +119,7 @@ export function NotificationsEditor({
                 onClick={() => {
                   if (!active) void patch({ emailCapture: option.value });
                 }}
-                className={`rounded-md px-3 py-1 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 ${
+                className={`rounded-md px-3 py-1 text-xs focus-ring disabled:opacity-50 ${
                   active
                     ? "bg-brand font-bold text-on-brand"
                     : "text-muted hover:text-emphasis"
@@ -136,6 +151,47 @@ export function NotificationsEditor({
           disabled={!admin || saving}
           onChange={(sendResolutionEmail) => void patch({ sendResolutionEmail })}
         />
+
+        <ToggleRow
+          label="Show fixed notice in the widget"
+          description={'Say "Fixed since you reported it" on the reporter\'s next visit'}
+          checked={project.showFixedNotice}
+          disabled={!admin || saving}
+          onChange={(showFixedNotice) => void patch({ showFixedNotice })}
+        />
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void patch({ resolutionMessage: message.trim() || null });
+          }}
+        >
+          <label className="block text-sm text-emphasis" htmlFor={`resolution-message-${project.id}`}>
+            Message when resolved
+          </label>
+          <p className="mt-0.5 text-xs text-muted">
+            Added to the resolution email. The fixed notice shows it in place of its own words.
+          </p>
+          <textarea
+            id={`resolution-message-${project.id}`}
+            value={message}
+            maxLength={RESOLUTION_MESSAGE_MAX}
+            rows={3}
+            disabled={!admin || saving}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              setError(null);
+            }}
+            className="mt-2 block w-full resize-y rounded-md border border-interactive bg-background px-3 py-2 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50"
+          />
+          {admin && (
+            <div className="mt-2 flex justify-end">
+              <Button type="submit" variant="outline" size="sm" disabled={saving || !messageDirty}>
+                Save message
+              </Button>
+            </div>
+          )}
+        </form>
       </div>
 
       {/* 3. Team alert emails */}
@@ -159,7 +215,7 @@ export function NotificationsEditor({
                     aria-label={`Remove ${email}`}
                     disabled={saving}
                     onClick={() => removeEmail(email)}
-                    className="rounded-md p-1 text-muted outline-none hover:bg-interactive-hover hover:text-error focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
+                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -233,7 +289,7 @@ function ToggleRow({
         aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 ${
+        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 ${
           checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
         }`}
       >

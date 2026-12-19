@@ -9,14 +9,17 @@ import {
   consumeBootIssue,
   consumeInvites,
   consumeIssues,
+  consumeIssuesPage,
   consumeMe,
   defaultIssueKind,
+  defaultIssueStatuses,
   forgetIssueLists,
   forgetProjects,
   loadProjects,
   prefetchBootIssue,
   prefetchInvites,
   prefetchIssues,
+  prefetchIssuesPage,
   prefetchMe,
   prefetchProjects,
   setCachedProjects,
@@ -36,6 +39,8 @@ const sampleProject = (id = "p1"): Project =>
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     team: { id: "t1", name: "Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
@@ -264,6 +269,19 @@ describe("boot-cache", () => {
     answer([sampleIssue("merged")]);
     expect(await consumeIssues("p1", { kind: "bug" }, 1)).toEqual([sampleIssue("restored")]);
     expect(listIssues).toHaveBeenCalledTimes(2);
+
+    const listIssuesPage = vi
+      .spyOn(api, "listIssuesPage")
+      .mockResolvedValueOnce({ issues: [sampleIssue("merged")], next: null, total: 1 })
+      .mockResolvedValueOnce({ issues: [sampleIssue("restored")], next: null, total: 1 });
+    prefetchIssuesPage("p1", { kind: "bug", status: ["new"] }, 0);
+    forgetIssueLists();
+    expect(await consumeIssuesPage("p1", { kind: "bug", status: ["new"] }, 1)).toEqual({
+      issues: [sampleIssue("restored")],
+      next: null,
+      total: 1,
+    });
+    expect(listIssuesPage).toHaveBeenCalledTimes(2);
   });
 
   it("forgetProjects makes the next reader fetch the list again", async () => {
@@ -290,5 +308,34 @@ describe("boot-cache", () => {
     answer?.({ id: "u1", modules: ["triage"] } as Partial<Me>);
     await settle();
     expect(defaultIssueKind()).toBe("bug");
+  });
+
+  it("shares one-shot single-page issue prefetches across StrictMode double-consume and tracks triage module for defaultIssueStatuses", async () => {
+    const page1 = { issues: [sampleIssue("i1")], next: "c1", total: 10 };
+    const page2 = { issues: [sampleIssue("i2")], next: null, total: 1 };
+    const listIssuesPage = vi
+      .spyOn(api, "listIssuesPage")
+      .mockResolvedValueOnce(page1)
+      .mockResolvedValueOnce(page2);
+
+    expect(defaultIssueStatuses()).toEqual(["new"]);
+    expect(defaultIssueStatuses("open")).toEqual(["open", "in_progress"]);
+
+    prefetchIssuesPage("p1", { kind: "bug", status: ["new"] }, 0);
+    expect(listIssuesPage).toHaveBeenCalledWith("p1", { kind: "bug", status: ["new"], redirects: false });
+    const first = consumeIssuesPage("p1", { kind: "bug", status: ["new"] }, 1);
+    const second = consumeIssuesPage("p1", { kind: "bug", status: ["new"] }, 1);
+    expect(await first).toEqual(page1);
+    expect(await second).toEqual(page1);
+    expect(listIssuesPage).toHaveBeenCalledTimes(1);
+
+    await settle();
+    expect(await consumeIssuesPage("p1", { kind: "bug", status: ["new"] }, 2)).toEqual(page2);
+    expect(listIssuesPage).toHaveBeenCalledTimes(2);
+
+    vi.spyOn(api, "getMe").mockResolvedValue({ id: "u1", modules: ["features"] } as Partial<Me>);
+    prefetchMe(3);
+    await consumeMe(4);
+    expect(defaultIssueStatuses("inbox")).toBeUndefined();
   });
 });

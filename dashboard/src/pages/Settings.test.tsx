@@ -36,6 +36,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     team: { id: "t1", name: "Acme Team", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
@@ -163,6 +165,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
       { id: "c-jira", provider: "jira", externalId: "6", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
       { id: "c-cu", provider: "clickup", externalId: "7", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
       { id: "c-tr", provider: "trello", externalId: "8", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "c-as", provider: "asana", externalId: "9", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
     ];
     const destinations: ProjectDestination[] = [
       {
@@ -253,6 +256,19 @@ describe("destinationSummary and oauthCallbackProvider", () => {
         enabled: true,
         createdAt: "2026-01-01T00:00:00.000Z",
       },
+      {
+        id: "d9",
+        projectId: "p1",
+        connectionId: "c-as",
+        provider: "asana",
+        config: {
+          workspace: { id: "w1", name: "Acme" },
+          project: { id: "ap1", name: "Website" },
+          section: { id: "as1", name: "Triage" },
+        },
+        enabled: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
 
     expect(destinationSummary("github", destinations, connections)).toEqual({ target: "acme/web-app", status: "Sending" });
@@ -260,6 +276,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(destinationSummary("linear", destinations, connections)).toEqual({ target: "Acme Workspace / ENG", status: "Sending" });
     expect(destinationSummary("clickup", destinations, connections)).toEqual({ target: "Product / Engineering / Bugs", status: "Sending" });
     expect(destinationSummary("trello", destinations, connections)).toEqual({ target: "Product / Inbox", status: "Sending" });
+    expect(destinationSummary("asana", destinations, connections)).toEqual({ target: "Website / Triage", status: "Paused" });
     expect(destinationSummary("discord", destinations, connections)).toEqual({ target: "#triage-alerts", status: "Paused" });
     expect(destinationSummary("webhook", destinations, connections)).toEqual({ target: "2 endpoints", status: "Sending" });
     expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
@@ -273,6 +290,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("jira=connected"))).toBe("jira");
     expect(oauthCallbackProvider(new URLSearchParams("clickup=connected"))).toBe("clickup");
     expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
+    expect(oauthCallbackProvider(new URLSearchParams("asana=connected"))).toBe("asana");
     expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
       "tab=destinations",
@@ -398,7 +416,7 @@ describe("Settings page", () => {
 
     // Expand GitHub
     const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(12);
+    expect(configureButtons.length).toBe(13);
     await act(async () => {
       configureButtons[0]?.click();
     });
@@ -471,7 +489,7 @@ describe("Settings page", () => {
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
 
     // Open Webhook, then Hide: the reload after it fails.
     const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
@@ -488,7 +506,7 @@ describe("Settings page", () => {
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {

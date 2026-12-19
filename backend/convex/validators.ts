@@ -176,6 +176,7 @@ export const provider = v.union(
   v.literal("jira"),
   v.literal("clickup"),
   v.literal("trello"),
+  v.literal("asana"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
 export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
@@ -295,6 +296,14 @@ export const trelloConfig = v.object({
   labels: v.array(v.object({ id: v.string(), name: v.string(), color: v.optional(v.string()) })),
   syncStatus: v.optional(v.boolean()),
 });
+export const asanaConfig = v.object({
+  workspace: named,
+  project: named,
+  section: v.optional(named),
+  featureSection: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), secret: v.optional(v.string()), key: v.optional(v.string()) })),
+});
 export const destinationConfig = v.union(
   githubConfig,
   azureDevopsConfig,
@@ -306,6 +315,7 @@ export const destinationConfig = v.union(
   jiraConfig,
   clickupConfig,
   trelloConfig,
+  asanaConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });

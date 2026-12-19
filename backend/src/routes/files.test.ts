@@ -24,6 +24,8 @@ const PROJECT_A: ProjectRecord = {
   emailCapture: "off",
   sendReceiptEmail: false,
   sendResolutionEmail: false,
+  showFixedNotice: false,
+  resolutionMessage: null,
   teamAlertEmails: [],
   createdAt: new Date(0),
 };
@@ -39,6 +41,8 @@ const PROJECT_B: ProjectRecord = {
   emailCapture: "off",
   sendReceiptEmail: false,
   sendResolutionEmail: false,
+  showFixedNotice: false,
+  resolutionMessage: null,
   teamAlertEmails: [],
   createdAt: new Date(0),
 };

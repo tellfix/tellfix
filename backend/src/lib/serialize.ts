@@ -238,6 +238,8 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     emailCapture: row.emailCapture,
     sendReceiptEmail: row.sendReceiptEmail,
     sendResolutionEmail: row.sendResolutionEmail,
+    showFixedNotice: row.showFixedNotice,
+    resolutionMessage: row.resolutionMessage,
     teamAlertEmails: row.teamAlertEmails,
     aiKey: row.aiKey !== null,
     team,
@@ -305,8 +307,12 @@ export function toDestination(row: DestinationRow): ProjectDestination {
       config: { ...out.config, hook: out.config.hook.id ? { id: out.config.hook.id } : {} },
     };
   }
-  // A ClickUp webhook's secret, sealed or not, stays in the backend.
+  // A ClickUp or Asana webhook's secret, sealed or not, stays in the backend
+  // (and the key in an Asana webhook's address with it).
   if (out.provider === "clickup" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  if (out.provider === "asana" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
   }
   return out;

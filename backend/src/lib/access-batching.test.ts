@@ -165,6 +165,8 @@ function seedMultiTeamFixture(opts: {
       emailCapture: "off",
       sendReceiptEmail: false,
       sendResolutionEmail: false,
+      showFixedNotice: false,
+      resolutionMessage: null,
       teamAlertEmails: [],
       createdAt: new Date(2000 + t),
     });

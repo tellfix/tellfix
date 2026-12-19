@@ -1,7 +1,8 @@
-import type { CapturedMetadata, ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
+import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
 import { projectWebhookRemover } from "../integrations/clickup.ts";
 import {
   cachedTeamsWithAccess,
@@ -54,6 +55,9 @@ const alertEmail = z
   .toLowerCase()
   .refine(isValidEmail, "must be a valid email address");
 
+/** The longest `resolutionMessage` a project may set, in characters. */
+export const RESOLUTION_MESSAGE_MAX = 1000;
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -76,6 +80,14 @@ const updateSchema = z
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
+    showFixedNotice: z.boolean().optional(),
+    /** The project's own words for a resolved report; blank or null clears it. */
+    resolutionMessage: z
+      .string()
+      .max(RESOLUTION_MESSAGE_MAX)
+      .nullable()
+      .transform((m) => m?.trim() || null)
+      .optional(),
     teamAlertEmails: z
       .array(alertEmail)
       .max(MAX_TEAM_ALERT_EMAILS)
@@ -92,6 +104,8 @@ const updateSchema = z
       b.emailCapture !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
+      b.showFixedNotice !== undefined ||
+      b.resolutionMessage !== undefined ||
       b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );
@@ -328,12 +342,27 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp webhook is removed in ClickUp.
+    // interface has no delete yet). Its ClickUp and Asana webhooks are removed
+    // in those tools.
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
+    const removeAsanaWebhook = await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id);
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
+    await removeAsanaWebhook();
     return c.json({ ok: true });
+  })
+  // How many of the project's issues match the list's filters, in each status
+  // (the Reports tabs) and in all: one grouped read, the same filters as
+  // GET /:id/issues, so a tab's count is what it lists.
+  .get("/:id/issues/counts", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = issueQuerySchema.omit({ limit: true, cursor: true }).safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, query.data);
+    const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
+    return c.json({ byStatus, total } satisfies IssueCounts);
   })
   .get("/:id/issues", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");

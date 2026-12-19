@@ -119,6 +119,8 @@ export default defineSchema({
     emailCapture: v.optional(emailCaptureMode),
     sendReceiptEmail: v.optional(v.boolean()),
     sendResolutionEmail: v.optional(v.boolean()),
+    showFixedNotice: v.optional(v.boolean()),
+    resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),
     // The latest widget access pings (POST /ingest/access) let in and turned
     // away by allowedOrigins (lib/install-status.ts). Absent before the first.

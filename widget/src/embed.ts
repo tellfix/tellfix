@@ -6,6 +6,7 @@ import {
   takeOptInLink,
   tellfixTransport,
   type ErrorLog,
+  type FixedReports,
   type OptInChoice,
   type ShortcutModePreference,
   type Identity,
@@ -60,6 +61,9 @@ interface BootState {
   launcher: VanillaLauncherHandle | null;
   /** Whether this page view gets the widget, as the access check says. */
   shown: boolean;
+  /** What asking which of this browser's reports are fixed found (null:
+   *  none); undefined until asked. Handed to the UI, which shows the notice. */
+  fixed?: FixedReports | null;
   releaseHost: () => void;
   stopTheme: () => void;
   stopOptIn: () => void;
@@ -121,7 +125,7 @@ function ensureApp(): void {
         // host, the opt-in choice and shortcut mode (held in memory where
         // storage is blocked) and a dragged launcher's corner are handed
         // over, not looked up again.
-        { host, optIn, shortcuts, corner: launcher?.corner() ?? null },
+        { host, optIn, shortcuts, corner: launcher?.corner() ?? null, fixed: state.fixed },
       );
 
       // The UI owns the host from here.
@@ -325,11 +329,32 @@ function boot() {
   booted = state;
   syncLauncher();
 
+  // "Fixed since you reported it": asked once the access check says this
+  // page view gets the widget, for a user who hasn't opted out. Anything
+  // found loads the UI, which draws the notice; nothing found costs no more
+  // than the question, and no question at all from a browser that sent none.
+  let fixedAsked = false;
+  const askFixed = () => {
+    if (fixedAsked || widget || appLoading || !transport.fixedReports) return;
+    if (config.optIn && !optIn.isEnabled()) return;
+    fixedAsked = true;
+    void transport.fixedReports().then(
+      (found) => {
+        // a UI already mounted asked for itself
+        if (widget) return;
+        state.fixed = found;
+        if (found) ensureApp();
+      },
+      () => {},
+    );
+  };
+
   const answered = (show: boolean) => {
     state.shown = show;
     syncLauncher();
     // an open() or start() that waited on the answer
     if (show && pendingAction) ensureApp();
+    if (show) askFixed();
   };
   void Promise.resolve()
     .then(() => transport.access?.())
