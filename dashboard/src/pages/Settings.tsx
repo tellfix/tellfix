@@ -8,6 +8,7 @@ import { CopyButton } from "../components/CopyButton";
 import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { NotificationsEditor } from "../components/NotificationsEditor";
 import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
@@ -348,6 +349,22 @@ export function Settings() {
               )}
             </SettingsSection>
           )}
+
+          <SettingsSection
+            label="Notifications"
+            hint={
+              admin
+                ? "Capture visitor emails in the widget and send automated updates."
+                : "Capture visitor emails in the widget and send automated updates. Team admins change settings."
+            }
+          >
+            <NotificationsEditor
+              key={`notifications:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
 
           {admin && (
             <SettingsSection label="Danger zone" hint="This can't be undone.">

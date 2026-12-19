@@ -12,8 +12,9 @@ import {
   type TeamAccess,
 } from "../lib/access.ts";
 import { userHasAccess } from "../lib/billing.ts";
-import { enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
+import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
@@ -47,6 +48,12 @@ const createSchema = z.object({
   allowedApps: z.array(appId).max(20).optional(),
 });
 
+const alertEmail = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .refine(isValidEmail, "must be a valid email address");
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -66,6 +73,14 @@ const updateSchema = z
       .optional(),
     /** The project's own OpenAI key, for duplicate detection; null removes it. */
     aiKey: z.string().trim().min(20).max(400).regex(/^\S+$/, "must be one key, no spaces").nullable().optional(),
+    emailCapture: z.enum(["off", "optional", "required"]).optional(),
+    sendReceiptEmail: z.boolean().optional(),
+    sendResolutionEmail: z.boolean().optional(),
+    teamAlertEmails: z
+      .array(alertEmail)
+      .max(MAX_TEAM_ALERT_EMAILS)
+      .transform((list) => [...new Set(list)])
+      .optional(),
   })
   .refine(
     (b) =>
@@ -73,7 +88,11 @@ const updateSchema = z
       b.allowedOrigins !== undefined ||
       b.allowedApps !== undefined ||
       b.sentryOrg !== undefined ||
-      b.aiKey !== undefined,
+      b.aiKey !== undefined ||
+      b.emailCapture !== undefined ||
+      b.sendReceiptEmail !== undefined ||
+      b.sendResolutionEmail !== undefined ||
+      b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );
 
@@ -345,10 +364,13 @@ export const projectsRoute = new Hono<AppEnv>()
     // How many open reports look like each open one listed, among the
     // project's newest open reports, and only for those: one bounded read,
     // compared in memory, however long the list.
+    // Each report's deliveries (the Failed delivery filter and badge) are read
+    // alongside the candidates, not after them.
     const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
-    const candidates = listsOpen
-      ? await store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
-      : [];
+    const [candidates, deliveriesByIssue] = await Promise.all([
+      listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
+      deliveriesForIssues(store, rows.map((r) => r.id)),
+    ]);
     const pool = new Set(candidates.map((r) => r.id));
     const similar = similarCounts(
       rows.filter((r) => pool.has(r.id)),
@@ -366,6 +388,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const org = access.project.sentryOrg;
     return c.json(
       await enrichIssues(c.get("deps"), rows, {
+        deliveriesByIssue,
         sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
         similarByIssue: similar,
         mergedByIssue: merged,

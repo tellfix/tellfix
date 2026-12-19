@@ -21,6 +21,10 @@ const PROJECT_A: ProjectRecord = {
   allowedApps: [],
   sentryOrg: null,
   aiKey: null,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  teamAlertEmails: [],
   createdAt: new Date(0),
 };
 const PROJECT_B: ProjectRecord = {
@@ -32,6 +36,10 @@ const PROJECT_B: ProjectRecord = {
   allowedApps: [],
   sentryOrg: null,
   aiKey: null,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  teamAlertEmails: [],
   createdAt: new Date(0),
 };
 

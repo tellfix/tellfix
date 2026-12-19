@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Camera, ChevronDown, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import { Camera, ChevronDown, CircleAlert, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssuePriority, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
@@ -23,7 +23,9 @@ import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect } from "../lib/api";
 import { consumeIssues } from "../lib/boot-cache";
+import { providerList } from "../lib/integrations";
 import {
+  failedDeliveries,
   type IndexedIssue,
   indexIssue,
   issueTitle,
@@ -119,6 +121,7 @@ const ReportRow = memo(function ReportRow({
 }) {
   const to = `/projects/${issue.projectId}/issues/${issue.id}`;
   const errorCount = issue.metadata.consoleErrors.length;
+  const failedProviders = [...new Set(failedDeliveries(issue).map((d) => d.provider))];
   // The project pins the domain, so the meta line shows only the path (or an
   // app's screen) - and not even that when issueTitle already fell back to it.
   // In the all view the project name leads the meta line instead.
@@ -269,6 +272,16 @@ const ReportRow = memo(function ReportRow({
           {errorCount}{" "}
           <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
         </Chip>
+      )}
+      {failedProviders.length > 0 && (
+        <Tip label={`Delivery failed: ${providerList(failedProviders)}`}>
+          <span className="flex">
+            <Chip error>
+              <CircleAlert className="h-3 w-3" aria-hidden />
+              <span className="sr-only sm:not-sr-only">Delivery failed</span>
+            </Chip>
+          </span>
+        </Tip>
       )}
       <span className="w-14 shrink-0 text-right text-xs text-muted">
         {timeAgo(issue.createdAt)}
@@ -911,7 +924,14 @@ export function Reports() {
     [tabIssues, activePriorities],
   );
   const filterCounts = useMemo(() => {
-    const counts: Record<ReportFilterKey, number> = { all: 0, replay: 0, video: 0, errors: 0, crash: 0 };
+    const counts: Record<ReportFilterKey, number> = {
+      all: 0,
+      replay: 0,
+      video: 0,
+      errors: 0,
+      crash: 0,
+      failed_delivery: 0,
+    };
     if (!priorityIssues) return counts;
     for (const issue of priorityIssues) {
       for (const { key, match } of REPORT_FILTERS) {

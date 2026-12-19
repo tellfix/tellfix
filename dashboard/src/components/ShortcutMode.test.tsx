@@ -62,6 +62,10 @@ const project: Project = {
   team: { id: "team_1", name: "Core", role: "owner" },
   createdAt: "2026-01-01T00:00:00Z",
   aiKey: false,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  teamAlertEmails: [],
   issueCount: 2,
   featureRequestCount: 0,
 };

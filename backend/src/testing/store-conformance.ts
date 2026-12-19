@@ -58,6 +58,7 @@ export function describeStoreConformance(name: string, options: ConformanceOptio
     describe.skipIf(!has("reviewLinks"))("review links", () =>
       reviewLinkTests(options.store as () => StoreWith<"reviewLinks">),
     );
+    describe.skipIf(!has("shares"))("shares", () => shareTests(options.store as () => StoreWith<"shares">));
     describe.skipIf(!has("rateLimits"))("rateLimits", () =>
       rateLimitTests(options.store as () => StoreWith<"rateLimits">),
     );
@@ -1563,6 +1564,33 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await store.integrations.claimDelivery({ ...claim, retry: true, now })).toBeNull();
   });
 
+  it("batch-loads deliveries for multiple issues", async () => {
+    const store = get();
+    const { issue: first, claim: firstClaim } = await delivering(store);
+    const second = await newIssue(store, first.projectId);
+    const third = await newIssue(store, first.projectId);
+    const now = new Date();
+
+    expect(await store.integrations.listDeliveriesForIssues([])).toEqual([]);
+    expect(await store.integrations.listDeliveriesForIssues([first.id, second.id])).toEqual([]);
+
+    const d1 = must(await store.integrations.claimDelivery({ ...firstClaim, retry: false, now }));
+    const d1Sent = must(await store.integrations.finishDelivery(d1, { ok: true, externalId: "1", url: "https://gh/1" }));
+    const d2 = must(
+      await store.integrations.claimDelivery({
+        ...firstClaim,
+        issueId: second.id,
+        retry: false,
+        now,
+      }),
+    );
+    const d2Failed = must(await store.integrations.finishDelivery(d2, { ok: false, error: "boom" }));
+
+    const batch = await store.integrations.listDeliveriesForIssues([first.id, second.id, third.id, first.id]);
+    expect(batch).toHaveLength(2);
+    expect(batch).toEqual(expect.arrayContaining([d1Sent, d2Failed]));
+  });
+
   it("refuses a retry while the delivery is in flight, until its lease runs out", async () => {
     const store = get();
     const { claim } = await delivering(store);
@@ -2366,6 +2394,90 @@ function reviewLinkTests(get: () => StoreWith<"reviewLinks">) {
     const made = await store.reviewLinks.create(linkInput(project.id));
     await store.projects.delete(project.id);
     expect(await store.reviewLinks.find(made.tokenHash)).toBeNull();
+  });
+}
+
+// --- shares ---
+
+function shareTests(get: () => StoreWith<"shares">) {
+  const shareInput = (issueId: string, over: Partial<Parameters<StoreWith<"shares">["shares"]["create"]>[0]> = {}) => ({
+    issueId,
+    tokenHash: `share-hash-${unique()}`,
+    includeReporter: false,
+    createdBy: null,
+    expiresAt: new Date(Date.now() + 7 * 86_400_000),
+    ...over,
+  });
+
+  it("creates a share link and finds it by issue and token hash", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const input = shareInput(issue.id);
+    const made = await store.shares.create(input, new Date());
+
+    expect(made).toMatchObject({ ...input, revokedAt: null });
+    expect(await store.shares.getForIssue(issue.id)).toEqual(made);
+    expect(await store.shares.findByTokenHash(input.tokenHash)).toEqual(made);
+    expect(await store.shares.findByTokenHash(`share-hash-${unique()}`)).toBeNull();
+    expect(await store.shares.getForIssue(`issue-${unique()}`)).toBeNull();
+  });
+
+  it("revokes an existing active share when creating a new one for the same issue", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const first = await store.shares.create(shareInput(issue.id), new Date());
+    const replacedAt = new Date();
+    const second = await store.shares.create(shareInput(issue.id, { includeReporter: true }), replacedAt);
+
+    expect(second.id).not.toBe(first.id);
+    expect(await store.shares.getForIssue(issue.id)).toEqual(second);
+    expect((await store.shares.findByTokenHash(first.tokenHash))?.revokedAt?.getTime()).toBe(replacedAt.getTime());
+    expect((await store.shares.findByTokenHash(second.tokenHash))?.revokedAt).toBeNull();
+  });
+
+  it("updates includeReporter and expiresAt on the active share", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    expect(await store.shares.updateForIssue(issue.id, { includeReporter: true })).toBeNull();
+
+    const made = await store.shares.create(shareInput(issue.id, { includeReporter: false }), new Date());
+    const updated = await store.shares.updateForIssue(issue.id, { includeReporter: true, expiresAt: null });
+    expect(updated?.id).toBe(made.id);
+    expect(updated?.includeReporter).toBe(true);
+    expect(updated?.expiresAt).toBeNull();
+
+    const newExpiry = new Date(Date.now() + 30 * 86_400_000);
+    const updatedExpiry = await store.shares.updateForIssue(issue.id, { expiresAt: newExpiry });
+    expect(updatedExpiry?.includeReporter).toBe(true);
+    expect(updatedExpiry?.expiresAt?.getTime()).toBe(newExpiry.getTime());
+  });
+
+  it("revokes the active share and leaves it unfindable as active", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const made = await store.shares.create(shareInput(issue.id), new Date());
+    const at = new Date();
+
+    const revoked = await store.shares.revokeForIssue(issue.id, at);
+    expect(revoked?.id).toBe(made.id);
+    expect(revoked?.revokedAt?.getTime()).toBe(at.getTime());
+    expect(await store.shares.getForIssue(issue.id)).toBeNull();
+    expect(await store.shares.revokeForIssue(issue.id, new Date())).toBeNull();
+    expect(await store.shares.updateForIssue(issue.id, { includeReporter: true })).toBeNull();
+    expect((await store.shares.findByTokenHash(made.tokenHash))?.revokedAt?.getTime()).toBe(at.getTime());
+  });
+
+  it("deletes an issue's shares when its project is deleted", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const made = await store.shares.create(shareInput(issue.id), new Date());
+    await store.projects.delete(project.id);
+    expect(await store.shares.findByTokenHash(made.tokenHash)).toBeNull();
   });
 }
 
