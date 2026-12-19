@@ -6,6 +6,7 @@ import type { Issue } from "@tellfix/shared";
 import {
   activeFilter,
   environmentMeta,
+  hasFailedDelivery,
   indexIssue,
   openableUrl,
   placeLine,
@@ -58,6 +59,36 @@ describe("visibleReports", () => {
     const withCrash = [...issues, issue({ id: "5", projectId: "p1", crash })];
     expect(shownFilters(withCrash).map((f) => f.key)).toContain("crash");
     expect(ids(visibleReports(withCrash, { filter: "crash", query: "" }))).toEqual(["5"]);
+  });
+
+  it("shows Failed delivery pill only when a report has a failed delivery and filters to those reports", () => {
+    const sent = {
+      id: "d1",
+      issueId: "6",
+      provider: "slack" as const,
+      status: "sent" as const,
+      attempts: 1,
+      createdAt: "2026-07-24T10:00:00.000Z",
+      updatedAt: "2026-07-24T10:00:00.000Z",
+    };
+    const failed = { ...sent, id: "d2", issueId: "7", provider: "github" as const, status: "failed" as const, error: "403" };
+    const pending = { ...sent, id: "d3", issueId: "8", provider: "linear" as const, status: "pending" as const };
+
+    expect(hasFailedDelivery(issue({ id: "6", projectId: "p1" }))).toBe(false);
+    expect(hasFailedDelivery(issue({ id: "6", projectId: "p1", deliveries: [sent, pending] }))).toBe(false);
+    expect(hasFailedDelivery(issue({ id: "7", projectId: "p1", deliveries: [sent, failed] }))).toBe(true);
+
+    expect(shownFilters(issues).map((f) => f.key)).not.toContain("failed_delivery");
+    const withDeliveries = [
+      ...issues,
+      issue({ id: "6", projectId: "p1", deliveries: [sent] }),
+      issue({ id: "7", projectId: "p1", deliveries: [sent, failed] }),
+      issue({ id: "8", projectId: "p2", deliveries: [pending] }),
+    ];
+    expect(shownFilters(withDeliveries).map((f) => f.key)).toContain("failed_delivery");
+    expect(ids(visibleReports(withDeliveries, { filter: "failed_delivery", query: "" }))).toEqual(["7"]);
+    expect(activeFilter("failed_delivery", issues)).toBe("all");
+    expect(activeFilter("failed_delivery", withDeliveries)).toBe("failed_delivery");
   });
 
   it("drops back to All when the picked filter's pill isn't shown for this list", () => {

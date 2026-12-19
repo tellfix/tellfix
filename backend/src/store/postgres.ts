@@ -778,6 +778,10 @@ export function createPostgresStore(db: DB): FullStore {
       async listDeliveries(issueId) {
         return db.select().from(deliveries).where(eq(deliveries.issueId, issueId));
       },
+      async listDeliveriesForIssues(issueIds) {
+        if (issueIds.length === 0) return [];
+        return db.select().from(deliveries).where(inArray(deliveries.issueId, [...issueIds]));
+      },
       async findSentDelivery(provider, externalUrl) {
         const [row] = await db
           .select()

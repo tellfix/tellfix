@@ -4,7 +4,7 @@ import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix
 
 import { api, isAuthRedirect } from "../lib/api";
 
-import { deliveryLabel, isDeliveryInFlight, providerList } from "../lib/integrations";
+import { deliveryLabel, isDeliveryInFlight, PROVIDER_NAME, unsentProviders } from "../lib/integrations";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 
@@ -29,7 +29,9 @@ export function IssueDeliveries({
     d.provider === "webhook" && destinations.filter((x) => x.provider === "webhook").length > 1
       ? destinations.find((x) => x.id === d.destinationId)?.label
       : undefined;
+  const remaining = unsentProviders(providers, deliveries);
   const [busy, setBusy] = useState(false);
+  const [sendingProvider, setSendingProvider] = useState<IntegrationProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Not an error: a send already running, explained in the backend's words.
   const [notice, setNotice] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export function IssueDeliveries({
 
   async function send(provider?: IntegrationProvider, destinationId?: string) {
     setBusy(true);
+    setSendingProvider(destinationId ? null : (provider ?? null));
     setError(null);
     setNotice(null);
     try {
@@ -74,6 +77,7 @@ export function IssueDeliveries({
       }
     } finally {
       setBusy(false);
+      setSendingProvider(null);
     }
   }
 
@@ -106,14 +110,12 @@ export function IssueDeliveries({
           </span>
         );
       })}
-      {deliveries.length === 0 && providers.length > 0 && (
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => void send()}>
-          {providers.map((p) => (
-            <ProviderMark key={p} provider={p} className="size-3.5" />
-          ))}{" "}
-          {busy ? "Sending…" : `Send to ${providerList(providers)}`}
+      {remaining.map((p) => (
+        <Button key={p} type="button" variant="outline" size="sm" disabled={busy} onClick={() => void send(p)}>
+          <ProviderMark provider={p} className="size-3.5" />{" "}
+          {sendingProvider === p ? "Sending…" : `Send to ${PROVIDER_NAME[p]}`}
         </Button>
-      )}
+      ))}
       {error && <span className="text-error">{error}</span>}
       {notice && <span className="text-muted">{notice}</span>}
       {loadError && <span className="text-error">{loadError}</span>}

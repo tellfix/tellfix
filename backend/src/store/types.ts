@@ -645,6 +645,8 @@ export interface IntegrationStore {
   ): Promise<Array<{ destination: DestinationRecord; connection: ConnectionRecord }>>;
 
   listDeliveries(issueId: string): Promise<DeliveryRecord[]>;
+  /** All deliveries for the given issues, in no particular order. */
+  listDeliveriesForIssues(issueIds: readonly string[]): Promise<DeliveryRecord[]>;
   /** The sent delivery whose ticket lives at `externalUrl`, such as the
    *  GitHub issue a webhook is about. Null when none was sent there. */
   findSentDelivery(provider: IntegrationProvider, externalUrl: string): Promise<DeliveryRecord | null>;

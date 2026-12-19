@@ -17,8 +17,10 @@ import {
   DESTINATION_SELECT_CLASS,
   InlineConfirm,
   OAuthConnectionHeader,
+  SendTest,
   SendToggle,
   StopSending,
+  TestReportLink,
 } from "./DestinationControls";
 import { GithubMark } from "./GithubMark";
 import { Button } from "./ui/button";
@@ -118,7 +120,7 @@ function DestinationForm({
     run(kind, async () => {
       await action();
       setConfirmAction(null);
-      onChanged();
+      if (kind !== "test") onChanged();
     });
 
   return (
@@ -216,6 +218,10 @@ function RepoSettings({
   );
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
+  // The test report, with the form as it stood when sent: once any field is
+  // edited or the account is switched, the confirmation link clears.
+  const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
+  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus]);
 
   useEffect(() => {
     let cancelled = false;
@@ -238,6 +244,7 @@ function RepoSettings({
 
   function save() {
     if (!picked) return;
+    setSent(null);
     void run("save", () =>
       api.saveDestination(projectId, "github", {
         connectionId,
@@ -313,7 +320,22 @@ function RepoSettings({
           </Checkbox>
         </div>
         <div className="flex items-center gap-2">
-          {destination && <StopSending disabled={busy} onStop={onRequestStop} />}
+          {destination && (
+            <>
+              <StopSending disabled={busy} onStop={onRequestStop} />
+              <SendTest
+                disabled={busy}
+                pending={pending === "test"}
+                onTest={() =>
+                  void run("test", async () => {
+                    setSent(null);
+                    const issue = await api.testDestination(projectId, "github");
+                    setSent({ ...issue, draft: draftKey });
+                  })
+                }
+              />
+            </>
+          )}
           <Button type="submit" variant="outline" size="sm" disabled={busy || !picked}>
             {pending === "save"
               ? "Saving…"
@@ -331,10 +353,20 @@ function RepoSettings({
           confirmLabel="Stop sending"
           busyLabel="Stopping…"
           busy={pending === "stop"}
-          onConfirm={() => void run("stop", () => api.deleteDestination(projectId, "github"))}
+          onConfirm={() => {
+            setSent(null);
+            void run("stop", () => api.deleteDestination(projectId, "github"));
+          }}
           onCancel={onCancelStop}
         />
       )}
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report created:"
+        linkText={sent?.externalId ? `issue #${sent.externalId}` : "see it on GitHub"}
+        suffix=". It's safe to close."
+      />
     </form>
   );
 }

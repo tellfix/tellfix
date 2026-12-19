@@ -46,6 +46,7 @@ import {
   slackInstallResult,
   stopSendingConfirmationText,
   syncsStatus,
+  unsentProviders,
   webhookEventsOf,
 } from "./integrations";
 import { ApiError } from "./api";
@@ -59,6 +60,28 @@ const base: Delivery = {
   createdAt: "2026-10-11T00:00:00.000Z",
   updatedAt: "2026-10-11T00:00:00.000Z",
 };
+
+describe("unsentProviders", () => {
+  it("returns all configured providers when no deliveries exist", () => {
+    expect(unsentProviders(["github", "slack", "azure-devops"], [])).toEqual(["github", "slack", "azure-devops"]);
+  });
+
+  it("excludes providers that already have a sent, failed, or pending delivery", () => {
+    expect(
+      unsentProviders(
+        ["slack", "azure-devops", "github", "linear"],
+        [
+          { provider: "slack" },
+          { provider: "azure-devops" },
+        ],
+      ),
+    ).toEqual(["github", "linear"]);
+  });
+
+  it("returns an empty array when every configured provider already has a delivery", () => {
+    expect(unsentProviders(["github", "slack"], [{ provider: "github" }, { provider: "slack" }])).toEqual([]);
+  });
+});
 
 describe("deliveryLabel", () => {
   it("links a sent delivery by issue number", () => {

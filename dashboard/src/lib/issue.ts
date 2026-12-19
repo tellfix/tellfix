@@ -72,6 +72,11 @@ export function isBugReport(issue: Pick<Issue, "kind">): boolean {
   return issue.kind !== "feature";
 }
 
+/** Whether any delivery on this report failed. */
+export function hasFailedDelivery(issue: Pick<Issue, "deliveries">): boolean {
+  return issue.deliveries?.some((d) => d.status === "failed") ?? false;
+}
+
 /** The Reports-page filter pills: what each report carries. */
 export const REPORT_FILTERS = [
   { key: "all", label: "All", match: () => true },
@@ -79,6 +84,7 @@ export const REPORT_FILTERS = [
   { key: "video", label: "Recordings", match: (i: Issue) => Boolean(i.video) },
   { key: "errors", label: "With errors", match: (i: Issue) => i.metadata.consoleErrors.length > 0 },
   { key: "crash", label: "Crashes", match: (i: Issue) => Boolean(i.crash) },
+  { key: "failed_delivery", label: "Failed delivery", match: hasFailedDelivery },
 ] as const;
 
 export type ReportFilterKey = (typeof REPORT_FILTERS)[number]["key"];

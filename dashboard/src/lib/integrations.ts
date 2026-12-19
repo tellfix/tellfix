@@ -34,7 +34,7 @@ interface DeliveryLabel {
   href?: string;
 }
 
-const PROVIDER_NAME: Record<IntegrationProvider, string> = {
+export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   github: "GitHub",
   "azure-devops": "Azure DevOps",
   slack: "Slack",
@@ -48,6 +48,15 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
 };
+
+/** Configured providers that have no existing delivery row on the issue. */
+export function unsentProviders(
+  providers: readonly IntegrationProvider[],
+  deliveries: readonly Pick<Delivery, "provider">[],
+): IntegrationProvider[] {
+  const sent = new Set(deliveries.map((d) => d.provider));
+  return providers.filter((p) => !sent.has(p));
+}
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
 export function providerList(providers: readonly IntegrationProvider[]): string {

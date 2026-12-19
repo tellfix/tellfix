@@ -12,7 +12,7 @@ import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
-import type { IssueCursor } from "../store/types.ts";
+import type { DeliveryRecord, IssueCursor } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // An origin as browsers send it (exact, leftmost subdomain wildcard, or localhost port wildcard).
@@ -272,11 +272,25 @@ export const projectsRoute = new Hono<AppEnv>()
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
+    const deliveriesByIssue = new Map<string, DeliveryRecord[]>();
+    if (store.integrations && rows.length > 0) {
+      const list = await store.integrations.listDeliveriesForIssues(rows.map((r) => r.id));
+      for (const d of list) {
+        const bucket = deliveriesByIssue.get(d.issueId);
+        if (bucket) bucket.push(d);
+        else deliveriesByIssue.set(d.issueId, [d]);
+      }
+    }
     const org = access.project.sentryOrg;
     return c.json(
       await Promise.all(
         rows.map(async (r) => {
-          const issue = await toIssue(r, storage, undefined, org);
+          const issue = await toIssue(
+            r,
+            storage,
+            store.integrations ? (deliveriesByIssue.get(r.id) ?? []) : undefined,
+            org,
+          );
           const n = similar.get(r.id);
           return n === undefined ? issue : { ...issue, similarCount: n };
         }),

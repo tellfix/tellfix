@@ -370,3 +370,49 @@ describe("GET /api/projects issue counts", () => {
     expect(rows.find((r) => r.id === empty.id)).toMatchObject({ issueCount: 0, featureRequestCount: 0 });
   });
 });
+
+describe("GET /api/projects/:id/issues deliveries", () => {
+  it("batch-loads deliveries for each issue in the list", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const withDelivery = await makeIssue(project.id, { text: "has delivery" });
+    const withoutDelivery = await makeIssue(project.id, { text: "no delivery" });
+
+    const integrations = getStore().integrations;
+    const conn = await integrations.saveConnection({
+      teamId: project.teamId,
+      provider: "github",
+      externalId: "12345",
+      label: "acme",
+      auth: "app",
+      credentials: null,
+    });
+    const dest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "github",
+      config: { owner: "acme", repo: "web", labels: [] },
+      enabled: true,
+    });
+    const claim = await integrations.claimDelivery({
+      issueId: withDelivery.id,
+      destinationId: dest.id,
+      provider: "github",
+      retry: false,
+      now: new Date(),
+    });
+    expect(claim).not.toBeNull();
+    await integrations.finishDelivery(claim!, { ok: false, error: "HTTP 403" });
+
+    const res = await app.request(`/api/projects/${project.id}/issues`, {
+      headers: { cookie: await authCookie(me.id) },
+    });
+    expect(res.status).toBe(200);
+    const rows = (await res.json()) as Issue[];
+    const first = rows.find((r) => r.id === withDelivery.id);
+    const second = rows.find((r) => r.id === withoutDelivery.id);
+    expect(first?.deliveries).toHaveLength(1);
+    expect(first?.deliveries?.[0]).toMatchObject({ provider: "github", status: "failed", error: "HTTP 403" });
+    expect(second?.deliveries).toEqual([]);
+  });
+});
