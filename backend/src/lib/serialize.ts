@@ -79,13 +79,8 @@ function issueAttachmentKeys(row: IssueRow): string[] {
   return keys;
 }
 
-function urlFor(urls: ReadonlyMap<string, string>, key: string): string {
-  const url = urls.get(key);
-  if (url === undefined) throw new Error(`no stored file for ${key}`);
-  return url;
-}
-
-/** Pure mapping from a DB issue row + pre-resolved attachment URLs → Issue. */
+/** Pure mapping from a DB issue row + pre-resolved attachment URLs → Issue.
+ *  A key with no URL (nothing stored under it) leaves that attachment out. */
 function buildIssue(
   row: IssueRow,
   urls: ReadonlyMap<string, string>,
@@ -93,36 +88,30 @@ function buildIssue(
   sentryOrg?: string | null,
   duplicateTarget?: DuplicateTarget,
 ): Issue {
+  const file = (key: string | null) => {
+    const url = key ? urls.get(key) : undefined;
+    return key && url !== undefined ? { key, url } : undefined;
+  };
   const sentry = issueSentry(row.metadata, sentryOrg);
-  const screenshot = row.screenshotKey
-    ? { key: row.screenshotKey, url: urlFor(urls, row.screenshotKey) }
-    : undefined;
-  const crop = row.cropKey
-    ? { key: row.cropKey, url: urlFor(urls, row.cropKey) }
-    : undefined;
-  const video = row.videoKey
+  const screenshot = file(row.screenshotKey);
+  const crop = file(row.cropKey);
+  const videoFile = file(row.videoKey);
+  const video = videoFile
     ? {
-        key: row.videoKey,
-        url: urlFor(urls, row.videoKey),
+        ...videoFile,
         mime: row.videoMime ?? "video/webm",
         transcript: row.videoTranscript ?? undefined,
         transcriptStatus: row.videoTranscriptStatus ?? undefined,
       }
     : undefined;
-  const session = row.sessionKey
-    ? { key: row.sessionKey, url: urlFor(urls, row.sessionKey) }
-    : undefined;
-  const events = row.eventsKey
-    ? { key: row.eventsKey, url: urlFor(urls, row.eventsKey) }
-    : undefined;
-  const crash =
-    row.crash && row.crashKey
-      ? { ...row.crash, key: row.crashKey, url: urlFor(urls, row.crashKey) }
-      : undefined;
-  const audio = row.audioKey
+  const session = file(row.sessionKey);
+  const events = file(row.eventsKey);
+  const crashFile = row.crash ? file(row.crashKey) : undefined;
+  const crash = row.crash && crashFile ? { ...row.crash, ...crashFile } : undefined;
+  const audioFile = file(row.audioKey);
+  const audio = audioFile
     ? {
-        key: row.audioKey,
-        url: urlFor(urls, row.audioKey),
+        ...audioFile,
         mime: row.audioMime ?? "application/octet-stream",
         transcript: row.audioTranscript ?? undefined,
         transcriptStatus: row.audioTranscriptStatus ?? undefined,

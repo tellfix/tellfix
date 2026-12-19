@@ -55,8 +55,10 @@ export interface Storage {
   // presigned URL; Convex → its file URL; local → a cookie-gated /api/files route.
   presignGet(key: string): Promise<string>;
   // Batch version of presignGet for drivers where each key is a network round
-  // trip (Convex). Drivers without it fall back to parallel presignGet calls
-  // via the presignGetMany() helper below.
+  // trip (Convex): the same URL presignGet gives for each key. A key with
+  // nothing stored is left out of the map instead of failing the batch.
+  // Callers go through the presignGetMany() helper below, which falls back
+  // to presignGet for drivers without it.
   presignGetMany?(keys: readonly string[]): Promise<Map<string, string>>;
   // The stored bytes. Only for a driver whose presignGet points back at this
   // API (local, R2 binding): non-streaming callers (readStored) use read().
@@ -71,9 +73,15 @@ export interface Storage {
   delete?(keys: readonly string[]): Promise<void>;
 }
 
+/** At most this many presignGet calls run at once in the fallback, so a
+ *  project list without a limit can't start one per attachment in one go. */
+export const PRESIGN_CONCURRENCY = 50;
+
 /** Presign many storage keys at once: deduplicates keys, uses the driver's
- *  batch `presignGetMany` when available, and otherwise resolves them in
- *  parallel via `presignGet`. */
+ *  batch `presignGetMany` when available, and otherwise calls `presignGet`
+ *  for each, at most PRESIGN_CONCURRENCY at a time. Each URL is the one
+ *  presignGet gives for its key. A key missing from the map has nothing
+ *  stored (Convex); the fallback lets presignGet's own error through. */
 export async function presignGetMany(
   storage: Storage,
   keys: readonly string[],
@@ -81,10 +89,26 @@ export async function presignGetMany(
   const unique = [...new Set(keys)];
   if (unique.length === 0) return new Map();
   if (storage.presignGetMany) return storage.presignGetMany(unique);
-  const entries = await Promise.all(
-    unique.map(async (key): Promise<[string, string]> => [key, await storage.presignGet(key)]),
-  );
-  return new Map(entries);
+  const urls = await mapBounded(unique, PRESIGN_CONCURRENCY, (key) => storage.presignGet(key));
+  return new Map(unique.map((key, i) => [key, urls[i] as string]));
+}
+
+/** `fn` over `items`, in order, with at most `limit` calls in flight. */
+export async function mapBounded<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const out: R[] = [];
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 /**

@@ -123,15 +123,49 @@ describe("ConvexStorage.presignGetMany", () => {
     expect(urls.size).toBe(5);
   });
 
-  it("throws the same error as presignGet when any requested key is missing", async () => {
+  it("leaves out a key with nothing stored instead of failing the batch", async () => {
     const env = createTestConvex();
     await env.seedFiles(["p1/i1/present.png"]);
     env.resetCounts();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    await expect(
-      env.storage.presignGetMany(["p1/i1/present.png", "p1/i1/missing.png"]),
-    ).rejects.toThrow("no stored file for p1/i1/missing.png");
+    const urls = await env.storage.presignGetMany(["p1/i1/present.png", "p1/i1/missing.png"]);
+    expect([...urls.keys()]).toEqual(["p1/i1/present.png"]);
     expect(env.getQueryCalls()).toBe(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("p1/i1/missing.png"));
+    warn.mockRestore();
+  });
+
+  it("gives the same URL presignGet gives for each key", async () => {
+    const env = createTestConvex();
+    const keys = ["p1/i1/screenshot.png", "p1/i1/audio.webm"];
+    await env.seedFiles(keys);
+    const urls = await env.storage.presignGetMany(keys);
+    for (const key of keys) expect(urls.get(key)).toBe(await env.storage.presignGet(key));
+  });
+
+  it("runs at most 4 batch queries at once", async () => {
+    const env = createTestConvex();
+    const keys = Array.from({ length: 1000 }, (_, i) => `p1/i${i}/screenshot.png`);
+    await env.seedFiles(keys);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const query = env.caller.query;
+    const storage = new ConvexStorage({
+      ...env.caller,
+      query: async (fn, args) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        try {
+          return await query(fn, args);
+        } finally {
+          inFlight--;
+        }
+      },
+    });
+    const urls = await storage.presignGetMany(keys);
+    expect(urls.size).toBe(1000);
+    expect(maxInFlight).toBe(4);
   });
 
   it("files.urls returns null entries for missing keys and URLs for stored keys", async () => {

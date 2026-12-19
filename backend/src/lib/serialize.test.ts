@@ -1,9 +1,14 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it, vi } from "vitest";
 import type { CapturedMetadata, Region } from "@tellfix/shared";
 
 import type { ConnectionRecord, IssueRecord, ProjectRecord } from "../store/types.ts";
+import { LocalStorage } from "../storage/local.ts";
+import { R2BucketStorage, type R2BucketLike } from "../storage/r2-bucket.ts";
 import { S3Storage } from "../storage/s3.ts";
-import type { Storage } from "../storage/types.ts";
+import { PRESIGN_CONCURRENCY, type Storage } from "../storage/types.ts";
 import {
   issueTitle,
   toConnection,
@@ -372,6 +377,8 @@ describe("toIssues", () => {
     metadata,
     importSource: null,
     importId: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
   };
 
   it("invokes presignGetMany once with all 700 unique keys for 100 7-attachment issues", async () => {
@@ -412,7 +419,7 @@ describe("toIssues", () => {
     expect(issues[0]?.screenshot?.url).toBe(issues[1]?.screenshot?.url);
   });
 
-  it("resolves all unique keys concurrently via Promise.all on drivers without presignGetMany", async () => {
+  it("caps concurrent presignGet calls on drivers without presignGetMany", async () => {
     const rows = Array.from({ length: 10 }, (_, i) => makeFullIssue(`i${i}`, base));
     let inFlight = 0;
     let maxInFlight = 0;
@@ -432,7 +439,85 @@ describe("toIssues", () => {
     const issues = await toIssues(rows, fallbackStorage);
     expect(issues).toHaveLength(10);
     expect(calls).toHaveLength(70);
-    expect(maxInFlight).toBe(70);
+    expect(maxInFlight).toBe(PRESIGN_CONCURRENCY);
+    expect(issues.every((issue, i) => issue.audio?.url === `https://signed/p1/i${i}/audio.webm`)).toBe(true);
+  });
+
+  it("gives every driver the same URL presignGet gives for each key", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-20T00:00:00Z"), toFake: ["Date"] });
+    try {
+      const bucket: R2BucketLike = { put: async () => undefined, get: async () => null, delete: async () => {} };
+      const drivers: Storage[] = [
+        new LocalStorage({ publicUrl: "http://localhost:8787", dir: join(tmpdir(), "tellfix-unused") }),
+        new R2BucketStorage(bucket, { publicUrl: "https://api.example" }),
+        new S3Storage({
+          bucket: "feedback",
+          region: "us-east-1",
+          credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+        }),
+      ];
+      const rows = [makeFullIssue("i1", base), makeFullIssue("i2", base)];
+      for (const driver of drivers) {
+        const issues = await toIssues(rows, driver);
+        for (const [i, row] of rows.entries()) {
+          const issue = issues[i];
+          expect(issue?.screenshot?.url).toBe(await driver.presignGet(row.screenshotKey ?? ""));
+          expect(issue?.audio?.url).toBe(await driver.presignGet(row.audioKey ?? ""));
+          expect(issue?.crash?.url).toBe(await driver.presignGet(row.crashKey ?? ""));
+        }
+      }
+      // S3's batch URLs keep the single-key hour-long expiry.
+      const s3 = await toIssues(rows, drivers[2] as Storage);
+      expect(new URL(s3[0]?.screenshot?.url ?? "").searchParams.get("X-Amz-Expires")).toBe("3600");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives each row only its own files' URLs in a batch across projects", async () => {
+    const a = { ...makeFullIssue("i1", base), projectId: "p1" };
+    const full = makeFullIssue("i2", base);
+    const inP2 = (key: string | null) => key?.replace(/^p1\//, "p2/") ?? null;
+    const b: IssueRecord = {
+      ...full,
+      projectId: "p2",
+      screenshotKey: inP2(full.screenshotKey),
+      cropKey: inP2(full.cropKey),
+      videoKey: inP2(full.videoKey),
+      sessionKey: inP2(full.sessionKey),
+      eventsKey: inP2(full.eventsKey),
+      crashKey: inP2(full.crashKey),
+      audioKey: null,
+    };
+    const issues = await toIssues([a, b], storage);
+    expect(issues[0]?.screenshot?.key).toBe("p1/i1/screenshot.png");
+    expect(issues[1]?.screenshot?.key).toBe("p2/i2/screenshot.png");
+    expect(issues[1]?.screenshot?.url).toContain("p2/i2/screenshot.png");
+    expect(issues[1]?.audio).toBeUndefined();
+    for (const issue of issues) {
+      for (const f of [issue.screenshot, issue.crop, issue.video, issue.session, issue.events, issue.crash, issue.audio]) {
+        if (f) expect(f.key.startsWith(`${issue.projectId}/`)).toBe(true);
+      }
+    }
+  });
+
+  it("leaves out an attachment whose file is gone instead of failing the list", async () => {
+    const rows = [makeFullIssue("i1", base), makeFullIssue("i2", base)];
+    const gone = new Set(["p1/i1/screenshot.png", "p1/i2/crash.json"]);
+    const batchStorage: Storage = {
+      put: async () => {},
+      presignGet: async () => {
+        throw new Error("should not call presignGet");
+      },
+      presignGetMany: async (keys) =>
+        new Map(keys.filter((k) => !gone.has(k)).map((k) => [k, `https://batched/${k}`])),
+    };
+    const issues = await toIssues(rows, batchStorage);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]?.screenshot).toBeUndefined();
+    expect(issues[0]?.audio?.url).toBe("https://batched/p1/i1/audio.webm");
+    expect(issues[1]?.screenshot?.url).toBe("https://batched/p1/i2/screenshot.png");
+    expect(issues[1]?.crash).toBeUndefined();
   });
 
   it("works with S3Storage (no presignGetMany) and signs every attachment URL", async () => {
