@@ -5,6 +5,7 @@ import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbul
 import { toast } from "sonner";
 import type { Issue, IssueComment, IssueEvent, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
+import "@tellfix/replay/styles.css";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { consumeBootIssue } from "../lib/boot-cache";
