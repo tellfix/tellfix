@@ -77,8 +77,31 @@ describe("tellfixTransport", () => {
     });
 
     const body = sent();
-    expect((body!.get("session") as File).name).toBe("session.json.gz");
-    expect(body?.get("audio")).toBeInstanceOf(File);
+    expect((body?.get("session") as File | null)?.name).toBe("session.json.gz");
+    expect((body?.get("audio") as File | null)?.name).toBe("voice.webm");
+  });
+
+  it("derives the audio filename from normalized MIME type and skips 0-byte clips", async () => {
+    const mp4Sent = stubFetch(new Response(JSON.stringify({ id: "m1" }), { status: 201 }));
+    await transport.send({
+      ...report,
+      audio: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mp4;codecs=mp4a.40.2" }),
+    });
+    expect((mp4Sent()?.get("audio") as File | null)?.name).toBe("voice.m4a");
+
+    const oggSent = stubFetch(new Response(JSON.stringify({ id: "o1" }), { status: 201 }));
+    await transport.send({
+      ...report,
+      audio: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg;codecs=opus" }),
+    });
+    expect((oggSent()?.get("audio") as File | null)?.name).toBe("voice.ogg");
+
+    const emptySent = stubFetch(new Response(JSON.stringify({ id: "e1" }), { status: 201 }));
+    await transport.send({
+      ...report,
+      audio: new Blob([], { type: "audio/mp4" }),
+    });
+    expect(emptySent()?.get("audio")).toBeNull();
   });
 
   it("sends no cookies and no context or headers unless asked", async () => {
