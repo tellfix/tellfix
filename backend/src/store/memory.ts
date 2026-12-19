@@ -1,5 +1,14 @@
 import { issueFilter } from "../lib/issue-search.ts";
-import type { IdempotencyKey, IssueCursor, IssueRecord, ProjectRecord, Store } from "./types.ts";
+import { TagConflictError } from "./tag-conflict.ts";
+import type {
+  IdempotencyKey,
+  IssueCommentRecord,
+  IssueCursor,
+  IssueRecord,
+  ProjectRecord,
+  ProjectTagRecord,
+  Store,
+} from "./types.ts";
 
 /**
  * A store of only the core, kept in memory: the reference for what the core
@@ -11,6 +20,9 @@ export function createMemoryStore(): Store {
   // Newest first, as the lists return them.
   const projects: ProjectRecord[] = [];
   const issues: IssueRecord[] = [];
+  const projectTags: ProjectTagRecord[] = [];
+  const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
+  const issueComments: IssueCommentRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
   const keyOf = (projectId: string, key: string) => `${projectId} ${key}`;
@@ -68,8 +80,13 @@ export function createMemoryStore(): Store {
         return copyProject(row);
       },
       async delete(id) {
+        const deletedIssueIds = new Set(issues.filter((i) => i.projectId === id).map((i) => i.id));
+        const deletedTagIds = new Set(projectTags.filter((t) => t.projectId === id).map((t) => t.id));
         remove(projects, (p) => p.id === id);
         remove(issues, (i) => i.projectId === id);
+        remove(projectTags, (t) => t.projectId === id);
+        remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
+        remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
       },
     },
@@ -78,13 +95,38 @@ export function createMemoryStore(): Store {
       async listForProject(projectId, { limit, after, ...filter } = {}) {
         const matches = issueFilter(filter);
         return issues
-          .filter((i) => i.projectId === projectId && matches(i) && (!after || newerFirst(after, i) < 0))
+          .filter((i) => {
+            if (i.projectId !== projectId || !matches(i)) return false;
+            if (after && newerFirst(after, i) >= 0) return false;
+            if (filter.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+              return false;
+            }
+            if (
+              filter.unresolved &&
+              !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
+            ) {
+              return false;
+            }
+            return true;
+          })
           .slice(0, limit)
           .map(copyIssue);
       },
       async countForProject(projectId, filter) {
         const matches = issueFilter(filter);
-        return issues.filter((i) => i.projectId === projectId && matches(i)).length;
+        return issues.filter((i) => {
+          if (i.projectId !== projectId || !matches(i)) return false;
+          if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+            return false;
+          }
+          if (
+            filter?.unresolved &&
+            !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
+          ) {
+            return false;
+          }
+          return true;
+        }).length;
       },
       async get(id) {
         return maybe(
@@ -133,6 +175,7 @@ export function createMemoryStore(): Store {
           importId: importId ?? null,
           statusChangedAt: null,
           duplicateOf: null,
+          assigneeId: null,
           embedding: null,
           featureId: null,
           audioTranscript: null,
@@ -157,6 +200,160 @@ export function createMemoryStore(): Store {
         }
       },
     },
+
+    collaboration: {
+      async listTags(projectId) {
+        return projectTags
+          .filter((t) => t.projectId === projectId)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+          .map(copyTag);
+      },
+      async getTag(id) {
+        return maybe(projectTags.find((t) => t.id === id), copyTag);
+      },
+      async createTag(input) {
+        if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
+          throw new TagConflictError(input.slug);
+        }
+        const row: ProjectTagRecord = { ...input, id: crypto.randomUUID(), createdAt: new Date() };
+        projectTags.push(row);
+        return copyTag(row);
+      },
+      async updateTag(projectId, tagId, patch) {
+        const row = projectTags.find((t) => t.id === tagId && t.projectId === projectId);
+        if (!row) return null;
+        if (
+          patch.slug !== undefined &&
+          patch.slug !== row.slug &&
+          projectTags.some((t) => t.projectId === projectId && t.slug === patch.slug && t.id !== tagId)
+        ) {
+          throw new TagConflictError(patch.slug);
+        }
+        if (patch.name !== undefined) row.name = patch.name;
+        if (patch.slug !== undefined) row.slug = patch.slug;
+        if (patch.description !== undefined) row.description = patch.description;
+        return copyTag(row);
+      },
+      async deleteTag(projectId, tagId) {
+        const idx = projectTags.findIndex((t) => t.id === tagId && t.projectId === projectId);
+        if (idx === -1) return false;
+        projectTags.splice(idx, 1);
+        remove(issueTagLinks, (l) => l.tagId === tagId);
+        return true;
+      },
+      async tagsForIssues(issueIds) {
+        const map = new Map<string, ProjectTagRecord[]>();
+        const wanted = new Set(issueIds);
+        for (const link of issueTagLinks) {
+          if (!wanted.has(link.issueId)) continue;
+          const tag = projectTags.find((t) => t.id === link.tagId);
+          if (!tag) continue;
+          const list = map.get(link.issueId);
+          if (list) list.push(copyTag(tag));
+          else map.set(link.issueId, [copyTag(tag)]);
+        }
+        for (const list of map.values()) {
+          list.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        }
+        return map;
+      },
+      async setIssueTags(issueId, tagIds) {
+        const unique = [...new Set(tagIds)];
+        remove(issueTagLinks, (l) => l.issueId === issueId);
+        const now = new Date();
+        for (const tagId of unique) {
+          if (projectTags.some((t) => t.id === tagId)) {
+            issueTagLinks.push({ issueId, tagId, createdAt: now });
+          }
+        }
+        return unique
+          .map((id) => projectTags.find((t) => t.id === id))
+          .filter((t): t is ProjectTagRecord => t !== undefined)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+          .map(copyTag);
+      },
+      async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }) {
+        const toRemove = new Set(removeTagIds);
+        const now = new Date();
+        for (const issueId of new Set(issueIds)) {
+          if (toRemove.size > 0) {
+            remove(issueTagLinks, (l) => l.issueId === issueId && toRemove.has(l.tagId));
+          }
+          for (const tagId of new Set(addTagIds)) {
+            if (
+              projectTags.some((t) => t.id === tagId) &&
+              !issueTagLinks.some((l) => l.issueId === issueId && l.tagId === tagId)
+            ) {
+              issueTagLinks.push({ issueId, tagId, createdAt: now });
+            }
+          }
+        }
+      },
+      async listComments(issueId) {
+        return issueComments
+          .filter((c) => c.issueId === issueId)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+          .map(copyComment);
+      },
+      async getComment(id) {
+        return maybe(issueComments.find((c) => c.id === id), copyComment);
+      },
+      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+        if (parentCommentId !== null) {
+          const parent = issueComments.find((c) => c.id === parentCommentId);
+          if (!parent || parent.issueId !== issueId) throw new Error("Parent comment not found");
+          if (parent.parentCommentId !== null) throw new Error("Replies cannot be nested more than one level");
+        }
+        const now = new Date();
+        const row: IssueCommentRecord = {
+          id: crypto.randomUUID(),
+          issueId,
+          authorId,
+          parentCommentId,
+          body,
+          mentionedUserIds: [...new Set(mentionedUserIds)],
+          resolvedAt: null,
+          resolvedBy: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        issueComments.push(row);
+        return copyComment(row);
+      },
+      async updateComment(id, body, mentionedUserIds) {
+        const row = issueComments.find((c) => c.id === id);
+        if (!row) return null;
+        row.body = body;
+        row.mentionedUserIds = [...new Set(mentionedUserIds)];
+        row.updatedAt = new Date();
+        return copyComment(row);
+      },
+      async deleteComment(id) {
+        const idx = issueComments.findIndex((c) => c.id === id);
+        if (idx === -1) return false;
+        issueComments.splice(idx, 1);
+        remove(issueComments, (c) => c.parentCommentId === id);
+        return true;
+      },
+      async setCommentResolved(id, resolved, actorId) {
+        const row = issueComments.find((c) => c.id === id);
+        if (!row) return null;
+        if (row.parentCommentId !== null) throw new Error("Only root comment threads can be resolved");
+        row.resolvedAt = resolved ? new Date() : null;
+        row.resolvedBy = resolved ? actorId : null;
+        return copyComment(row);
+      },
+      async unresolvedThreadCounts(issueIds) {
+        const map = new Map<string, number>();
+        const wanted = new Set(issueIds);
+        for (const c of issueComments) {
+          if (wanted.has(c.issueId) && c.parentCommentId === null && c.resolvedAt === null) {
+            map.set(c.issueId, (map.get(c.issueId) ?? 0) + 1);
+          }
+        }
+        return map;
+      },
+    },
   };
 }
 
@@ -176,6 +373,20 @@ function copyProject(row: ProjectRecord): ProjectRecord {
 
 function copyIssue(row: IssueRecord): IssueRecord {
   return structuredClone(row);
+}
+
+function copyTag(row: ProjectTagRecord): ProjectTagRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function copyComment(row: IssueCommentRecord): IssueCommentRecord {
+  return {
+    ...row,
+    mentionedUserIds: [...row.mentionedUserIds],
+    resolvedAt: row.resolvedAt ? new Date(row.resolvedAt) : null,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
 }
 
 function remove<T>(rows: T[], match: (row: T) => boolean): void {
