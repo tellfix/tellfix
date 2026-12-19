@@ -51,7 +51,10 @@ interface BootState {
   config: WidgetConfig;
   transport: Transport;
   host: ShadowHost;
+  optIn: OptInChoice;
   launcher: VanillaLauncherHandle | null;
+  /** Whether this page view gets the widget, as the access check says. */
+  shown: boolean;
   releaseHost: () => void;
   stopTheme: () => void;
   stopOptIn: () => void;
@@ -69,20 +72,20 @@ function choice(): OptInChoice | null {
 let projectKey: string | undefined;
 
 function ensureApp(): void {
-  if (widget || !booted) return;
-  if (appLoading) return;
+  if (widget || !booted || appLoading) return;
+  // A page view the access check hides the widget from (a project for review
+  // links only) gets nothing to open, so nothing to fetch either. The action
+  // waits in case the check, still out, says to show it after all.
+  if (!booted.shown) return;
 
   const state = booted;
   appLoading = loadApp()
     .then(({ mount }) => {
       if (widget) return;
-      // Hand the existing Shadow DOM host cleanly to React's `useShadowHost`.
-      state.launcher?.destroy();
-      state.stopOptIn();
-      state.stopTheme();
-      state.releaseHost();
-
-      const { config, transport, host } = state;
+      const { config, transport, host, optIn, launcher } = state;
+      // Mounted first and only then is our own launcher taken down, so a
+      // mount that throws leaves the page as it was, launcher and all, for
+      // the next click to try again.
       widget = mount(
         {
           transport,
@@ -95,6 +98,7 @@ function ensureApp(): void {
           optInLink: config.optInLink,
           optInScope: config.projectKey,
           draggable: config.draggable,
+          emailCapture: config.emailCapture,
           consoleErrors: listening?.errors ?? true,
           trail: listening?.trail ?? { network: config.network, console: config.console },
           // The built widget-app.js fetches modern-screenshot and rrweb as
@@ -108,8 +112,17 @@ function ensureApp(): void {
           onSubmitted: ({ id }) =>
             window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
         },
-        host,
+        // widget-app.js has its own copy of core and of our modules: the
+        // host, the opt-in choice (held in memory where storage is blocked)
+        // and a dragged launcher's corner are handed over, not looked up again.
+        { host, optIn, corner: launcher?.corner() ?? null },
       );
+
+      // The UI owns the host from here.
+      launcher?.destroy();
+      state.stopOptIn();
+      state.stopTheme();
+      state.releaseHost();
 
       const action = pendingAction;
       pendingAction = null;
@@ -261,7 +274,6 @@ function boot() {
   const optIn = optInChoice(config.projectKey);
   if (config.optIn && config.optInLink) takeOptInLink(optIn);
 
-  let shown = !(transport.holdForAccess?.() ?? false);
   const launcher =
     config.trigger === "floating"
       ? createVanillaLauncher({
@@ -273,9 +285,9 @@ function boot() {
       : null;
 
   const syncLauncher = () => {
-    if (!launcher || widget) return;
+    if (!launcher || widget || !booted) return;
     const enabled = !config.optIn || optIn.isEnabled();
-    if (shown && enabled) launcher.show();
+    if (booted.shown && enabled) launcher.show();
     else launcher.hide();
   };
 
@@ -289,29 +301,34 @@ function boot() {
     syncLauncher();
   });
 
-  if (launcher) syncLauncher();
-
-  void Promise.resolve()
-    .then(() => transport.access?.())
-    .then((access) => {
-      if (!access) return;
-      shown = access.show;
-      syncLauncher();
-    })
-    .catch(() => {
-      shown = true;
-      syncLauncher();
-    });
-
-  booted = {
+  const state: BootState = {
     config,
     transport,
     host,
+    optIn,
     launcher,
+    // Until the access check answers, shown unless the transport says to hold
+    // it back (a project that hid it last time), as TellfixWidget does.
+    shown: !(transport.holdForAccess?.() ?? false),
     releaseHost,
     stopTheme,
     stopOptIn,
   };
+  booted = state;
+  syncLauncher();
+
+  const answered = (show: boolean) => {
+    state.shown = show;
+    syncLauncher();
+    // an open() or start() that waited on the answer
+    if (show && pendingAction) ensureApp();
+  };
+  void Promise.resolve()
+    .then(() => transport.access?.())
+    .then((access) => {
+      if (access) answered(access.show);
+    })
+    .catch(() => answered(true));
 
   // If `open()` or `start()` was called before DOMContentLoaded, load the UI now.
   if (pendingAction) ensureApp();

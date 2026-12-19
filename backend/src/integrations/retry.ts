@@ -6,7 +6,7 @@ import { deliverIssue } from "./dispatch.ts";
 /** How many deliveries one run of the job tries. Sent one after another, a
  *  run stays well inside the time a scheduled Worker is given, and anything
  *  left over is picked up a minute later. */
-export const RETRY_BATCH = 25;
+const RETRY_BATCH = 25;
 
 /**
  * The retry job: try every delivery that is due (store/delivery-rules.ts has

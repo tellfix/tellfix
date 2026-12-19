@@ -8,11 +8,11 @@ import {
   type SentrySource,
 } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Position } from "./lib/position.ts";
-import { ShadowHostContext } from "./lib/host-context.ts";
+import { LoaderHandoffContext, type LoaderHandoff } from "./lib/host-context.ts";
 import { keepOnPage } from "./lib/keep-on-page.ts";
-import type { ShadowHost } from "./lib/shadow-host.ts";
+import { keepCorner } from "./lib/launcher-corner.ts";
 import { widgetStore, type StartMode } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import { TellfixWidget } from "./widget.tsx";
@@ -41,6 +41,8 @@ export interface MountOptions extends TellfixOptions {
   components?: WidgetComponents;
   /** A line under each panel's title, such as "Reporting to Acme staging". */
   caption?: string;
+  /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
+  emailCapture?: EmailCaptureMode;
 }
 
 /** The mounted widget, for a host with no React tree of its own. */
@@ -74,7 +76,9 @@ export interface WidgetHandle {
 }
 
 /** Put the widget on the page. This is what the script-tag bundle calls; a
- *  React host should render `<TellfixWidget />` instead. */
+ *  React host should render `<TellfixWidget />` instead. `handoff` is for
+ *  the script tag's own `widget.js`, taking over the shadow host and state of
+ *  the launcher it drew before this bundle arrived. */
 export function mount(
   {
     trigger,
@@ -88,13 +92,15 @@ export function mount(
     draggable,
     components,
     caption,
+    emailCapture,
     ...options
   }: MountOptions,
-  host?: ShadowHost,
+  handoff?: LoaderHandoff,
 ): WidgetHandle {
   const tellfix = createTellfix(options);
   const store = widgetStore(tellfix);
-  const choice = optInChoice(optInScope);
+  const choice = handoff?.optIn ?? optInChoice(optInScope);
+  if (handoff?.corner !== undefined) keepCorner(handoff.corner);
 
   // The React root itself renders nothing visible: the widget portals into
   // the shadow host it creates (or takes over from the thin script-tag loader).
@@ -111,7 +117,7 @@ export function mount(
   const root = createRoot(anchor);
   root.render(
     <TellfixProvider tellfix={tellfix}>
-      <ShadowHostContext.Provider value={host}>
+      <LoaderHandoffContext.Provider value={handoff}>
         <TellfixWidget
           trigger={trigger}
           position={position}
@@ -124,8 +130,9 @@ export function mount(
           draggable={draggable}
           components={components}
           caption={caption}
+          emailCapture={emailCapture}
         />
-      </ShadowHostContext.Provider>
+      </LoaderHandoffContext.Provider>
     </TellfixProvider>,
   );
 

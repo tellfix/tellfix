@@ -36,7 +36,9 @@ describe("widget.js configured by its URL", () => {
         theme: "system",
         featureRequests: false,
       }),
-      expect.objectContaining({ element: document.getElementById("tellfix-widget") }),
+      expect.objectContaining({
+        host: expect.objectContaining({ element: document.getElementById("tellfix-widget") }),
+      }),
     );
 
     // Each capture library comes from the same folder, the query string dropped.

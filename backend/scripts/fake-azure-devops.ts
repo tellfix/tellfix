@@ -76,8 +76,16 @@ const types: Record<string, Field[]> = {
 const hiddenTypes = ["Test Case"];
 
 const attachments = new Map<string, { name: string; bytes: Buffer }>();
+const hooks = new Map<string, Record<string, unknown>>();
 const workItems: WorkItem[] = [];
 let nextId = 1001;
+
+const defaultStates = [
+  { name: "New", category: "Proposed" },
+  { name: "Active", category: "InProgress" },
+  { name: "Resolved", category: "Resolved" },
+  { name: "Closed", category: "Completed" },
+];
 
 const server = createServer((req, res) => {
   handle(req, res).catch((err: unknown) => {
@@ -119,6 +127,21 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (seg[1] === "_apis" && seg[2] === "projects" && seg[4] === "teams") {
     return isProject(seg[3]) ? send(res, 200, list(teams.map(({ id, name }) => ({ id, name })))) : notFoundProject(res, seg[3]);
   }
+  if (seg[1] === "_apis" && seg[2] === "hooks" && seg[3] === "subscriptions") {
+    if (method === "POST" && seg.length === 4) {
+      if (process.env.FAKE_ADO_REJECT_HOOKS === "1") {
+        return send(res, 403, { message: "VS402390: Service Hooks permission denied." });
+      }
+      const id = crypto.randomUUID();
+      hooks.set(id, JSON.parse((await body(req)).toString("utf8")) as Record<string, unknown>);
+      return send(res, 200, { id });
+    }
+    if (method === "DELETE" && seg[4]) {
+      hooks.delete(seg[4]);
+      res.writeHead(204);
+      return res.end();
+    }
+  }
   if (!isProject(seg[1])) return notFoundProject(res, seg[1]);
 
   const team = teamOf(seg[2]);
@@ -147,6 +170,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const fields = types[wit[1] ?? ""];
     return fields ? send(res, 200, list(fields)) : send(res, 404, { message: `TF201036: Work item type ${wit[1]} does not exist` });
   }
+  if (method === "GET" && wit[0] === "workitemtypes" && wit[2] === "states") {
+    const fields = types[wit[1] ?? ""];
+    return fields ? send(res, 200, list(defaultStates)) : send(res, 404, { message: `TF201036: Work item type ${wit[1]} does not exist` });
+  }
   if (method === "POST" && wit[0] === "attachments") {
     const id = crypto.randomUUID();
     const name = url.searchParams.get("fileName") ?? "file";
@@ -155,6 +182,20 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (method === "POST" && wit[0] === "workitems" && wit[1]?.startsWith("$")) {
     return createWorkItem(res, wit[1].slice(1), JSON.parse((await body(req)).toString("utf8")) as PatchOp[], url.searchParams.get("validateOnly") === "true");
+  }
+  if (wit[0] === "workitems" && wit[1] && /^\d+$/.test(wit[1])) {
+    const item = workItems.find((w) => w.id === Number(wit[1]));
+    if (!item) return send(res, 404, { message: `TF401232: Work item ${wit[1]} does not exist` });
+    if (method === "GET") {
+      return send(res, 200, { id: item.id, fields: { ...item.fields, "System.WorkItemType": item.type } });
+    }
+    if (method === "PATCH") {
+      const ops = JSON.parse((await body(req)).toString("utf8")) as PatchOp[];
+      for (const op of ops) {
+        if (op.path.startsWith("/fields/")) item.fields[op.path.slice(8)] = op.value;
+      }
+      return send(res, 200, { id: item.id, fields: { ...item.fields, "System.WorkItemType": item.type } });
+    }
   }
   return send(res, 404, { message: `No route for ${url.pathname}` });
 }

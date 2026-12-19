@@ -1,6 +1,8 @@
 import type { ErrorLog, Trail } from "@tellfix/core";
 import { describe, expect, it, vi } from "vitest";
 import type { MountOptions } from "./mount.tsx";
+import { optInChoice } from "@tellfix/core";
+import type { LoaderHandoff } from "./lib/host-context.ts";
 import type { AppBundle } from "./lib/load-app.ts";
 
 // Verifies the thin `widget.js` loader queues API calls across an async
@@ -89,8 +91,11 @@ describe("widget.js lazy app loading and API queuing", () => {
     await flush();
 
     expect(mount).toHaveBeenCalledTimes(1);
-    const [options, passedHost] = mount.mock.calls[0] as unknown as [MountOptions, { element: HTMLElement }];
-    expect(passedHost.element).toBe(host);
+    const [options, handoff] = mount.mock.calls[0] as unknown as [MountOptions, LoaderHandoff];
+    expect(handoff.host.element).toBe(host);
+    // widget.js's own opt-in choice and launcher corner go across with it
+    expect(handoff.optIn).toBe(optInChoice("pk_lazy"));
+    expect(handoff.corner).toBeNull();
     expect(options.identity).toEqual({ id: "u-42", email: "dev@acme.co" });
     expect(options.fields).toEqual([{ label: "Tier", value: "Enterprise" }]);
     expect(options.sentry).toBe(false);

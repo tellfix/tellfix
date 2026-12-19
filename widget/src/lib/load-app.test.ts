@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APP_GLOBAL, appUrl, loadAppScript } from "./load-app.ts";
+import { siblingUrl } from "./sibling-script.ts";
 
 const injected = () => Array.from(document.head.querySelectorAll("script"));
 const published = window as unknown as Record<string, unknown>;
@@ -20,7 +21,23 @@ describe("appUrl", () => {
   });
 });
 
+describe("siblingUrl", () => {
+  it("asks for a sibling by its content hash, so a release busts caches but keeps the file's name", () => {
+    expect(siblingUrl("widget-app.js", "https://app.tellfix.app/widget.js?project=pk_1", "1a2b3c4d5e")).toBe(
+      "https://app.tellfix.app/widget-app.js?v=1a2b3c4d5e",
+    );
+  });
+});
+
 describe("loadAppScript", () => {
+  it("passes widget.js's nonce on, for a page whose CSP allows scripts by nonce", async () => {
+    vi.resetModules();
+    const { loadAppScript: load } = await import("./load-app.ts");
+    void load("https://cdn.test/widget.js", 1_000, "n0nce").catch(() => {});
+    expect(injected()[0]?.nonce).toBe("n0nce");
+    injected()[0]?.dispatchEvent(new Event("error"));
+  });
+
   it("injects widget-app.js once and resolves with what it publishes", async () => {
     const first = loadAppScript("https://cdn.test/widget.js");
     const second = loadAppScript("https://cdn.test/widget.js");

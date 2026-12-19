@@ -52,7 +52,9 @@ describe("widget.js before the page has loaded", () => {
         identity: { email: "ana@acme.co" },
         fields: [{ label: "Plan", value: "Pro" }],
       }),
-      expect.objectContaining({ element: document.getElementById("tellfix-widget") }),
+      expect.objectContaining({
+        host: expect.objectContaining({ element: document.getElementById("tellfix-widget") }),
+      }),
     );
     expect(handle.open).toHaveBeenCalledTimes(1);
     // heard from when widget.js ran, not from when it mounted

@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 
 const entry = (file: string) => fileURLToPath(new URL(file, import.meta.url));
@@ -26,10 +27,29 @@ const externals = [
  *  as dead expressions instead of pulling either library into the bundle. */
 const captureLibs = ["rrweb", "modern-screenshot"];
 
-// Six builds from one source:
+/** The files `widget.js` loads from beside itself, built before it. */
+const siblings = ["widget-app.js", "widget-capture-screenshot.js", "widget-capture-record.js"];
+
+/** A short hash of each sibling's contents, which `widget.js` asks for its
+ *  file with (`?v=`), so a release busts caches while the name, which a page
+ *  holding an older `widget.js` still asks for, stays. */
+function siblingVersions(): Record<string, string> {
+  return Object.fromEntries(
+    siblings.map((file) => {
+      const path = entry(`./dist/${file}`);
+      if (!existsSync(path)) {
+        throw new Error(`dist/${file} is missing: widget.js is built after its siblings (see package.json)`);
+      }
+      return [file, createHash("sha256").update(readFileSync(path)).digest("hex").slice(0, 10)];
+    }),
+  );
+}
+
+// Seven builds from one source:
 //
 // - default: the thin vanilla-DOM script-tag loader `widget.js`, with zero
-//   React, zero screens, and only minimal launcher CSS.
+//   React, zero screens, and only minimal launcher CSS. Built after the
+//   three siblings below, whose content hashes it is given.
 // - `--mode app`: `widget-app.js`, an IIFE with React 19, @tellfix/react, all
 //   seven screens, and the full stylesheet, loaded lazily by `widget.js` on
 //   first user interaction.
@@ -37,6 +57,10 @@ const captureLibs = ["rrweb", "modern-screenshot"];
 //   modern-screenshot as its own IIFE, fetched only when taking a screenshot.
 // - `--mode capture-record`: `widget-capture-record.js`, rrweb as its own IIFE,
 //   fetched only when recording a session.
+// - `--mode capture`: `widget-capture.js`, both capture libraries in one
+//   file, for a page still running a `widget.js` from before the split: it
+//   asks for this file, under this name, when it captures. Not loaded by
+//   anything current.
 // - `--mode extension`: `extension/widget-ext.js`, the copy the browser
 //   extension (extension/) ships and injects into the pages it reports on.
 //   One IIFE with the capture libraries bundled in: an extension may only run
@@ -49,6 +73,8 @@ export default defineConfig(({ command, mode }) => {
   const app = mode === "app";
   const captureScreenshot = mode === "capture-screenshot";
   const captureRecord = mode === "capture-record";
+  const legacyCapture = mode === "capture";
+  const loader = !lib && !app && !captureScreenshot && !captureRecord && !legacyCapture && mode !== "extension";
   const extension = mode === "extension";
   return {
     plugins: [react(), tailwindcss()],
@@ -57,7 +83,10 @@ export default defineConfig(({ command, mode }) => {
     },
     // Vite doesn't inject process.env.NODE_ENV in lib builds; the bundled React
     // in the IIFE needs it. The ES build leaves React to the host's bundler.
-    define: command === "build" && !lib ? { "process.env.NODE_ENV": JSON.stringify("production") } : {},
+    define: {
+      ...(command === "build" && !lib ? { "process.env.NODE_ENV": JSON.stringify("production") } : {}),
+      ...(command === "build" && loader ? { __TELLFIX_SIBLINGS__: JSON.stringify(siblingVersions()) } : {}),
+    },
     build: extension
       ? {
           lib: {
@@ -79,7 +108,8 @@ export default defineConfig(({ command, mode }) => {
           },
           rollupOptions: { external: captureLibs },
           cssCodeSplit: false,
-          emptyOutDir: false,
+          // the first build (package.json)
+          emptyOutDir: true,
         }
       : captureScreenshot
       ? {
@@ -98,6 +128,16 @@ export default defineConfig(({ command, mode }) => {
             name: "TellfixCaptureRecord",
             formats: ["iife"],
             fileName: () => "widget-capture-record.js",
+          },
+          emptyOutDir: false,
+        }
+      : legacyCapture
+      ? {
+          lib: {
+            entry: entry("./src/capture-entry.ts"),
+            name: "TellfixCapture",
+            formats: ["iife"],
+            fileName: () => "widget-capture.js",
           },
           emptyOutDir: false,
         }
@@ -125,7 +165,7 @@ export default defineConfig(({ command, mode }) => {
             },
           },
           cssCodeSplit: false,
-          // the IIFE build has already emptied dist/
+          // the first IIFE build has already emptied dist/
           emptyOutDir: false,
         }
       : {
@@ -137,7 +177,8 @@ export default defineConfig(({ command, mode }) => {
           },
           rollupOptions: { external: captureLibs },
           cssCodeSplit: false,
-          emptyOutDir: true,
+          // beside the siblings built before it
+          emptyOutDir: false,
         },
   };
 });

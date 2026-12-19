@@ -34,7 +34,7 @@
   "types": "./src/index.ts",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && vite build --mode app && vite build --mode capture-screenshot && vite build --mode capture-record && vite build --mode extension && vite build --mode lib && tsc -p tsconfig.build.json",
+    "build": "tsc -b && vite build --mode app && vite build --mode capture-screenshot && vite build --mode capture-record && vite build && vite build --mode capture && vite build --mode extension && vite build --mode lib && tsc -p tsconfig.build.json",
     "preview": "vite preview",
     "typecheck": "bun check -b",
     "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../scripts/test-reset.ts --preload ./src/test-setup.ts src"

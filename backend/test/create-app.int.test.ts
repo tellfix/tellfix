@@ -93,7 +93,17 @@ describe("optional modules", () => {
     const me = await makeUser();
     const res = await build({}).request("/api/me", { headers: { cookie: await authCookie(me.id) } });
     const body = (await res.json()) as Me;
-    expect(body.modules).toEqual(["teams", "triage", "features", "integrations", "billing", "tokens", "reviewLinks"]);
+    expect(body.modules).toEqual([
+      "teams",
+      "triage",
+      "collaboration",
+      "features",
+      "integrations",
+      "billing",
+      "tokens",
+      "reviewLinks",
+      "shares",
+    ]);
     expect(body.via).toBe("session");
   });
 
@@ -123,6 +133,7 @@ describe("optional modules", () => {
       ["GET", `/api/projects/${project.id}/destinations`],
       ["GET", `/api/integrations?teamId=${project.teamId}`],
       ["GET", `/api/projects/${project.id}/review-links`],
+      ["GET", `/api/issues/${issue.id}/share`],
     ];
     for (const [method, path] of gone) {
       const res = await app.request(path, { method, headers: json, body: method === "GET" ? undefined : "{}" });
@@ -158,14 +169,28 @@ function projectsInMemory(): Store["projects"] {
     listForTeams: async (teamIds) =>
       rows.filter((p) => teamIds.includes(p.teamId)).map((p) => ({ ...p, issueCount: 0, featureRequestCount: 0 })),
     create: async (input) => {
-      const row = { ...input, allowedApps: input.allowedApps ?? [], sentryOrg: null, aiKey: null, id: crypto.randomUUID(), createdAt: new Date() };
+      const row: ProjectRecord = {
+        ...input,
+        allowedApps: input.allowedApps ?? [],
+        sentryOrg: null,
+        aiKey: null,
+        emailCapture: input.emailCapture ?? "off",
+        sendReceiptEmail: input.sendReceiptEmail ?? false,
+        sendResolutionEmail: input.sendResolutionEmail ?? false,
+        teamAlertEmails: input.teamAlertEmails ?? [],
+        id: crypto.randomUUID(),
+        createdAt: new Date(),
+      };
       rows.unshift(row);
       return row;
     },
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
     update: async () => null,
+    recordInstallSignal: async () => {},
     delete: async () => {},
+    isEmailUnsubscribed: async () => false,
+    unsubscribeEmail: async () => {},
   };
 }
 

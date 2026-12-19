@@ -17,6 +17,8 @@ export interface VanillaLauncherOptions {
 }
 
 export interface VanillaLauncherHandle {
+  /** Where the user dragged it, or null for `position`. */
+  corner(): Position | null;
   show(): void;
   hide(): void;
   destroy(): void;
@@ -191,6 +193,7 @@ export function createVanillaLauncher({
   };
 
   return {
+    corner: () => moved,
     show() {
       if (destroyed || visible) return;
       ensureElements();
