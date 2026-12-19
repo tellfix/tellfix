@@ -2,6 +2,7 @@ import type { CapturedMetadata } from "@tellfix/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  ago,
   componentText,
   consoleLine,
   duration,
@@ -52,6 +53,25 @@ describe("requestLine", () => {
   it("shows an address it can't read as it came", () => {
     expect(requestLine({ at: T0, method: "GET", url: "not a url", status: 200 }, page)).toBe("GET not a url → 200");
   });
+
+  it("stays compatible with requests carrying opt-in redacted headers and bodies", () => {
+    expect(
+      requestLine(
+        {
+          at: T0,
+          method: "POST",
+          url: "https://shop.test/api/checkout",
+          status: 500,
+          ms: 1_200,
+          requestHeaders: { authorization: "redacted", "content-type": "application/json" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"promoCode":"SAVE20"}',
+          responseBody: '{"error":"Promo validation failed","token":"redacted"}',
+        },
+        page,
+      ),
+    ).toBe("POST /api/checkout → 500 (1.2 s)");
+  });
 });
 
 describe("consoleLine", () => {
@@ -86,12 +106,18 @@ describe("slowInteractionLine", () => {
     expect(slowInteractionLine(click, T0 + 200)).toBe("click on button#save took 480 ms (1 s before the report)");
     expect(slowInteractionLine(click, T0 + 3 * 60_000)).toBe("click on button#save took 480 ms (3 min before the report)");
     expect(slowInteractionLine({ at: T0, type: "keypress", ms: 1_250 }, T0 + 2 * 3_600_000)).toBe(
-      "keypress took 1.3 s (2 h before the report)",
+      "key press took 1.3 s (2 h before the report)",
     );
   });
 
   it("says nothing of when for a report time before it, a clock out of step", () => {
     expect(slowInteractionLine({ at: T0, type: "click", ms: 300 }, T0 - 1)).toBe("click took 300 ms");
+  });
+
+  it("rounds before it picks the unit, so a minute never reads 60 s", () => {
+    expect(ago(59_400)).toBe("59 s");
+    expect(ago(59_600)).toBe("1 min");
+    expect(ago(59 * 60_000 + 50_000)).toBe("1 h");
   });
 });
 
@@ -144,6 +170,8 @@ describe("timelines", () => {
   it("tells a report with a trail from an older one", () => {
     expect(hasTrail(metadata())).toBe(false);
     expect(hasTrail(metadata({ requests: [] }))).toBe(true);
+    // the console and requests turned off, slow interactions kept
+    expect(hasTrail(metadata({ slowInteractions: [] }))).toBe(true);
   });
 
   it("lists on their own the console errors the trail doesn't hold", () => {

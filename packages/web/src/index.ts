@@ -36,8 +36,8 @@ export type InitOptions = Destination &
      *  neither. */
     trail?: boolean | TrailOptions;
     /** Keep the last 10 clicks and key presses the page took 200 ms or more
-     *  to answer, from the moment `init()` is called. Default true; Safari
-     *  can't time them and keeps none. */
+     *  to answer, with those the browser kept from before `init()`. Default
+     *  true; Safari can't time them and keeps none. */
     slowInteractions?: boolean;
   };
 

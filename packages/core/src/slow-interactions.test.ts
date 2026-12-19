@@ -30,7 +30,16 @@ function supportEventTiming({ interactionId = true } = {}) {
   const FakeEventTiming = { prototype: interactionId ? { interactionId: 0 } : {} };
   vi.stubGlobal("PerformanceObserver", FakeObserver);
   vi.stubGlobal("PerformanceEventTiming", FakeEventTiming);
+  // The page has been open 10 s; `timeOrigin` is left as it is, since a
+  // laptop's sleep can put it out of step with the wall clock.
+  vi.spyOn(Date, "now").mockReturnValue(WALL + 10_000);
+  vi.spyOn(performance, "now").mockReturnValue(10_000);
 }
+
+/** The wall clock when the page's monotonic clock read 0. */
+const WALL = 1_765_000_000_000;
+/** Epoch ms for a monotonic `startTime`. */
+const at = (t: number) => Math.round(WALL + t);
 
 const live: SlowInteractionLog[] = [];
 const start = (options?: Parameters<typeof captureSlowInteractions>[0]) => {
@@ -50,6 +59,7 @@ const entry = (over: Partial<Entry>): Entry => ({
 afterEach(() => {
   for (const log of live.splice(0)) log.stop();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -71,7 +81,6 @@ describe("captureSlowInteractions", () => {
       entry({ name: "click", startTime: 1_041, duration: 472, target: save }),
       entry({ name: "keydown", interactionId: 2, startTime: 5_000.4, duration: 240.6, target: null }),
     );
-    const at = (t: number) => Math.round(performance.timeOrigin + t);
     expect(log.snapshot()).toEqual([
       { at: at(1_000), type: "click", target: "button#save", ms: 480 },
       { at: at(5_000.4), type: "keypress", ms: 241 },
@@ -91,7 +100,14 @@ describe("captureSlowInteractions", () => {
     for (let id = 1; id <= 12; id++) emit(entry({ interactionId: id, startTime: id }));
     const kept = log.snapshot() ?? [];
     expect(kept).toHaveLength(10);
-    expect(kept[0]?.at).toBe(Math.round(performance.timeOrigin + 3));
+    expect(kept[0]?.at).toBe(at(3));
+  });
+
+  it("keeps no more than ingest takes, however many it was asked for", () => {
+    supportEventTiming();
+    const log = start({ max: 30 });
+    for (let id = 1; id <= 30; id++) emit(entry({ interactionId: id, startTime: id }));
+    expect(log.snapshot()).toHaveLength(20);
   });
 
   it("leaves out Tellfix's own UI and the buttons that open it", () => {
@@ -105,11 +121,37 @@ describe("captureSlowInteractions", () => {
     expect(log.snapshot()).toEqual([]);
   });
 
+  it("leaves out an element inside the widget's shadow root", () => {
+    supportEventTiming();
+    document.body.innerHTML = `<div data-tellfix-host></div>`;
+    const shadow = document.querySelector("div")?.attachShadow({ mode: "open" });
+    const button = document.createElement("button");
+    shadow?.appendChild(document.createElement("div")).appendChild(button);
+    const log = start();
+    emit(entry({ target: button }));
+    expect(log.snapshot()).toEqual([]);
+  });
+
+  it("holds those over by `until`, so later ones can't push them out, and takes in a late one", () => {
+    supportEventTiming();
+    const log = start();
+    emit(entry({ interactionId: 1, startTime: 0, duration: 300 }));
+    const read = log.hold(at(1_000));
+    // reported a moment after the hold, though it was over before `until`
+    emit(entry({ interactionId: 2, startTime: 400, duration: 500 }));
+    // one still running at `until` isn't the bug's
+    emit(entry({ interactionId: 3, startTime: 900, duration: 300 }));
+    expect(read()?.map((e) => e.at)).toEqual([at(0), at(400)]);
+    for (let id = 4; id <= 20; id++) emit(entry({ interactionId: id, startTime: 2_000 + id }));
+    expect(log.snapshot(at(1_000))).toEqual([]);
+    expect(read()?.map((e) => e.at)).toEqual([at(0)]);
+  });
+
   it("gives only those over by `until`, so the click that opened Tellfix isn't one", () => {
     supportEventTiming();
     const log = start();
     emit(entry({ interactionId: 1, startTime: 0, duration: 300 }), entry({ interactionId: 2, startTime: 1_000 }));
-    const until = performance.timeOrigin + 1_100;
+    const until = at(1_100);
     expect(log.snapshot(until)?.map((e) => e.ms)).toEqual([300]);
     expect(log.snapshot()).toHaveLength(2);
   });

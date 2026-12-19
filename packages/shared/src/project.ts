@@ -11,6 +11,9 @@ export type TriggerMode = "floating" | "manual";
 /** The widget's colours: `system` follows the visitor's OS setting. */
 export type WidgetTheme = "dark" | "light" | "system";
 
+/** Whether the widget asks unauthenticated visitors for an email address. */
+export type EmailCaptureMode = "off" | "optional" | "required";
+
 /** A customer's project as rendered in the dashboard. */
 export interface Project {
   id: string;
@@ -26,6 +29,16 @@ export interface Project {
    *  from a report to its Sentry event, replay and trace. Set in Settings, or
    *  by connecting Sentry. */
   sentryOrg?: string;
+  /** Whether the widget asks unauthenticated visitors for their email before
+   *  sending. Default `"off"`. */
+  emailCapture: EmailCaptureMode;
+  /** Send an automated confirmation email to reporters who supply an email. */
+  sendReceiptEmail: boolean;
+  /** Send an automated update email to reporters when their issue is resolved. */
+  sendResolutionEmail: boolean;
+  /** Team email addresses that receive an alert when a new report arrives
+   *  (capped at 20 addresses per project). */
+  teamAlertEmails: string[];
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601
@@ -36,4 +49,26 @@ export interface Project {
   issueCount?: number; // present on the list endpoint, bugs and feature requests
   /** How many of `issueCount` are feature requests; on the list endpoint. */
   featureRequestCount?: number;
+}
+
+/** Whether a widget's POST /ingest/access ping was allowed or rejected by allowedOrigins. */
+export type InstallSignalOutcome = "ok" | "origin_blocked";
+
+/** A widget access ping recorded for a project as widget.js loaded on a page. */
+export interface InstallSignal {
+  /** The page's origin, as the browser sent it; null when it isn't an
+   *  http(s) origin (a sandboxed frame or a file sends "null"). */
+  origin: string | null;
+  /** When it was recorded (ISO 8601). Pings are recorded at most once a
+   *  minute per project and outcome. */
+  seenAt: string;
+}
+
+/** Live install verification status returned by GET /api/projects/:id/install-status:
+ *  the latest ping that was let in and the latest one turned away, each kept
+ *  apart so one stray page can't hide the other. */
+export interface ProjectInstallStatus {
+  allowedOrigins: string[];
+  lastOk: InstallSignal | null;
+  lastBlocked: InstallSignal | null;
 }

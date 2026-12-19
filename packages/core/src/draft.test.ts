@@ -751,9 +751,10 @@ describe("Draft trail", () => {
     bb.destroy();
     const asked: (number | undefined)[] = [];
     const log = {
-      snapshot: (until?: number) => {
+      snapshot: () => [],
+      hold: (until?: number) => {
         asked.push(until);
-        return [{ at: 500, type: "click" as const, ms: 400 }];
+        return () => [{ at: 500, type: "click" as const, ms: 400 }];
       },
       stop: vi.fn(),
     };

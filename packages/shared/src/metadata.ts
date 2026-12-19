@@ -43,7 +43,8 @@ export interface ConsoleEntry {
 }
 
 /** One request the page made with `fetch` or `XMLHttpRequest`: where it went
- *  and how it ended, never what it sent or got back. */
+ *  and how it ended. Headers and bodies are omitted by default and only
+ *  present (redacted and size-bounded) when the host explicitly opts in. */
 export interface RequestEntry {
   /** When it started, in epoch milliseconds. */
   at: number;
@@ -57,6 +58,14 @@ export interface RequestEntry {
   /** Why no response came. With no `status` and no `failed`, it was still
    *  running when the report was made. */
   failed?: "network" | "aborted" | "timeout";
+  /** Redacted request headers, when payload capture is opted in. */
+  requestHeaders?: Record<string, string>;
+  /** Redacted response headers, when payload capture is opted in. */
+  responseHeaders?: Record<string, string>;
+  /** Redacted, truncated text request body, when payload capture is opted in. */
+  requestBody?: string;
+  /** Redacted, truncated text response body, when payload capture is opted in. */
+  responseBody?: string;
 }
 
 /** One interaction (a click or tap, or a key press) the page was slow to

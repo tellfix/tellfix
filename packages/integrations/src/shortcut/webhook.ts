@@ -1,5 +1,5 @@
-import { fromHex, utf8 } from "../encoding.ts";
 import { isRecord } from "../github/client.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
 
 /**
  * Checks Shortcut's `Payload-Signature` against the raw body: the hex
@@ -11,11 +11,8 @@ export async function verifyShortcutSignature(
   signatureHeader: string | null | undefined,
   secret: string,
 ): Promise<boolean> {
-  if (!secret || !signatureHeader) return false;
-  const hex = signatureHeader.trim();
-  if (!/^[0-9a-f]{64}$/i.test(hex)) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  return crypto.subtle.verify("HMAC", key, fromHex(hex), utf8(rawBody));
+  if (!signatureHeader) return false;
+  return verifyHmacSha256Hex(secret, rawBody, signatureHeader.trim());
 }
 
 /**

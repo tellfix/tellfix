@@ -375,7 +375,7 @@ describe("slow interactions", () => {
         "",
         "```",
         "Click on form#pay > button<b> took 1.5 s (12 s before the report)",
-        "Keypress took 240 ms (2 min before the report)",
+        "Key press took 240 ms (2 min before the report)",
         "```",
         "",
         "</details>",
@@ -396,7 +396,7 @@ describe("slow interactions", () => {
   it("says the same in HTML and in Slack, escaped", () => {
     const html = renderTicketHtml(slow).body;
     expect(html).toContain(
-      "<p><strong>2 slow interactions</strong></p>\n<pre>Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)\nKeypress took 240 ms (2 min before the report)</pre>",
+      "<p><strong>2 slow interactions</strong></p>\n<pre>Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)\nKey press took 240 ms (2 min before the report)</pre>",
     );
     const contexts = renderTicketBlocks(slow).blocks.flatMap((b) =>
       b.type === "context" ? b.elements.map((e) => e.text) : [],

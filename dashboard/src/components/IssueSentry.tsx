@@ -7,7 +7,7 @@ import { Eyebrow } from "./Eyebrow";
 /** The Sentry error, replay and trace the page had when the user reported,
  *  linked into sentry.io once the project knows its Sentry organization, and
  *  the event itself once the Team's Sentry connection has read it. */
-export function IssueSentry({ issue }: { issue: Issue }) {
+export function IssueSentry({ issue }: { issue: Pick<Issue, "sentry" | "metadata"> }) {
   const sentry = issue.sentry ?? issue.metadata.sentry;
   if (!sentry) return null;
   const rows = sentryRows(sentry);

@@ -15,7 +15,7 @@ import type { CaptureLoader } from "./loader.ts";
 import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import { componentPath, cssPath, elementAt } from "./selector.ts";
+import { componentPath, cssPath, elementIn } from "./selector.ts";
 import {
   startSessionRecording,
   type RecordingOptions,
@@ -136,6 +136,9 @@ export interface SubmitInput {
   /** The user asked for a coding agent to take this report: sent as
    *  `metadata.forAgent`, which the CLI and MCP tools filter on. */
   forAgent?: boolean;
+  /** Reporter email captured by the widget when the host app did not identify
+   *  the visitor with an email. Never overwrites a host identity email. */
+  email?: string;
 }
 
 /** What a draft borrows from its `Tellfix` instance. */
@@ -148,9 +151,10 @@ interface DraftContext {
    *  default now) and gives a reader for them, or undefined when the
    *  instance keeps no trail. */
   trail?(until?: number): (() => TrailSnapshot) | undefined;
-  /** The interactions the page was slow to answer that were over by `until`
-   *  (epoch ms, default now), or undefined when the instance keeps none. */
-  slowInteractions?(until?: number): SlowInteraction[] | undefined;
+  /** Holds the interactions the page was slow to answer that were over by
+   *  `until` (epoch ms, default now) and gives a reader for them, or
+   *  undefined when the instance keeps none. */
+  slowInteractions?(until?: number): (() => SlowInteraction[] | undefined) | undefined;
   /** The page's Sentry ids right now, if it runs Sentry. */
   sentry?(): SentryContext | undefined;
   /** Called with each report the transport accepted, to file it in Sentry's
@@ -219,10 +223,14 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  Sentry saw before the user started reporting, not one the composer
    *  itself causes. Null until then. */
   let heldSentry: SentryContext | undefined | null = null;
-  /** Hold the trail and the Sentry ids as they are now. */
+  /** The slow interactions held at `until`, like the trail: the user's
+   *  clicks on a janky page while they write can't push the bug's out. */
+  let heldSlow: (() => SlowInteraction[] | undefined) | undefined | null = null;
+  /** Hold the trail, the slow interactions and the Sentry ids as they are now. */
   const holdPage = () => {
     until = Date.now();
     held = ctx.trail?.(until);
+    heldSlow = ctx.slowInteractions?.(until);
     heldSentry = readSentryIds();
   };
   const readSentryIds = (): SentryContext | undefined => {
@@ -233,17 +241,16 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     }
   };
 
-  /** The area `marks` cover (viewport coordinates) and the element under
-   *  its middle, with its React component on a React page, or null when
-   *  there are none. Blur marks are ignored when any non-blur annotation mark
-   *  exists so the region centres on the bug rather than redacted content. */
+  /** The area `marks` cover (viewport coordinates) and the element they
+   *  are drawn around (`elementIn`), with its React component on a React
+   *  page, or null when there are none. Blur marks are ignored when any
+   *  non-blur annotation mark exists so the region centres on the bug rather
+   *  than redacted content. */
   const regionOf = (marks: Mark[]): Region | null => {
     const focus = marks.filter((m) => m.kind !== "blur");
     const bounds = unionBounds(focus.length > 0 ? focus : marks);
     if (!bounds) return null;
-    const cx = bounds.x + bounds.width / 2;
-    const cy = bounds.y + bounds.height / 2;
-    const el = elementAt(cx, cy, exclude);
+    const el = elementIn(bounds, exclude);
     const component = componentPath(el);
     return { ...bounds, selector: cssPath(el), ...(component && { component }) };
   };
@@ -284,7 +291,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
   /** Build the report and hand it to the transport, for the run `r`. */
   const send = async (
-    { text, audio, kind = "bug", importance, forAgent }: SubmitInput,
+    { text, audio, kind = "bug", importance, forAgent, email }: SubmitInput,
     r: number,
   ): Promise<SubmitResult> => {
     const screenshot = await pickScreenshot(pending, shot);
@@ -300,6 +307,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           : "Nothing to send - record a note or add a description",
       );
     }
+    const hostIdentity = ctx.identity();
+    const hostEmail = hostIdentity?.email?.trim();
+    const capturedEmail = email?.trim();
+    const identity = !hostEmail && capturedEmail ? { ...hostIdentity, email: capturedEmail } : hostIdentity;
     const report: Report = {
       ...(feature && { kind, importance }),
       text: body,
@@ -308,8 +319,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
         trail: feature ? undefined : (held === null ? ctx.trail?.() : held)?.(),
-        slowInteractions: feature ? undefined : ctx.slowInteractions?.(until ?? undefined),
-        identity: ctx.identity(),
+        slowInteractions: feature ? undefined : (heldSlow === null ? ctx.slowInteractions?.() : heldSlow)?.(),
+        identity,
         fields: ctx.fields(),
         selector: region?.selector,
         comment: comment ?? undefined,
@@ -508,6 +519,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       sent = null;
       until = null;
       held = null;
+      heldSlow = null;
       heldSentry = null;
       // an abandoned recording must release the mic and the DOM observers
       const rec = recording;

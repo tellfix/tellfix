@@ -40,8 +40,14 @@ export {
   type SlowInteractionLog,
 } from "./metadata.ts";
 export { EARLY_SNIPPET, EARLY_SNIPPET_HASH } from "./early.ts";
-export { redactUrl } from "./redact.ts";
-export { captureTrail, type Trail, type TrailOptions, type TrailSnapshot } from "./trail.ts";
+export { isSecretHeader, redactBody, redactHeaders, redactUrl } from "./redact.ts";
+export {
+  captureTrail,
+  type PayloadCaptureMode,
+  type Trail,
+  type TrailOptions,
+  type TrailSnapshot,
+} from "./trail.ts";
 export { componentPath, cssPath, elementAt } from "./selector.ts";
 export { elementName, pointAt, textHidden, QUOTE_MAX, type CommentTarget, type Pointed } from "./comment.ts";
 export {

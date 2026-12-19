@@ -271,7 +271,7 @@ async function finish() {
 | `createAnnotations()` | Marks drawn into the host page (`show`, `undo`, `remove`, `inView`, `clear`). |
 | `captureErrors({ max? }?)` | A rolling buffer of console errors; `snapshot()`, `stop()`. |
 | `captureTrail({ console?, network?, ignore? }?)` | The page's recent console messages and requests, timed; `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
-| `captureSlowInteractions({ max?, threshold? }?)` | The last 10 clicks and key presses the page took 200 ms or more to answer (Event Timing, worst moment of each; nothing on Safari); `snapshot(until?)`, `stop()`. |
+| `captureSlowInteractions({ max?, threshold? }?)` | The last 10 (`max`, at most 20) clicks and key presses the page took 200 ms or more to answer (Event Timing, worst moment of each; nothing on Safari); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, like the trail's), `stop()`. |
 | `captureMetadata(input?)` | URL, title, viewport, browser, plus identity, fields, selector, component, errors. |
 | `elementAt(x, y, exclude?)`, `cssPath(el)` | The element under a point, and a CSS path to it. |
 | `componentPath(el)` | On a React page, the element's component and its owners (`{ stack: ["SettingsPage", "SaveButton"], source? }`), with the file and line in a development build. Undefined elsewhere; never throws. |
