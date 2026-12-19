@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Check, Plus, Search, Settings2, Tag, X } from "lucide-react";
 import type { Issue, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 

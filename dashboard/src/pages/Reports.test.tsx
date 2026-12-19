@@ -1,6 +1,6 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project } from "@tellfix/shared";
@@ -79,7 +79,7 @@ async function mountReports(
   initialEntry?: string | { pathname: string; search?: string; state?: unknown },
   modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
 ) {
-  vi.spyOn(api, "listIssues").mockResolvedValue(issues);
+  vi.spyOn(api, "listIssues").mockImplementation(async (projectId) => issues.filter((i) => i.projectId === projectId));
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -265,6 +265,198 @@ describe("Reports", () => {
     expect(pageLabelSpy).toHaveBeenCalledTimes(0);
     expect(pagePathSpy).toHaveBeenCalledTimes(0);
   }, 30_000);
+
+  it("keeps healthy projects visible with an inline retry banner when 1 of 3 projects fails and retries only the failed project", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const p2 = makeProject("p2", "Mobile API");
+    const p3 = makeProject("p3", "Marketing Site");
+    const webIssue = makeIssue(1, { id: "iss_web", projectId: "p1", text: "Checkout button unresponsive" });
+    const mobileIssue = makeIssue(2, { id: "iss_mob", projectId: "p2", text: "Broken avatar upload" });
+    const marketingIssue = makeIssue(3, { id: "iss_mkt", projectId: "p3", text: "Hero banner clipped" });
+
+    let marketingFailedOnce = false;
+    const listIssues = vi.spyOn(api, "listIssues").mockImplementation(async (projectId: string) => {
+      if (projectId === "p1") return [webIssue];
+      if (projectId === "p2") return [mobileIssue];
+      if (projectId === "p3" && !marketingFailedOnce) {
+        marketingFailedOnce = true;
+        throw new Error("503 Service Unavailable");
+      }
+      return [marketingIssue];
+    });
+
+    const outletCtx: ProjectOutletContext = {
+      project: null,
+      projects: [p1, p2, p3],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function AllProjectsOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/all"]}>
+              <Routes>
+                <Route element={<AllProjectsOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Healthy projects render immediately alongside the inline error banner.
+    expect(host.textContent).toContain("Checkout button unresponsive");
+    expect(host.textContent).toContain("Broken avatar upload");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(
+      "Couldn't load reports for Marketing Site. Showing reports from 2 of 3 projects.",
+    );
+
+    listIssues.mockClear();
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    expect(retry).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Only the failed project (p3) was re-fetched, and its reports merge into the inbox.
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(listIssues).toHaveBeenCalledWith("p3", expect.anything());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Hero banner clipped");
+    expect(host.textContent).toContain("Checkout button unresponsive");
+  });
+
+  it("leaves out a project that failed after its first page, and says nothing is wrong only when nothing failed", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const p2 = makeProject("p2", "Marketing Site");
+    const partial = makeIssue(1, { id: "iss_partial", projectId: "p2", text: "Half-read report" });
+    vi.spyOn(api, "listIssues").mockImplementation(async (projectId, opts) => {
+      if (projectId === "p1") return [];
+      opts?.onPage?.([partial]);
+      throw new Error("503 Service Unavailable");
+    });
+
+    const outletCtx: ProjectOutletContext = {
+      project: null,
+      projects: [p1, p2],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function AllProjectsOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/all"]}>
+              <Routes>
+                <Route element={<AllProjectsOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn't load reports for Marketing Site. Showing reports from 1 of 2 projects.",
+    );
+    expect(host.textContent).not.toContain("Half-read report");
+    expect(host.textContent).not.toContain("Inbox zero");
+    expect(host.textContent).not.toContain("No reports yet");
+  });
+
+  it("shows a full-view LoadError with Try again when every project fails", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const listIssues = vi
+      .spyOn(api, "listIssues")
+      .mockRejectedValueOnce(new Error("Backend unreachable"))
+      .mockResolvedValueOnce([makeIssue(1, { id: "iss_1", projectId: "p1", text: "Recovered report" })]);
+
+    const outletCtx: ProjectOutletContext = {
+      project: p1,
+      projects: [p1],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function SingleProjectOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/p1"]}>
+              <Routes>
+                <Route element={<SingleProjectOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Backend unreachable");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Recovered report");
+  });
 
   it("hydrates filters from a shared URL and preserves search params in queue.back on report open", async () => {
     const issues = [
@@ -700,5 +892,34 @@ describe("Reports", () => {
       "a",
       "b",
     ]);
+  });
+
+  it("drops back to All when the picked filter's button isn't shown for this list", async () => {
+    // no report here has a recording, so ?filter=video would leave an empty
+    // list behind a button nobody can see to turn off
+    const issues = [makeIssue(1, { id: "a" }), makeIssue(2, { id: "b" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?filter=video");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(false);
+  });
+
+  it("drops unticked projects in the all view before the filter and search", async () => {
+    const issues = [
+      makeIssue(1, { id: "a1", projectId: "p1", text: "save button dead" }),
+      makeIssue(2, { id: "b1", projectId: "p2", text: "save fails" }),
+      makeIssue(3, { id: "b2", projectId: "p2", text: "other" }),
+    ];
+    const rendered = (host: HTMLElement) =>
+      [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+
+    const hidden = await mountReports(issues, null, "/projects/all?hide=p2");
+    expect(rendered(hidden.host)).toEqual(["a1"]);
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    hidden.host.remove();
+
+    const searched = await mountReports(issues, null, "/projects/all?hide=p1&q=save");
+    expect(rendered(searched.host)).toEqual(["b1"]);
   });
 });

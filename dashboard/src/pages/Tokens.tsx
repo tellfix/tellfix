@@ -159,6 +159,10 @@ export function Tokens() {
           <SettingsListCard
             loading={!tokens}
             error={error}
+            onRetry={() => {
+              setError(null);
+              setReload((n) => n + 1);
+            }}
             empty={tokens?.length === 0}
             emptyText="No tokens yet."
             actionError={actionError}
