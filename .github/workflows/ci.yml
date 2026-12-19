@@ -76,6 +76,8 @@ jobs:
               - pnpm-workspace.yaml
               - tsconfig.base.json
               - .oxlintrc.json
+              - biome.json
+              - .editorconfig
               - scripts/**
             code:
               - backend/**
@@ -177,7 +179,7 @@ jobs:
           # HEAD^1, the main a pull request merges into, for pnpm to diff against
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: Lint, repo rules and typecheck
+      - name: Format, lint, repo rules and typecheck
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
           CODE: ${{ needs.scope.outputs.code }}
@@ -185,6 +187,7 @@ jobs:
         run: |
           set -f
           status=0
+          pnpm format:check || status=1
           pnpm lint || status=1
           pnpm test:repo || status=1
           if [ "$CODE" = true ]; then pnpm $PACKAGES --if-present --no-bail typecheck || status=1; fi
