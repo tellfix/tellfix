@@ -61,6 +61,17 @@ function shown(el: Element): boolean {
   return el.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true;
 }
 
+/** Whether `el` is what the user sees where it sits: the point at its centre
+ *  lands on it or on something inside it, not on a layer drawn over it (a
+ *  fixed header, a modal) or on what shows where a box clipping it (a
+ *  collapsed panel, a scroller, an off-screen skip link) cuts it off. Its
+ *  rectangle alone says neither. */
+function onTop(el: Element, exclude?: HTMLElement): boolean {
+  const r = rectOf(el);
+  const hit = elementAt(r.x + r.width / 2, r.y + r.height / 2, exclude);
+  return hit !== null && (hit === el || el.contains(hit));
+}
+
 /** The deepest element that contains every one of `els`. */
 function commonAncestor(els: Element[]): Element | null {
   let common: Element | null = els[0] ?? null;
@@ -75,9 +86,12 @@ function commonAncestor(els: Element[]): Element | null {
  *
  * The elements the box encloses decide it: their deepest common ancestor, so
  * a box around one link names the link and a box around a card's title and
- * button names the card. Only when it encloses nothing (a box drawn inside an
- * image, or over part of a paragraph) does the point under its middle count,
- * climbed to the smallest element that covers the whole box.
+ * button names the card. Only what the user can see counts: an element hidden
+ * under another layer or clipped away is not inside the box, whatever its
+ * rectangle says. Only when it encloses nothing (a box drawn inside an image,
+ * or over part of a paragraph with no word of it marked up on its own) does
+ * the point under its middle count, climbed to the smallest element that
+ * covers the whole box.
  *
  * The middle alone can't be trusted: a box drawn around a small inline link
  * usually has its middle a few pixels off the link's glyphs, on whatever
@@ -93,7 +107,9 @@ export function elementIn(box: Rect, exclude?: HTMLElement): Element | null {
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node as Element;
-    if (insideShare(rectOf(el), box) >= ENCLOSED && shown(el)) enclosed.push(el);
+    if (insideShare(rectOf(el), box) >= ENCLOSED && shown(el) && onTop(el, exclude)) {
+      enclosed.push(el);
+    }
   }
   if (enclosed.length > 0) return commonAncestor(enclosed);
 

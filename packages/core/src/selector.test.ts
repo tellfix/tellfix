@@ -26,20 +26,37 @@ describe("cssPath", () => {
   });
 });
 
-/** jsdom does no layout: give elements the client rects a browser would. */
-function layout(rects: Record<string, [x: number, y: number, w: number, h: number]>) {
-  const zero = { x: 0, y: 0, width: 0, height: 0 };
+type Box = [x: number, y: number, w: number, h: number];
+
+/** jsdom does no layout: give elements the client rects a browser would, and
+ *  hit-test a point the way a browser would on a page where nothing overlaps:
+ *  the smallest laid-out element under it. */
+function layout(rects: Record<string, Box>) {
   for (const el of document.querySelectorAll("*")) {
-    const r = el.id && rects[el.id];
-    const [x, y, width, height] = r || [zero.x, zero.y, zero.width, zero.height];
+    const [x, y, width, height] = (el.id && rects[el.id]) || [0, 0, 0, 0];
     el.getBoundingClientRect = () =>
       ({ x, y, left: x, top: y, width, height, right: x + width, bottom: y + height }) as DOMRect;
   }
+  document.elementFromPoint = (px, py) => {
+    let best: Element | null = null;
+    let bestArea = Infinity;
+    for (const [id, [x, y, w, h]] of Object.entries(rects)) {
+      const el = document.getElementById(id);
+      if (el && px >= x && px < x + w && py >= y && py < y + h && w * h < bestArea) {
+        best = el;
+        bestArea = w * h;
+      }
+    }
+    return best ?? document.body;
+  };
 }
 
 describe("elementIn", () => {
   afterEach(() => {
-    document.elementFromPoint = () => null;
+    Reflect.deleteProperty(document, "elementFromPoint");
+    for (const el of [document.documentElement, document.body]) {
+      Reflect.deleteProperty(el, "getBoundingClientRect");
+    }
   });
 
   // #312: example.com's "Learn more" is an inline link straight in <body>. A
@@ -47,7 +64,7 @@ describe("elementIn", () => {
   it("names the link a box is drawn around, though its middle misses it", () => {
     document.body.innerHTML = `<p id="p">Text</p><a id="link" href="#">Learn more</a>`;
     layout({ p: [400, 300, 400, 80], link: [556, 429, 87, 22] });
-    document.elementFromPoint = () => document.body;
+    // the box's middle (599, 458) is below the link, on <body>
 
     const el = elementIn({ x: 532, y: 417, width: 135, height: 82 });
     expect(el?.id).toBe("link");
@@ -81,6 +98,44 @@ describe("elementIn", () => {
 
     // a third of the <em> is inside: not enclosed
     expect(elementIn({ x: 320, y: 105, width: 140, height: 40 })?.id).toBe("p");
+  });
+
+  it("leaves out what a fixed header covers", () => {
+    document.body.innerHTML = `<header id="bar"><button id="signin">Sign in</button></header><main id="main"><a id="under" href="#">x</a></main>`;
+    const rects: Record<string, Box> = {
+      bar: [0, 0, 1000, 60],
+      signin: [880, 15, 90, 30],
+      main: [0, 0, 1000, 2000],
+      under: [940, 20, 20, 16],
+    };
+    layout(rects);
+    // the header is drawn over the content scrolled beneath it
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => {
+      const el = hit.call(document, x, y);
+      return el?.id === "under" ? document.getElementById("signin") : el;
+    };
+
+    expect(elementIn({ x: 870, y: 10, width: 110, height: 40 })?.id).toBe("signin");
+  });
+
+  it("leaves out what a collapsed panel clips away", () => {
+    document.body.innerHTML = `<div id="faq"><div id="panel"><p id="answer">a</p></div></div><div id="card"><h2 id="title">T</h2></div>`;
+    layout({
+      faq: [0, 0, 600, 40],
+      panel: [0, 40, 600, 0],
+      answer: [20, 120, 200, 30],
+      card: [0, 100, 600, 200],
+      title: [20, 110, 300, 60],
+    });
+    // the panel's overflow hides the answer: its centre shows the card's title
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => {
+      const el = hit.call(document, x, y);
+      return el?.id === "answer" ? document.getElementById("title") : el;
+    };
+
+    expect(elementIn({ x: 10, y: 100, width: 340, height: 80 })?.id).toBe("title");
   });
 
   it("never answers with the widget, and stops at <body> on a blank page", () => {
