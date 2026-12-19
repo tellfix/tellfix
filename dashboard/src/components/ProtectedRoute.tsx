@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 
 import { accountIdFrom, identify } from "../lib/analytics";
-import { api, isAuthRedirect } from "../lib/api";
+import { isAuthRedirect } from "../lib/api";
+import { consumeMe } from "../lib/boot-cache";
 import { EVERY_MODULE, ModulesContext, modulesFrom } from "../lib/modules";
 import { signedInLoginTarget } from "../lib/sign-in";
 import { Loading as LoadingText } from "./ui/loading";
@@ -54,8 +55,7 @@ function WithModules() {
   useEffect(() => {
     let cancelled = false;
     // Never rejects: the catch below turns every failure into a result.
-    void api
-      .getMe()
+    void consumeMe()
       .then((me) => {
         const accountId = accountIdFrom(me);
         if (accountId) identify(accountId);

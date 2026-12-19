@@ -20,6 +20,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect } from "../lib/api";
+import { consumeIssues } from "../lib/boot-cache";
 import {
   type IndexedIssue,
   indexIssue,
@@ -661,19 +662,17 @@ export function Reports() {
       });
     void Promise.allSettled(
       shown.map((p) =>
-        api
-          .listIssues(p.id, {
-            kind,
-            stopped,
-            onPage: (issues) => {
-              if (cancelled) return;
-              sofar.set(p.id, issues);
-              show(true);
-            },
-          })
-          .then((issues) => {
+        consumeIssues(p.id, {
+          kind,
+          stopped,
+          onPage: (issues) => {
+            if (cancelled) return;
             sofar.set(p.id, issues);
-          }),
+            show(true);
+          },
+        }).then((issues) => {
+          sofar.set(p.id, issues);
+        }),
       ),
     ).then((outcomes) => {
       if (cancelled) return;

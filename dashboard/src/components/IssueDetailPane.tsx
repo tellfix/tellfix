@@ -7,6 +7,7 @@ import type { Issue, IssueComment, IssueEvent, IssueTriagePatch, ProjectTag, Tea
 import { SessionReplay } from "@tellfix/replay";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { consumeBootIssue } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
@@ -441,8 +442,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   useEffect(() => {
     let cancelled = false;
     const ticket = issueGate.next();
-    api
-      .getIssue(issueId)
+    consumeBootIssue(issueId)
       .then((loaded) => {
         if (!cancelled && issueGate.isCurrent(ticket)) {
           setIssue(loaded);
