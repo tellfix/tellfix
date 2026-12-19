@@ -227,6 +227,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async attach(issueId, featureId) {
         await convex.mutation(api.issues.setFeature, { id: issueId, featureId });
       },
+      async attachMany(issueIds, featureId) {
+        if (issueIds.length === 0) return;
+        await convex.mutation(api.issues.setFeatureMany, { ids: [...issueIds], featureId });
+      },
     },
 
     integrations: {

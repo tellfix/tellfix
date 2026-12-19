@@ -580,6 +580,12 @@ export interface FeatureStore {
    *  waiting. The caller checks both belong to the same project. Throws when
    *  the Feature doesn't exist (deleted since the caller looked). */
   attach(issueId: string, featureId: string | null): Promise<void>;
+  /** Attach many feature requests to a Feature in one call, or with null send
+   *  them back to waiting. Does nothing when `issueIds` is empty and skips ids
+   *  with no request. Throws when the Feature doesn't exist; Postgres only
+   *  notices when at least one of the requests does, so the caller checks the
+   *  requests first, as for `attach`. */
+  attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
 }
 
 export interface ConnectionProjectRef {

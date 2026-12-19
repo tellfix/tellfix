@@ -8,6 +8,8 @@ import { api } from "../lib/api";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { GithubDestination } from "./GithubDestination";
 import { JiraDestination } from "./JiraDestination";
+import { LinearDestination } from "./LinearDestination";
+import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
 import { WebhookDestination } from "./WebhookDestination";
 
@@ -65,6 +67,7 @@ function makeState(connections: IntegrationConnection[]): IntegrationsState {
   return {
     github: { available: true },
     azureDevops: { available: true },
+    linear: { available: true },
     slack: { available: true },
     webhook: { available: true },
     jira: { available: true },
@@ -387,6 +390,10 @@ describe("destination card inline confirmations and per-action busy state", () =
       hasPriority: true,
       required: [],
     });
+    vi.spyOn(api, "testDestination").mockResolvedValue({
+      externalId: "42",
+      url: "https://dev.azure.com/acme/_workitems/edit/42",
+    });
     const disconnectGate = deferred<{ ok: true }>();
     const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
 
@@ -399,6 +406,13 @@ describe("destination card inline confirmations and per-action busy state", () =
       }),
     );
     await flush();
+
+    // A test report links to the work item it made
+    await click("Send a test report");
+    await flush();
+    expect(host.querySelector('a[href="https://dev.azure.com/acme/_workitems/edit/42"]')?.textContent).toContain(
+      "work item 42",
+    );
 
     await click("Disconnect");
     expect(deleteConn).not.toHaveBeenCalled();
@@ -509,5 +523,457 @@ describe("destination card inline confirmations and per-action busy state", () =
 
     expect(getIntegrations).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("LinearDestination requires confirmation for Disconnect, closes on workspace switch, and shows Disconnecting… while in flight", async () => {
+    const connections: IntegrationConnection[] = [
+      {
+        id: "lin-1",
+        provider: "linear",
+        externalId: "org-1",
+        label: "Acme Linear",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        usedByProjects: [
+          { id: "p1", name: "Web App" },
+          { id: "p2", name: "Mobile" },
+        ],
+      },
+      {
+        id: "lin-2",
+        provider: "linear",
+        externalId: "org-2",
+        label: "Other Linear",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        usedByProjects: [],
+      },
+    ];
+    const dest: ProjectDestination = {
+      id: "d-lin",
+      projectId: "p1",
+      connectionId: "lin-1",
+      provider: "linear",
+      config: {
+        team: { id: "lt-1", name: "Engineering", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncStatus: true,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState(connections));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "listLinearTeams").mockResolvedValue([{ id: "lt-1", name: "Engineering", key: "ENG" }]);
+    vi.spyOn(api, "getLinearTeam").mockResolvedValue({
+      id: "lt-1",
+      name: "Engineering",
+      key: "ENG",
+      projects: [],
+      labels: [],
+      states: [],
+    });
+    const disconnectGate = deferred<{ ok: true }>();
+    const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
+
+    const { host, button, findButton, click } = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    // Clicking Disconnect opens inline confirmation without calling API, and
+    // hides the settings below it (the logo's svg is aria-hidden throughout)
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+    await click("Disconnect");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
+    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+
+    // Switching workspace closes the inline confirmation
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"][aria-label="Linear workspace"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const other = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Other Linear");
+    expect(other).toBeDefined();
+    await act(async () => {
+      other?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    // Switch back to Acme Linear, cancel once, then confirm disconnect
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"][aria-label="Linear workspace"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const acme = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Acme Linear");
+    await act(async () => {
+      acme?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+
+    await click("Disconnect");
+    await click("Cancel");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await click("Disconnect");
+    await click("Disconnect from team");
+    expect(deleteConn).toHaveBeenCalledWith("lin-1");
+    expect(findButton("Disconnecting…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+
+    await act(async () => {
+      disconnectGate.resolve({ ok: true });
+    });
+    await flush();
+  });
+
+  it("LinearDestination shows needs_reauth reconnect UI with Needs reconnecting badge and hides Add workspace", async () => {
+    const conn: IntegrationConnection = {
+      id: "lin-expired",
+      provider: "linear",
+      externalId: "org-1",
+      label: "Acme Linear",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-lin",
+      projectId: "p1",
+      connectionId: "lin-expired",
+      provider: "linear",
+      config: {
+        team: { id: "lt-1", name: "Engineering", key: "ENG" },
+        bug: { labels: [] },
+        feature: { labels: [] },
+        syncStatus: true,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    const listTeams = vi.spyOn(api, "listLinearTeams").mockResolvedValue([]);
+    const startGate = deferred<{ url: string }>();
+    const startInstall = vi.spyOn(api, "startLinearInstall").mockReturnValue(startGate.promise);
+
+    const { host, findButton, click } = mount(
+      createElement(LinearDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain(
+      "Linear no longer accepts Tellfix in Acme Linear: its access was revoked, or has expired. Reports aren't being filed. Connect Linear again; the team and labels you picked stay as they are.",
+    );
+    expect(findButton("Add workspace")).toBeNull();
+    expect(findButton("Reconnect Linear")).not.toBeNull();
+    expect(listTeams).not.toHaveBeenCalled();
+
+    // Clicking Reconnect Linear starts Linear OAuth install and shows Connecting…
+    await click("Reconnect Linear");
+    expect(startInstall).toHaveBeenCalledWith("p1");
+    expect(findButton("Connecting…")).not.toBeNull();
+  });
+
+  it("SlackDestination shows needs_reauth reconnect UI with Needs reconnecting badge and hides Add workspace", async () => {
+    const conn: IntegrationConnection = {
+      id: "sl-expired",
+      provider: "slack",
+      externalId: "T1",
+      label: "Acme Workspace",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const dest: ProjectDestination = {
+      id: "d-sl",
+      projectId: "p1",
+      connectionId: "sl-expired",
+      provider: "slack",
+      config: { channel: { id: "C1", name: "bug-reports" } },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    const listChannels = vi.spyOn(api, "listSlackChannels").mockResolvedValue([]);
+
+    const { host, findButton } = mount(
+      createElement(SlackDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain(
+      "Slack no longer accepts Tellfix in Acme Workspace: the app was removed, or its access was revoked. Reports aren't being posted. Connect Slack again; the channels you picked stay as they are.",
+    );
+    expect(findButton("Add workspace")).toBeNull();
+    expect(findButton("Reconnect Slack")).not.toBeNull();
+    expect(listChannels).not.toHaveBeenCalled();
+  });
+
+  it("ShortcutDestination coordinates Change token, Disconnect, Stop sending, and test report flows", async () => {
+    const conn: IntegrationConnection = {
+      id: "sc-1",
+      provider: "shortcut",
+      externalId: "sc-org",
+      label: "Acme Shortcut",
+      auth: "pat",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [
+        { id: "p1", name: "Web App" },
+        { id: "p2", name: "Mobile" },
+      ],
+    };
+    const dest: ProjectDestination = {
+      id: "d-sc",
+      projectId: "p1",
+      connectionId: "sc-1",
+      provider: "shortcut",
+      config: {
+        workflow: { id: 10, name: "Engineering" },
+        state: { id: 101, name: "To Do" },
+        doneState: { id: 102, name: "Done" },
+        labels: ["tellfix"],
+        syncStatus: false,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      shortcut: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "shortcutWorkflows").mockResolvedValue([
+      {
+        id: 10,
+        name: "Engineering",
+        defaultStateId: 101,
+        states: [
+          { id: 101, name: "To Do", type: "unstarted" },
+          { id: 102, name: "Done", type: "done" },
+        ],
+      },
+    ]);
+    vi.spyOn(api, "shortcutGroups").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutLabels").mockResolvedValue([]);
+    vi.spyOn(api, "shortcutWebhook").mockResolvedValue({
+      registered: true,
+      url: "https://app.tellfix.test/webhooks/shortcut",
+      secret: "sh_secret",
+    });
+
+    const testGate = deferred<{ externalId: string; url: string }>();
+    vi.spyOn(api, "testDestination").mockReturnValue(testGate.promise);
+    const stopGate = deferred<{ ok: true }>();
+    const deleteDest = vi.spyOn(api, "deleteDestination").mockReturnValue(stopGate.promise);
+    const disconnectGate = deferred<{ ok: true }>();
+    const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
+
+    const { host, button, findButton, click } = mount(
+      createElement(ShortcutDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    // Send a test report: shows Sending test… while Save stays Save and disabled
+    await click("Send a test report");
+    expect(findButton("Sending test…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+    expect(findButton("Saving…")).toBeNull();
+
+    await act(async () => {
+      testGate.resolve({ externalId: "#42", url: "https://app.shortcut.com/acme/story/42" });
+    });
+    await flush();
+    expect(host.querySelector('a[href="https://app.shortcut.com/acme/story/42"]')?.textContent).toContain("story #42");
+
+    // Disconnect opens inline confirmation and dims body; Change token clears confirmation and opens token form
+    await click("Disconnect");
+    expect(deleteConn).not.toHaveBeenCalled();
+    const alertText = host.querySelector('[role="alert"]')?.textContent ?? "";
+    expect(alertText).toContain("2 projects (Web App, Mobile)");
+    expect(alertText).toContain("API token and story settings");
+    expect(host.querySelector('div[aria-hidden="true"]')).not.toBeNull();
+
+    await click("Change token");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('div[aria-hidden="true"]')).toBeNull();
+    expect(findButton("Cancel")).not.toBeNull();
+    expect(host.textContent).toContain("API token");
+
+    // Clicking Disconnect while changing token closes token form and arms disconnect confirmation
+    await click("Disconnect");
+    expect(findButton("Change token")).not.toBeNull();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.querySelector('input[type="password"]')).toBeNull();
+    expect(findButton("Reconnect")).toBeNull();
+
+    await click("Cancel");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    // Stop sending confirmation shows Stopping… while Save stays Save and disabled
+    await click("Stop sending");
+    expect(deleteDest).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Only Web App stops sending");
+
+    const confirmStop = host.querySelector('[role="alert"] button');
+    await act(async () => {
+      (confirmStop as HTMLButtonElement).click();
+    });
+    expect(deleteDest).toHaveBeenCalledWith("p1", "shortcut");
+    expect(findButton("Stopping…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+    expect(findButton("Saving…")).toBeNull();
+
+    await act(async () => {
+      stopGate.resolve({ ok: true });
+    });
+    await flush();
+
+    // Confirming Disconnect calls deleteConnection and shows Disconnecting…
+    await click("Disconnect");
+    await click("Disconnect from team");
+    expect(deleteConn).toHaveBeenCalledWith("sc-1");
+    expect(findButton("Disconnecting…")).not.toBeNull();
+
+    const loadsBefore = getIntegrations.mock.calls.length;
+    await act(async () => {
+      disconnectGate.resolve({ ok: true });
+    });
+    await flush();
+    // Done: the confirmation closes and the card loads again
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(findButton("Disconnecting…")).toBeNull();
+    expect(getIntegrations.mock.calls.length).toBeGreaterThan(loadsBefore);
+  });
+
+  it("ShortcutDestination shows reauth error copy and token form when connection needs_reauth", async () => {
+    const conn: IntegrationConnection = {
+      id: "sc-2",
+      provider: "shortcut",
+      externalId: "sc-org",
+      label: "Acme Shortcut",
+      auth: "pat",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [],
+    };
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      shortcut: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host } = mount(
+      createElement(ShortcutDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs a new token");
+    expect(host.textContent).toContain("Shortcut rejected the token for Acme Shortcut");
+    expect(host.textContent).toContain("Reconnect");
+  });
+
+  it("AzureDevopsDestination shows reauth copy and a token form for the same organization when needs_reauth", async () => {
+    const conn: IntegrationConnection = {
+      id: "ado-2",
+      provider: "azure-devops",
+      externalId: "pat:acme",
+      label: "acme",
+      auth: "pat",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [],
+    };
+    vi.spyOn(api, "getIntegrations").mockResolvedValue(makeState([conn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const adoProjects = vi.spyOn(api, "adoProjects").mockResolvedValue([]);
+
+    const { host, findButton, click } = mount(
+      createElement(AzureDevopsDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs a new token");
+    expect(host.textContent).toContain(
+      "Azure DevOps rejected the token for acme: it expired or was revoked. Reports aren't being sent. Paste a new one; the settings below stay as they are.",
+    );
+    expect(findButton("Reconnect")).not.toBeNull();
+    const organization = host.querySelector<HTMLInputElement>('input[placeholder="https://dev.azure.com/acme"]');
+    expect(organization?.value).toBe("https://dev.azure.com/acme");
+    expect(organization?.disabled).toBe(true);
+    expect(adoProjects).not.toHaveBeenCalled();
+
+    // Change token toggles the same form, and Cancel goes back to the reauth view
+    await click("Change token");
+    expect(host.textContent).not.toContain("Azure DevOps rejected the token");
+    expect(findButton("Reconnect")).not.toBeNull();
+    await click("Cancel");
+    expect(host.textContent).toContain("Azure DevOps rejected the token for acme");
+  });
+
+  it("AzureDevopsDestination says so when Azure DevOps isn't set up on this deployment", async () => {
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({ ...makeState([]), azureDevops: { available: false } });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host } = mount(
+      createElement(AzureDevopsDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Azure DevOps isn't set up on this deployment.");
+    expect(host.querySelector('input[type="password"]')).toBeNull();
   });
 });
