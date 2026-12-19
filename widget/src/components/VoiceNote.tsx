@@ -11,6 +11,11 @@ import { BarRow } from "./BarVisualizer.tsx";
 const BARS = 32;
 /** Hard cap so a forgotten recording can't grow unbounded. */
 const MAX_SECS = 120;
+/** Static 32-bar waveform used for pre-recorded clips that have no live envelope. */
+const STATIC_WAVEFORM = [
+  0.26, 0.47, 0.74, 0.42, 0.89, 0.63, 0.37, 0.79, 1.0, 0.68, 0.53, 0.84, 0.58, 0.37, 0.74, 0.95,
+  0.47, 0.63, 0.79, 0.42, 0.68, 0.89, 0.58, 0.32, 0.53, 0.74, 0.47, 0.37, 0.63, 0.42, 0.26, 0.21,
+] as const;
 
 /** Where the voice note is. `requesting`: the mic permission prompt is up,
  *  which can stay up for as long as the user ignores it; clicking the mic
@@ -32,6 +37,11 @@ export interface VoiceNoteProps {
   onPhaseChange?: (phase: VoiceNotePhase) => void;
   /** Mark the primary mic button for initial modal focus when voice leads the form. */
   autoFocus?: boolean;
+  /** An already-recorded clip URL (owned by the caller, never revoked here),
+   *  such as voice captured during a session recording. */
+  initialUrl?: string;
+  /** Called when the user deletes the `initialUrl` clip. */
+  onDiscardInitial?: () => void;
 }
 
 /** Voice capture as the primary way to file a report: one big mic target, bars
@@ -42,8 +52,13 @@ export function VoiceNote({
   prompt = "Say what went wrong",
   onPhaseChange,
   autoFocus,
+  initialUrl,
+  onDiscardInitial,
 }: VoiceNoteProps) {
   const [phase, setPhase] = useState<Phase>("idle");
+  const [discardedInitial, setDiscardedInitial] = useState(false);
+  const hasInitial = Boolean(initialUrl) && !discardedInitial;
+  const effectivePhase: Phase = phase === "idle" && hasInitial ? "recorded" : phase;
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [envelope, setEnvelope] = useState<number[]>([]);
   const [secs, setSecs] = useState(0);
@@ -124,15 +139,18 @@ export function VoiceNote({
   };
 
   const discard = () => {
+    const wasInitial = hasInitial && !clipUrl;
     setErr("");
     audioRef.current?.pause();
     setPlaying(false);
     setPlayed(0);
+    if (wasInitial) setDiscardedInitial(true);
     setClipUrl("");
     envelopeRef.current = [];
     setEnvelope([]);
     setSecs(0);
     setPhase("idle");
+    if (wasInitial) onDiscardInitial?.();
     onChange(null);
   };
 
@@ -187,13 +205,14 @@ export function VoiceNote({
     onPhaseRef.current = onPhaseChange;
   }, [onPhaseChange]);
   useEffect(() => {
-    onPhaseRef.current?.(phase);
-  }, [phase]);
+    onPhaseRef.current?.(effectivePhase);
+  }, [effectivePhase]);
 
-  const recorded = phase === "recorded";
-  const live = phase === "recording" || phase === "stopping";
+  const recorded = effectivePhase === "recorded";
+  const live = effectivePhase === "recording" || effectivePhase === "stopping";
+  const audioSrc = clipUrl || (hasInitial && phase === "idle" ? (initialUrl ?? "") : "");
   const label =
-    phase === "requesting"
+    effectivePhase === "requesting"
       ? "Waiting for the microphone - click to cancel"
       : recorded
         ? playing
@@ -205,15 +224,15 @@ export function VoiceNote({
     <div className="flex items-center gap-3 px-3 py-2.5">
       <button
         onClick={
-          phase === "recording"
+          effectivePhase === "recording"
             ? () => void stop()
-            : phase === "requesting"
+            : effectivePhase === "requesting"
               ? cancelRequest
               : recorded
                 ? togglePlay
                 : start
         }
-        disabled={phase === "stopping"}
+        disabled={effectivePhase === "stopping"}
         data-autofocus={autoFocus ? "" : undefined}
         aria-label={live ? "Stop recording" : label}
         className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-60 ${
@@ -230,7 +249,7 @@ export function VoiceNote({
           ) : (
             <Play className="h-3.5 w-3.5 fill-current" />
           )
-        ) : phase === "requesting" ? (
+        ) : effectivePhase === "requesting" ? (
           // a click here cancels the wait, so it must not still look like "record"
           <X className="h-4 w-4" />
         ) : (
@@ -238,7 +257,7 @@ export function VoiceNote({
         )}
       </button>
 
-      {phase === "idle" || phase === "requesting" ? (
+      {effectivePhase === "idle" || effectivePhase === "requesting" ? (
         // Verb + object, and no gesture verb: "Tap" is wrong on desktop and the
         // mic icon already carries the interaction. Mirrors the textarea's
         // "Describe what went wrong" so both inputs ask for the same thing. A
@@ -250,7 +269,7 @@ export function VoiceNote({
             <span role="alert" aria-live="assertive" className="text-error">
               {err}
             </span>
-          ) : phase === "requesting" ? (
+          ) : effectivePhase === "requesting" ? (
             <span className="text-muted">Waiting for the microphone…</span>
           ) : (
             <span className="text-emphasis">{prompt}</span>
@@ -259,7 +278,13 @@ export function VoiceNote({
       ) : (
         <>
           <BarRow
-            levels={recorded ? downsample(envelope, BARS) : bands}
+            levels={
+              recorded
+                ? envelope.length > 0
+                  ? downsample(envelope, BARS)
+                  : STATIC_WAVEFORM
+                : bands
+            }
             dimFrom={recorded && playing ? Math.round(played * BARS) : undefined}
           />
           <span className="shrink-0 text-xs text-default tabular-nums">{fmtDuration(secs)}</span>
@@ -276,17 +301,25 @@ export function VoiceNote({
         </button>
       )}
 
-      {phase !== "idle" && phase !== "requesting" && err && (
+      {effectivePhase !== "idle" && effectivePhase !== "requesting" && err && (
         <span role="alert" aria-live="assertive" className="shrink-0 text-xs text-error">
           {err}
         </span>
       )}
 
-      {clipUrl && (
+      {audioSrc && (
         <audio
           ref={audioRef}
-          src={clipUrl}
+          src={audioSrc}
           className="hidden"
+          onLoadedMetadata={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setSecs(d);
+          }}
+          onDurationChange={(e) => {
+            const d = e.currentTarget.duration;
+            if (Number.isFinite(d) && d > 0) setSecs(d);
+          }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onEnded={() => {
@@ -297,7 +330,8 @@ export function VoiceNote({
             // MediaRecorder webm often reports duration as Infinity, so scrub
             // against the length we measured while recording.
             const el = e.currentTarget;
-            if (secs > 0) setPlayed(Math.min(1, el.currentTime / secs));
+            const total = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : secs;
+            if (total > 0) setPlayed(Math.min(1, el.currentTime / total));
           }}
         />
       )}

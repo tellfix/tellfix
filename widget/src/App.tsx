@@ -119,6 +119,24 @@ export function App({
   // One draft for the lifetime of the widget; `cancel()` resets it between runs.
   const draft = useMemo(() => tellfix.draft({ exclude: hostEl }), [tellfix, hostEl]);
   const report = useDraft(draft);
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const editingMarkup = step.name === "marking" && Boolean(step.editing);
+  const [editBaseUrl, setEditBaseUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!editingMarkup) return;
+    let active = true;
+    let created: string | null = null;
+    void draft.baseScreenshot().then((blob) => {
+      if (!active || !blob) return;
+      created = URL.createObjectURL(blob);
+      setEditBaseUrl(created);
+    });
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [editingMarkup, draft]);
 
   // Comments sent this session, pinned to the page. Per instance, like the
   // open state, so they outlive this component.
@@ -135,6 +153,8 @@ export function App({
     resetting.current = true;
     try {
       draft.cancel();
+      setMarks([]);
+      setEditBaseUrl(null);
       pointed.current = null;
       dispatch({ type: "reset" });
       ui.close();
@@ -155,12 +175,30 @@ export function App({
   const modal = open && step.name !== "recording" && step.name !== "commenting";
 
   const startMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) draft.captureScreenshot();
+    if (dispatch({ type: "mark" })) {
+      setMarks([]);
+      draft.captureScreenshot();
+    }
   }, [draft, dispatch]);
 
+  const editMarkup = useCallback(() => {
+    if (report.hasSession) return;
+    setEditBaseUrl(null);
+    dispatch({ type: "mark" });
+  }, [report.hasSession, dispatch]);
+
+  const cancelMarkupEdit = useCallback(() => {
+    setEditBaseUrl(null);
+    dispatch({ type: "cancelMark" });
+  }, [dispatch]);
+
   const onMarksDone = useCallback(
-    (marks: Mark[]) => {
-      if (dispatch({ type: "marked" })) draft.markUp(marks);
+    (nextMarks: Mark[]) => {
+      if (dispatch({ type: "marked" })) {
+        setEditBaseUrl(null);
+        setMarks(nextMarks);
+        draft.markUp(nextMarks);
+      }
     },
     [draft, dispatch],
   );
@@ -194,7 +232,10 @@ export function App({
   // Back to the form without the screenshot. The draft holds nothing else of a
   // feature request; its words live in the form.
   const dropScreenshot = useCallback(() => {
-    if (dispatch({ type: "dropScreenshot" })) draft.cancel();
+    if (dispatch({ type: "dropScreenshot" })) {
+      setMarks([]);
+      draft.cancel();
+    }
   }, [draft, dispatch]);
 
   const finishRecording = useCallback(
@@ -325,7 +366,12 @@ export function App({
     step.name === "done" ||
     step.name === "error" ||
     step.name === "marking";
-  const onModalDismiss = step.name === "marking" && kind === "feature" ? dropScreenshot : reset;
+  const onModalDismiss =
+    step.name === "marking" && kind === "feature"
+      ? dropScreenshot
+      : editingMarkup
+        ? cancelMarkupEdit
+        : reset;
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -360,11 +406,12 @@ export function App({
       )}
       {step.name === "marking" && (
         <MarkupOverlay
-          screenshotUrl={report.screenshotUrl ?? undefined}
-          capturePending={report.screenshotPending}
+          screenshotUrl={(editingMarkup ? editBaseUrl : report.screenshotUrl) ?? undefined}
+          initialMarks={editingMarkup ? marks : undefined}
+          capturePending={editingMarkup ? !editBaseUrl && !report.screenshotFailed : report.screenshotPending}
           captureFailed={report.screenshotFailed}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : reset}
+          onCancel={kind === "feature" ? dropScreenshot : editingMarkup ? cancelMarkupEdit : reset}
         />
       )}
       {step.name === "recording" && (
@@ -394,6 +441,9 @@ export function App({
             screenshotUrl={report.screenshotUrl ?? undefined}
             sessionReady={report.hasSession}
             voiceCaptured={report.hasVoice}
+            voiceUrl={report.voiceUrl ?? undefined}
+            onClearVoice={draft.clearVoice}
+            onEditMarkup={!report.hasSession ? editMarkup : undefined}
             capturePending={report.screenshotPending}
             captureFailed={report.screenshotFailed}
             position={corner}

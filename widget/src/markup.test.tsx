@@ -54,6 +54,7 @@ function fakeDraft() {
     screenshotFailed: false,
     hasSession: false,
     hasVoice: false,
+    voiceUrl: null,
   };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<DraftState>) => {
@@ -68,6 +69,8 @@ function fakeDraft() {
     },
     captureScreenshot: vi.fn(() => set({ screenshotPending: true })),
     markUp: vi.fn<(marks: Mark[]) => void>(),
+    baseScreenshot: async () => null,
+    clearVoice: vi.fn(),
     pointAt: () => null,
     startRecording: () => {
       throw new Error("not part of the markup step");

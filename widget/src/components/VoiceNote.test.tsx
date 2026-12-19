@@ -136,6 +136,42 @@ describe("VoiceNote", () => {
     expect(container.textContent).toContain("Mic blocked");
     expect(button("Record a voice note")?.disabled).toBe(false);
   });
+
+  it("plays and deletes an initialUrl clip without revoking it, then reveals the mic control", async () => {
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const revoke = vi.fn();
+    Object.assign(URL, { revokeObjectURL: revoke });
+    const onDiscardInitial = vi.fn();
+    const onChange = vi.fn();
+    try {
+      act(() =>
+        root.render(
+          <VoiceNote
+            initialUrl="blob:session-voice"
+            onDiscardInitial={onDiscardInitial}
+            onChange={onChange}
+          />,
+        ),
+      );
+      expect(button("Play voice note")).toBeDefined();
+      expect(button("Delete voice note")).toBeDefined();
+      expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:session-voice");
+
+      await act(async () => button("Play voice note")?.click());
+      expect(play).toHaveBeenCalledOnce();
+
+      act(() => button("Delete voice note")?.click());
+      expect(pause).toHaveBeenCalled();
+      expect(onDiscardInitial).toHaveBeenCalledOnce();
+      expect(onChange).toHaveBeenCalledWith(null);
+      expect(revoke).not.toHaveBeenCalled();
+      expect(button("Record a voice note")).toBeDefined();
+    } finally {
+      play.mockRestore();
+      pause.mockRestore();
+    }
+  });
 });
 
 describe("Send while a voice note records", () => {

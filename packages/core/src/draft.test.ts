@@ -361,6 +361,66 @@ describe("Draft recordings", () => {
     expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 100, height: 50 });
   });
 
+  it("exposes voiceUrl, revokes it on clearVoice and cancel, and excludes cleared voice on submit", async () => {
+    const events = blob("events");
+    const voice = blob("voice");
+    const thumb = blob("thumb");
+    recorder.stop.mockResolvedValue({ session: events, audio: voice });
+    capture.captureViewport.mockResolvedValue(thumb);
+    capture.bakeMarks.mockResolvedValue(thumb);
+    const draft = bb.draft();
+
+    const rec = draft.startRecording();
+    await rec.stop();
+    expect(draft.getState()).toMatchObject({
+      hasSession: true,
+      hasVoice: true,
+      voiceUrl: "blob:2",
+    });
+
+    draft.clearVoice();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:2");
+    expect(draft.getState()).toMatchObject({
+      hasSession: true,
+      hasVoice: false,
+      voiceUrl: null,
+    });
+
+    await draft.submit({ text: "no voice" });
+    expect(sent[0]?.audio).toBeUndefined();
+
+    // A second recording's voiceUrl is revoked on cancel().
+    draft.cancel();
+    revokeObjectURL.mockClear();
+    const rec2 = draft.startRecording();
+    await rec2.stop();
+    const secondVoiceUrl = draft.getState().voiceUrl;
+    expect(secondVoiceUrl).toMatch(/^blob:/);
+    draft.cancel();
+    expect(revokeObjectURL).toHaveBeenCalledWith(secondVoiceUrl);
+    expect(draft.getState().voiceUrl).toBeNull();
+  });
+
+  it("exposes the unmarked baseScreenshot and reverts to it when markUp([]) clears all marks", async () => {
+    const plain = blob("plain");
+    const baked = blob("baked");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockResolvedValue(baked);
+    const draft = bb.draft();
+
+    draft.captureScreenshot();
+    await flush();
+    draft.markUp([box]);
+    await flush();
+    expect(await draft.baseScreenshot()).toBe(plain);
+
+    draft.markUp([]);
+    await flush();
+    await draft.submit({});
+    expect(sent[0]?.screenshot).toBe(plain);
+    expect(sent[0]?.region).toBeUndefined();
+  });
+
   it("leaves the region out when nothing drawn is in view", async () => {
     recorder.stop.mockResolvedValue({ session: blob("events"), audio: null });
     capture.captureViewport.mockResolvedValue(blob("thumb"));

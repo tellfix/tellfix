@@ -31,6 +31,8 @@ export interface DraftState {
   hasSession: boolean;
   /** Voice was captured during the recording. */
   hasVoice: boolean;
+  /** Object URL of voice captured during the recording, for playback before sending. */
+  voiceUrl: string | null;
 }
 
 const EMPTY: DraftState = {
@@ -39,6 +41,7 @@ const EMPTY: DraftState = {
   screenshotFailed: false,
   hasSession: false,
   hasVoice: false,
+  voiceUrl: null,
 };
 
 /** A session recording in progress. */
@@ -82,6 +85,11 @@ export interface Draft {
   /** Record what the user drew. The marks' bounds become the report's region,
    *  and the marks are baked onto the screenshot in the background. */
   markUp(marks: Mark[]): void;
+  /** The unmarked base screenshot, for re-editing marks without stacking them
+   *  over an earlier bake. */
+  baseScreenshot(): Promise<Blob | null>;
+  /** Drop voice captured during a recording and revoke its object URL. */
+  clearVoice(): void;
   /** Point the report at one thing on the live page, for a comment: an
    *  element, or a selection of its text. Its box becomes the report's region
    *  and is drawn onto the screenshot (take that first, with
@@ -344,9 +352,15 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     markUp(marks) {
       // What the user drew *is* the region, so the issue still records where
       // on the page it happened.
-      region = regionOf(marks) ?? region;
+      region = regionOf(marks);
       const plain = base;
-      if (!plain || marks.length === 0) return;
+      if (!plain) return;
+      if (marks.length === 0) {
+        if (pending === plain) return;
+        set({ screenshotFailed: false });
+        track(plain, failShot);
+        return;
+      }
       const hasBlur = marks.some((m) => m.kind === "blur");
       if (hasBlur) {
         // Fail closed for redaction: drop any settled unredacted shot so a
@@ -361,6 +375,18 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         plain.then((blob) => (hasBlur ? bake(blob, marks) : bake(blob, marks).catch(() => blob))),
         failShot,
       );
+    },
+
+    baseScreenshot() {
+      return base ? base.catch(() => null) : Promise.resolve(null);
+    },
+
+    clearVoice() {
+      voice = null;
+      if (state.voiceUrl) URL.revokeObjectURL(state.voiceUrl);
+      if (state.hasVoice || state.voiceUrl) {
+        set({ hasVoice: false, voiceUrl: null });
+      }
     },
 
     pointAt(target) {
@@ -443,6 +469,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           /* the composer falls back to a text note */
         });
         await thumb.catch(() => {});
+        if (run !== r) return;
+        if (state.voiceUrl) URL.revokeObjectURL(state.voiceUrl);
+        const voiceUrl = audio ? URL.createObjectURL(audio) : null;
+        set({ voiceUrl });
       };
       let stopping: Promise<void> | null = null;
       const handle: Recording = {
@@ -504,6 +534,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         void rec.raw.stop().catch(() => {});
       }
       if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
+      if (state.voiceUrl) URL.revokeObjectURL(state.voiceUrl);
       set(EMPTY);
     },
   };

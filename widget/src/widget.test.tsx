@@ -1034,4 +1034,185 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     pressKey(shot, "Escape");
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
+
+  it("reopens MarkupOverlay from Composer with prior marks intact and preserves typed text on Escape or Next", async () => {
+    const sent: Report[] = [];
+    const capturing: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "m1" };
+      },
+    };
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    const origElementFromPoint = document.elementFromPoint;
+    let urlCount = 0;
+    Object.assign(URL, {
+      createObjectURL: () => `blob:shot-${++urlCount}`,
+      revokeObjectURL: () => {},
+    });
+    document.elementFromPoint = () => document.body;
+    const fakeShotLoader = {
+      recorder: async () => ({ record: () => undefined }),
+      rasteriser: async () => ({
+        domToCanvas: async () =>
+          ({
+            width: 800,
+            height: 600,
+            toBlob: (cb: (b: Blob | null) => void) => cb(new Blob(["plain"], { type: "image/png" })),
+          }) as unknown as HTMLCanvasElement,
+      }),
+    } as unknown as import("@tellfix/core").CaptureLoader;
+    const fakeCtx = {
+      fillStyle: "",
+      fillRect: () => {},
+      drawImage: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    const getContext = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(fakeCtx);
+    const toBlob = vi
+      .spyOn(HTMLCanvasElement.prototype, "toBlob")
+      .mockImplementation((cb) => cb(new Blob(["plain"], { type: "image/png" })));
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={capturing} loader={fakeShotLoader}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+
+      act(() => findButton("Send feedback")?.click());
+      act(() => findButton("Screenshot")?.click());
+      await settle(50);
+
+      // Draw a first box mark
+      const surface1 = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "markup surface");
+      act(() => {
+        surface1.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 20 }));
+        surface1.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 110, clientY: 80 }));
+        surface1.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 110, clientY: 80 }));
+      });
+      act(() => findButton("Next")?.click());
+      await settle(50);
+
+      // Type text in Composer
+      act(() => findButton("Prefer to type?")?.click());
+      const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
+      act(() => typeInto(textarea, "Checkout button froze"));
+
+      // Click Edit markup -> MarkupOverlay reopens with the first box intact
+      const editBtn = must(findButton("Edit markup"), "Edit markup button");
+      act(() => editBtn.click());
+      await settle(50);
+      const surface2 = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "reopened surface");
+      expect(surface2.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+
+      // Pressing Escape returns to Composer with typed text intact (does not reset)
+      pressKey(shadow()?.activeElement, "Escape");
+      expect(findButton("Next")).toBeUndefined();
+      expect(textarea.value).toBe("Checkout button froze");
+
+      // Reopen Edit markup, add a second box, click Next -> text stays intact and both marks submit
+      act(() => findButton("Edit markup")?.click());
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      const surface3 = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "second reopen");
+      act(() => {
+        surface3.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 200, clientY: 150 }));
+        surface3.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 250 }));
+        surface3.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 250 }));
+      });
+      expect(surface3.querySelectorAll(":scope > svg rect")).toHaveLength(2);
+      act(() => findButton("Next")?.click());
+      expect(textarea.value).toBe("Checkout button froze");
+
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toBe("Checkout button froze");
+      expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 290, height: 230 });
+    } finally {
+      getContext.mockRestore();
+      toBlob.mockRestore();
+      document.elementFromPoint = origElementFromPoint;
+      Object.assign(URL, { createObjectURL: origCreate, revokeObjectURL: origRevoke });
+    }
+  });
+
+  it("plays and deletes recorded session narration in Composer, excluding deleted voice on submit", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const sent: Report[] = [];
+    const capturing: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "rec1" };
+      },
+    };
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    let urlCount = 0;
+    const revoked: string[] = [];
+    Object.assign(URL, {
+      createObjectURL: () => `blob:rec-${++urlCount}`,
+      revokeObjectURL: (u: string) => revoked.push(u),
+    });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={capturing}
+            screenshot={{ source: async () => new Blob(["frame"], { type: "image/png" }) }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+
+      act(() => findButton("Send feedback")?.click());
+      act(() => findButton("Record")?.click());
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
+        b.textContent?.includes("Stop"),
+      );
+      await act(async () => {
+        stop?.click();
+        await new Promise((r) => setTimeout(r, 300));
+      });
+
+      // Composer renders playable audio controls and Delete button, without Edit markup
+      expect(findButton("Play voice note")).toBeDefined();
+      expect(findButton("Delete voice note")).toBeDefined();
+      expect(findButton("Edit markup")).toBeUndefined();
+
+      // Deleting recorded narration stops audio, revokes URL, and reveals the mic control
+      act(() => findButton("Delete voice note")?.click());
+      expect(pause).toHaveBeenCalled();
+      expect(revoked.length).toBeGreaterThan(0);
+      expect(findButton("Record a voice note")).toBeDefined();
+
+      // Submitting excludes the deleted audio clip
+      const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
+      act(() => typeInto(textarea, "Typed instead"));
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toBe("Typed instead");
+      expect(sent[0]?.audio).toBeUndefined();
+    } finally {
+      pause.mockRestore();
+      Object.assign(URL, { createObjectURL: origCreate, revokeObjectURL: origRevoke });
+    }
+  });
 });

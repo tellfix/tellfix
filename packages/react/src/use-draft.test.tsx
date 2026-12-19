@@ -28,6 +28,7 @@ const idle: DraftState = {
   screenshotFailed: false,
   hasSession: false,
   hasVoice: false,
+  voiceUrl: null,
 };
 
 /** Commits so far. A publish that changes nothing must not add one. */

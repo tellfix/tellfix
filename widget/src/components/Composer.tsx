@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
+import { ImageOff, Pencil, Send, X } from "./icons.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -12,6 +12,12 @@ export interface ComposerProps {
   sessionReady?: boolean;
   /** The recording caught the user's voice, so the composer needn't ask for it. */
   voiceCaptured?: boolean;
+  /** Object URL of voice captured during the recording, for inline playback. */
+  voiceUrl?: string;
+  /** Drop the voice captured during the recording so the user can omit or re-record it. */
+  onClearVoice?: () => void;
+  /** Reopen MarkupOverlay on the screenshot to revise marks or blur redactions. */
+  onEditMarkup?: () => void;
   /** Screenshot still rasterising - the composer opens without waiting for it. */
   capturePending?: boolean;
   /** The screenshot could not be taken. The report still goes out with words. */
@@ -32,6 +38,9 @@ export function Composer({
   screenshotUrl,
   sessionReady,
   voiceCaptured,
+  voiceUrl,
+  onClearVoice,
+  onEditMarkup,
   capturePending,
   captureFailed,
   position,
@@ -41,9 +50,9 @@ export function Composer({
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
-  // The record flow already captures voice, so the composer only offers a mic
-  // when there isn't one attached already.
-  const voiceDone = !!voiceCaptured;
+  // The record flow already captures voice: when a clip URL is provided, show
+  // it inline for playback/delete; when only `voiceCaptured` is set, skip the mic.
+  const voiceDone = !!voiceCaptured || !!voiceUrl;
   const [typing, setTyping] = useState(voiceDone);
 
   // Held while a voice note is recording or handing over its clip: sending
@@ -91,40 +100,50 @@ export function Composer({
           note still gets through.
         </p>
       ) : sessionReady && screenshotUrl ? (
-        <>
-          <div className="relative mb-3 overflow-hidden rounded-lg">
+        <div className="mb-3">
+          <div className="overflow-hidden rounded-lg border border-default bg-background">
             <img
               src={screenshotUrl}
               alt="Recording preview"
-              className="max-h-44 w-full bg-background object-contain"
+              className="max-h-44 w-full object-contain"
             />
-            <span className="absolute inset-0 flex items-center justify-center">
-              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand">
-                <Play className="h-4 w-4 text-on-brand" />
-              </span>
-            </span>
           </div>
-          {/* What was captured, voice included, is said in the body rather
-              than in a caption laid over the preview. */}
-          <SessionNote voice={voiceCaptured} />
-        </>
+          <SessionNote voice={voiceDone} className="mt-2" />
+        </div>
       ) : screenshotUrl ? (
-        <img
-          src={screenshotUrl}
-          alt="Captured screenshot"
-          className="mb-3 max-h-44 w-full rounded-lg bg-background object-contain"
-        />
+        <div className="mb-3">
+          <div className="overflow-hidden rounded-lg border border-default bg-background">
+            <img
+              src={screenshotUrl}
+              alt="Captured screenshot"
+              className="max-h-44 w-full object-contain"
+            />
+          </div>
+          {onEditMarkup && (
+            <div className="mt-2 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={onEditMarkup}
+                className="flex items-center gap-1 rounded-md text-xs font-bold text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+              >
+                <Pencil className="h-3 w-3" /> Edit markup
+              </button>
+            </div>
+          )}
+        </div>
       ) : sessionReady ? (
-        <SessionNote voice={voiceCaptured} />
+        <SessionNote voice={voiceDone} />
       ) : null}
 
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-        {!voiceDone && (
+        {(!!voiceUrl || !voiceCaptured) && (
           <VoiceNote
             key={voiceKey}
+            initialUrl={voiceUrl}
+            onDiscardInitial={onClearVoice}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             autoFocus={!typing}
@@ -169,10 +188,10 @@ export function Composer({
 }
 
 /** What a recording attached, in the panel's own words. */
-function SessionNote({ voice }: { voice?: boolean }) {
+function SessionNote({ voice, className = "mb-3" }: { voice?: boolean; className?: string }) {
   return (
-    <p className="mb-3 text-sm text-default">
-      ✓ Session recorded{voice ? " with voice" : ""} - it will replay in the dashboard.
+    <p className={`${className} text-xs text-muted`}>
+      Session recorded{voice ? " with voice" : ""} - replays in dashboard.
     </p>
   );
 }

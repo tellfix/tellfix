@@ -99,7 +99,7 @@ beats rrweb's load attaches no session.
 > recorded, and the draft attaches no session).
 
 `DraftState` is what a UI renders from: `screenshotUrl`, `screenshotPending`,
-`screenshotFailed`, `hasSession`, `hasVoice`. It is a new object on every
+`screenshotFailed`, `hasSession`, `hasVoice`, `voiceUrl`. It is a new object on every
 change, so `useSyncExternalStore` and friends can compare by reference.
 
 ## Privacy

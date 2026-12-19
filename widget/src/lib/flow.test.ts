@@ -126,4 +126,30 @@ describe("reduceFlow", () => {
     const reset = run([{ type: "feature" }, { type: "reset" }]);
     expect(reset).toEqual({ step: { name: "idle" }, kind: "bug", run: 1 });
   });
+
+  it("allows editing markup from composing when no session recording is attached", () => {
+    const initialMarking = run([{ type: "mark" }]);
+    expect(formMounted(initialMarking)).toBe(false);
+
+    const composing = reduceFlow(initialMarking, { type: "marked" });
+    const editing = reduceFlow(composing, { type: "mark" });
+    expect(editing.step).toEqual({ name: "marking", editing: true });
+    expect(formMounted(editing)).toBe(true);
+
+    expect(reduceFlow(editing, { type: "cancelMark" }).step.name).toBe("composing");
+    expect(reduceFlow(editing, { type: "marked" }).step.name).toBe("composing");
+    // cancelMark is a no-op during initial markup
+    expect(reduceFlow(initialMarking, { type: "cancelMark" })).toBe(initialMarking);
+  });
+
+  it("blocks marking from composing when a session recording is attached", () => {
+    const rec = recording();
+    const composing = run([
+      { type: "record", recording: rec },
+      { type: "stop", recording: rec },
+      { type: "stopped", run: 0 },
+    ]);
+    expect(composing.step.name).toBe("composing");
+    expect(reduceFlow(composing, { type: "mark" })).toBe(composing);
+  });
 });
