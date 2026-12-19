@@ -5,15 +5,19 @@ import type { DB } from "../db/connect.ts";
 import {
   accounts,
   apiTokens,
+  commentMentions,
   deliveries,
   deviceGrants,
   features,
   ingestKeys,
   integrationConnections,
+  issueComments,
   issueEvents,
   issues,
+  issueTags,
   projectDestinations,
   projects,
+  projectTags,
   reviewLinks,
   sessions,
   shopifyShops,
@@ -32,6 +36,7 @@ import { searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
+import { isUniqueViolation, TagConflictError } from "./tag-conflict.ts";
 import { leavesNoOwner, mayManage } from "./team-rules.ts";
 import {
   nextWebhookHealth,
@@ -63,7 +68,7 @@ const issueHaystack = sql`lower(concat_ws(' ',
 /** The project's issues that match the filter (Store.issues). */
 function issuesWhere(
   projectId: string,
-  { status, kind, forAgent, q, duplicateOf, featureId }: IssueFilter = {},
+  { status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {},
 ): SQL | undefined {
   const words = [...new Set(q === undefined ? [] : searchTerms(q))];
   // Postgres text can't hold a NUL, so no issue has such a word (and the
@@ -76,6 +81,17 @@ function issuesWhere(
     forAgent ? sql`${issues.metadata} @> '{"forAgent":true}'::jsonb` : undefined,
     duplicateOf !== undefined ? eq(issues.duplicateOf, duplicateOf) : undefined,
     featureId !== undefined ? eq(issues.featureId, featureId) : undefined,
+    assigneeId !== undefined
+      ? assigneeId === null
+        ? isNull(issues.assigneeId)
+        : eq(issues.assigneeId, assigneeId)
+      : undefined,
+    tagId !== undefined
+      ? sql`exists (select 1 from ${issueTags} where ${issueTags.issueId} = ${issues.id} and ${issueTags.tagId} = ${tagId})`
+      : undefined,
+    unresolved
+      ? sql`exists (select 1 from ${issueComments} where ${issueComments.issueId} = ${issues.id} and ${issueComments.parentCommentId} is null and ${issueComments.resolvedAt} is null)`
+      : undefined,
     // The haystack is built once per row, however many words there are.
     // Postgres lowers the words too, so both sides fold case the same way.
     // strpos, not LIKE: a word's % or _ is only itself.
@@ -497,6 +513,7 @@ export function createPostgresStore(db: DB): FullStore {
               priority: write.values.priority,
               closeReason: write.values.closeReason,
               duplicateOf: write.values.duplicateOf,
+              assigneeId: write.values.assigneeId,
               statusChangedAt: write.values.statusChangedAt ?? current.statusChangedAt,
             });
           }
@@ -508,6 +525,7 @@ export function createPostgresStore(db: DB): FullStore {
               priority = v.priority,
               close_reason = v.close_reason,
               duplicate_of = v.duplicate_of,
+              assignee_id = v.assignee_id,
               status_changed_at = v.status_changed_at
             from unnest(
               array[${sql.join(writes.map(({ current }) => sql`${current.id}`), sql`, `)}]::text[],
@@ -515,6 +533,7 @@ export function createPostgresStore(db: DB): FullStore {
               array[${sql.join(writes.map(({ write }) => sql`${write.values.priority}`), sql`, `)}]::text[],
               array[${sql.join(writes.map(({ write }) => sql`${write.values.closeReason}`), sql`, `)}]::text[],
               array[${sql.join(writes.map(({ write }) => sql`${write.values.duplicateOf}`), sql`, `)}]::text[],
+              array[${sql.join(writes.map(({ write }) => sql`${write.values.assigneeId}`), sql`, `)}]::text[],
               array[${sql.join(
                 writes.map(({ current, write }) => {
                   const at = write.values.statusChangedAt ?? current.statusChangedAt;
@@ -522,7 +541,7 @@ export function createPostgresStore(db: DB): FullStore {
                 }),
                 sql`, `,
               )}]::timestamptz[]
-            ) as v(id, status, priority, close_reason, duplicate_of, status_changed_at)
+            ) as v(id, status, priority, close_reason, duplicate_of, assignee_id, status_changed_at)
             where i.id = v.id
             returning i.id
           `);
@@ -548,6 +567,289 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async setEmbedding(issueId, embedding) {
         await db.update(issues).set({ embedding: [...embedding] }).where(eq(issues.id, issueId));
+      },
+    },
+
+    collaboration: {
+      async listTags(projectId) {
+        return db
+          .select()
+          .from(projectTags)
+          .where(eq(projectTags.projectId, projectId))
+          .orderBy(asc(projectTags.name), asc(projectTags.id));
+      },
+      async getTag(id) {
+        const [row] = await db.select().from(projectTags).where(eq(projectTags.id, id)).limit(1);
+        return row ?? null;
+      },
+      async createTag(input) {
+        try {
+          const [row] = await db.insert(projectTags).values(input).returning();
+          if (!row) throw new Error("project tag insert returned no row");
+          return row;
+        } catch (err) {
+          if (isUniqueViolation(err)) throw new TagConflictError(input.slug, { cause: err });
+          throw err;
+        }
+      },
+      async updateTag(projectId, tagId, patch) {
+        try {
+          const [row] = await db
+            .update(projectTags)
+            .set(patch)
+            .where(and(eq(projectTags.id, tagId), eq(projectTags.projectId, projectId)))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          if (isUniqueViolation(err)) throw new TagConflictError(patch.slug ?? tagId, { cause: err });
+          throw err;
+        }
+      },
+      async deleteTag(projectId, tagId) {
+        const deleted = await db
+          .delete(projectTags)
+          .where(and(eq(projectTags.id, tagId), eq(projectTags.projectId, projectId)))
+          .returning({ id: projectTags.id });
+        return deleted.length > 0;
+      },
+      async tagsForIssues(issueIds) {
+        const map = new Map<string, Array<typeof projectTags.$inferSelect>>();
+        const unique = [...new Set(issueIds)];
+        if (unique.length === 0) return map;
+        const rows = await db
+          .select({ issueId: issueTags.issueId, tag: projectTags })
+          .from(issueTags)
+          .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+          .where(inArray(issueTags.issueId, unique))
+          .orderBy(asc(projectTags.name), asc(projectTags.id));
+        for (const { issueId, tag } of rows) {
+          const list = map.get(issueId);
+          if (list) list.push(tag);
+          else map.set(issueId, [tag]);
+        }
+        return map;
+      },
+      async setIssueTags(issueId, tagIds, actorId) {
+        return db.transaction(async (tx) => {
+          const unique = [...new Set(tagIds)];
+          const beforeRows = await tx
+            .select({ tag: projectTags })
+            .from(issueTags)
+            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+            .where(eq(issueTags.issueId, issueId))
+            .orderBy(asc(projectTags.name), asc(projectTags.id));
+          const beforeIds = beforeRows.map((r) => r.tag.id).sort();
+          const afterIds = [...unique].sort();
+          if (beforeIds.length === afterIds.length && beforeIds.every((id, i) => id === afterIds[i])) {
+            return beforeRows.map((r) => r.tag);
+          }
+          await tx.delete(issueTags).where(eq(issueTags.issueId, issueId));
+          if (unique.length > 0) {
+            await tx.insert(issueTags).values(unique.map((tagId) => ({ issueId, tagId }))).onConflictDoNothing();
+          }
+          const afterRows =
+            unique.length === 0
+              ? []
+              : await tx
+                  .select()
+                  .from(projectTags)
+                  .where(inArray(projectTags.id, unique))
+                  .orderBy(asc(projectTags.name), asc(projectTags.id));
+          const fromVal = beforeRows.length > 0 ? beforeRows.map((r) => r.tag.name).join(", ") : null;
+          const toVal = afterRows.length > 0 ? afterRows.map((r) => r.name).join(", ") : null;
+          await tx.insert(issueEvents).values({ issueId, actorId, kind: "tags", from: fromVal, to: toVal });
+          return afterRows;
+        });
+      },
+      async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }, actorId) {
+        const uniqueIssues = [...new Set(issueIds)];
+        const toAdd = [...new Set(addTagIds)];
+        const toRemove = new Set(removeTagIds);
+        if (uniqueIssues.length === 0 || (toAdd.length === 0 && toRemove.size === 0)) return;
+        await db.transaction(async (tx) => {
+          const existing = await tx
+            .select({ issueId: issueTags.issueId, tag: projectTags })
+            .from(issueTags)
+            .innerJoin(projectTags, eq(projectTags.id, issueTags.tagId))
+            .where(inArray(issueTags.issueId, uniqueIssues))
+            .orderBy(asc(projectTags.name), asc(projectTags.id));
+          const byIssue = new Map<string, Array<typeof projectTags.$inferSelect>>();
+          for (const row of existing) {
+            const list = byIssue.get(row.issueId);
+            if (list) list.push(row.tag);
+            else byIssue.set(row.issueId, [row.tag]);
+          }
+          const addedTags =
+            toAdd.length > 0 ? await tx.select().from(projectTags).where(inArray(projectTags.id, toAdd)) : [];
+          const addedById = new Map(addedTags.map((t) => [t.id, t]));
+          const events: Array<{ issueId: string; actorId: string | null; kind: "tags"; from: string | null; to: string | null }> = [];
+          const inserts: Array<{ issueId: string; tagId: string }> = [];
+          const removes: Array<{ issueId: string; tagId: string }> = [];
+
+          for (const issueId of uniqueIssues) {
+            const before = byIssue.get(issueId) ?? [];
+            const nextMap = new Map(before.map((t) => [t.id, t]));
+            let changed = false;
+            for (const tagId of toRemove) {
+              if (nextMap.delete(tagId)) {
+                removes.push({ issueId, tagId });
+                changed = true;
+              }
+            }
+            for (const tagId of toAdd) {
+              const tag = addedById.get(tagId);
+              if (tag && !nextMap.has(tagId)) {
+                nextMap.set(tagId, tag);
+                inserts.push({ issueId, tagId });
+                changed = true;
+              }
+            }
+            if (changed) {
+              const after = [...nextMap.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+              events.push({
+                issueId,
+                actorId,
+                kind: "tags",
+                from: before.length > 0 ? before.map((t) => t.name).join(", ") : null,
+                to: after.length > 0 ? after.map((t) => t.name).join(", ") : null,
+              });
+            }
+          }
+          for (const pair of removes) {
+            await tx.delete(issueTags).where(and(eq(issueTags.issueId, pair.issueId), eq(issueTags.tagId, pair.tagId)));
+          }
+          if (inserts.length > 0) {
+            await tx.insert(issueTags).values(inserts).onConflictDoNothing();
+          }
+          if (events.length > 0) {
+            await tx.insert(issueEvents).values(events);
+          }
+        });
+      },
+      async listComments(issueId) {
+        const rows = await db
+          .select()
+          .from(issueComments)
+          .where(eq(issueComments.issueId, issueId))
+          .orderBy(asc(issueComments.createdAt), asc(issueComments.id));
+        if (rows.length === 0) return [];
+        const mentions = await db
+          .select()
+          .from(commentMentions)
+          .where(inArray(commentMentions.commentId, rows.map((r) => r.id)));
+        const mentionMap = new Map<string, string[]>();
+        for (const m of mentions) {
+          const list = mentionMap.get(m.commentId);
+          if (list) list.push(m.mentionedUserId);
+          else mentionMap.set(m.commentId, [m.mentionedUserId]);
+        }
+        return rows.map((r) => ({ ...r, mentionedUserIds: mentionMap.get(r.id) ?? [] }));
+      },
+      async getComment(id) {
+        const [row] = await db.select().from(issueComments).where(eq(issueComments.id, id)).limit(1);
+        if (!row) return null;
+        const mentions = await db
+          .select({ mentionedUserId: commentMentions.mentionedUserId })
+          .from(commentMentions)
+          .where(eq(commentMentions.commentId, id));
+        return { ...row, mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+      },
+      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+        return db.transaction(async (tx) => {
+          if (parentCommentId !== null) {
+            const [parent] = await tx
+              .select()
+              .from(issueComments)
+              .where(eq(issueComments.id, parentCommentId))
+              .limit(1);
+            if (!parent || parent.issueId !== issueId) {
+              throw new Error("Parent comment not found");
+            }
+            if (parent.parentCommentId !== null) {
+              throw new Error("Replies cannot be nested more than one level");
+            }
+          }
+          const now = new Date();
+          const [row] = await tx
+            .insert(issueComments)
+            .values({ issueId, authorId, parentCommentId, body, createdAt: now, updatedAt: now })
+            .returning();
+          if (!row) throw new Error("comment insert returned no row");
+          const uniqueMentions = [...new Set(mentionedUserIds)];
+          if (uniqueMentions.length > 0) {
+            await tx
+              .insert(commentMentions)
+              .values(uniqueMentions.map((mentionedUserId) => ({ commentId: row.id, mentionedUserId })))
+              .onConflictDoNothing();
+          }
+          return { ...row, mentionedUserIds: uniqueMentions };
+        });
+      },
+      async updateComment(id, body, mentionedUserIds) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .update(issueComments)
+            .set({ body, updatedAt: new Date() })
+            .where(eq(issueComments.id, id))
+            .returning();
+          if (!row) return null;
+          await tx.delete(commentMentions).where(eq(commentMentions.commentId, id));
+          const uniqueMentions = [...new Set(mentionedUserIds)];
+          if (uniqueMentions.length > 0) {
+            await tx
+              .insert(commentMentions)
+              .values(uniqueMentions.map((mentionedUserId) => ({ commentId: id, mentionedUserId })))
+              .onConflictDoNothing();
+          }
+          return { ...row, mentionedUserIds: uniqueMentions };
+        });
+      },
+      async deleteComment(id) {
+        const deleted = await db.delete(issueComments).where(eq(issueComments.id, id)).returning({ id: issueComments.id });
+        return deleted.length > 0;
+      },
+      async setCommentResolved(id, resolved, actorId) {
+        return db.transaction(async (tx) => {
+          const [existing] = await tx.select().from(issueComments).where(eq(issueComments.id, id)).limit(1);
+          if (!existing) return null;
+          if (existing.parentCommentId !== null) {
+            throw new Error("Only root comment threads can be resolved");
+          }
+          const [row] = await tx
+            .update(issueComments)
+            .set({
+              resolvedAt: resolved ? new Date() : null,
+              resolvedBy: resolved ? actorId : null,
+            })
+            .where(eq(issueComments.id, id))
+            .returning();
+          if (!row) return null;
+          const mentions = await tx
+            .select({ mentionedUserId: commentMentions.mentionedUserId })
+            .from(commentMentions)
+            .where(eq(commentMentions.commentId, id));
+          return { ...row, mentionedUserIds: mentions.map((m) => m.mentionedUserId) };
+        });
+      },
+      async unresolvedThreadCounts(issueIds) {
+        const map = new Map<string, number>();
+        const unique = [...new Set(issueIds)];
+        if (unique.length === 0) return map;
+        const rows = await db
+          .select({ issueId: issueComments.issueId, n: count(issueComments.id) })
+          .from(issueComments)
+          .where(
+            and(
+              inArray(issueComments.issueId, unique),
+              isNull(issueComments.parentCommentId),
+              isNull(issueComments.resolvedAt),
+            ),
+          )
+          .groupBy(issueComments.issueId);
+        for (const r of rows) {
+          if (r.n > 0) map.set(r.issueId, r.n);
+        }
+        return map;
       },
     },
 
@@ -592,6 +894,13 @@ export function createPostgresStore(db: DB): FullStore {
       },
       async attach(issueId, featureId) {
         await db.update(issues).set({ featureId }).where(eq(issues.id, issueId));
+      },
+      async attachMany(issueIds, featureId) {
+        if (issueIds.length === 0) return;
+        await db
+          .update(issues)
+          .set({ featureId })
+          .where(inArray(issues.id, [...new Set(issueIds)]));
       },
     },
 

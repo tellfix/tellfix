@@ -1,12 +1,14 @@
-import { act } from "react";
+import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project } from "@tellfix/shared";
 
 import { TooltipProvider } from "../components/ui/tooltip";
 import { api } from "../lib/api";
 import * as issueLib from "../lib/issue";
+import * as issueCache from "../lib/issue-cache";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import * as utils from "../lib/utils";
@@ -71,8 +73,13 @@ function makeIssue(index: number, overrides: Partial<Issue> = {}): Issue {
   };
 }
 
-async function mountReports(issues: Issue[], project: Project | null = makeProject()) {
-  vi.spyOn(api, "listIssues").mockResolvedValue(issues);
+async function mountReports(
+  issues: Issue[],
+  project: Project | null = makeProject(),
+  initialEntry?: string | { pathname: string; search?: string; state?: unknown },
+  modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
+) {
+  vi.spyOn(api, "listIssues").mockImplementation(async (projectId) => issues.filter((i) => i.projectId === projectId));
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -82,22 +89,42 @@ async function mountReports(issues: Issue[], project: Project | null = makeProje
     setTeamName: vi.fn(),
   };
 
+  const locationBox: { current: ReturnType<typeof useLocation> | null } = { current: null };
+  const navigateBox: { current: NavigateFunction | null } = { current: null };
+  function LocationSpy() {
+    const loc = useLocation();
+    const navigate = useNavigate();
+    useEffect(() => {
+      locationBox.current = loc;
+      navigateBox.current = navigate;
+    }, [loc, navigate]);
+    return null;
+  }
+
   function Layout() {
-    return <Outlet context={outletCtx} />;
+    return (
+      <>
+        <LocationSpy />
+        <Outlet context={outletCtx} />
+      </>
+    );
   }
 
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
 
+  const entry = initialEntry ?? (project ? `/projects/${project.id}` : "/projects/all");
+
   await act(async () => {
     root.render(
-      <ModulesContext.Provider value={TEST_MODULES}>
+      <ModulesContext.Provider value={modules}>
         <TooltipProvider>
-          <MemoryRouter initialEntries={[project ? `/projects/${project.id}` : "/projects/all"]}>
+          <MemoryRouter initialEntries={[entry]}>
             <Routes>
               <Route element={<Layout />}>
                 <Route path="/projects/:projectId" element={<Reports />} />
+                <Route path="/projects/:projectId/issues/:issueId" element={<div data-detail />} />
               </Route>
             </Routes>
           </MemoryRouter>
@@ -110,7 +137,15 @@ async function mountReports(issues: Issue[], project: Project | null = makeProje
     await Promise.resolve();
   });
 
-  return { host };
+  return {
+    host,
+    getLocation: () => locationBox.current!,
+    navigate: (to: string | number) =>
+      act(async () => {
+        if (typeof to === "number") await navigateBox.current!(to);
+        else await navigateBox.current!(to);
+      }),
+  };
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
@@ -230,4 +265,675 @@ describe("Reports", () => {
     expect(pageLabelSpy).toHaveBeenCalledTimes(0);
     expect(pagePathSpy).toHaveBeenCalledTimes(0);
   }, 30_000);
+
+  it("guards hover-only checkbox hiding with @media (hover: hover) and reserves mobile bulk bar padding", async () => {
+    const { host } = await mountReports([makeIssue(0)]);
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    const classes = checkbox?.className.split(/\s+/) ?? [];
+    expect(classes).toContain("[@media(hover:hover)]:opacity-0");
+    expect(classes).not.toContain("opacity-0");
+
+    const listWrapper = host.querySelector("ul")?.parentElement;
+    // the bar sits above the home indicator on phones, so the room under the list does too
+    expect(listWrapper?.className).toContain("pb-[calc(9rem+env(safe-area-inset-bottom))]");
+    expect(listWrapper?.className).toContain("sm:pb-24");
+  });
+
+  it("keeps healthy projects visible with an inline retry banner when 1 of 3 projects fails and retries only the failed project", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const p2 = makeProject("p2", "Mobile API");
+    const p3 = makeProject("p3", "Marketing Site");
+    const webIssue = makeIssue(1, { id: "iss_web", projectId: "p1", text: "Checkout button unresponsive" });
+    const mobileIssue = makeIssue(2, { id: "iss_mob", projectId: "p2", text: "Broken avatar upload" });
+    const marketingIssue = makeIssue(3, { id: "iss_mkt", projectId: "p3", text: "Hero banner clipped" });
+
+    let marketingFailedOnce = false;
+    const listIssues = vi.spyOn(api, "listIssues").mockImplementation(async (projectId: string) => {
+      if (projectId === "p1") return [webIssue];
+      if (projectId === "p2") return [mobileIssue];
+      if (projectId === "p3" && !marketingFailedOnce) {
+        marketingFailedOnce = true;
+        throw new Error("503 Service Unavailable");
+      }
+      return [marketingIssue];
+    });
+
+    const outletCtx: ProjectOutletContext = {
+      project: null,
+      projects: [p1, p2, p3],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function AllProjectsOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/all"]}>
+              <Routes>
+                <Route element={<AllProjectsOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Healthy projects render immediately alongside the inline error banner.
+    expect(host.textContent).toContain("Checkout button unresponsive");
+    expect(host.textContent).toContain("Broken avatar upload");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(
+      "Couldn't load reports for Marketing Site. Showing reports from 2 of 3 projects.",
+    );
+
+    listIssues.mockClear();
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    expect(retry).toBeDefined();
+
+    await act(async () => {
+      retry?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Only the failed project (p3) was re-fetched, and its reports merge into the inbox.
+    expect(listIssues).toHaveBeenCalledTimes(1);
+    expect(listIssues).toHaveBeenCalledWith("p3", expect.anything());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Hero banner clipped");
+    expect(host.textContent).toContain("Checkout button unresponsive");
+  });
+
+  it("leaves out a project that failed after its first page, and says nothing is wrong only when nothing failed", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const p2 = makeProject("p2", "Marketing Site");
+    const partial = makeIssue(1, { id: "iss_partial", projectId: "p2", text: "Half-read report" });
+    vi.spyOn(api, "listIssues").mockImplementation(async (projectId, opts) => {
+      if (projectId === "p1") return [];
+      opts?.onPage?.([partial]);
+      throw new Error("503 Service Unavailable");
+    });
+
+    const outletCtx: ProjectOutletContext = {
+      project: null,
+      projects: [p1, p2],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function AllProjectsOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/all"]}>
+              <Routes>
+                <Route element={<AllProjectsOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn't load reports for Marketing Site. Showing reports from 1 of 2 projects.",
+    );
+    expect(host.textContent).not.toContain("Half-read report");
+    expect(host.textContent).not.toContain("Inbox zero");
+    expect(host.textContent).not.toContain("No reports yet");
+  });
+
+  it("shows a full-view LoadError with Try again when every project fails", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const listIssues = vi
+      .spyOn(api, "listIssues")
+      .mockRejectedValueOnce(new Error("Backend unreachable"))
+      .mockResolvedValueOnce([makeIssue(1, { id: "iss_1", projectId: "p1", text: "Recovered report" })]);
+
+    const outletCtx: ProjectOutletContext = {
+      project: p1,
+      projects: [p1],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function SingleProjectOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/p1"]}>
+              <Routes>
+                <Route element={<SingleProjectOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Backend unreachable");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(listIssues).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Recovered report");
+  });
+
+  it("hydrates filters from a shared URL and preserves search params in queue.back on report open", async () => {
+    const issues = [
+      makeIssue(0, {
+        id: "iss_high",
+        status: "open",
+        priority: "high",
+        text: "Checkout spinner hangs",
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["500"] },
+      }),
+      makeIssue(1, {
+        id: "iss_urgent",
+        status: "open",
+        priority: "urgent",
+        text: "Checkout payment fails",
+        metadata: { ...makeIssue(1).metadata, consoleErrors: ["500"] },
+      }),
+      makeIssue(2, {
+        id: "iss_low",
+        status: "open",
+        priority: "low",
+        text: "Checkout copy typo",
+        metadata: { ...makeIssue(2).metadata, consoleErrors: ["warn"] },
+      }),
+      makeIssue(3, {
+        id: "iss_no_err",
+        status: "open",
+        priority: "urgent",
+        text: "Checkout alignment",
+        metadata: { ...makeIssue(3).metadata, consoleErrors: [] },
+      }),
+    ];
+
+    const url = "/projects/p1?tab=open&priority=urgent,high&filter=errors&sort=priority&q=checkout";
+    const { host, getLocation } = await mountReports(issues, makeProject(), url);
+
+    // Urgent comes before High in priority sort; low and no-error rows are filtered out
+    const renderedIds = [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+    expect(renderedIds).toEqual(["iss_urgent", "iss_high"]);
+    expect(host.textContent).toContain("Priority: Urgent, High");
+
+    // Clicking a report passes pathname+search in queue.back
+    const firstLink = host.querySelector<HTMLAnchorElement>("li[data-issue='iss_urgent'] a[data-row]")!;
+    act(() => {
+      firstLink.click();
+    });
+    expect(getLocation().pathname).toBe("/projects/p1/issues/iss_urgent");
+    expect((getLocation().state as { queue?: { back: string } })?.queue?.back).toBe(url);
+  });
+
+  it("syncs Priority dropdown and controls to URL params and updates filter counts", async () => {
+    const issues = [
+      makeIssue(0, {
+        id: "u1",
+        status: "new",
+        priority: "urgent",
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["err"] },
+      }),
+      makeIssue(1, {
+        id: "h1",
+        status: "new",
+        priority: "high",
+        metadata: { ...makeIssue(1).metadata, consoleErrors: [] },
+      }),
+      makeIssue(2, {
+        id: "l1",
+        status: "new",
+        priority: "low",
+        metadata: { ...makeIssue(2).metadata, consoleErrors: ["err"] },
+      }),
+    ];
+
+    const { host, getLocation } = await mountReports(issues);
+    expect(getLocation().search).toBe("");
+
+    // Open Priority dropdown and pick Urgent
+    const priorityTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Priority");
+    expect(priorityTrigger).toBeDefined();
+    act(() => {
+      priorityTrigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const urgentItem = [...document.querySelectorAll('[role="menuitemcheckbox"]')].find((el) =>
+      el.textContent.includes("Urgent"),
+    );
+    expect(urgentItem).toBeDefined();
+    act(() => {
+      urgentItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(getLocation().search).toBe("?priority=urgent");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["u1"]);
+    const withErrorsBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("With errors"));
+    expect(withErrorsBtn?.textContent).toContain("1");
+  });
+
+  it("supports Shift+Click range selection, Select all / Deselect all, and Escape to clear ticks", async () => {
+    const issues = Array.from({ length: 5 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    const { host } = await mountReports(issues);
+
+    const checkboxes = () => [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+
+    // Click row 0, then Shift+Click row 3 -> rows 0..3 selected (4 selected)
+    act(() => {
+      checkboxes()[0]!.click();
+    });
+    act(() => {
+      checkboxes()[3]!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    });
+    expect(checkboxes().map((c) => c.checked)).toEqual([true, true, true, true, false]);
+    expect(host.querySelector('[role="toolbar"]')?.textContent).toContain("4 selected");
+
+    // Click Select all -> all 5 selected and button flips to Deselect all
+    const selectAllBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all");
+    expect(selectAllBtn).toBeDefined();
+    act(() => {
+      selectAllBtn?.click();
+    });
+    expect(checkboxes().map((c) => c.checked)).toEqual([true, true, true, true, true]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent === "Deselect all")).toBe(true);
+
+    // Shift+Click row 2 after clicking row 4 to uncheck -> clears range 2..4
+    act(() => {
+      checkboxes()[4]!.click();
+    });
+    act(() => {
+      checkboxes()[2]!.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+    });
+    expect(checkboxes().map((c) => c.checked)).toEqual([true, true, false, false, false]);
+
+    // Escape while search input is focused does NOT clear ticks
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    act(() => {
+      search.focus();
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(checkboxes().filter((c) => c.checked).length).toBe(2);
+
+    // Escape on page clears ticks
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(checkboxes().filter((c) => c.checked).length).toBe(0);
+  });
+
+  it("shows a Sonner Undo toast after bulk triage and restores heterogeneous prior fields", async () => {
+    const issues = [
+      makeIssue(0, { id: "a", status: "new", priority: "urgent" }),
+      makeIssue(1, { id: "b", status: "closed", priority: "low", closeReason: "spam" }),
+    ];
+
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockResolvedValueOnce([
+        { ...issues[0]!, status: "open" },
+        { ...issues[1]!, status: "open", closeReason: undefined },
+      ])
+      .mockResolvedValueOnce([issues[0]!])
+      .mockResolvedValueOnce([issues[1]!]);
+    const forgetSpy = vi.spyOn(issueCache, "forgetIssue");
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=all");
+
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    act(() => {
+      checkboxes[0]!.click();
+      checkboxes[1]!.click();
+    });
+
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const openItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Open"),
+    );
+    await act(async () => {
+      openItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+
+    expect(triageSpy).toHaveBeenCalledTimes(1);
+    expect(triageSpy).toHaveBeenNthCalledWith(1, ["a", "b"], { status: "open" });
+
+    const activeToasts = toast.getToasts();
+    const lastToast = activeToasts[activeToasts.length - 1] as
+      | { title?: string; action?: { label: string; onClick: () => void } }
+      | undefined;
+    expect(lastToast?.title).toBe("Marked 2 reports as Open");
+    const capturedAction = lastToast?.action;
+    expect(capturedAction?.label).toBe("Undo");
+
+    forgetSpy.mockClear();
+    await act(async () => {
+      capturedAction?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(triageSpy).toHaveBeenCalledTimes(3);
+    expect(triageSpy).toHaveBeenNthCalledWith(2, ["a"], { status: "new", closeReason: undefined });
+    expect(triageSpy).toHaveBeenNthCalledWith(3, ["b"], { status: "closed", closeReason: "spam" });
+    expect(forgetSpy).toHaveBeenCalledWith("a");
+    expect(forgetSpy).toHaveBeenCalledWith("b");
+  });
+  it("undoes a bulk Assign by putting back each report's own assignee", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([
+      { userId: "u1", email: "ada@example.com", name: "Ada", image: null, role: "owner", joinedAt: "2026-07-01T00:00:00.000Z" },
+      { userId: "u2", email: "alex@example.com", name: "Alex", image: null, role: "member", joinedAt: "2026-07-01T00:00:00.000Z" },
+    ]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    const issues = [makeIssue(0, { id: "a", assigneeId: "u1" }), makeIssue(1, { id: "b" })];
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockResolvedValueOnce([
+        { ...issues[0]!, assigneeId: "u2" },
+        { ...issues[1]!, assigneeId: "u2" },
+      ])
+      .mockResolvedValueOnce([issues[0]!])
+      .mockResolvedValueOnce([issues[1]!]);
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=all");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    act(() => {
+      checkboxes[0]!.click();
+      checkboxes[1]!.click();
+    });
+    const assignBtn = [...host.querySelectorAll('[role="toolbar"] button')].find((b) =>
+      b.textContent.includes("Assign"),
+    );
+    expect(assignBtn).toBeDefined();
+    act(() => {
+      assignBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const alex = [...document.querySelectorAll('[role="menuitem"]')].find((item) => item.textContent.includes("Alex"));
+    await act(async () => {
+      alex?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenNthCalledWith(1, ["a", "b"], { assigneeId: "u2" });
+
+    const toasts = toast.getToasts();
+    const last = toasts[toasts.length - 1] as
+      | { title?: string; action?: { label: string; onClick: () => void } }
+      | undefined;
+    expect(last?.title).toBe("Assigned 2 reports");
+    await act(async () => {
+      last?.action?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(triageSpy).toHaveBeenNthCalledWith(2, ["a"], { assigneeId: "u1" });
+    expect(triageSpy).toHaveBeenNthCalledWith(3, ["b"], { assigneeId: null });
+  });
+
+  it("keeps search typing local and writes ?q= once typing rests", async () => {
+    const issues = [
+      makeIssue(0, { id: "c", text: "Checkout fails" }),
+      makeIssue(1, { id: "t", text: "Typo on the pricing page" }),
+    ];
+    const { host, getLocation } = await mountReports(issues);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+
+    act(() => {
+      setInputValue(search, "check");
+    });
+    // the list follows at once; the URL waits, so a held key doesn't replaceState per keystroke
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["c"]);
+    expect(search.value).toBe("check");
+    expect(getLocation().search).toBe("");
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(getLocation().search).toBe("?q=check");
+    expect(search.value).toBe("check");
+
+    // Enter writes at once
+    act(() => {
+      setInputValue(search, "typo");
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getLocation().search).toBe("?q=typo");
+  });
+
+  it("takes a ?q= changed from elsewhere, and from Back, into the search box", async () => {
+    const issues = [
+      makeIssue(0, { id: "c", text: "Checkout fails" }),
+      makeIssue(1, { id: "t", text: "Typo on the pricing page" }),
+    ];
+    const { host, navigate } = await mountReports(issues, makeProject(), "/projects/p1?q=checkout");
+    const search = () => host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    const rows = () => [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+    expect(search().value).toBe("checkout");
+    expect(rows()).toEqual(["c"]);
+
+    await navigate("/projects/p1?q=typo");
+    expect(search().value).toBe("typo");
+    expect(rows()).toEqual(["t"]);
+
+    await navigate(-1);
+    expect(search().value).toBe("checkout");
+    expect(rows()).toEqual(["c"]);
+
+    await navigate("/projects/p1");
+    expect(search().value).toBe("");
+    expect(rows()).toEqual(["c", "t"]);
+  });
+
+  it("keeps the tab a report was opened from when a filter changes and there is no ?tab=", async () => {
+    // nothing new: with no state the list would follow the data to Open
+    const issues = [makeIssue(0, { id: "a", status: "open", text: "Checkout fails" })];
+    const { host, getLocation } = await mountReports(issues, makeProject(), {
+      pathname: "/projects/p1",
+      state: { tab: "inbox" },
+    });
+    const tab = (label: string) =>
+      [...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
+    expect(tab("Inbox")?.getAttribute("aria-pressed")).toBe("true");
+
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    act(() => {
+      setInputValue(search, "checkout");
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getLocation().search).toBe("?q=checkout");
+    expect(tab("Inbox")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("ignores ?sort=priority without triage, which has no control to undo it", async () => {
+    const issues = [
+      makeIssue(0, { id: "newer", priority: "low" }),
+      makeIssue(1, { id: "older", priority: "urgent" }),
+    ];
+    const noTriage = new Set(ALL_MODULES.filter((m) => m !== "triage"));
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?sort=priority", noTriage);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "newer",
+      "older",
+    ]);
+  });
+
+  it("shows the batches that landed when a later batch of a bulk change fails", async () => {
+    const issues = Array.from({ length: 150 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockImplementationOnce(async (ids, patch) =>
+        issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, status: patch.status ?? i.status })),
+      )
+      .mockRejectedValueOnce(new Error("Server unavailable"));
+    const { host } = await mountReports(issues);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    await act(async () => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(triageSpy).toHaveBeenCalledTimes(2);
+    expect(triageSpy.mock.calls[0]![0]).toHaveLength(100);
+    expect(triageSpy.mock.calls[1]![0]).toHaveLength(50);
+    const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
+    expect(inbox?.textContent).toContain("50");
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
+    expect(host.textContent).toContain("Server unavailable");
+  });
+
+  it("restores the prior status and priority on a list read again after the change", async () => {
+    const issues = [
+      makeIssue(0, { id: "a", status: "new", priority: "urgent" }),
+      makeIssue(1, { id: "b", status: "new", priority: "none" }),
+    ];
+    const applied = issues.map((i) => ({ ...i, status: "resolved" as const }));
+    vi.spyOn(api, "triageIssues")
+      .mockResolvedValueOnce(applied)
+      .mockImplementationOnce(async (ids) => issues.filter((i) => ids.includes(i.id)));
+    const first = await mountReports(issues);
+
+    act(() => {
+      [...first.host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...first.host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    await act(async () => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    const toasts = toast.getToasts();
+    const undo = (toasts[toasts.length - 1] as { action?: { onClick: () => void } } | undefined)?.action;
+
+    // away and back: the list is a new one, read after the change
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    first.host.remove();
+    const second = await mountReports(applied);
+    const count = (label: string) =>
+      [...second.host.querySelectorAll("button")].find((b) => b.textContent.startsWith(label))?.textContent;
+    expect(count("Inbox")).toContain("0");
+
+    await act(async () => {
+      undo?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(count("Inbox")).toContain("2");
+    expect(count("Done")).toContain("0");
+    expect([...second.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "a",
+      "b",
+    ]);
+  });
+
+  it("drops back to All when the picked filter's button isn't shown for this list", async () => {
+    // no report here has a recording, so ?filter=video would leave an empty
+    // list behind a button nobody can see to turn off
+    const issues = [makeIssue(1, { id: "a" }), makeIssue(2, { id: "b" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?filter=video");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(false);
+  });
+
+  it("drops unticked projects in the all view before the filter and search", async () => {
+    const issues = [
+      makeIssue(1, { id: "a1", projectId: "p1", text: "save button dead" }),
+      makeIssue(2, { id: "b1", projectId: "p2", text: "save fails" }),
+      makeIssue(3, { id: "b2", projectId: "p2", text: "other" }),
+    ];
+    const rendered = (host: HTMLElement) =>
+      [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+
+    const hidden = await mountReports(issues, null, "/projects/all?hide=p2");
+    expect(rendered(hidden.host)).toEqual(["a1"]);
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    hidden.host.remove();
+
+    const searched = await mountReports(issues, null, "/projects/all?hide=p1&q=save");
+    expect(rendered(searched.host)).toEqual(["b1"]);
+  });
 });

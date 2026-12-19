@@ -1,92 +1,143 @@
-import { act, createElement } from "react";
+import { act, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createMemoryRouter, RouterProvider, type RouteObject, useNavigation } from "react-router-dom";
-import type { BackendModule, Project } from "@tellfix/shared";
+import { createMemoryRouter, type RouteObject } from "react-router";
+import { RouterProvider } from "react-router/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-const listProjectsMock = vi.fn<() => Promise<Project[]>>();
+import type { Project } from "@tellfix/shared";
 
 vi.mock("@hono/auth-js/react", () => ({
+  useSession: () => ({ status: "authenticated", data: { user: { id: "u1", name: "Ada", email: "ada@example.com" } } }),
+  signOut: vi.fn(async () => undefined),
+  signIn: vi.fn(async () => undefined),
   authConfigManager: { setConfig: vi.fn() },
-  useSession: () => ({ status: "authenticated", data: { user: { email: "alex@team.dev", name: "Alex" } } }),
 }));
 
-vi.mock("./lib/modules", () => {
-  const all = new Set<BackendModule>(["billing", "teams", "tokens", "features", "triage", "integrations"]);
-  return {
-    EVERY_MODULE: [...all],
-    ModulesContext: { Provider: ({ children }: { children: React.ReactNode }) => children },
-    modulesFrom: () => all,
-    useModules: () => ({ has: (m: BackendModule) => all.has(m), loaded: true, modules: all }),
-  };
-});
-
-vi.mock("./lib/api", () => ({
-  api: {
-    getMe: () => Promise.resolve({}),
-    listProjects: () => listProjectsMock(),
-  },
-  isAuthRedirect: () => false,
-}));
-
-vi.mock("./lib/logout", () => ({
-  logout: vi.fn(),
-}));
-
-import { routes } from "./App";
-import { ProjectLayout } from "./components/ProjectLayout";
-import { RouteLoadingContext } from "./lib/route-loading";
-import { useProject } from "./lib/useProject";
+import { appRoutes } from "./App";
+import { TooltipProvider } from "./components/ui/tooltip";
+import { clearBootCache } from "./lib/boot-cache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const roots: Root[] = [];
+const realLocation = window.location;
 
-beforeEach(() => {
-  listProjectsMock.mockReset();
-  listProjectsMock.mockResolvedValue([
-    {
-      id: "proj_1",
-      name: "Tellfix",
-      key: "pk_live_1",
-      allowedOrigins: [],
-      allowedApps: [],
-      team: { id: "team_1", name: "Core", role: "owner" },
-      createdAt: "2026-01-01T00:00:00Z",
-      aiKey: false,
-      issueCount: 2,
-      featureRequestCount: 0,
-    },
-  ]);
-});
+const PROJECT_1: Project = {
+  id: "p1",
+  name: "Acme Web",
+  key: "pk_p1",
+  allowedOrigins: [],
+  allowedApps: [],
+  aiKey: false,
+  issueCount: 1,
+  featureRequestCount: 0,
+  team: { id: "t1", name: "Acme", role: "owner" },
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
 
-afterEach(() => {
-  act(() => roots.splice(0).forEach((r) => r.unmount()));
-  document.body.innerHTML = "";
-});
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
 
-function collectLeafRoutes(nodes: RouteObject[], prefix = ""): Array<{ fullPath: string; route: RouteObject }> {
-  return nodes.flatMap((node) => {
-    const segment = node.path ?? "";
-    const fullPath = segment.startsWith("/")
-      ? segment
-      : segment
-        ? `${prefix.replace(/\/$/, "")}/${segment}`
-        : prefix || (node.index ? `${prefix} (index)` : "");
-    if (node.children?.length) {
-      return collectLeafRoutes(node.children, segment ? fullPath : prefix);
-    }
-    return [{ fullPath: node.index ? `${prefix} (index)` : fullPath, route: node }];
+/** Records every request path; answers the few the shell needs. */
+function stubApi(): string[] {
+  const requested: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      requested.push(url.pathname);
+      if (url.pathname === "/api/me") return jsonResponse({ id: "u1", modules: ["teams", "triage", "features"] });
+      if (url.pathname === "/api/projects") return jsonResponse([PROJECT_1]);
+      return jsonResponse([]);
+    }),
+  );
+  return requested;
+}
+
+interface Leaf {
+  path: string;
+  route: RouteObject;
+}
+
+function leaves(routes: RouteObject[], prefix = ""): Leaf[] {
+  return routes.flatMap((route) => {
+    const path = !route.path
+      ? prefix
+      : route.path.startsWith("/")
+        ? route.path
+        : `${prefix.replace(/\/$/, "")}/${route.path}`;
+    if (route.children?.length) return leaves(route.children, path);
+    return [{ path: route.index ? `${path} (index)` : path, route }];
   });
 }
 
-describe("App lazy routing", () => {
-  it("defines all 15 page routes lazily and preserves the wildcard fallback", () => {
-    const leaves = collectLeafRoutes(routes);
-    const lazyPaths = leaves.filter((l) => typeof l.route.lazy === "function").map((l) => l.fullPath);
+/** The app's routes with each page's code swapped for `load`. */
+function withPages(load: () => Promise<ComponentType>, routes: RouteObject[] = appRoutes): RouteObject[] {
+  return routes.map((route) => {
+    const copy = { ...route } as RouteObject;
+    if (route.lazy) copy.lazy = () => load().then((Component) => ({ Component }));
+    if (route.children) copy.children = withPages(load, route.children);
+    return copy;
+  });
+}
 
-    expect(lazyPaths).toEqual([
-      "/login",
+async function flush(ticks = 6) {
+  for (let i = 0; i < ticks; i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+}
+
+async function render(routes: RouteObject[], at: string) {
+  const router = createMemoryRouter(routes, { initialEntries: [at] });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => {
+    root.render(
+      <TooltipProvider>
+        <RouterProvider router={router} />
+      </TooltipProvider>,
+    );
+  });
+  await flush();
+  return { host, router };
+}
+
+function stubReload() {
+  const reload = vi.fn();
+  Object.defineProperty(window, "location", {
+    value: { href: "http://localhost/projects/p1", pathname: "/projects/p1", reload },
+    writable: true,
+    configurable: true,
+  });
+  return reload;
+}
+
+beforeEach(() => {
+  clearBootCache();
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  clearBootCache();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  Object.defineProperty(window, "location", { value: realLocation, writable: true, configurable: true });
+  document.body.innerHTML = "";
+});
+
+describe("lazy page routes", () => {
+  it("loads every page's code on demand, keeping the catch-all eager", () => {
+    const all = leaves(appRoutes);
+    const lazy = all.filter((l) => typeof l.route.lazy === "function");
+    expect(lazy.map((l) => l.path)).toEqual([
+      "/login (index)",
       "/billing",
       "/billing/return",
       "/invite/:inviteId",
@@ -103,148 +154,70 @@ describe("App lazy routing", () => {
       "/projects/:projectId/team",
       "/issues/:id",
     ]);
-
-    const wildcard = leaves.find((l) => l.fullPath === "/*");
-    expect(wildcard?.route.element).toBeDefined();
-    expect(routes[0]?.HydrateFallback).toBeDefined();
-    expect(routes[0]?.errorElement).toBeDefined();
+    for (const { route } of lazy) {
+      expect(route.element).toBeUndefined();
+      expect(route.Component).toBeUndefined();
+    }
+    expect(all.find((l) => l.path === "/*")?.route.element).toBeDefined();
   });
 
-  it("renders the motion-free HydrateFallback while an initial lazy route is loading", async () => {
-    let resolveRoute!: (value: { Component: () => React.ReactElement }) => void;
-    const pending = new Promise<{ Component: () => React.ReactElement }>((resolve) => {
-      resolveRoute = resolve;
+  it("starts the page's data requests while its code is still on the way", async () => {
+    const requested = stubApi();
+    let arrive!: (page: ComponentType) => void;
+    const code = new Promise<ComponentType>((resolve) => {
+      arrive = resolve;
     });
 
-    const testRouter = createMemoryRouter(
-      [
-        {
-          HydrateFallback: routes[0]!.HydrateFallback,
-          errorElement: routes[0]!.errorElement,
-          children: [{ path: "/login", lazy: () => pending }],
-        },
-      ],
-      { initialEntries: ["/login"] },
+    const { host } = await render(
+      withPages(() => code),
+      "/projects/p1/issues/i1",
     );
 
-    const host = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(host);
-    roots.push(root);
+    // the first screen waits on the code, the requests don't
+    expect(host.textContent).toContain("Loading…");
+    expect(requested).toContain("/api/me");
+    expect(requested).toContain("/api/projects");
+    expect(requested).toContain("/api/issues/i1");
 
     await act(async () => {
-      root.render(createElement(RouterProvider, { router: testRouter }));
+      arrive(() => <p>Report page</p>);
+      await code;
     });
-
-    const loading = host.querySelector('[data-slot="loading"][role="status"]');
-    expect(loading?.textContent).toBe("Loading…");
-
-    await act(async () => {
-      resolveRoute({ Component: () => createElement("div", { id: "loaded" }, "Login Ready") });
-      await pending;
-    });
-
-    expect(host.querySelector("#loaded")?.textContent).toBe("Login Ready");
+    await flush();
+    expect(host.textContent).toContain("Report page");
   });
 
-  it("catches dynamic import failures in RouteError and renders a reload action", async () => {
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    try {
-      const testRouter = createMemoryRouter(
-        [
-          {
-            HydrateFallback: routes[0]!.HydrateFallback,
-            errorElement: routes[0]!.errorElement,
-            children: [
-              {
-                path: "/projects/proj_1/settings",
-                lazy: () => Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/Settings-abc.js")),
-              },
-            ],
-          },
-        ],
-        { initialEntries: ["/projects/proj_1/settings"] },
-      );
-
-      const host = document.body.appendChild(document.createElement("div"));
-      const root = createRoot(host);
-      roots.push(root);
-
-      await act(async () => {
-        root.render(createElement(RouterProvider, { router: testRouter }));
-      });
-
-      const alert = host.querySelector('[role="alert"]');
-      expect(alert?.textContent).toContain("new version of Tellfix");
-      expect(alert?.querySelector("button")?.textContent).toBe("Reload");
-    } finally {
-      consoleError.mockRestore();
-    }
-  });
-
-  it("keeps ProjectLayout mounted and shows Loading in main while navigating to a slow lazy child route", async () => {
-    let resolveSettings!: (value: { Component: () => React.ReactElement }) => void;
-    const pendingSettings = new Promise<{ Component: () => React.ReactElement }>((resolve) => {
-      resolveSettings = resolve;
-    });
-
-    function TestRoot() {
-      const navigation = useNavigation();
-      return createElement(
-        RouteLoadingContext.Provider,
-        { value: navigation.state === "loading" },
-        createElement(ProjectLayout),
-      );
-    }
-
-    function ProjectTitle() {
-      const { project } = useProject();
-      return createElement("div", { id: "settings-loaded" }, `Settings for ${project?.name}`);
-    }
-
-    const testRouter = createMemoryRouter(
-      [
-        {
-          path: "/projects/:projectId",
-          element: createElement(TestRoot),
-          children: [
-            { index: true, element: createElement("div", { id: "reports-view" }, "Reports") },
-            { path: "settings", lazy: () => pendingSettings },
-          ],
-        },
-      ],
-      { initialEntries: ["/projects/proj_1"] },
+  it("reloads once when a page's code is gone after a deploy", async () => {
+    stubApi();
+    const reload = stubReload();
+    const { host } = await render(
+      withPages(() => Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/Reports-abc.js"))),
+      "/projects/p1",
     );
 
-    const host = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(host);
-    roots.push(root);
+    expect(reload).toHaveBeenCalled();
+    expect(Number(sessionStorage.getItem("tellfix:chunk-reload"))).toBeGreaterThan(0);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Loading…");
+  });
 
-    await act(async () => {
-      root.render(createElement(RouterProvider, { router: testRouter }));
-    });
+  it("shows the error screen with a reload when the reload didn't fix it", async () => {
+    stubApi();
+    const reload = stubReload();
+    sessionStorage.setItem("tellfix:chunk-reload", String(Date.now()));
+    const { host } = await render(
+      withPages(() => Promise.reject(new Error("Unable to preload CSS for /assets/Report-abc.css"))),
+      "/projects/p1",
+    );
 
-    expect(host.querySelector("#reports-view")?.textContent).toBe("Reports");
-    const sidebarBefore = host.querySelector("aside");
-    expect(sidebarBefore).not.toBeNull();
+    expect(reload).not.toHaveBeenCalled();
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("A new version of Tellfix may be available.");
+    // inside the project's own navigation, not a blank page
+    expect(host.querySelector("main [role='alert']")).toBe(alert);
 
-    // Start navigating to the slow lazy Settings route
-    let navPromise!: Promise<void>;
-    await act(async () => {
-      navPromise = testRouter.navigate("/projects/proj_1/settings");
-    });
-
-    // Sidebar stays mounted while main renders Loading
-    expect(host.querySelector("aside")).toBe(sidebarBefore);
-    expect(host.querySelector('main [data-slot="loading"][role="status"]')?.textContent).toBe("Loading…");
-
-    // Resolve the lazy chunk and verify outlet context passes through
-    await act(async () => {
-      resolveSettings({ Component: ProjectTitle });
-      await pendingSettings;
-      await navPromise;
-    });
-
-    expect(host.querySelector("aside")).toBe(sidebarBefore);
-    expect(host.querySelector("#settings-loaded")?.textContent).toBe("Settings for Tellfix");
+    const button = [...(alert?.querySelectorAll("button") ?? [])].find((b) => b.textContent === "Reload page");
+    act(() => button?.click());
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

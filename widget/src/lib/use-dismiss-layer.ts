@@ -4,6 +4,10 @@ export interface DismissLayer {
   id: number;
   priority: number;
   handler: () => void;
+  /** Also claim Escape pressed with focus in the host page, ahead of the
+   *  page's own handlers, while this layer is active. For page-wide modes
+   *  such as comment picking, where focus legitimately sits on the page. */
+  claimsPage?: boolean;
 }
 
 export interface DismissRegistry {
@@ -12,13 +16,23 @@ export interface DismissRegistry {
 
 export const DismissContext = createContext<DismissRegistry | null>(null);
 
+/** True while a form stays mounted inside a `[hidden]` wrapper (for example,
+ *  during submitting or retryable error states). */
+export const FormHiddenContext = createContext(false);
+
 let nextLayerId = 1;
 
 /**
  * Register an Escape dismiss handler while `active` is true.
  * Higher `priority` layers sit above lower ones; equal priorities use LIFO.
+ * `claimsPage` (see `DismissLayer`) needs a `DismissLayerProvider` above.
  */
-export function useDismissLayer(active: boolean, onDismiss: () => void, priority = 0): void {
+export function useDismissLayer(
+  active: boolean,
+  onDismiss: () => void,
+  priority = 0,
+  { claimsPage = false }: { claimsPage?: boolean } = {},
+): void {
   const registry = useContext(DismissContext);
   const handlerRef = useRef(onDismiss);
   useEffect(() => {
@@ -32,6 +46,7 @@ export function useDismissLayer(active: boolean, onDismiss: () => void, priority
         id: nextLayerId++,
         priority,
         handler: () => handlerRef.current(),
+        claimsPage,
       });
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -42,5 +57,5 @@ export function useDismissLayer(active: boolean, onDismiss: () => void, priority
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, priority, registry]);
+  }, [active, priority, registry, claimsPage]);
 }
