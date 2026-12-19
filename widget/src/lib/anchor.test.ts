@@ -111,6 +111,8 @@ describe("useViewportTick", () => {
     });
     expect(raf).toHaveBeenCalledTimes(1);
 
+    removeListener.mockClear();
+    clearInt.mockClear();
     act(() => {
       root!.render(createElement(Probe, { enabled: false }));
     });
@@ -130,5 +132,41 @@ describe("useViewportTick", () => {
 
     expect(raf).not.toHaveBeenCalled();
     expect(renders).toBe(rendersAfterDisable);
+  });
+
+  it("starts tracking again when re-enabled", () => {
+    vi.useFakeTimers();
+    const addListener = vi.spyOn(window, "addEventListener");
+    const setInt = vi.spyOn(globalThis, "setInterval");
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      cb(0);
+      return 1;
+    });
+
+    let renders = 0;
+    function Probe({ enabled }: { enabled: boolean }) {
+      renders++;
+      useViewportTick(1000, enabled);
+      return null;
+    }
+
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root!.render(createElement(Probe, { enabled: true })));
+    act(() => root!.render(createElement(Probe, { enabled: false })));
+
+    addListener.mockClear();
+    setInt.mockClear();
+    act(() => root!.render(createElement(Probe, { enabled: true })));
+
+    expect(addListener.mock.calls.some(([type, , opts]) => type === "scroll" && typeof opts === "object" && opts?.capture === true)).toBe(true);
+    expect(addListener.mock.calls.some(([type]) => type === "resize")).toBe(true);
+    expect(setInt).toHaveBeenCalledWith(expect.any(Function), 1000);
+
+    // The timer re-renders again.
+    const before = renders;
+    act(() => vi.advanceTimersByTime(1000));
+    expect(renders).toBeGreaterThan(before);
   });
 });
