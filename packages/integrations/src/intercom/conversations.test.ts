@@ -50,7 +50,7 @@ describe("intercomConversations", () => {
 
   it("starts a conversation from a new lead for the reporter, notes the report with the screenshot, and links it", async () => {
     const fetch = fakeFetch(lead, message, ok, ok);
-    const dest = intercomConversations({ ...base, teamId: "55", fetch });
+    const dest = intercomConversations({ ...base, teamId: "55", emailLead: true, fetch });
     const result = await dest.deliver(ticket);
 
     expect(dest.kind).toBe("intercom");
@@ -74,15 +74,23 @@ describe("intercomConversations", () => {
     expect(assign!.body).toEqual({ message_type: "assignment", type: "team", admin_id: "991", assignee_id: "55" });
   });
 
+  it("gives the lead no email unless the project emails its reporters, and keeps the email in the note", async () => {
+    const fetch = fakeFetch(lead, message, ok);
+    expect((await intercomConversations({ ...base, fetch }).deliver(ticket)).ok).toBe(true);
+    // Nothing proves the address is the sender's: Intercom must not email it.
+    expect(fetch.calls[0]!.body).toEqual({ role: "lead", name: "Ada" });
+    expect((fetch.calls[2]!.body as Body).body).toContain("ada@example.com");
+  });
+
   it("leaves out an email that isn't one, and one an archived contact holds", async () => {
     const notEmail = fakeFetch(lead, message, ok);
     const jdoe = { ...ticket, metadata: { ...ticket.metadata, identity: { name: "J Doe", email: "jdoe" } } };
-    expect((await intercomConversations({ ...base, fetch: notEmail }).deliver(jdoe)).ok).toBe(true);
+    expect((await intercomConversations({ ...base, emailLead: true, fetch: notEmail }).deliver(jdoe)).ok).toBe(true);
     expect(notEmail.calls[0]!.body).toEqual({ role: "lead", name: "J Doe" });
 
     const conflict = { status: 409, body: { type: "error.list", errors: [{ code: "conflict", message: "A contact matching those details already exists" }] } };
     const archived = fakeFetch(conflict, lead, message, ok);
-    expect((await intercomConversations({ ...base, fetch: archived }).deliver(ticket)).ok).toBe(true);
+    expect((await intercomConversations({ ...base, emailLead: true, fetch: archived }).deliver(ticket)).ok).toBe(true);
     expect(archived.calls[1]!.body).toEqual({ role: "lead", name: "Ada" });
   });
 

@@ -284,9 +284,10 @@ function ConversationSettings({
         />
       </label>
       <p className="pt-1 text-xs text-muted">
-        Each conversation starts from a new lead with the sender's name and email, and what they wrote; the page, console
-        errors and screenshot follow as an internal note{saved ? ` from ${saved.admin.name}` : ""}. Tellfix can't prove who
-        sent a report, so it never files one as a contact you already have.
+        Each conversation starts from a new lead with the sender's name and what they wrote; the page, console errors and
+        screenshot follow as an internal note{saved ? ` from ${saved.admin.name}` : ""}. Tellfix can't prove who sent a
+        report, so it never files one as a contact you already have, and the lead gets the sender's email (so Intercom
+        emails them) only while this project sends reporter emails, under General → Notifications.
       </p>
 
       <div className="pt-3">

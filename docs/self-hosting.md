@@ -369,10 +369,15 @@ A Team connects an Intercom workspace by installing your Intercom app
 (Settings → Destinations → Connect Intercom), and each project then files
 every new report as a conversation, as though its sender had written in:
 the first message is what they typed (or said), from a new lead with the
-name and email the site passed `Tellfix.identify()`, so a teammate can
-answer them. It is never matched to a contact the workspace already has:
-nothing proves who a report is from (a visitor can call `identify()` with
-anyone's email), and a report mustn't read as a known customer's message.
+name the site passed `Tellfix.identify()`. It is never matched to a contact
+the workspace already has: nothing proves who a report is from (a visitor
+can call `identify()` with anyone's email), and a report mustn't read as a
+known customer's message. For the same reason the lead gets the reporter's
+email, so Intercom's auto-replies and a teammate's answer reach them, only
+while the project sends reporter emails (a receipt or a resolution email,
+Settings → General → Notifications), where a project already accepts
+emailing that address. Otherwise teammates still see the email in the note
+below, and nothing is sent to it.
 The whole report (the page, the browser,
 console errors, failed requests and links) follows as an internal note from
 the teammate who connected Intercom, with the screenshot and the highlighted

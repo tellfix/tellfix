@@ -11,7 +11,7 @@ import {
 import type { DestinationInputs, IntercomDestinationConfig } from "@tellfix/shared";
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord } from "../store/types.ts";
+import type { ConnectionRecord, ProjectRecord } from "../store/types.ts";
 import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Intercom: our public app's settings, a connection's
@@ -72,14 +72,23 @@ export function intercomCatalogFor(settings: IntercomSettings, token: string): I
   return intercom({ token, apiUrl: apiUrlOf(settings) });
 }
 
-/** A stored destination as the options `intercomConversations()` takes. */
+/** What a project says about emailing the people who report to it. */
+export type ReporterEmails = Pick<ProjectRecord, "sendReceiptEmail" | "sendResolutionEmail">;
+
+/** A stored destination as the options `intercomConversations()` takes. The
+ *  lead gets the reporter's email (and so Intercom's auto-replies and
+ *  teammates' answers) only when the project already emails its reporters,
+ *  a receipt or a resolution email: nothing proves the address `identify()`
+ *  gave is the sender's, and that opt-in is where a project accepts it. */
 export function conversationsOptions(
   settings: IntercomSettings,
   config: IntercomDestinationConfig,
   token: string,
+  project?: ReporterEmails | null,
 ): IntercomConversationsOptions {
   return {
     token,
+    emailLead: !!project && (project.sendReceiptEmail || project.sendResolutionEmail),
     workspaceId: config.workspace.id,
     adminId: config.admin.id,
     ...(config.team && { teamId: config.team.id }),

@@ -83,7 +83,10 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
     await page.goto(conversationUrl);
     await grace.say("opens the conversation: Ana wrote in, and the report is a note with the screenshot");
     await expect(page.locator(".msg")).toContainText("Coupon code is ignored at checkout");
-    await expect(page.getByTestId("contact")).toHaveText("ana@hooli.example");
+    // The project doesn't email its reporters, so the lead has no email for Intercom to write
+    // to; the note still says who it was.
+    await expect(page.getByTestId("contact")).toHaveText("Lead");
+    await expect(page.locator(".note").getByText("ana@hooli.example").first()).toBeVisible();
     await expect(page.getByTestId("team")).toHaveText("Support");
     await expect(page.locator(".note img").first()).toBeVisible();
     await expect(page.getByText("TypeError: cart.total is undefined").first()).toBeVisible();

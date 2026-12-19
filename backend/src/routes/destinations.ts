@@ -734,7 +734,7 @@ export const destinationsRoute = new Hono<AppEnv>()
             const test = await testWebhookMessage(deps, dest, access.project, access.uid);
             return sendWebhookMessage(deps, dest, conn, test.id, test.message);
           })()
-        : await sendTicket(deps, dest, conn, testTicket(deps.options.dashboardOrigin, access.project));
+        : await sendTicket(deps, dest, conn, testTicket(deps.options.dashboardOrigin, access.project), access.project);
     if (!result.ok) return c.json({ error: result.error }, 502);
     return c.json({ externalId: result.externalId, url: result.url });
   })

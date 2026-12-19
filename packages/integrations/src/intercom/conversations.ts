@@ -20,6 +20,12 @@ export interface IntercomConversationsOptions {
   adminId: string;
   /** The team inbox new conversations are assigned to. */
   teamId?: string;
+  /** Give the lead the email the site passed to `identify()`, so Intercom
+   *  (its auto-replies, and teammates answering) emails that address. Nothing
+   *  proves the address is the sender's, so this is off unless the project
+   *  has chosen to email its reporters. Off: the lead has a name only, and
+   *  the email is still in the report's note for teammates. */
+  emailLead?: boolean;
   apiUrl?: string;
   /** Where links to conversations point. https://app.intercom.com by default. */
   appUrl?: string;
@@ -35,8 +41,9 @@ const IMAGES = ["screenshot", "crop"] as const satisfies ReadonlyArray<keyof Tic
 /**
  * A destination that makes one Intercom conversation per report, as though
  * the person who sent it had written in: its first message is what they
- * typed (or said), from a new lead with the name and email the site gave
- * `Tellfix.identify()`, so a teammate can answer them. It is never matched to
+ * typed (or said), from a new lead with the name the site gave
+ * `Tellfix.identify()`, and its email when `emailLead` says so, so a teammate
+ * can answer them. It is never matched to
  * a contact the workspace already has: nothing proves who a report is from
  * (a visitor can call `identify()` with anyone's email), and a report must
  * not read as a known customer's message. The whole report (the page, the
@@ -52,7 +59,7 @@ export function intercomConversations(options: IntercomConversationsOptions): De
     async deliver(ticket: Ticket): Promise<DeliveryResult> {
       let conversationId: string;
       try {
-        const contact = await contactFor(opts, ticket);
+        const contact = await contactFor(opts, ticket, options.emailLead ?? false);
         const { title, body } = renderTicketHtml(ticket);
         // Empty text (a voice report) falls back to what was said.
         const message = ticket.text?.trim() || ticket.transcript?.trim() || title;
@@ -106,12 +113,16 @@ interface Contact {
 /** An email Intercom will take. The site's identity is any string. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-/** A new lead for the report's sender: their name, and their email when it
- *  is one. Intercom refuses an email an archived or blocked contact has with
+/** A new lead for the report's sender: their name, and (with `withEmail`)
+ *  their email when it is one. Intercom refuses an email an archived or blocked contact has with
  *  a 409; the lead is then made without it. Throws `IntercomApiError`. */
-async function contactFor(opts: { token: string; apiUrl?: string; fetch?: FetchLike }, ticket: Ticket): Promise<Contact> {
+async function contactFor(
+  opts: { token: string; apiUrl?: string; fetch?: FetchLike },
+  ticket: Ticket,
+  withEmail: boolean,
+): Promise<Contact> {
   const identity = ticket.metadata.identity;
-  const email = identity?.email?.trim();
+  const email = withEmail ? identity?.email?.trim() : undefined;
   const name = identity?.name?.trim();
   const lead = { role: "lead", ...(name && { name }) };
   let made: unknown;

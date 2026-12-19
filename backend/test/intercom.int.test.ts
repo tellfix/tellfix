@@ -210,6 +210,8 @@ describe("delivering to Intercom", () => {
     const { me, project } = await setup();
     const conn = await makeIntercomConnection(me.id);
     await makeIntercomDestination(project.id, conn.id, { config: { team: { id: "55", name: "Support" } } });
+    // The project emails its reporters, so Intercom may too.
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
 
     const fd = new FormData();
     fd.append(
@@ -247,6 +249,26 @@ describe("delivering to Intercom", () => {
     expect(String(note!.body)).toContain("TypeError: total is undefined");
     expect(note!.attachment_urls).toEqual([expect.stringContaining("/f/")]);
     expect(assignment).toEqual({ message_type: "assignment", type: "team", admin_id: "991", assignee_id: "55" });
+  });
+
+  it("gives the lead no email while the project doesn't email its reporters, either way round", async () => {
+    const ic = fakeIntercom();
+    const { me, project } = await setup();
+    const conn = await makeIntercomConnection(me.id);
+    await makeIntercomDestination(project.id, conn.id);
+    const identity = { id: "u_7", email: "ada@fabrikam.example", name: "Ada" };
+    const report = () => makeIssue(project.id, { screenshotKey: null, metadata: { ...REPORT_METADATA, identity } });
+
+    // Off, the default: nothing proves the address is the sender's, so Intercom never emails it.
+    await deliverIssue(testDeps, (await report()).id);
+    expect([...ic.contacts.values()]).toEqual([{ id: "c1", role: "lead", name: "Ada" }]);
+    // Teammates still see who it was in the report's note.
+    expect(String(ic.conversations.get("7001")!.parts[0]!.body)).toContain("ada@fabrikam.example");
+
+    // A receipt email is opting in as much as a resolution email.
+    await getStore().projects.update(project.id, { sendReceiptEmail: true });
+    await deliverIssue(testDeps, (await report()).id);
+    expect([...ic.contacts.values()][1]).toEqual({ id: "c2", role: "lead", name: "Ada", email: "ada@fabrikam.example" });
   });
 
   it("marks a connection whose token is revoked, and stops calling until it is reconnected", async () => {

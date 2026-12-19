@@ -24,7 +24,7 @@ import type { IntegrationProvider } from "@tellfix/shared";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
 import { asanaAccess, tasksOptions as asanaTasksOptions, type AsanaSettings } from "./asana.ts";
 import { openChatEndpoint } from "./chat.ts";
-import { conversationsOptions, type IntercomSettings } from "./intercom.ts";
+import { conversationsOptions, type IntercomSettings, type ReporterEmails } from "./intercom.ts";
 import { ticketsOptions as zendeskTicketsOptions, type ZendeskSettings } from "./zendesk.ts";
 import { authFor, workItemsOptions, type AzureDevopsSettings } from "./azure-devops.ts";
 import { tasksOptions, type ClickupSettings } from "./clickup.ts";
@@ -100,11 +100,14 @@ export interface Integrations {
   /** The `Destination` that sends to a stored destination, as its connection.
    *  Throws when the connection's credentials can't be read. `store` keeps
    *  the tokens a Linear, gitlab.com, Jira, Trello or Asana connection refreshes on the way
-   *  (and Jira hands a refresh to the Team's other sites signed in with it). */
+   *  (and Jira hands a refresh to the Team's other sites signed in with it).
+   *  `project`: the destination's project, whose reporter-email opt-in says
+   *  whether Intercom may email the reporter. */
   destinationFor(
     dest: DestinationRecord,
     conn: ConnectionRecord,
     store: Pick<IntegrationStore, "getConnection" | "replaceCredentials" | "listConnections">,
+    project?: ReporterEmails | null,
   ): Promise<Destination>;
   /** A webhook destination's sender, for events other than a new report.
    *  Throws as `destinationFor` does, and when webhooks aren't configured. */
@@ -194,7 +197,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
       });
       return app;
     },
-    async destinationFor(dest, conn, store) {
+    async destinationFor(dest, conn, store, project) {
       switch (dest.provider) {
         case "github":
           return githubIssues({
@@ -278,7 +281,9 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
         }
         case "intercom": {
           if (!intercom) throw new Error("Intercom is not configured");
-          return intercomConversations(conversationsOptions(intercom, dest.config, await openToken(intercom.encryptionKey, conn)));
+          return intercomConversations(
+            conversationsOptions(intercom, dest.config, await openToken(intercom.encryptionKey, conn), project),
+          );
         }
       }
     },
