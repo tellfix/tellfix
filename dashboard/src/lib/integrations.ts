@@ -47,6 +47,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   shortcut: "Shortcut",
   clickup: "ClickUp",
   trello: "Trello",
+  asana: "Asana",
 };
 
 /** The destinations a report can still be sent to by hand: each one set up
@@ -115,6 +116,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "clickup") return { text: "Sent to ClickUp", tone: "ok", href: d.url };
       // So is a Trello card's.
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
+      // So is an Asana task's.
+      if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -218,6 +221,29 @@ export const TRELLO_INSTALL_NOTICE: Record<TrelloInstallResult, { text: string; 
   cancelled: { text: "Trello wasn't connected: the request was cancelled on Atlassian's screen.", error: false },
   error: { text: "Trello didn't connect. Try again.", error: true },
 };
+
+export type AsanaInstallResult = "connected" | "cancelled" | "error";
+
+const ASANA_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Asana sign-in round-trip, from the `?asana=` the backend redirects with. */
+export function asanaInstallResult(search: URLSearchParams): AsanaInstallResult | null {
+  const v = search.get("asana");
+  return v !== null && ASANA_INSTALL_RESULTS.includes(v) ? (v as AsanaInstallResult) : null;
+}
+
+/** What to tell someone who came back from Asana. */
+export const ASANA_INSTALL_NOTICE: Record<AsanaInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Asana connected. Pick a project below.", error: false },
+  cancelled: { text: "Asana wasn't connected: the request was denied on Asana's screen.", error: false },
+  error: { text: "Asana didn't connect. Try again.", error: true },
+};
+
+/** The section feature requests go to unless someone picks: one whose name
+ *  says so, if the project has one. */
+export function asanaFeatureSection<T extends { id: string; name: string }>(sections: readonly T[]): T | undefined {
+  return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
+}
 
 /** A Trello label as a picker shows it: by name, or its colour for one with none. */
 export function trelloLabelName(label: { name: string; color?: string }): string {

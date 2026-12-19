@@ -9,13 +9,14 @@ export const DESTINATION_PROVIDERS: ReadonlyArray<{ provider: IntegrationProvide
   { provider: "shortcut", name: "Shortcut" },
   { provider: "clickup", name: "ClickUp" },
   { provider: "trello", name: "Trello" },
+  { provider: "asana", name: "Asana" },
   { provider: "slack", name: "Slack" },
   { provider: "teams", name: "Microsoft Teams" },
   { provider: "discord", name: "Discord" },
   { provider: "webhook", name: "Webhook" },
 ];
 
-const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello"] as const;
+const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana"] as const;
 export type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
 
 /** Returns the provider that just redirected back from OAuth, if any. */
@@ -98,6 +99,13 @@ export function destinationSummary(
       };
     case "trello":
       return { target: `${dest.config.board.name} / ${dest.config.list.name}`, status };
+    case "asana":
+      return {
+        target: dest.config.section
+          ? `${dest.config.project.name} / ${dest.config.section.name}`
+          : dest.config.project.name,
+        status,
+      };
     case "slack":
       return { target: `#${dest.config.channel.name}`, status };
     case "teams":

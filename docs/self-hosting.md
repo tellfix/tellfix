@@ -62,6 +62,7 @@ accounts let past the paywall without a subscription).
 | Shortcut destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | ClickUp destinations | `CLICKUP_CLIENT_ID`, `CLICKUP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -248,6 +249,53 @@ the API). Development uses it for the local fake:
 `TRELLO_URL=http://localhost:8786`, `TRELLO_CLIENT_ID=fake-trello-client` and
 `TRELLO_CLIENT_SECRET=fake-trello-secret`. Its "Revoke access" page is at
 `http://localhost:8786/apps`, and `FAKE_TRELLO_TOKEN_TTL=30` makes every call
+refresh the token first.
+
+## Asana
+
+A Team connects Asana by approving your Asana app (Settings → Destinations →
+Connect Asana), and each project then files every new report as a task in the
+project it picks, optionally in a section (and feature requests in another),
+with the screenshot uploaded as an attachment and shown in the task's
+description. Tellfix asks only for granular scopes, never Full permissions:
+`tasks:read`, `tasks:write`, `attachments:write`, `workspaces:read`,
+`projects:read`, `users:read`, `webhooks:read`, `webhooks:write` and
+`webhooks:delete`, and signs in with PKCE. Asana's access tokens last an hour:
+Tellfix keeps the access and refresh tokens sealed together with
+`INTEGRATIONS_ENCRYPTION_KEY` (above) and refreshes them when they run out.
+Without `ASANA_CLIENT_ID` and `ASANA_CLIENT_SECRET` the dashboard says Asana
+isn't set up. When Asana rejects the token or the refresh (the app was
+revoked), deliveries stop and the dashboard asks to connect again.
+
+To set it up:
+
+1. At <https://app.asana.com/0/my-apps>, create an app. Under **OAuth**, add
+   the redirect URL `<PUBLIC_API_URL>/api/integrations/asana/callback`, and
+   pick the scopes above in its permission scopes.
+2. Set `ASANA_CLIENT_ID` and `ASANA_CLIENT_SECRET` on the backend to the app's
+   client id and secret, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on: resolving or closing a report marks its task complete, and
+reopening it marks the task incomplete. Marking the task complete resolves the
+report; marking it incomplete reopens it. Saving the destination adds one
+webhook to the Asana project (for tasks whose `completed` changed), sent to
+`<publicUrl>/webhooks/asana/<connection id>/<project id>/<key>`, so
+`publicUrl` must be reachable from Asana over HTTPS. Asana checks the address
+with a handshake (`X-Hook-Secret`, which Tellfix echoes back and keeps sealed)
+and signs every event with it (`X-Hook-Signature`, an HMAC-SHA256 of the
+body). It also sends a heartbeat (an empty list of events) every 8 hours, and
+deletes a webhook whose address has failed for 24 hours; save the destination
+again to add a new one. Turning sync off, changing or removing the
+destination, deleting the project or disconnecting Asana deletes the webhook;
+one Tellfix could not delete is answered `410 Gone`, and Asana deletes it.
+
+`ASANA_URL` points the backend at another Asana (default
+`https://app.asana.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:asana`, then
+`ASANA_URL=http://localhost:8802`, `ASANA_CLIENT_ID=fake-asana-client` and
+`ASANA_CLIENT_SECRET=fake-asana-secret`. Its "Revoke access" page is at
+`http://localhost:8802/apps`, and `FAKE_ASANA_TOKEN_TTL=30` makes every call
 refresh the token first.
 
 ## Slack

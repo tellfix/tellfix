@@ -6,6 +6,9 @@ import {
   bugVisibilityWarning,
   CLICKUP_INSTALL_NOTICE,
   TRELLO_INSTALL_NOTICE,
+  ASANA_INSTALL_NOTICE,
+  asanaFeatureSection,
+  asanaInstallResult,
   trelloDoneList,
   trelloInstallResult,
   trelloLabelName,
@@ -690,5 +693,33 @@ describe("autoPauseNotice", () => {
     expect(autoPauseNotice({ enabled: false })).toBeNull();
     expect(autoPauseNotice({ enabled: true, autoPaused })).toBeNull();
     expect(autoPauseNotice({ enabled: true })).toBeNull();
+  });
+});
+
+describe("Asana setup", () => {
+  it("says a report was sent to Asana, linking the task", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "asana", externalId: "1201", url: "https://app.asana.com/1/1001/task/1201" }),
+    ).toEqual({ text: "Sent to Asana", tone: "ok", href: "https://app.asana.com/1/1001/task/1201" });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(asanaInstallResult(new URLSearchParams("asana=connected"))).toBe("connected");
+    expect(asanaInstallResult(new URLSearchParams("asana=cancelled"))).toBe("cancelled");
+    expect(asanaInstallResult(new URLSearchParams("asana=other"))).toBeNull();
+    expect(asanaInstallResult(new URLSearchParams("trello=connected"))).toBeNull();
+    expect(ASANA_INSTALL_NOTICE.error.error).toBe(true);
+    expect(ASANA_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a section for feature requests by its name", () => {
+    const sections = [
+      { id: "a", name: "Bugs" },
+      { id: "b", name: "Feature requests" },
+    ];
+    expect(asanaFeatureSection(sections)?.id).toBe("b");
+    expect(asanaFeatureSection([{ id: "x", name: "Ideas" }])?.id).toBe("x");
+    expect(asanaFeatureSection([{ id: "x", name: "Untitled section" }])).toBeUndefined();
+    expect(asanaFeatureSection([{ id: "x", name: "Bug requests" }])).toBeUndefined();
   });
 });

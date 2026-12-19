@@ -27,6 +27,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   jira: "Jira",
   clickup: "ClickUp",
   trello: "Trello",
+  asana: "Asana",
 };
 
 type ConnectionIdentity = Pick<ConnectionRecord, "teamId" | "provider" | "externalId">;

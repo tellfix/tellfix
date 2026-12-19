@@ -31,8 +31,8 @@ export interface MountOptions extends TellfixOptions {
   /** With `optIn`, whether `?tellfix=on` / `?tellfix=off` opts the user in
    *  or out (default `true`). */
   optInLink?: boolean;
-  /** Names the remembered choice: pass your project key, so two projects on
-   *  one site keep their own. */
+  /** Names the remembered choices (opt-in and keyboard shortcut mode): pass
+   *  your project key, so two projects on one site keep their own. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`). */
   draggable?: boolean;

@@ -1,4 +1,7 @@
 import {
+  asanaCompletedTasks,
+  asanaTaskUrl,
+  verifyAsanaSignature,
   AZURE_DEVOPS_SECRET_HEADER,
   clickupTaskEvent,
   clickupTaskUrl,
@@ -20,6 +23,12 @@ import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import type { SubscriptionStatus } from "@tellfix/shared";
 
+import {
+  appUrlOf as asanaAppUrlOf,
+  openWebhookSecret as openAsanaWebhookSecret,
+  staleWebhookKey,
+} from "../integrations/asana.ts";
+import { pullStatusFromAsana } from "../integrations/asana-sync.ts";
 import { openAdoWebhookSecret } from "../integrations/azure-devops.ts";
 import { pullStatusFromAzureDevops } from "../integrations/azure-devops-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
@@ -740,6 +749,85 @@ export const trelloWebhook = new Hono<AppEnv>()
     }
     return c.json({ received: true });
   });
+
+// An Asana destination's webhook, on its project: the path names the
+// connection, the project, and the webhook's key, and the project's Asana
+// destination keeps the webhook's sealed secret, which signs the body
+// (`X-Hook-Signature`, hex HMAC-SHA256). Making the webhook starts with a
+// handshake: Asana POSTs an `X-Hook-Secret` header, which goes back in the
+// answer. A task Tellfix filed being marked complete or incomplete moves its
+// report to the side the task is on now (integrations/asana-sync.ts).
+// Heartbeats (no events) are answered 200. Asana deletes a webhook after 24
+// hours of failed deliveries, or on a 410: the answer for one whose
+// destination changed or went, or whose connection is gone. A webhook that
+// is still being saved has its key's time to tell it apart. Nothing is
+// recorded: a change is applied as the task is when it is read, so one
+// handled twice changes nothing.
+export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:projectId/:key", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.asana;
+  if (!settings) {
+    console.error("[webhooks] Asana isn't set up (ASANA_CLIENT_ID, ASANA_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const { connectionId, projectId, key } = c.req.param();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const handshake = c.req.header("x-hook-secret");
+  if (handshake !== undefined) {
+    // Only for a webhook one of our connections is making: the secret comes
+    // back to the call that makes it, which keeps it.
+    const conn = await integrations.getConnection(connectionId);
+    if (!conn || conn.provider !== "asana" || staleWebhookKey(key)) return c.json({ error: "Unknown webhook" }, 404);
+    c.header("X-Hook-Secret", handshake);
+    return c.body(null, 200);
+  }
+  const raw = await c.req.text();
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "asana",
+  );
+  const config = target?.destination.provider === "asana" ? target.destination.config : null;
+  if (!target || !config?.webhook || target.connection.id !== connectionId || config.webhook.key !== key) {
+    // One whose destination is still being saved is kept; any other
+    // (replaced, or its destination changed or went) Asana deletes.
+    return staleWebhookKey(key, config?.webhook?.key) ? c.json({ error: "Unknown webhook" }, 410) : c.json({ received: true });
+  }
+  let secret: string;
+  try {
+    secret = await openAsanaWebhookSecret(settings, target.connection, projectId, config.webhook);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // 500 so Asana sends it again once the key is put back.
+    reportUnreadableToken(target.connection, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  if (!(await verifyAsanaSignature(raw, c.req.header("x-hook-signature"), secret))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  for (const taskId of asanaCompletedTasks(payload)) {
+    try {
+      const moved = await pullStatusFromAsana(deps, {
+        connectionId,
+        taskUrl: asanaTaskUrl(config.workspace.id, taskId, asanaAppUrlOf(settings)),
+      });
+      // After the answer: Asana gives up on a slow webhook.
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "asana"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "asana" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+      }
+    } catch (err) {
+      console.error(`[webhooks] failed to sync asana task ${taskId}'s status:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+  }
+  return c.json({ received: true });
+});
 
 /**
  * What a Dodo event asks the store to change. Null for events that are only

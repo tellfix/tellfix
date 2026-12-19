@@ -53,10 +53,10 @@ export interface WebhookPayload {
 
 /** Who made a change. `user`: a member of the Team, in the dashboard, the
  *  CLI or through MCP. A tracker (`github`, `azure-devops`, `linear`, `shortcut`, `gitlab`,
- *  `jira`, `clickup`, `trello`): the item the report was filed as was closed or reopened there,
+ *  `jira`, `clickup`, `trello`, `asana`): the item the report was filed as was closed or reopened there,
  *  and two-way sync followed it. */
 export interface WebhookActor {
-  type: "user" | "github" | "azure-devops" | "linear" | "shortcut" | "gitlab" | "jira" | "clickup" | "trello";
+  type: "user" | "github" | "azure-devops" | "linear" | "shortcut" | "gitlab" | "jira" | "clickup" | "trello" | "asana";
   /** The member's Tellfix id; null for a tracker, or an Account since deleted. */
   id: string | null;
   name: string | null;
