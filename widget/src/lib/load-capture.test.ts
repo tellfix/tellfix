@@ -1,59 +1,67 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CAPTURE_GLOBAL, captureUrl, loadCapture, siblingScriptLoader } from "./load-capture.ts";
+import {
+  captureUrl,
+  loadRecordCapture,
+  loadScreenshotCapture,
+  RECORD_FILE,
+  RECORD_GLOBAL,
+  SCREENSHOT_FILE,
+  SCREENSHOT_GLOBAL,
+  siblingScriptLoader,
+} from "./load-capture.ts";
 
 const injected = () => Array.from(document.head.querySelectorAll("script"));
 const published = window as unknown as Record<string, unknown>;
 
 afterEach(() => {
   document.head.innerHTML = "";
-  delete published[CAPTURE_GLOBAL];
+  delete published[SCREENSHOT_GLOBAL];
+  delete published[RECORD_GLOBAL];
 });
 
 describe("captureUrl", () => {
   it("sits beside the widget.js that loaded us, query and all dropped", () => {
-    expect(captureUrl("https://app.tellfix.app/widget.js?v=3")).toBe(
-      "https://app.tellfix.app/widget-capture.js",
+    expect(captureUrl(SCREENSHOT_FILE, "https://app.tellfix.app/widget.js?v=3")).toBe(
+      "https://app.tellfix.app/widget-capture-screenshot.js",
     );
-    expect(captureUrl("https://cdn.test/tellfix/1.2/widget.js")).toBe(
-      "https://cdn.test/tellfix/1.2/widget-capture.js",
+    expect(captureUrl(RECORD_FILE, "https://cdn.test/tellfix/1.2/widget.js")).toBe(
+      "https://cdn.test/tellfix/1.2/widget-capture-record.js",
     );
   });
 });
 
-describe("loadCapture", () => {
-  it("injects the script once and resolves with what it publishes", async () => {
-    const first = loadCapture("https://cdn.test/widget.js");
-    const second = loadCapture("https://cdn.test/widget.js");
+describe("loadScreenshotCapture", () => {
+  it("injects widget-capture-screenshot.js once and resolves with what it publishes", async () => {
+    const first = loadScreenshotCapture("https://cdn.test/widget.js");
+    const second = loadScreenshotCapture("https://cdn.test/widget.js");
     expect(injected()).toHaveLength(1);
-    expect(injected()[0]!.src).toBe("https://cdn.test/widget-capture.js");
+    expect(injected()[0]?.src).toBe("https://cdn.test/widget-capture-screenshot.js");
 
-    const libs = { record: () => undefined, domToCanvas: () => undefined };
-    published[CAPTURE_GLOBAL] = libs;
-    injected()[0]!.dispatchEvent(new Event("load"));
+    const lib = { domToCanvas: () => undefined };
+    published[SCREENSHOT_GLOBAL] = lib;
+    injected()[0]?.dispatchEvent(new Event("load"));
 
-    await expect(first).resolves.toBe(libs);
-    await expect(second).resolves.toBe(libs);
+    await expect(first).resolves.toBe(lib);
+    await expect(second).resolves.toBe(lib);
   });
 
-  it("forgets a failed load so the next capture tries again", async () => {
-    // a fresh module, so the success above isn't cached
+  it("forgets a failed load so the next screenshot tries again", async () => {
     vi.resetModules();
-    const { loadCapture: load } = await import("./load-capture.ts");
+    const { loadScreenshotCapture: load } = await import("./load-capture.ts");
     const failed = load("https://cdn.test/widget.js");
-    injected()[0]!.dispatchEvent(new Event("error"));
-    await expect(failed).rejects.toThrow(/widget-capture\.js/);
+    injected()[0]?.dispatchEvent(new Event("error"));
+    await expect(failed).rejects.toThrow(/widget-capture-screenshot\.js/);
 
-    // the failed tag is gone, and a fresh one takes its place
     expect(injected()).toHaveLength(0);
     void load("https://cdn.test/widget.js").catch(() => {});
     expect(injected()).toHaveLength(1);
   });
 
-  it("gives up on a load that hangs, so the next capture can try again", async () => {
+  it("gives up on a load that hangs, so the next screenshot can try again", async () => {
     vi.resetModules();
     vi.useFakeTimers();
     try {
-      const { loadCapture: load } = await import("./load-capture.ts");
+      const { loadScreenshotCapture: load } = await import("./load-capture.ts");
       const hung = load("https://cdn.test/widget.js", 1_000);
       const settled = expect(hung).rejects.toThrow("Timed out");
       expect(injected()).toHaveLength(1);
@@ -70,17 +78,32 @@ describe("loadCapture", () => {
 
   it("takes out a tag that loaded but published nothing", async () => {
     vi.resetModules();
-    const { loadCapture: load } = await import("./load-capture.ts");
+    const { loadScreenshotCapture: load } = await import("./load-capture.ts");
     const empty = load("https://cdn.test/widget.js");
-    injected()[0]!.dispatchEvent(new Event("load"));
+    injected()[0]?.dispatchEvent(new Event("load"));
     await expect(empty).rejects.toThrow("published nothing");
     expect(injected()).toHaveLength(0);
   });
 });
 
+describe("loadRecordCapture", () => {
+  it("injects widget-capture-record.js independently from screenshot", async () => {
+    const first = loadRecordCapture("https://cdn.test/widget.js");
+    const second = loadRecordCapture("https://cdn.test/widget.js");
+    expect(injected()).toHaveLength(1);
+    expect(injected()[0]?.src).toBe("https://cdn.test/widget-capture-record.js");
+
+    const lib = { record: () => undefined };
+    published[RECORD_GLOBAL] = lib;
+    injected()[0]?.dispatchEvent(new Event("load"));
+
+    await expect(first).resolves.toBe(lib);
+    await expect(second).resolves.toBe(lib);
+  });
+});
+
 describe("siblingScriptLoader", () => {
-  it("serves both libraries from the one script beside widget.js", async () => {
-    // the embedding tag, which a fresh module reads its own URL from
+  it("loads screenshot and record bundles independently from beside widget.js", async () => {
     const tag = document.createElement("script");
     tag.dataset.project = "pk_test";
     tag.dataset.endpoint = "https://api.test/ingest";
@@ -89,16 +112,25 @@ describe("siblingScriptLoader", () => {
     vi.resetModules();
     const { siblingScriptLoader: loader } = await import("./load-capture.ts");
     tag.remove();
-    const recorder = loader.recorder();
-    const rasteriser = loader.rasteriser();
-    expect(injected()).toHaveLength(1);
-    expect(injected()[0]!.src).toBe("https://cdn.test/widget-capture.js");
 
-    const libs = { record: () => undefined, domToCanvas: () => undefined };
-    published[CAPTURE_GLOBAL] = libs;
-    injected()[0]!.dispatchEvent(new Event("load"));
-    expect((await recorder).record).toBe(libs.record);
-    expect((await rasteriser).domToCanvas).toBe(libs.domToCanvas);
+    // Selecting screenshot injects ONLY widget-capture-screenshot.js
+    const rasteriser = loader.rasteriser();
+    expect(injected().map((s) => s.src)).toEqual(["https://cdn.test/widget-capture-screenshot.js"]);
+    const screenshotLib = { domToCanvas: () => undefined };
+    published[SCREENSHOT_GLOBAL] = screenshotLib;
+    injected()[0]?.dispatchEvent(new Event("load"));
+    expect((await rasteriser).domToCanvas).toBe(screenshotLib.domToCanvas);
+
+    // Selecting record injects ONLY widget-capture-record.js
+    const recorder = loader.recorder();
+    expect(injected().map((s) => s.src)).toEqual([
+      "https://cdn.test/widget-capture-screenshot.js",
+      "https://cdn.test/widget-capture-record.js",
+    ]);
+    const recordLib = { record: () => undefined };
+    published[RECORD_GLOBAL] = recordLib;
+    injected()[1]?.dispatchEvent(new Event("load"));
+    expect((await recorder).record).toBe(recordLib.record);
   });
 
   it("is a CaptureLoader", () => {

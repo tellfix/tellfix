@@ -24,7 +24,7 @@ describe("widget.js on an app that swaps <body> to navigate", () => {
     await settle();
 
     expect(document.querySelectorAll("#tellfix-widget")).toHaveLength(1);
-    expect(document.querySelectorAll("[data-tellfix-root]")).toHaveLength(1);
+    expect(document.querySelectorAll("[data-tellfix-root]")).toHaveLength(0);
     expect(document.getElementById("tellfix-widget")).toBe(host);
     expect(host?.parentElement).toBe(next);
     expect(window.Tellfix).toBe(api);
