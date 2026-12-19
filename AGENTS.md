@@ -8,6 +8,11 @@ change is done; while iterating, `pnpm -F <package> test`. Backend tests need
 Postgres (`backend/.env.test.example`). A change in behaviour comes with its
 test.
 
+`pnpm install` points git at `.githooks/` (`scripts/install-githooks.sh`;
+not in CI, and not over a `core.hooksPath` or `.git/hooks` you already use):
+pre-commit runs `pnpm lint` and `pnpm test:repo` on the working tree, and
+pre-push runs `pnpm typecheck`.
+
 A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 `deploy/Caddyfile`) must pass `docker compose build migrate api web`; CI's
 `docker` job builds and smoke-tests them.

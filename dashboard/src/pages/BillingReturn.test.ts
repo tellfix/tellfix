@@ -4,7 +4,17 @@ import { MemoryRouter } from "react-router";
 import type { BillingState } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const sessionMock = { data: { user: { email: "dev@tellfix.io", name: "Dev User" } } };
+const logoutMock = vi.fn().mockResolvedValue(undefined);
 const getBillingStateMock = vi.fn<() => Promise<BillingState>>();
+
+vi.mock("@hono/auth-js/react", () => ({
+  useSession: () => sessionMock,
+}));
+
+vi.mock("../lib/logout", () => ({
+  logout: logoutMock,
+}));
 
 vi.mock("../lib/analytics", () => ({
   track: vi.fn(),
@@ -12,23 +22,25 @@ vi.mock("../lib/analytics", () => ({
 
 vi.mock("../lib/api", () => ({
   api: {
-    getBillingState: () => getBillingStateMock(),
+    getBillingState: getBillingStateMock,
   },
 }));
 
-import { BillingReturn } from "./BillingReturn";
+const { BillingReturn } = await import("./BillingReturn");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+const roots: Root[] = [];
+
 beforeEach(() => {
+  logoutMock.mockClear();
   getBillingStateMock.mockReset();
 });
 
-const roots: Root[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
-  vi.restoreAllMocks();
 });
 
 async function renderReturn(initialEntry = "/billing/return") {
@@ -37,42 +49,122 @@ async function renderReturn(initialEntry = "/billing/return") {
   roots.push(root);
   await act(async () => {
     root.render(
-      createElement(MemoryRouter, { initialEntries: [initialEntry] }, createElement(BillingReturn)),
+      createElement(
+        MemoryRouter,
+        { initialEntries: [initialEntry] },
+        createElement(BillingReturn),
+      ),
     );
+    await Promise.resolve();
   });
   return host;
 }
 
+function findLogOutButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Log out");
+}
+
+function hasProjectsLink(host: HTMLElement): boolean {
+  return Array.from(host.querySelectorAll("header a")).some(
+    (a) => a.textContent?.trim() === "Projects" && a.getAttribute("href") === "/",
+  );
+}
+
 describe("BillingReturn page", () => {
-  it("renders waiting copy while confirming payment", async () => {
-    getBillingStateMock.mockReturnValue(new Promise(() => {}));
+  it("renders waiting phase inside BillingShell with role=status, email, and Log out", async () => {
+    getBillingStateMock.mockImplementation(() => new Promise(() => {}));
     const host = await renderReturn();
 
-    expect(host.textContent).toContain("Confirming your payment");
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(false);
+    const status = host.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Confirming your payment");
+    expect(status?.textContent).toContain("This usually takes a couple of seconds.");
+
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 
-  it("re-polls in place when Check again is clicked in the slow state", async () => {
+  it("renders active phase inside BillingShell with Projects link, email, and Log out", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+    });
+    const host = await renderReturn();
+
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(true);
+    expect(findLogOutButton(host)).toBeDefined();
+    expect(host.textContent).toContain("You’re in. Taking you to your projects…");
+  });
+
+  it("renders slow phase inside BillingShell with Check again, email, and Log out", async () => {
     let now = 1_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    getBillingStateMock.mockImplementation(async () => {
-      // First call advances past the 30s give-up window so we enter the slow phase immediately.
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      const current = now;
       now += 31_000;
-      return { subscription: null, exempt: false, coveredByTeam: false, hasAccess: false };
+      return current;
+    });
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
     });
 
     const host = await renderReturn();
 
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(false);
     expect(host.textContent).toContain("Payment received, still activating");
 
-    // Clicking Check again restarts polling in-place rather than reloading the window.
-    getBillingStateMock.mockReturnValue(new Promise(() => {}));
-    const checkAgain = [...host.querySelectorAll("button")].find((b) => b.textContent === "Check again");
-    expect(checkAgain).toBeDefined();
-    await act(async () => {
-      checkAgain?.click();
-    });
+    const checkAgainBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Check again",
+    );
+    expect(checkAgainBtn).toBeDefined();
 
+    // No way back to the plan picker while the webhook is still on its way:
+    // /billing would offer a second checkout for a payment that went through.
+    expect(host.querySelector('main a[href="/billing"]')).toBeNull();
+
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
+
+    // Clicking Check again restarts polling in place rather than reloading the window.
+    getBillingStateMock.mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      checkAgainBtn?.click();
+    });
     expect(getBillingStateMock).toHaveBeenCalledTimes(2);
-    expect(host.textContent).toContain("Confirming your payment");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Confirming your payment");
+  });
+
+  it("renders failed phase inside BillingShell with email and Log out without Projects link", async () => {
+    const host = await renderReturn("/billing/return?status=failed");
+
+    expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasProjectsLink(host)).toBe(false);
+    expect(host.textContent).toContain("Payment didn’t go through");
+    expect(getBillingStateMock).not.toHaveBeenCalled();
+
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
+    await act(async () => {
+      logOutBtn?.click();
+      await Promise.resolve();
+    });
+    expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 });
