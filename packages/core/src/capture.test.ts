@@ -7,6 +7,7 @@ import {
   captureScale,
   captureViewport,
   keepForViewport,
+  maskedCloneHooks,
   overBudget,
   pickScreenshot,
   SCREENSHOT_BUDGET_BYTES,
@@ -17,6 +18,13 @@ import {
 
 const VW = 1000;
 const VH = 800;
+
+/** A cover as `paintCovers` fills it: scaled, then rounded outward to whole pixels. */
+const snapped = (x: number, y: number, width: number, height: number, scale: number) => {
+  const left = Math.floor(x * scale);
+  const top = Math.floor(y * scale);
+  return [left, top, Math.ceil((x + width) * scale) - left, Math.ceil((y + height) * scale) - top];
+};
 
 /** Build a DOMRect-shaped box from its top-left corner and size. */
 const box = (left: number, top: number, width: number, height: number) => ({
@@ -251,6 +259,232 @@ describe("viewportFilter", () => {
       page.remove();
     }
   });
+
+  it("never calls getComputedStyle, and keeps the head as it is", () => {
+    const style = document.createElement("style");
+    const link = document.createElement("link");
+    const headScript = document.createElement("script");
+    const visible = document.createElement("div");
+    const offscreen = document.createElement("section");
+    const offscreenChild = document.createElement("div");
+    offscreen.append(offscreenChild);
+    document.head.append(style, link, headScript);
+    document.body.append(visible, offscreen);
+
+    vi.spyOn(visible, "getBoundingClientRect").mockReturnValue(box(0, 50, 200, 100) as DOMRect);
+    vi.spyOn(offscreen, "getBoundingClientRect").mockReturnValue(box(0, 2000, 200, 100) as DOMRect);
+    vi.spyOn(offscreenChild, "getBoundingClientRect").mockReturnValue(box(0, 2010, 100, 50) as DOMRect);
+    const gcs = vi.spyOn(window, "getComputedStyle");
+
+    try {
+      const filter = viewportFilter();
+      expect(gcs).not.toHaveBeenCalled();
+      expect(filter(document.head)).toBe(true);
+      expect(filter(style)).toBe(true);
+      expect(filter(link)).toBe(true);
+      expect(filter(headScript)).toBe(false);
+      expect(filter(visible)).toBe(true);
+      expect(filter(offscreen)).toBe(false);
+      expect(filter(offscreenChild)).toBe(false);
+      expect(gcs).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+      style.remove();
+      link.remove();
+      headScript.remove();
+      visible.remove();
+      offscreen.remove();
+    }
+  });
+
+  it("keeps zero-size wrappers with visible descendants and keeps above-viewport siblings as empty shells", () => {
+    const above = document.createElement("section");
+    const aboveChild = document.createElement("h2");
+    const aboveMiddle = document.createElement("p");
+    const aboveLast = document.createElement("p");
+    const aboveLastChild = document.createElement("b");
+    const aboveText = document.createTextNode("text");
+    aboveLast.append(aboveLastChild);
+    above.append(aboveChild, aboveText, aboveMiddle, aboveLast);
+    const wrapper = document.createElement("div");
+    const visibleChild = document.createElement("span");
+    wrapper.append(visibleChild);
+    document.body.append(above, wrapper);
+
+    vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(box(0, -500, 1000, 2000) as DOMRect);
+    vi.spyOn(above, "getBoundingClientRect").mockReturnValue(box(0, -500, 1000, 400) as DOMRect);
+    vi.spyOn(aboveChild, "getBoundingClientRect").mockReturnValue(box(0, -450, 900, 100) as DOMRect);
+    vi.spyOn(wrapper, "getBoundingClientRect").mockReturnValue(box(0, 0, 0, 0) as DOMRect);
+    vi.spyOn(visibleChild, "getBoundingClientRect").mockReturnValue(box(10, 20, 100, 40) as DOMRect);
+
+    try {
+      const filter = viewportFilter();
+      expect(filter(wrapper)).toBe(true);
+      expect(filter(visibleChild)).toBe(true);
+      // Above-viewport sibling stays as an empty shell to preserve scroll offset.
+      // Its first and last children stay as shells (their margins can collapse
+      // through it); everything else in it, text included, is dropped.
+      expect(filter(above)).toBe(true);
+      expect(filter(aboveChild)).toBe(true);
+      expect(filter(aboveMiddle)).toBe(false);
+      expect(filter(aboveLast)).toBe(true);
+      expect(filter(aboveText)).toBe(false);
+      // and so on down the first/last chain
+      expect(filter(aboveLastChild)).toBe(true);
+    } finally {
+      vi.restoreAllMocks();
+      above.remove();
+      wrapper.remove();
+    }
+  });
+});
+
+describe("viewportFilter in reversed flows and shadow DOM", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = "";
+  });
+
+  it("keeps earlier siblings that sit right of the viewport as shells, so a reversed row doesn't shift", () => {
+    // flex-direction: row-reverse scrolled sideways: the first items are off to the right.
+    const row = document.createElement("div");
+    const [first, visible, later] = [0, 1, 2].map(() => document.createElement("div"));
+    if (!first || !visible || !later) throw new Error("fixture");
+    row.append(first, visible, later);
+    document.body.append(row);
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(box(-1400, 0, 3000, 100) as DOMRect);
+    vi.spyOn(first, "getBoundingClientRect").mockReturnValue(box(1300, 0, 300, 100) as DOMRect);
+    vi.spyOn(visible, "getBoundingClientRect").mockReturnValue(box(500, 0, 300, 100) as DOMRect);
+    vi.spyOn(later, "getBoundingClientRect").mockReturnValue(box(-300, 0, 200, 100) as DOMRect);
+
+    const filter = viewportFilter();
+    expect(filter(visible)).toBe(true);
+    expect(filter(first)).toBe(true);
+    // Left of the viewport, so a shell too.
+    expect(filter(later)).toBe(true);
+  });
+
+  it("keeps visible content inside open shadow roots and what is slotted into them", () => {
+    const host = document.createElement("x-card");
+    const shadow = host.attachShadow({ mode: "open" });
+    const inner = document.createElement("p");
+    const wrapper = document.createElement("div");
+    const slot = document.createElement("slot");
+    wrapper.append(slot);
+    shadow.append(inner, wrapper);
+    const slotted = document.createElement("span");
+    host.append(slotted);
+    document.body.append(host);
+    for (const el of [host, inner, wrapper, slotted]) {
+      vi.spyOn(el, "getBoundingClientRect").mockReturnValue(box(0, 10, 100, 20) as DOMRect);
+    }
+
+    const filter = viewportFilter();
+    expect(filter(host)).toBe(true);
+    expect(filter(inner)).toBe(true);
+    expect(filter(wrapper)).toBe(true);
+    expect(filter(slotted)).toBe(true);
+    expect(filter(inner.appendChild(document.createTextNode("x")))).toBe(true);
+  });
+});
+
+describe("maskedCloneHooks", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+  });
+
+  /** Clone `root`'s subtree the way modern-screenshot does: `filter` before
+   *  each child, `onCloneEachNode` after each element's children. */
+  function cloneLike(root: Element, hooks: ReturnType<typeof maskedCloneHooks>): Element {
+    const clone = (node: Node): Node => {
+      const copy = node.cloneNode(false);
+      const children = node instanceof Element && node.shadowRoot ? node.shadowRoot.childNodes : node.childNodes;
+      for (const child of Array.from(children)) {
+        const nodes = child instanceof HTMLSlotElement ? child.assignedNodes() : [child];
+        for (const n of nodes) if (hooks.filter(n)) copy.appendChild(clone(n));
+      }
+      if (copy instanceof Element) hooks.onCloneEachNode?.(copy);
+      return copy;
+    };
+    return clone(root) as Element;
+  }
+
+  it("does nothing without maskScreenshots", () => {
+    const filter = () => true;
+    const hooks = maskedCloneHooks({ maskAllText: true }, filter);
+    expect(hooks.filter).toBe(filter);
+    expect(hooks.onCloneEachNode).toBeUndefined();
+    expect(() => hooks.verify()).not.toThrow();
+  });
+
+  it("hides blocks and fields, and makes masked text transparent, in the clone", () => {
+    document.body.innerHTML = `
+      <p id="plain">plain</p>
+      <p id="masked" class="rr-mask">secret <b id="nested">nested</b></p>
+      <div id="block" class="rr-block"><span id="inBlock">x</span></div>
+      <input id="field" value="typed" />
+    `;
+    const hooks = maskedCloneHooks({ maskScreenshots: true }, () => true);
+    // Root first, as modern-screenshot is handed the document element.
+    const clone = cloneLike(document.documentElement, hooks);
+    expect(() => hooks.verify()).not.toThrow();
+    const style = (id: string) => (clone.querySelector(`#${id}`) as HTMLElement).style;
+    expect(style("plain").color).toBe("");
+    expect(style("masked").getPropertyValue("color")).toBe("transparent");
+    expect(style("masked").getPropertyPriority("color")).toBe("important");
+    expect(style("nested").getPropertyValue("color")).toBe("transparent");
+    expect(style("block").visibility).toBe("hidden");
+    expect(style("inBlock").visibility).toBe("hidden");
+    expect(style("field").visibility).toBe("hidden");
+  });
+
+  it("follows privacy into open shadow roots, and from a masked host to its shadow content", () => {
+    const host = document.createElement("x-card");
+    host.className = "rr-mask";
+    host.attachShadow({ mode: "open" }).innerHTML = `<p id="inner">shadow secret</p>`;
+    const other = document.createElement("x-card");
+    other.attachShadow({ mode: "open" }).innerHTML = `<input id="shadowField" value="v" /><p id="shown">ok</p>`;
+    document.body.append(host, other);
+    const hooks = maskedCloneHooks({ maskScreenshots: true }, () => true);
+    const clone = cloneLike(document.documentElement, hooks);
+    expect(() => hooks.verify()).not.toThrow();
+    expect((clone.querySelector("#inner") as HTMLElement).style.color).toBe("transparent");
+    expect((clone.querySelector("#shadowField") as HTMLElement).style.visibility).toBe("hidden");
+    expect((clone.querySelector("#shown") as HTMLElement).style.color).toBe("");
+  });
+
+  it("leaves out text slotted into a masked slot, as its clone lands outside the slot", () => {
+    const host = document.createElement("x-slot");
+    host.attachShadow({ mode: "open" }).innerHTML = `<div id="wrap"><slot class="rr-mask"></slot></div>`;
+    const text = document.createTextNode("slotted secret");
+    host.append(text);
+    document.body.append(host);
+    const hooks = maskedCloneHooks({ maskScreenshots: true }, () => true);
+    expect(hooks.filter(text)).toBe(false);
+    expect(hooks.filter(document.createTextNode("unslotted"))).toBe(true);
+  });
+
+  it("refuses to vouch for a clone it could not pair up", () => {
+    const hooks = maskedCloneHooks({ maskScreenshots: true }, () => true);
+    hooks.filter(document.body);
+    hooks.onCloneEachNode?.(document.createElement("div"));
+    hooks.onCloneEachNode?.(document.documentElement.cloneNode(false));
+    expect(() => hooks.verify()).toThrow("privacy masking");
+
+    const unreported = maskedCloneHooks({ maskScreenshots: true }, () => true);
+    unreported.filter(document.body);
+    unreported.onCloneEachNode?.(document.documentElement.cloneNode(false));
+    expect(() => unreported.verify()).toThrow("privacy masking");
+
+    expect(() => maskedCloneHooks({ maskScreenshots: true }, () => true).verify()).toThrow("privacy masking");
+  });
+
+  it("drops what the viewport filter drops, without pairing it", () => {
+    const hooks = maskedCloneHooks({ maskScreenshots: true }, (node) => node !== document.body);
+    expect(hooks.filter(document.body)).toBe(false);
+    hooks.onCloneEachNode?.(document.documentElement.cloneNode(false));
+    expect(() => hooks.verify()).not.toThrow();
+  });
 });
 
 // jsdom has no canvas. These stand in for one just far enough to follow the
@@ -335,7 +569,20 @@ describe("captureViewport and bakeMarks", () => {
   });
 
   const fakeLoader = () => {
-    const domToCanvas = vi.fn(async () => document.createElement("canvas"));
+    const domToCanvas = vi.fn(
+      async (
+        node: Node,
+        opts?: { width?: number; height?: number; scale?: number; onCloneEachNode?: (clone: Node) => void },
+      ) => {
+        // modern-screenshot reports the root's clone last.
+        opts?.onCloneEachNode?.(node.cloneNode(false));
+        const canvas = document.createElement("canvas");
+        const scale = opts?.scale ?? 1;
+        canvas.width = Math.floor((opts?.width ?? window.innerWidth) * scale);
+        canvas.height = Math.floor((opts?.height ?? window.innerHeight) * scale);
+        return canvas;
+      },
+    );
     const loader: CaptureLoader = {
       recorder: () => Promise.reject(new Error("not here")),
       rasteriser: async () => ({ domToCanvas: domToCanvas as never }),
@@ -348,12 +595,104 @@ describe("captureViewport and bakeMarks", () => {
     const shot = await captureViewport({ loader });
     expect(domToCanvas).toHaveBeenCalledWith(
       document.documentElement,
-      expect.objectContaining({ scale: 2, timeout: 6000 }),
+      expect.objectContaining({
+        width: window.innerWidth,
+        height: window.innerHeight,
+        scale: 2,
+        timeout: 6000,
+        onCreateForeignObjectSvg: expect.any(Function),
+      }),
     );
     expect(shot.size).toBe(window.innerWidth * 2);
   });
 
-  it("fills the whole viewport with the page's background before the page is drawn", async () => {
+  it("scales from viewport area rather than full document area and sets SVG viewBox to scroll offset", async () => {
+    const origScrollX = window.scrollX;
+    const origScrollY = window.scrollY;
+    Object.defineProperty(window, "scrollX", { value: 40, configurable: true });
+    Object.defineProperty(window, "scrollY", { value: 2400, configurable: true });
+    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue(
+      { left: -40, top: -2400, width: 1440, height: 20000, right: 1400, bottom: 17600 } as DOMRect,
+    );
+
+    try {
+      const { loader, domToCanvas } = fakeLoader();
+      await captureViewport({ loader });
+      const opts = domToCanvas.mock.calls[0]?.[1] as {
+        width?: number;
+        height?: number;
+        scale?: number;
+        onCreateForeignObjectSvg?: (svg: SVGSVGElement) => void;
+      };
+      // A 1440x20000 document would have scaled down to 1x under document-area
+      // capping, but viewport area stays at full 2x Retina density.
+      expect(opts.width).toBe(window.innerWidth);
+      expect(opts.height).toBe(window.innerHeight);
+      expect(opts.scale).toBe(2);
+
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const fo = document.createElementNS("http://www.w3.org/2000/svg", "foreignObject");
+      const clonedRoot = document.createElement("html");
+      fo.append(clonedRoot);
+      svg.append(fo);
+      opts.onCreateForeignObjectSvg?.(svg);
+
+      expect(svg.getAttribute("viewBox")).toBe(
+        `40 2400 ${window.innerWidth} ${window.innerHeight}`,
+      );
+      expect(Number(fo.getAttribute("width"))).toBeGreaterThanOrEqual(1440);
+      expect(Number(fo.getAttribute("height"))).toBeGreaterThanOrEqual(20000);
+      expect(clonedRoot.style.width).toBe("1440px");
+      expect(clonedRoot.style.height).toBe("20000px");
+    } finally {
+      Object.defineProperty(window, "scrollX", { value: origScrollX, configurable: true });
+      Object.defineProperty(window, "scrollY", { value: origScrollY, configurable: true });
+    }
+  });
+
+  it("starts the viewBox where <html>'s box is on screen, so a margin on <html> doesn't shift the shot", async () => {
+    // e.g. WordPress's admin bar: html { margin-top: 32px }. modern-screenshot
+    // drops the root's margins, so the clone starts at the root's border box.
+    vi.spyOn(document.documentElement, "getBoundingClientRect").mockReturnValue(
+      { left: 0, top: 32, width: 1024, height: 3000, right: 1024, bottom: 3032 } as DOMRect,
+    );
+    const { loader, domToCanvas } = fakeLoader();
+    await captureViewport({ loader });
+    const opts = domToCanvas.mock.calls[0]?.[1] as { onCreateForeignObjectSvg?: (svg: SVGSVGElement) => void };
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.append(document.createElementNS("http://www.w3.org/2000/svg", "foreignObject"));
+    opts.onCreateForeignObjectSvg?.(svg);
+    expect(svg.getAttribute("viewBox")).toBe(`0 -32 ${window.innerWidth} ${window.innerHeight}`);
+  });
+
+  it("hides private content in the clone too, and gives up on the shot when that can't be done", async () => {
+    const field = document.createElement("input");
+    document.body.appendChild(field);
+    try {
+      // A rasteriser that clones the field but never reports its clone: the
+      // masking can't be confirmed, so no screenshot comes back.
+      const domToCanvas = vi.fn(
+        async (node: Node, opts: { filter: (n: Node) => boolean; onCloneEachNode?: (c: Node) => void }) => {
+          opts.filter(field);
+          opts.onCloneEachNode?.(node.cloneNode(false));
+          return document.createElement("canvas");
+        },
+      );
+      const loader: CaptureLoader = {
+        recorder: () => Promise.reject(new Error("not here")),
+        rasteriser: async () => ({ domToCanvas: domToCanvas as never }),
+      };
+      await expect(captureViewport({ loader, privacy: { maskScreenshots: true } })).rejects.toThrow(
+        "privacy masking",
+      );
+      // Without masking there is nothing to confirm.
+      await expect(captureViewport({ loader })).resolves.toBeInstanceOf(Blob);
+    } finally {
+      field.remove();
+    }
+  });
+
+  it("fills the whole viewport with the page's background behind the rendered page without an extra crop canvas", async () => {
     const calls: string[] = [];
     const recording = new Proxy(
       {},
@@ -364,6 +703,7 @@ describe("captureViewport and bakeMarks", () => {
             : () => {},
         set: (_, key, value) => {
           if (key === "fillStyle") calls.push(`fill ${String(value)}`);
+          if (key === "globalCompositeOperation") calls.push(`op ${String(value)}`);
           return true;
         },
       },
@@ -377,11 +717,11 @@ describe("captureViewport and bakeMarks", () => {
     }
     const size = `${window.innerWidth * 2}x${window.innerHeight * 2}`;
     expect(calls).toEqual([
-      "fill #fff",
-      `fillRect ${size}`,
+      "op destination-over",
       "fill rgb(238, 238, 238)",
       `fillRect ${size}`,
-      `drawImage ${size}`,
+      "fill #fff",
+      `fillRect ${size}`,
     ]);
   });
 
@@ -428,7 +768,7 @@ describe("captureViewport and bakeMarks", () => {
         privacy: { maskScreenshots: true },
       });
       const scale = 400 / window.innerWidth;
-      expect(fills).toContainEqual([10 * scale, 20 * scale, 30 * scale, 40 * scale]);
+      expect(fills).toContainEqual(snapped(10, 20, 30, 40, scale));
     } finally {
       field.remove();
     }
@@ -452,8 +792,8 @@ describe("captureViewport and bakeMarks", () => {
         privacy: { maskScreenshots: true },
       });
       const scale = 400 / window.innerWidth;
-      expect(fills).toContainEqual([10 * scale, 20 * scale, 30 * scale, 40 * scale]);
-      expect(fills).toContainEqual([10 * scale, 120 * scale, 30 * scale, 40 * scale]);
+      expect(fills).toContainEqual(snapped(10, 20, 30, 40, scale));
+      expect(fills).toContainEqual(snapped(10, 120, 30, 40, scale));
     } finally {
       field.remove();
     }

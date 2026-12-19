@@ -24,7 +24,8 @@ standing in for WordPress (`tests/TestCase.php`):
 
 ```sh
 composer install
-vendor/bin/phpunit
+composer lint   # php -l on every PHP file
+composer test   # PHPUnit
 ```
 
 CI runs them on PHP 7.4 and 8.4 (the `wordpress` job in

@@ -3,6 +3,7 @@ import type {
   AzureDevopsDestinationConfig,
   AzureDevopsIterationConfig,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemConfig,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
@@ -11,29 +12,28 @@ import type {
   ProjectDestination,
 } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { useLoaded } from "../lib/use-loaded";
 import {
   bugVisibilityWarning,
   defaultBugType,
   defaultFeatureType,
-  disconnectConfirmationText,
   iterationInput,
   parseLabels,
   stopSendingConfirmationText,
+  syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useDestinationData } from "../lib/use-destination-data";
+import { CopyButton } from "./CopyButton";
 import {
+  Checkbox,
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
-  DisconnectButton,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
+  DestinationHeading,
+  DestinationSettingsFooter,
+  SendToggle,
 } from "./DestinationControls";
 import { AzureDevopsMark } from "./ProviderMark";
+import { TokenDestinationCard } from "./TokenDestinationCard";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Select } from "./ui/select";
@@ -54,123 +54,26 @@ export function AzureDevopsDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
-  const [changingToken, setChangingToken] = useState(false);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error: disconnectError, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const destination =
-    data?.destinations.find((d): d is AzureDevopsDestinationRecord => d.provider === "azure-devops") ?? null;
-  const connections = data?.state.connections.filter((c) => c.provider === "azure-devops") ?? [];
-  const connection = connections.find((c) => c.id === destination?.connectionId) ?? connections[0];
-
-  const onConnected = () => {
-    setChangingToken(false);
-    reload();
-  };
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <AzureDevopsMark className="size-4 shrink-0" />
-          <span className="text-sm text-emphasis">Azure DevOps</span>
-          <DestinationStatusBadge errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null} active={Boolean(destination)} />
-        </div>
-        {connection && (
-          <div className="flex items-center gap-1">
-            <span className="mr-1 text-xs text-muted">{connection.label} · token</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setConfirmAction(null);
-                setChangingToken((v) => !v);
-              }}
-            >
-              {changingToken ? "Cancel" : "Change token"}
-            </Button>
-            <DisconnectButton
-              disabled={busy}
-              armed={confirmAction === "disconnect"}
-              onDisconnect={() => {
-                setChangingToken(false);
-                setConfirmAction("disconnect");
-              }}
-            />
-          </div>
-        )}
-      </div>
-
-      {confirmAction === "disconnect" && connection && (
-        <div className="mt-3">
-          <InlineConfirm
-            message={disconnectConfirmationText({
-              label: connection.label,
-              teamName,
-              provider: "azure-devops",
-              usedByProjects: connection.usedByProjects,
-            })}
-            confirmLabel="Disconnect from team"
-            busyLabel="Disconnecting…"
-            busy={pending === "disconnect"}
-            onConfirm={() =>
-              void run("disconnect", async () => {
-                await api.deleteConnection(connection.id);
-                setConfirmAction(null);
-                setChangingToken(false);
-                reload();
-              })
-            }
-            onCancel={() => setConfirmAction(null)}
-          />
-        </div>
+    <TokenDestinationCard
+      provider="azure-devops"
+      icon={<AzureDevopsMark className="size-4 shrink-0" />}
+      name="Azure DevOps"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      isAvailable={(state) => state.azureDevops.available}
+      unavailableMessage="Azure DevOps isn't set up on this deployment."
+      reauthMessage={(label) =>
+        `Azure DevOps rejected the token for ${label}: it expired or was revoked. Reports aren't being sent. Paste a new one; the settings below stay as they are.`
+      }
+      renderTokenForm={({ connection, onConnected }) => (
+        <TokenForm teamId={teamId} organization={connection?.label} onConnected={onConnected} />
       )}
-
-      {disconnectError && <p className="mt-2 text-xs text-error">{disconnectError}</p>}
-
-      <div
-        className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : ""}`}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {error ? (
-          <p className="text-xs text-error">{error}</p>
-        ) : !data ? (
-          <Loading />
-        ) : !data.state.azureDevops.available ? (
-          <p className="text-sm text-muted">Azure DevOps isn't set up on this deployment.</p>
-        ) : !connection || changingToken ? (
-          <TokenForm teamId={teamId} organization={connection?.label} onConnected={onConnected} />
-        ) : connection.status === "needs_reauth" ? (
-          <>
-            <p className="text-sm text-error">
-              Azure DevOps rejected the token for {connection.label}: it expired or was revoked. Reports aren't being
-              sent. Paste a new one; the settings below stay as they are.
-            </p>
-            <TokenForm teamId={teamId} organization={connection.label} onConnected={onConnected} />
-          </>
-        ) : (
-          <WorkItemSettings
-            key={`${connection.id}:${destination?.id ?? "new"}`}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connection={connection}
-            destination={destination}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={reload}
-          />
-        )}
-      </div>
-    </div>
+      renderSettings={(props) => (
+        <WorkItemSettings projectId={projectId} projectName={projectName} teamName={teamName} {...props} />
+      )}
+    />
   );
 }
 
@@ -191,7 +94,7 @@ function TokenForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function connect(e: React.FormEvent) {
+  async function connect(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -302,11 +205,33 @@ function WorkItemSettings({
   const [assignedTo, setAssignedTo] = useState(saved?.assignedTo ?? "");
   const [bug, setBug] = useState(() => draftOf(saved?.bug, ["tellfix", "feedback"]));
   const [feature, setFeature] = useState(() => draftOf(saved?.feature, ["tellfix", "feature-request"]));
+  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const [syncStatus, setSyncStatus] = useState(() => syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "created" no longer describes what Save would do.
   const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([project, team, areaPath, assignedTo, bug, feature]);
+  const draftKey = JSON.stringify([project, team, areaPath, assignedTo, bug, feature, enabled, syncStatus]);
+
+  // The saved destination's Service Hook: one Tellfix added, one to add by
+  // hand (a secret but no id), or none yet (saved with sync off, or before
+  // sync, which saving again adds). Only the by-hand one fetches its setup.
+  const syncedHook: "added" | "manual" | "none" =
+    !destination || !syncsStatus(saved) || !saved?.hook ? "none" : saved.hook.id ? "added" : "manual";
+  const needsManualHook = syncedHook === "manual";
+  const webhook = useLoaded(
+    useMemo(
+      () =>
+        needsManualHook
+          ? () =>
+              api.adoWebhook(projectId).catch((err) => {
+                if (err instanceof ApiError && err.status === 404) return null;
+                throw err;
+              })
+          : null,
+      [needsManualHook, projectId],
+    ),
+  );
 
   // Each picker loads from the one before: project, then its teams and types.
   const adoProject = project?.id;
@@ -358,11 +283,11 @@ function WorkItemSettings({
       ...(assignedTo.trim() && { assignedTo: assignedTo.trim() }),
       bug: kindInput(bug, bugType, bugIterationInput, bugInfo.data),
       feature: kindInput(feature, featureType, featureIterationInput, featureInfo.data),
+      syncStatus,
     };
     void run("save", async () => {
       setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "azure-devops", { connectionId: conn, config, enabled: true });
+      await api.saveDestination(projectId, "azure-devops", { connectionId: conn, config, enabled });
       onChanged();
     });
   }
@@ -378,7 +303,7 @@ function WorkItemSettings({
       }}
       className="space-y-1"
     >
-      <Heading>Where items go</Heading>
+      <DestinationHeading>Where items go</DestinationHeading>
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="block text-xs text-muted">
           Project
@@ -470,52 +395,57 @@ function WorkItemSettings({
         <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const item = await api.testDestination(projectId, "azure-devops");
-                  setSent({ ...item, draft: draftKey });
-                })
-              }
+      <div className="space-y-2 pt-3">
+        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+        <div>
+          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+            Close and reopen work items on both sides
+          </Checkbox>
+          {syncStatus && (
+            <WebhookNote
+              hook={syncedHook}
+              setup={webhook.data}
+              loading={needsManualHook && !webhook.data && !webhook.error}
+              error={webhook.error}
             />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Azure DevOps"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({
-              projectName: tellfixProjectName,
-              teamName,
-              provider: "azure-devops",
-            })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "azure-devops");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
+          )}
         </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText={sent ? `work item ${sent.externalId}` : ""} suffix=". It's safe to close." />
+      </div>
+
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Azure DevOps"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const item = await api.testDestination(projectId, "azure-devops");
+            setSent({ ...item, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({
+          projectName: tellfixProjectName,
+          teamName,
+          provider: "azure-devops",
+        })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "azure-devops");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
+        sent={sent}
+        draftKey={draftKey}
+        testLinkText={sent ? `work item ${sent.externalId}` : ""}
+      />
     </form>
   );
 }
@@ -572,7 +502,7 @@ function KindFields({
   const current = board?.iterations.find((i) => i.timeFrame === "current");
   return (
     <div className="space-y-2">
-      <Heading>{heading}</Heading>
+      <DestinationHeading>{heading}</DestinationHeading>
       <label className="block text-xs text-muted">
         Work item type
         <Select
@@ -661,10 +591,56 @@ function KindFields({
   );
 }
 
-function Heading({ children }: { children: React.ReactNode }) {
+/** How Azure DevOps tells Tellfix a work item changed state: the Service
+ *  Hook Tellfix added, the one an admin adds by hand, or none until saved. */
+function WebhookNote({
+  hook,
+  setup,
+  loading,
+  error,
+}: {
+  /** What the saved destination has: "added" by Tellfix, "manual" to add by
+   *  hand, or "none" (not saved with sync on, or saved before sync). */
+  hook: "added" | "manual" | "none";
+  setup: AzureDevopsWebhookSetup | null;
+  loading: boolean;
+  error: string | null;
+}) {
+  if (hook === "none") {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        Saving adds a Service Hook in Azure DevOps, so a work item's state change comes back to Tellfix.
+      </p>
+    );
+  }
+  if (hook === "added") {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        Azure DevOps tells Tellfix when a work item changes state: the Service Hook was added with your token.
+      </p>
+    );
+  }
+  if (error) return <p className="mt-2 text-xs text-error">{error}</p>;
+  if (loading || !setup) return null;
   return (
-    <div className="pt-3 pb-1 text-xs font-bold text-default">
-      {children}
+    <div className="mt-2 space-y-2 text-xs text-muted">
+      <p>
+        Your token couldn't add a Service Hook, so Azure DevOps doesn't tell Tellfix yet when a work item changes
+        state. Tellfix still moves work items when reports change. A project admin adds a{" "}
+        <span className="text-default">Web Hooks</span> subscription for{" "}
+        <span className="text-default">Work item updated</span> (filtered on <span className="text-default">State</span>)
+        in <span className="text-default">Project Settings → Service hooks</span>, with this URL and HTTP header.
+      </p>
+      <div className="flex items-center gap-2">
+        <span className="w-24 shrink-0">Webhook URL</span>
+        <span className="min-w-0 flex-1 truncate text-default">{setup.url}</span>
+        <CopyButton text={setup.url} />
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="w-24 shrink-0">HTTP header</span>
+        <span className="min-w-0 flex-1 truncate text-default">X-Tellfix-Secret: {setup.secret}</span>
+        <CopyButton text={`X-Tellfix-Secret: ${setup.secret}`} />
+      </div>
     </div>
   );
 }
