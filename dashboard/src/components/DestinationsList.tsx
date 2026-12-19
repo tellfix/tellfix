@@ -16,6 +16,7 @@ import { SlackDestination } from "./SlackDestination";
 import { TrelloDestination } from "./TrelloDestination";
 import { WebhookDestination } from "./WebhookDestination";
 import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
 function DestinationFormPanel({ provider, project }: { provider: IntegrationProvider; project: Project }) {
@@ -135,13 +136,14 @@ export function DestinationsList({
   admin: boolean;
   initialExpanded?: IntegrationProvider | null;
 }) {
-  const { data, error, reload } = useDestinationData(project.team.id, project.id);
+  const { data, error, reload, retry } = useDestinationData(project.team.id, project.id);
   const [expanded, setExpanded] = useState<IntegrationProvider | null>(() => (admin ? initialExpanded : null));
 
-  if (error) {
+  // Nothing loaded yet: there are no rows to show, only the way to try again.
+  if (error && !data) {
     return (
       <div className="rounded-xl bg-elevated px-4 py-3.5">
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       </div>
     );
   }
@@ -166,6 +168,12 @@ export function DestinationsList({
 
   return (
     <div className="space-y-2.5">
+      {/* A reload after Hide failed: keep the rows (and every form) in reach. */}
+      {error && (
+        <div className="rounded-xl bg-elevated px-4 py-3.5">
+          <LoadError variant="inline" compact message={error} onRetry={retry} />
+        </div>
+      )}
       {DESTINATION_PROVIDERS.map(({ provider, name }) => {
         const isExpanded = admin && expanded === provider;
         const summary = destinationSummary(provider, data.destinations, data.state.connections);
@@ -180,7 +188,9 @@ export function DestinationsList({
                 </span>
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="text-sm font-bold text-emphasis">{name}</span>
-                  <span className="truncate text-xs text-muted">{summaryText}</span>
+                  {/* The open form shows its own, current state; the summary
+                      was read before it and goes stale on the first save. */}
+                  {!isExpanded && <span className="truncate text-xs text-muted">{summaryText}</span>}
                 </div>
               </div>
               {admin && (

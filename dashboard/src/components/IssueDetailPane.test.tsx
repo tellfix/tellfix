@@ -1,0 +1,336 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
+
+import { api, ApiError } from "../lib/api";
+import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
+import { pageLabel } from "../lib/issue";
+import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import type { ProjectOutletContext } from "../lib/useProject";
+import { TooltipProvider } from "./ui/tooltip";
+import { IssueDetailPane } from "./IssueDetailPane";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("@hono/auth-js/react", () => ({
+  authConfigManager: { setConfig: () => {} },
+  useSession: () => ({ data: { user: { id: "u1", name: "Alex Rivera", email: "alex@acme.io" } }, status: "authenticated" }),
+}));
+
+const replayControl = vi.hoisted(() => ({ shouldThrow: false }));
+vi.mock("@tellfix/replay", () => ({
+  SessionReplay: () => {
+    if (replayControl.shouldThrow) throw new Error("Replay crashed");
+    return <div data-testid="replay-ok">Replay mounted</div>;
+  },
+}));
+
+const TEST_MODULES = new Set(ALL_MODULES);
+const roots: Root[] = [];
+const linkIds: string[] = [];
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  replayControl.shouldThrow = false;
+  forgetIssue("iss_cached");
+  forgetIssue("iss_poll");
+  forgetIssue("iss_err");
+  forgetIssue("iss_replay");
+  for (const id of linkIds.splice(0)) forgetIssue(id);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function makeIssue(id: string, overrides: Partial<Issue> = {}): Issue {
+  return {
+    id,
+    projectId: "p1",
+    createdAt: "2026-07-01T00:00:00.000Z",
+    status: "new",
+    priority: "medium",
+    kind: "bug",
+    text: "Checkout button unresponsive",
+    metadata: {
+      url: "https://app.example.com/checkout",
+      title: "Checkout",
+      viewport: { width: 1280, height: 720 },
+      devicePixelRatio: 2,
+      userAgent: "test",
+      language: "en-US",
+      timezone: "UTC",
+      consoleErrors: [],
+    },
+    ...overrides,
+  };
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+const PROJECT: Project = {
+  id: "p1",
+  name: "Acme App",
+  key: "pk_p1",
+  allowedOrigins: [],
+  allowedApps: [],
+  aiKey: false,
+  team: { id: "t1", name: "Team", role: "owner" },
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
+
+const OUTLET: ProjectOutletContext = {
+  project: PROJECT,
+  projects: [PROJECT],
+  setProject: () => {},
+  removeProject: () => {},
+  setTeamName: () => {},
+};
+
+function renderPane(issueId: string) {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  act(() => {
+    root.render(
+      <ModulesContext.Provider value={TEST_MODULES}>
+        <TooltipProvider>
+          <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+            <Routes>
+              <Route element={<Outlet context={OUTLET} />}>
+                <Route path="/projects/:projectId/issues/:issueId" element={<IssueDetailPane issueId={issueId} projectId="p1" />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </TooltipProvider>
+      </ModulesContext.Provider>,
+    );
+  });
+  return host;
+}
+
+describe("IssueDetailPane", () => {
+  it("renders LoadError with Try again when initial load fails and recovers on retry", async () => {
+    const issue = makeIssue("iss_err");
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockRejectedValueOnce(new Error("Report unavailable"))
+      .mockResolvedValueOnce(issue);
+
+    const host = renderPane("iss_err");
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Report unavailable");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Checkout button unresponsive");
+  });
+
+  it("preserves cached report content with an inline retry notice when background refresh fails", async () => {
+    const cached = makeIssue("iss_cached", { text: "Cached report title" });
+    const refreshed = makeIssue("iss_cached", { text: "Fresh report title" });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new Error("502 Bad Gateway"))
+      .mockResolvedValueOnce(refreshed);
+
+    // Seed the issue cache as prefetching from the inbox does.
+    prefetchIssue("iss_cached");
+    await flush();
+
+    const host = renderPane("iss_cached");
+    await flush();
+
+    // Cached content stays visible alongside the inline refresh error.
+    expect(host.textContent).toContain("Cached report title");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("502 Bad Gateway");
+
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Fresh report title");
+  });
+
+  it("drops a cached report when the fresh read says it is gone", async () => {
+    const cached = makeIssue("iss_cached", { text: "Cached report title" });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue")
+      .mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new ApiError("Not found", 404, { error: "Not found" }));
+
+    prefetchIssue("iss_cached");
+    await flush();
+
+    const host = renderPane("iss_cached");
+    await flush();
+
+    expect(host.textContent).not.toContain("Cached report title");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Not found");
+    expect(host.textContent).not.toContain("Couldn't refresh report");
+    expect(cachedIssue("iss_cached")).toBeUndefined();
+  });
+
+  it("retries background polling with backoff instead of stalling after a failed poll", async () => {
+    vi.useFakeTimers();
+    const pending = makeIssue("iss_poll", {
+      audio: { key: "a1", url: "/audio.webm", mime: "audio/webm", transcriptStatus: "pending" },
+    });
+    const done = makeIssue("iss_poll", {
+      audio: { key: "a1", url: "/audio.webm", mime: "audio/webm", transcriptStatus: "done", transcript: "Hello world" },
+    });
+
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockResolvedValueOnce(pending)
+      .mockRejectedValueOnce(new Error("Transient poll error"))
+      .mockResolvedValueOnce(done);
+
+    const host = renderPane("iss_poll");
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(1);
+
+    // First poll at 3s fails.
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(2);
+
+    // Backoff schedules next poll at 6s (not 3s).
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      vi.advanceTimersByTime(3_000);
+    });
+    await flush();
+    expect(getIssue).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain("Hello world");
+  });
+
+  it("isolates SessionReplay render crashes inside a local ErrorBoundary", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    replayControl.shouldThrow = true;
+    const issue = makeIssue("iss_replay", {
+      text: "Report stays usable",
+      session: { key: "s1", url: "/session.json" },
+    });
+
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+
+    const host = renderPane("iss_replay");
+    await flush();
+
+    expect(host.textContent).toContain("Report stays usable");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Replay crashed");
+
+    replayControl.shouldThrow = false;
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('[data-testid="replay-ok"]')).not.toBeNull();
+  });
+});
+
+const APP = { platform: "ios", title: "CheckoutViewController", app: { id: "com.acme.app", name: "Acme", version: "2.3.0", build: "45" } } as const;
+
+/** Mounts the pane on a report sent from `url`, with any other metadata. */
+async function mountAt(id: string, url: string, metadata: Partial<CapturedMetadata> = {}) {
+  linkIds.push(id);
+  const base = makeIssue(id);
+  vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+  vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+  vi.spyOn(api, "getIssue").mockResolvedValue({ ...base, metadata: { ...base.metadata, url, ...metadata } });
+  const host = renderPane(id);
+  await flush();
+  return host;
+}
+
+describe("IssueDetailPane page link", () => {
+  it("links an http or https page as an external link", async () => {
+    for (const [id, url, href] of [
+      ["iss_link_https", "https://app.example.com/settings?tab=team", "https://app.example.com/settings?tab=team"],
+      ["iss_link_http", "http://app.example.com/billing", "http://app.example.com/billing"],
+      ["iss_link_padded", "  https://app.example.com/settings  ", "https://app.example.com/settings"],
+      ["iss_link_upper", "HTTPS://APP.EXAMPLE.COM/Case", "https://app.example.com/Case"],
+    ] as const) {
+      const host = await mountAt(id, url);
+      const link = host.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
+      expect(link?.getAttribute("href")).toBe(href);
+      expect(link?.getAttribute("rel")).toBe("noreferrer");
+      expect(link?.textContent).toBe(pageLabel(url));
+    }
+  });
+
+  it("shows any other address as plain text, in the header and the Environment panel", async () => {
+    for (const [index, url] of [
+      "custom-handler://example/test",
+      "javascript:alert(1)",
+      "  javascript:alert(1)  ",
+      "data:text/html,<script>alert(1)</script>",
+      "/api/auth/signout",
+      "//example.com/path",
+      "not a url",
+    ].entries()) {
+      const host = await mountAt(`iss_link_unsafe_${index}`, url);
+      const header = host.querySelector("header");
+      // Only the back link to the project is left in the header.
+      expect([...(header?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"))).toEqual(["/projects/p1"]);
+      const page = [...(header?.querySelectorAll("span") ?? [])].find((span) => span.textContent === pageLabel(url));
+      expect(page).toBeDefined();
+      const aside = host.querySelector("aside");
+      expect(aside?.textContent).toContain(url);
+      expect(aside?.querySelector("a")).toBeNull();
+    }
+  });
+
+  it("names an app's screen, linking it only when the app gave a web address", async () => {
+    const deep = await mountAt("iss_link_app_deep", "acme://checkout", APP);
+    expect(deep.querySelector('header a[target="_blank"]')).toBeNull();
+    expect(deep.querySelector("header")?.textContent).toContain("CheckoutViewController");
+
+    const web = await mountAt("iss_link_app_web", "https://acme.test/checkout", APP);
+    const link = web.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
+    expect(link?.getAttribute("href")).toBe("https://acme.test/checkout");
+    expect(link?.textContent).toBe("CheckoutViewController");
+  });
+});

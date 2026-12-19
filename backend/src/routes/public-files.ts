@@ -24,6 +24,7 @@ export const publicFiles = new Hono<AppEnv>().get("/:token", async (c) => {
     headers: {
       "Content-Type": mimeForKey(key),
       "Cache-Control": "public, max-age=31536000, immutable",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 });

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Wordmark } from "./Wordmark";
 
@@ -61,6 +62,7 @@ export function SettingsSection({
 export function SettingsListCard({
   loading,
   error,
+  onRetry,
   empty,
   emptyText,
   actionError,
@@ -68,6 +70,7 @@ export function SettingsListCard({
 }: {
   loading?: boolean;
   error?: string | null;
+  onRetry?: () => void;
   empty?: boolean;
   emptyText?: string;
   actionError?: string | null;
@@ -77,7 +80,7 @@ export function SettingsListCard({
     <>
       <div className="rounded-xl bg-elevated">
         {error ? (
-          <p className="px-4 py-3 text-xs text-error">{error}</p>
+          <LoadError variant="inline" compact message={error} onRetry={onRetry} className="px-4 py-3" />
         ) : loading ? (
           <div className="p-4">
             <Loading />

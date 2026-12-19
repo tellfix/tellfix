@@ -1,10 +1,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, IntegrationConnection, IntegrationsState, Project, ProjectDestination } from "@tellfix/shared";
 
-import { destinationSummary, oauthCallbackProvider } from "../lib/destinations";
+import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { api } from "../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
@@ -64,9 +64,16 @@ async function flush() {
   });
 }
 
-function LocationProbe({ onLocation }: { onLocation: (search: string) => void }) {
+function LocationProbe({
+  onLocation,
+  onNavigate,
+}: {
+  onLocation: (search: string) => void;
+  onNavigate: (navigate: NavigateFunction) => void;
+}) {
   const { search } = useLocation();
   onLocation(search);
+  onNavigate(useNavigate());
   return null;
 }
 
@@ -85,6 +92,8 @@ function mountSettings({
   const root = createRoot(host);
   roots.push(root);
   let latestSearch = "";
+  let navigate: NavigateFunction | null = null;
+  if (!vi.isMockFunction(api.listProjectTags)) vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
 
   const context: ProjectOutletContext = {
     project,
@@ -98,7 +107,7 @@ function mountSettings({
     root.render(
       <ModulesContext.Provider value={modules}>
         <MemoryRouter initialEntries={[initialEntry]}>
-          <LocationProbe onLocation={(s) => (latestSearch = s)} />
+          <LocationProbe onLocation={(s) => (latestSearch = s)} onNavigate={(n) => (navigate = n)} />
           <Routes>
             <Route path="/projects/:projectId" element={<Outlet context={context} />}>
               <Route path="settings" element={<Settings />} />
@@ -127,7 +136,13 @@ function mountSettings({
 
   const headings = () => [...host.querySelectorAll("h2")].map((h) => h.textContent?.trim());
 
-  return { host, button, click, headings, search: () => latestSearch };
+  const go = async (delta: number) => {
+    await act(async () => {
+      await navigate?.(delta);
+    });
+  };
+
+  return { host, button, click, headings, go, search: () => latestSearch };
 }
 
 describe("destinationSummary and oauthCallbackProvider", () => {
@@ -252,6 +267,9 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("clickup=connected"))).toBe("clickup");
     expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
     expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
+      "tab=destinations",
+    );
   });
 });
 
@@ -261,7 +279,7 @@ describe("Settings page", () => {
     vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
     vi.spyOn(api, "listDestinations").mockResolvedValue([]);
 
-    const { host, button, click, headings, search } = mountSettings();
+    const { host, button, click, go, headings, search } = mountSettings();
 
     const nav = host.querySelector('nav[aria-label="Settings sections"]');
     expect([...(nav?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim())).toEqual([
@@ -271,7 +289,7 @@ describe("Settings page", () => {
       "Tools",
     ]);
     expect(button("General").getAttribute("aria-current")).toBe("page");
-    expect(headings()).toEqual(["Name", "Project key", "Domains", "Danger zone"]);
+    expect(headings()).toEqual(["Name", "Project key", "Tags", "Domains", "Danger zone"]);
 
     await click("Install");
     await flush();
@@ -286,6 +304,23 @@ describe("Settings page", () => {
     await click("General");
     expect(search()).toBe("");
     expect(button("General").getAttribute("aria-current")).toBe("page");
+
+    // Each tab is a history entry: back and forward walk them.
+    await go(-1);
+    expect(search()).toBe("?tab=tools");
+    expect(button("Tools").getAttribute("aria-current")).toBe("page");
+    await go(-1);
+    expect(search()).toBe("?tab=install");
+    expect(headings()).toEqual(["Install", "Feature requests", "Review links"]);
+    await go(1);
+    expect(button("Tools").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("opens the tab a deep link names", async () => {
+    const { button, headings } = mountSettings({ initialEntry: "/projects/p1/settings?tab=tools" });
+    await flush();
+    expect(button("Tools").getAttribute("aria-current")).toBe("page");
+    expect(headings()).toEqual(["Sentry", "Duplicate detection"]);
   });
 
   it("hides Destinations tab when integrations module is disabled and hides Feature requests when features module is disabled", async () => {
@@ -381,15 +416,72 @@ describe("Settings page", () => {
     vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
     vi.spyOn(api, "listDestinations").mockResolvedValue([]);
 
-    const { host, button, search } = mountSettings({
+    const { host, button, click, search } = mountSettings({
       initialEntry: "/projects/p1/settings?github=connected",
     });
     await flush();
 
     expect(button("Destinations").getAttribute("aria-current")).toBe("page");
     expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
-    expect(search()).toBe("");
+    expect(search()).toBe("?tab=destinations");
     expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+
+    // Clicking the tab already open keeps the form and its notice.
+    await click("Destinations");
+    expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Hide")).toHaveLength(1);
+  });
+
+  it("leaves Destinations for another tab even when no card cleared the OAuth param", async () => {
+    vi.spyOn(api, "getIntegrations").mockRejectedValue(new Error("Network down"));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { button, click, headings, search } = mountSettings({
+      initialEntry: "/projects/p1/settings?slack=denied",
+    });
+    await flush();
+    expect(button("Destinations").getAttribute("aria-current")).toBe("page");
+    expect(search()).toBe("?slack=denied&tab=destinations");
+
+    await click("General");
+    expect(search()).toBe("");
+    expect(button("General").getAttribute("aria-current")).toBe("page");
+    expect(headings()).toContain("Project key");
+  });
+
+  it("offers Try again when destinations fail to load, and keeps the rows when a later reload fails", async () => {
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockRejectedValueOnce(new Error("Network down"))
+      .mockResolvedValue(makeIntegrationsState());
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    await flush();
+    expect(host.textContent).toContain("Network down");
+    expect(host.textContent).not.toContain("Configure");
+
+    await click("Try again");
+    await flush();
+    expect(host.textContent).not.toContain("Network down");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+
+    // Open Webhook, then Hide: the reload after it fails.
+    const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
+    const webhookConfigure = [...(webhookRow?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Configure",
+    );
+    await act(async () => {
+      webhookConfigure?.click();
+    });
+    await flush();
+    getIntegrations.mockRejectedValueOnce(new Error("Reload failed"));
+    await click("Hide");
+    await flush();
+
+    expect(host.textContent).toContain("Reload failed");
+    expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {

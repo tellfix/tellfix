@@ -1,0 +1,255 @@
+import { useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
+import { Check, Plus, Search, Settings2, Tag, X } from "lucide-react";
+import type { Issue, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
+
+import { api, isAuthRedirect } from "../lib/api";
+import { closeReasonLabel } from "../lib/triage";
+import { cn } from "../lib/utils";
+import { Eyebrow } from "./Eyebrow";
+import { AssigneeMenu, PriorityMenu, StatusMenu } from "./TriageControls";
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="shrink-0 text-xs text-muted">{label}</span>
+      <div className="flex min-w-0 justify-end">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * Elevated right-rail Properties card for IssueDetailPane:
+ * Status, Priority, Assignee, and governed Project Tags with searchable selector.
+ */
+export function IssuePropertiesCard({
+  issue,
+  projectId,
+  members,
+  projectTags,
+  busy,
+  collaborationOn,
+  canManageTags,
+  onTriage,
+  onProjectTagCreated,
+}: {
+  issue: Issue;
+  projectId: string;
+  members: readonly TeamMember[];
+  projectTags: readonly ProjectTag[];
+  busy: boolean;
+  collaborationOn: boolean;
+  /** Team owners and admins create project tags; members pick from them. */
+  canManageTags: boolean;
+  onTriage: (patch: IssueTriagePatch) => void;
+  onProjectTagCreated: (tag: ProjectTag) => void;
+}) {
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [tagError, setTagError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const attached = useMemo(() => issue.tags ?? [], [issue.tags]);
+  const attachedIds = useMemo(() => new Set(attached.map((t) => t.id)), [attached]);
+
+  const filteredTags = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return projectTags;
+    return projectTags.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.slug.toLowerCase().includes(q) ||
+        (t.description?.toLowerCase().includes(q) ?? false),
+    );
+  }, [projectTags, search]);
+
+  const exactMatch = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return projectTags.some((t) => t.name.toLowerCase() === q || t.slug === q);
+  }, [projectTags, search]);
+
+  function toggleTag(tagId: string) {
+    const next = attachedIds.has(tagId)
+      ? attached.filter((t) => t.id !== tagId).map((t) => t.id)
+      : [...attached.map((t) => t.id), tagId];
+    onTriage({ tagIds: next });
+  }
+
+  async function createAndAttach() {
+    const name = search.trim();
+    if (!name || creating) return;
+    setCreating(true);
+    setTagError(null);
+    try {
+      const created = await api.createProjectTag(projectId, { name });
+      onProjectTagCreated(created);
+      onTriage({ tagIds: [...attached.map((t) => t.id), created.id] });
+      setSearch("");
+    } catch (e) {
+      if (!isAuthRedirect(e)) setTagError((e as Error).message);
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  return (
+    <section aria-label="Properties" className="mb-6 rounded-xl bg-elevated p-4">
+      <Eyebrow className="mb-3 block">Properties</Eyebrow>
+      <div className="space-y-2.5">
+        <Row label="Status">
+          <div className="flex items-center gap-1.5">
+            <StatusMenu
+              status={issue.status}
+              closeReason={issue.closeReason ?? undefined}
+              onChange={onTriage}
+              disabled={busy}
+              shortcut="s"
+            />
+          </div>
+        </Row>
+        {issue.status === "closed" && issue.closeReason && (
+          <Row label="Close reason">
+            <span className="text-xs text-default">{closeReasonLabel(issue.closeReason)}</span>
+          </Row>
+        )}
+        <Row label="Priority">
+          <PriorityMenu priority={issue.priority} onChange={onTriage} disabled={busy} shortcut="p" />
+        </Row>
+        <Row label="Assignee">
+          <AssigneeMenu
+            assigneeId={issue.assigneeId ?? null}
+            members={members}
+            onChange={onTriage}
+            disabled={busy}
+            label={issue.assignee ? (issue.assignee.name ?? issue.assignee.email) : "Unassigned"}
+          />
+        </Row>
+        {collaborationOn && (
+          <div className="pt-1">
+            <span className="mb-2 block text-xs text-muted">Tags</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {attached.map((tag) => (
+                <span
+                  key={tag.id}
+                  className="inline-flex items-center gap-1 rounded-md bg-background px-2 py-1 text-xs text-emphasis"
+                >
+                  <Tag aria-hidden className="size-3 shrink-0 text-muted" />
+                  <span className="max-w-32 truncate">{tag.name}</span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => toggleTag(tag.id)}
+                    aria-label={`Remove tag ${tag.name}`}
+                    className="rounded-sm text-muted hover:text-emphasis disabled:opacity-50"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPopoverOpen((v) => !v);
+                  setTagError(null);
+                  setTimeout(() => inputRef.current?.focus(), 0);
+                }}
+                aria-expanded={popoverOpen}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-interactive px-2 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+              >
+                <Plus className="size-3" aria-hidden />
+                {attached.length === 0 ? "Add tags" : "Add"}
+              </button>
+            </div>
+
+            {popoverOpen && (
+              <div
+                role="region"
+                aria-label="Manage issue tags"
+                className="mt-2 rounded-lg border border-default bg-background p-2.5 shadow-lg"
+              >
+                <label className="flex items-center gap-1.5 rounded-md border border-interactive px-2 py-1 text-muted focus-within:ring-[3px] focus-within:ring-focus">
+                  <Search className="size-3.5 shrink-0" aria-hidden />
+                  <input
+                    ref={inputRef}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setPopoverOpen(false);
+                      if (e.key === "Enter" && canManageTags && !exactMatch && search.trim()) {
+                        e.preventDefault();
+                        void createAndAttach();
+                      }
+                    }}
+                    placeholder={canManageTags ? "Search or create tag…" : "Search tags…"}
+                    aria-label={canManageTags ? "Search or create project tag" : "Search project tags"}
+                    className="w-full min-w-0 bg-transparent text-xs text-emphasis outline-none placeholder:text-muted"
+                  />
+                </label>
+
+                <ul className="mt-2 max-h-44 space-y-0.5 overflow-y-auto">
+                  {filteredTags.map((tag) => {
+                    const active = attachedIds.has(tag.id);
+                    return (
+                      <li key={tag.id}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => toggleTag(tag.id)}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-interactive-hover",
+                            active ? "text-emphasis" : "text-default",
+                          )}
+                        >
+                          <Tag aria-hidden className="size-3 shrink-0 text-muted" />
+                          <span className="min-w-0 flex-1 truncate">{tag.name}</span>
+                          {active && <Check aria-label="Attached" className="size-3.5 shrink-0 text-emphasis" />}
+                        </button>
+                      </li>
+                    );
+                  })}
+                  {filteredTags.length === 0 && !search.trim() && (
+                    <li className="px-2 py-1.5 text-xs text-muted">No project tags yet.</li>
+                  )}
+                </ul>
+
+                {canManageTags && !exactMatch && search.trim() && (
+                  <button
+                    type="button"
+                    disabled={creating || busy}
+                    onClick={() => void createAndAttach()}
+                    className="mt-1.5 flex w-full items-center gap-1.5 rounded-md bg-elevated px-2 py-1.5 text-left text-xs text-emphasis hover:bg-interactive-hover disabled:opacity-50"
+                  >
+                    <Plus className="size-3.5 shrink-0" aria-hidden />
+                    {creating ? "Creating…" : `Create "${search.trim()}"`}
+                  </button>
+                )}
+
+                {tagError && <p className="mt-1.5 px-1 text-xs text-error">{tagError}</p>}
+
+                <div className="mt-2 flex items-center justify-between px-1 pt-1">
+                  <Link
+                    to={`/projects/${projectId}/settings`}
+                    className="inline-flex items-center gap-1 text-xs text-muted hover:text-emphasis"
+                  >
+                    <Settings2 className="size-3" aria-hidden />
+                    Manage project tags
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setPopoverOpen(false)}
+                    className="text-xs text-muted hover:text-emphasis"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

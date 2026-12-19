@@ -26,6 +26,13 @@ export function oauthCallbackProvider(params: URLSearchParams): OAuthCallbackPro
   return null;
 }
 
+/** A copy of the params without any OAuth callback outcome. */
+export function withoutOauthParams(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  for (const provider of OAUTH_PROVIDERS) next.delete(provider);
+  return next;
+}
+
 export type DestinationSummaryStatus = "Sending" | "Paused" | "Not configured";
 
 export interface DestinationSummary {

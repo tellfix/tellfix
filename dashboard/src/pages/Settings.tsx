@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
@@ -8,13 +8,14 @@ import { CopyButton } from "../components/CopyButton";
 import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
 import { SentryOrgEditor } from "../components/SentryOrgEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { api, isAuthRedirect } from "../lib/api";
-import { oauthCallbackProvider, type OAuthCallbackProvider } from "../lib/destinations";
+import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
@@ -40,7 +41,7 @@ function ProjectName({
     return <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{project.name}</div>;
   }
 
-  async function save(e: React.FormEvent) {
+  async function save(e: React.SubmitEvent) {
     e.preventDefault();
     const trimmed = value.trim();
     if (!trimmed || trimmed === project.name) return;
@@ -90,7 +91,7 @@ function DangerZone({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function destroy(e: React.FormEvent) {
+  async function destroy(e: React.SubmitEvent) {
     e.preventDefault();
     if (name !== project.name) return;
     setBusy(true);
@@ -194,9 +195,9 @@ export function Settings() {
   const { has } = useModules();
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");
+  // Back from a tool's OAuth screen (`?github=connected`): read once, when
+  // the list mounts, to open that tool's form. The card clears the param.
   const oauthFromUrl = integrationsOn ? oauthCallbackProvider(searchParams) : null;
-  const [oauthTarget, setOauthTarget] = useState<OAuthCallbackProvider | null>(oauthFromUrl);
-  const effectiveOauthTarget = oauthFromUrl ?? oauthTarget;
 
   // Settings are per-project; there's nothing to configure in the all view.
   if (!project) return <Navigate to="/projects/all" replace />;
@@ -210,15 +211,24 @@ export function Settings() {
   ];
 
   const paramTab = searchParams.get("tab");
-  const matchedTab = tabs.find((t) => t.key === paramTab)?.key;
-  const activeTab: SettingsTab = matchedTab ?? (effectiveOauthTarget && integrationsOn ? "destinations" : "general");
+  // The OAuth return carries no tab: put Destinations in the address before
+  // the card mounts and clears its param, so the tab outlives that cleanup
+  // and back/forward come back to it.
+  if (oauthFromUrl && paramTab === null) {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", "destinations");
+    return <Navigate to={{ search: `?${next.toString()}` }} replace />;
+  }
+  const activeTab: SettingsTab = tabs.find((t) => t.key === paramTab)?.key ?? "general";
 
   function selectTab(next: SettingsTab) {
-    setOauthTarget(null);
-    const updated = new URLSearchParams(searchParams);
+    if (next === activeTab) return;
+    // An OAuth outcome belongs to the Destinations visit it came back to.
+    const updated = withoutOauthParams(searchParams);
     if (next === "general") updated.delete("tab");
     else updated.set("tab", next);
-    setSearchParams(updated, { replace: true });
+    // A history entry per tab, so back and forward move between them.
+    setSearchParams(updated);
   }
 
   return (
@@ -269,6 +279,15 @@ export function Settings() {
               <CopyButton text={project.key} />
             </div>
           </SettingsSection>
+
+          {has("collaboration") && (
+            <SettingsSection
+              label="Tags"
+              hint="Governed labels shared across this project's reports. Renaming or deleting a tag updates every report immediately."
+            >
+              <ProjectTagsSettings key={`tags:${project.id}`} projectId={project.id} canManage={admin} />
+            </SettingsSection>
+          )}
 
           {admin ? (
             <SettingsSection label="Domains" hint="Only these sites can send feedback.">
@@ -389,10 +408,10 @@ export function Settings() {
             }
           >
             <DestinationsList
-              key={`${project.id}:${effectiveOauthTarget ?? ""}`}
+              key={`destinations:${project.id}`}
               project={project}
               admin={admin}
-              initialExpanded={effectiveOauthTarget}
+              initialExpanded={oauthFromUrl}
             />
           </SettingsSection>
         </div>
