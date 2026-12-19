@@ -60,11 +60,12 @@ export function onScreen(r: Rect, viewport = { width: window.innerWidth, height:
  * scrolls (any scroller in it, not only the window) or the viewport resizes,
  * so what is anchored to the page's elements follows them. `everyMs` also
  * re-renders on a timer, for layout that moves with neither, like content
- * loading in above.
+ * loading in above. Pass `enabled = false` to pause all listeners and timers.
  */
-export function useViewportTick(everyMs?: number): void {
+export function useViewportTick(everyMs?: number, enabled = true): void {
   const [, setTick] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     let frame = 0;
     const bump = () => {
       cancelAnimationFrame(frame);
@@ -79,5 +80,5 @@ export function useViewportTick(everyMs?: number): void {
       window.removeEventListener("scroll", bump, { capture: true });
       window.removeEventListener("resize", bump);
     };
-  }, [everyMs]);
+  }, [everyMs, enabled]);
 }
