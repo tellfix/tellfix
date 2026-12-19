@@ -2,7 +2,8 @@
 // gets published, and that every setting the backend reads is documented.
 // Run with `pnpm test:repo` (part of `pnpm verify`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -15,6 +16,7 @@ type Manifest = {
   files?: string[];
   scripts?: Record<string, string>;
   dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
 };
 
@@ -337,5 +339,204 @@ describe("typecheck", () => {
     expect(scripts.typecheck).toContain("bun check -p tsconfig.json");
     expect(scripts.typecheck).toContain("bun check -p convex/tsconfig.json");
     expect(scripts["typecheck:convex"]).toBe("bun check -p convex/tsconfig.json");
+  });
+});
+
+/** Parse `dorny/paths-filter` rules and package mappings from the `scope` job in `.github/workflows/ci.yml`. */
+function parseScopeFilters(ci: string): {
+  filters: Map<string, string[]>;
+  packageFilter: Map<string, string>;
+} {
+  const start = ci.indexOf("\n  scope:\n");
+  const end = ci.indexOf("\n  checks:\n");
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  const scopeJob = ci.slice(start, end);
+
+  const filtersMatch = /filters:\s*\|\n([\s\S]*?)\n\s*- id: pick\b/.exec(scopeJob);
+  expect(filtersMatch).not.toBeNull();
+  const filters = new Map<string, string[]>();
+  let current: string | undefined;
+  for (const rawLine of (filtersMatch?.[1] ?? "").split("\n")) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const key = /^([a-z0-9_-]+):$/.exec(line);
+    if (key) {
+      current = key[1];
+      filters.set(current ?? "", []);
+      continue;
+    }
+    const item = /^-\s+(.+)$/.exec(line);
+    if (item && current !== undefined) {
+      const pattern = (item[1] ?? "").replace(/\s+#.*$/, "").trim().replace(/^["']|["']$/g, "");
+      filters.get(current)?.push(pattern);
+    }
+  }
+
+  const packageFilter = new Map<string, string>();
+  for (const m of scopeJob.matchAll(/\[\s*"\$([A-Z0-9_]+)"\s*=\s*true\s*\]\s*&&\s*packages="\$packages --filter=([^"\s]+)"/g)) {
+    const filterName = (m[1] ?? "").toLowerCase();
+    const pkgName = m[2] ?? "";
+    if (filterName !== "" && pkgName !== "") packageFilter.set(pkgName, filterName);
+  }
+  // e2e runs in its own job gated on scope.e2e rather than pnpm $PACKAGES.
+  if (filters.has("e2e")) packageFilter.set("@tellfix/e2e", "e2e");
+
+  return { filters, packageFilter };
+}
+
+/** Match a repo-relative POSIX path against a `dorny/paths-filter` glob pattern. */
+function matchesFilterPattern(filePath: string, pattern: string): boolean {
+  const regexSource = pattern.replace(/\*\*\/|\/\*\*$|\*\*|\*|\?|[.+^${}()|[\]\\]/g, (token) => {
+    if (token === "**/") return "(?:.*/)?";
+    if (token === "/**") return "/.*";
+    if (token === "**") return ".*";
+    if (token === "*") return "[^/]*";
+    if (token === "?") return "[^/]";
+    return `\\${token}`;
+  });
+  return new RegExp(`^${regexSource}$`).test(filePath);
+}
+
+/** Extract cross-package file paths and directory scans referenced by a tracked test file. */
+function findCrossPackageRefs(testFile: string, pkgDir: string): string[] {
+  const source = read(testFile);
+  const testDir = posix.dirname(testFile);
+  const refs = new Set<string>();
+
+  const addIfCrossPackage = (resolved: string) => {
+    const clean = posix.normalize(resolved).replace(/\/+$/, "");
+    if (clean === "" || clean === "." || clean.startsWith("..")) return;
+    if (clean === pkgDir || clean.startsWith(`${pkgDir}/`)) return;
+    if (!existsSync(new URL(clean, ROOT))) return;
+    refs.add(clean);
+  };
+
+  // Static relative path literals starting with `../` (imports, readFileSync, new URL, join, vi.mock, etc.).
+  for (const line of source.split("\n")) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) continue;
+    for (const m of line.matchAll(/["'`]((?:\.\.\/)+[^"'`$\n?#]*)/g)) {
+      const rel = m[1] ?? "";
+      if (rel === "") continue;
+      addIfCrossPackage(posix.join(testDir, rel));
+    }
+  }
+
+  // Directory scans via `git grep ... -- <paths...>` or `git ls-files ... -- <paths...>`.
+  for (const m of source.matchAll(/["']git["']\s*,\s*\[\s*["'](?:grep|ls-files)["'][^\]]*?["']--["']\s*,([^\]]+)\]/g)) {
+    const args = m[1] ?? "";
+    for (const arg of args.matchAll(/["']([^"']+)["']/g)) {
+      const target = (arg[1] ?? "").replace(/\/+$/, "");
+      if (target !== "") addIfCrossPackage(target);
+    }
+  }
+
+  return [...refs].toSorted();
+}
+
+describe("CI scope filters", () => {
+  it("covers every cross-package file read and directory scan in workspace tests", () => {
+    const allPackages = [...PUBLISHED, ...PRIVATE];
+    const nameToDir = new Map<string, string>();
+    const dirToName = new Map<string, string>();
+    const directDeps = new Map<string, Set<string>>();
+
+    for (const dir of allPackages) {
+      const m = manifest(dir);
+      nameToDir.set(m.name, dir);
+      dirToName.set(dir, m.name);
+    }
+    for (const dir of allPackages) {
+      const m = manifest(dir);
+      const depDirs = new Set<string>();
+      for (const depName of [
+        ...Object.keys(m.dependencies ?? {}),
+        ...Object.keys(m.devDependencies ?? {}),
+        ...Object.keys(m.peerDependencies ?? {}),
+      ]) {
+        const depDir = nameToDir.get(depName);
+        if (depDir !== undefined) depDirs.add(depDir);
+      }
+      directDeps.set(dir, depDirs);
+    }
+
+    const transitiveDeps = (startDir: string): Set<string> => {
+      const visited = new Set<string>([startDir]);
+      const queue = [startDir];
+      while (queue.length > 0) {
+        const current = queue.pop();
+        if (current === undefined) continue;
+        for (const next of directDeps.get(current) ?? []) {
+          if (!visited.has(next)) {
+            visited.add(next);
+            queue.push(next);
+          }
+        }
+      }
+      return visited;
+    };
+
+    const { filters, packageFilter } = parseScopeFilters(read(".github/workflows/ci.yml"));
+    const everythingPatterns = filters.get("everything") ?? [];
+    expect(filters.get("widget")?.length ?? 0).toBeGreaterThan(0);
+
+    const testFiles = execFileSync("git", ["ls-files", "*.test.ts", "*.test.tsx", "*.spec.ts"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+
+    const isFileCovered = (filePath: string, depDirs: Set<string>, filterPatterns: string[]): boolean => {
+      for (const depDir of depDirs) {
+        if (filePath === depDir || filePath.startsWith(`${depDir}/`)) return true;
+      }
+      return filterPatterns.some((pattern) => matchesFilterPattern(filePath, pattern));
+    };
+
+    let checkedRefs = 0;
+    const offences: string[] = [];
+
+    for (const testFile of testFiles) {
+      const pkgDir = allPackages.find((dir) => testFile.startsWith(`${dir}/`));
+      if (pkgDir === undefined) continue;
+      const pkgName = dirToName.get(pkgDir) ?? pkgDir;
+      const depDirs = transitiveDeps(pkgDir);
+      const filterName = packageFilter.get(pkgName);
+      const filterPatterns = [...everythingPatterns, ...(filterName !== undefined ? (filters.get(filterName) ?? []) : [])];
+
+      for (const target of findCrossPackageRefs(testFile, pkgDir)) {
+        checkedRefs += 1;
+        const targetUrl = new URL(target, ROOT);
+        const isDir = statSync(targetUrl).isDirectory();
+        if (!isDir) {
+          if (!isFileCovered(target, depDirs, filterPatterns)) {
+            const where = filterName !== undefined ? `scope.${filterName} filter` : `scope filter for ${pkgName}`;
+            offences.push(`${testFile} -> ${target} (missing from .github/workflows/ci.yml ${where})`);
+          }
+          continue;
+        }
+
+        // If the directory contains workspace packages (e.g. `packages`), check each child package's
+        // source tree so adding a new package under it fails unless covered by deps or scope filters.
+        const childPackages = allPackages.filter((dir) => dir.startsWith(`${target}/`));
+        const probes =
+          childPackages.length > 0
+            ? childPackages.map((child) => (existsSync(new URL(`${child}/src`, ROOT)) ? `${child}/src/__probe__` : `${child}/__probe__`))
+            : [`${target}/__probe__`];
+
+        for (const probe of probes) {
+          if (!isFileCovered(probe, depDirs, filterPatterns)) {
+            const uncovered = probe.replace(/\/__probe__$/, "");
+            const where = filterName !== undefined ? `scope.${filterName} filter` : `scope filter for ${pkgName}`;
+            offences.push(`${testFile} -> ${uncovered} (via ${target}, missing from .github/workflows/ci.yml ${where})`);
+          }
+        }
+      }
+    }
+
+    expect(checkedRefs).toBeGreaterThan(10);
+    expect(offences).toEqual([]);
   });
 });
