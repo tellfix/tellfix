@@ -585,9 +585,8 @@ describe("comment mode", () => {
   it("applies standard focus-visible ring classes to all interactive buttons in CommentOverlay and CommentPins", async () => {
     const assertFocusRing = (btn: HTMLButtonElement | undefined, name: string) => {
       expect(btn, `expected button "${name}"`).toBeDefined();
-      expect(btn!.className).toContain("outline-none");
-      expect(btn!.className).toContain("focus-visible:ring-[3px]");
-      expect(btn!.className).toContain("focus-visible:ring-focus");
+      expect(btn!.className.split(/\s+/)).toContain("focus-ring");
+      expect(btn!.className).not.toContain("outline-none");
     };
 
     await startCommenting();

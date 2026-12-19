@@ -104,7 +104,7 @@ export function NotificationsEditor({
                 onClick={() => {
                   if (!active) void patch({ emailCapture: option.value });
                 }}
-                className={`rounded-md px-3 py-1 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 ${
+                className={`rounded-md px-3 py-1 text-xs focus-ring disabled:opacity-50 ${
                   active
                     ? "bg-brand font-bold text-on-brand"
                     : "text-muted hover:text-emphasis"
@@ -159,7 +159,7 @@ export function NotificationsEditor({
                     aria-label={`Remove ${email}`}
                     disabled={saving}
                     onClick={() => removeEmail(email)}
-                    className="rounded-md p-1 text-muted outline-none hover:bg-interactive-hover hover:text-error focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50"
+                    className="rounded-md p-1 text-muted focus-ring hover:bg-interactive-hover hover:text-error disabled:opacity-50"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -233,7 +233,7 @@ function ToggleRow({
         aria-label={label}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 ${
+        className={`flex h-5 w-9 shrink-0 items-center rounded-full p-0.5 focus-ring disabled:opacity-50 ${
           checked ? "justify-end bg-brand" : "justify-start bg-interactive-hover"
         }`}
       >
