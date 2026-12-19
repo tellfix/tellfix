@@ -143,7 +143,7 @@ export async function createCheckoutSession(dodo: DodoSettings, opts: {
   return { checkoutUrl: json.checkout_url, sessionId: json.session_id };
 }
 
-export interface CustomerPortalSession {
+interface CustomerPortalSession {
   portalUrl: string;
 }
 
