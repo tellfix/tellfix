@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
-import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
@@ -73,6 +73,17 @@ export function Composer({
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
   const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
+  // Whether the textarea takes focus when it opens. Not when it opens beside
+  // a voice error the mic is worth retrying (focus stays on the mic), nor
+  // while the form is put away (focus belongs to the host page then).
+  const [focusTyping, setFocusTyping] = useState(true);
+  const openTyping = (focus: boolean) => {
+    if (typing) return;
+    setFocusTyping(focus);
+    setTyping(true);
+  };
+  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) =>
+    openTyping(kind === "mic" && active);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -166,7 +177,8 @@ export function Composer({
             key={voiceKey}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
-            autoFocus={!typing}
+            onError={onVoiceError}
+            autoFocus={!typing || !focusTyping}
             active={active}
           />
         )}
@@ -175,8 +187,8 @@ export function Composer({
             <textarea
               value={text}
               maxLength={10000}
-              autoFocus
-              data-autofocus=""
+              autoFocus={focusTyping}
+              data-autofocus={focusTyping ? "" : undefined}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
@@ -187,7 +199,7 @@ export function Composer({
 
       {!typing && (
         <button
-          onClick={() => setTyping(true)}
+          onClick={() => openTyping(true)}
           className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <Pencil className="h-3 w-3" /> Prefer to type?

@@ -472,7 +472,7 @@ export function App({
       {/* Under every panel, and gone while the page is a frozen screenshot.
           Keyed by step, so a card left open closes when a panel opens and
           never takes that panel's Escape. */}
-      {step.name !== "marking" && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
+      {step.name !== "marking" && pinned.length > 0 && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
       {trigger === "floating" && (step.name === "idle" || parked) && (
         <Launcher
           position={corner}
