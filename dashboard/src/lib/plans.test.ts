@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { DESTINATION_PROVIDERS } from "./destinations";
+
 import {
   OVERAGE_CENTS_PER_TICKET,
   PLAN_OPTIONS,
@@ -31,25 +33,20 @@ describe("plan catalogue", () => {
     expect(PLAN_OPTIONS.filter((p) => p.featured)).toHaveLength(1);
   });
 
-  it("advertises all 12 shipped integrations and two-way status sync on Pro", () => {
-    const features = pro.features.join("\n");
-    for (const integration of [
-      "GitHub Issues",
-      "GitLab",
-      "Jira",
-      "Linear",
-      "Shortcut",
-      "ClickUp",
-      "Trello",
-      "Azure DevOps",
-      "Slack",
-      "Microsoft Teams",
-      "Discord",
-      "Webhooks",
-    ]) {
-      expect(features, integration).toContain(integration);
+  it("names every tool a report can be sent to, and claims two-way sync only for the trackers that have it", () => {
+    const synced = pro.features.find((f) => f.endsWith("(two-way status sync)"))!;
+    const others = pro.features[pro.features.indexOf(synced) + 1]!;
+    for (const tracker of ["GitHub Issues", "Azure DevOps", "GitLab", "Jira", "Linear", "Shortcut", "ClickUp", "Trello"]) {
+      expect(synced, tracker).toContain(tracker);
     }
-    expect(features).toContain("two-way status sync");
+    for (const tool of ["Slack", "Microsoft Teams", "Discord", "Webhooks"]) {
+      expect(synced, tool).not.toContain(tool);
+      expect(others, tool).toContain(tool);
+    }
+    // A tool added to the destination picker shows up in the plan without a copy edit.
+    for (const { name } of DESTINATION_PROVIDERS) {
+      expect(`${synced}\n${others}`, name).toContain(name);
+    }
   });
 });
 

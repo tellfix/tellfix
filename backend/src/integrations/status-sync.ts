@@ -1,4 +1,4 @@
-import type { IntegrationProvider, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
+import type { IntegrationProvider, IssueStatus, IssueTriagePatch, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore, IssueRecord } from "../store/types.ts";
@@ -52,7 +52,9 @@ type SetSide = (status: IssueStatus) => Promise<SetResult>;
 
 /** What a tool gives the sync. */
 export interface StatusSync {
-  provider: IntegrationProvider;
+  /** A tool that syncs has to be listed in `StatusSyncProvider`, which the
+   *  dashboard's plan copy reads. */
+  provider: StatusSyncProvider;
   /** Whether this deployment can reach the tool at all. */
   available(deps: Deps): boolean;
   /**
