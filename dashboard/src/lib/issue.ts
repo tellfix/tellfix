@@ -1,6 +1,6 @@
 import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
-import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
+import { issueTitle as sharedIssueTitle, pageLabel as sharedPageLabel } from "@tellfix/cli/src/title.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
 
 export { isAppReport };
@@ -49,15 +49,10 @@ function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTi
     .toLowerCase();
 }
 
-/** One-line label for a report: the end-user's note if they wrote one, else
- *  the page's document title. The bare host+path is a last resort - inside a
- *  project the domain is constant context, not a title. */
+/** One-line label for a report: see `issueTitle` in the CLI's title.ts,
+ *  shared with the API so a merge names its target as the lists do. */
 export function issueTitle(issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "crash">>): string {
-  const text = issue.text?.trim();
-  if (text) return text;
-  // Nothing said: a crash names itself, as its ticket does.
-  if (issue.crash) return `${crashKindLabel(issue.crash.kind).split(" ")[0]}: ${crashHeadline(issue.crash)}`;
-  return issue.metadata.title || pageLabel(issue.metadata.url) || issue.metadata.app?.name || "Untitled report";
+  return sharedIssueTitle(issue);
 }
 
 /** The tool an imported report came from, named as people write it; one
@@ -127,12 +122,7 @@ export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: str
 
 /** "app.example.com/settings" from a full URL; returns the input if unparseable. */
 export function pageLabel(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return url;
-  }
+  return sharedPageLabel(url);
 }
 
 /** Just the path ("/settings") - the part that varies inside one project,

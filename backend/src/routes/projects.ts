@@ -82,6 +82,10 @@ const updateSchema = z
  *  X-Next-Cursor, when more follow, is the `cursor` that reads the next page.
  *  A page read with a cursor leaves out X-Total-Count: the first page said it,
  *  and counting again on every page would read the whole history after all. */
+/** Ids per `mergedCounts` read: well under Convex's array-argument and
+ *  Postgres's bind-parameter caps. */
+const MERGED_COUNT_CHUNK = 200;
+
 const issueQuerySchema = z.object({
   status: z
     .string()
@@ -298,12 +302,22 @@ export const projectsRoute = new Hono<AppEnv>()
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
+    // How many reports are merged into each one listed. A list without a
+    // limit can hold every report in the project, so ask in bounded chunks.
+    const merged = new Map<string, number>();
+    if (!filter.duplicateOf) {
+      for (let i = 0; i < rows.length; i += MERGED_COUNT_CHUNK) {
+        const ids = rows.slice(i, i + MERGED_COUNT_CHUNK).map((r) => r.id);
+        for (const [id, n] of await store.issues.mergedCounts(projectId, ids)) merged.set(id, n);
+      }
+    }
     const org = access.project.sentryOrg;
     return c.json(
       await enrichIssues(c.get("deps"), rows, {
         deliveriesByIssue,
         sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
         similarByIssue: similar,
+        mergedByIssue: merged,
         teamIds: [access.project.teamId],
       }),
     );

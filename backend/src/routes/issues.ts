@@ -8,7 +8,7 @@ import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
+import { issueTitle, toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
 import { triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
@@ -177,6 +177,7 @@ export const issuesRoute = new Hono<AppEnv>()
     const [issue] = await enrichIssues(deps, [access.issue], {
       deliveriesByIssue: sent ? new Map([[access.issue.id, sent]]) : undefined,
       sentryOrgByIssue: new Map([[access.issue.id, access.project.sentryOrg]]),
+      duplicateTargets: true,
       teamIds: [access.project.teamId],
     });
     return c.json(issue);
@@ -249,6 +250,7 @@ export const triageRoute = new Hono<AppEnv>()
     const [enriched] = await enrichIssues(deps, [row], {
       deliveriesByIssue: await deliveriesForIssues(deps.store, [row.id]),
       sentryOrgByIssue: new Map([[row.id, access.project.sentryOrg]]),
+      duplicateTargets: true,
       teamIds: [access.project.teamId],
     });
     return c.json(enriched);
@@ -322,6 +324,7 @@ export const triageRoute = new Hono<AppEnv>()
           updated.map((r) => r.id),
         ),
         sentryOrgByIssue: sentryOrgs,
+        duplicateTargets: true,
         teamIds: affectedProjects.map((p) => p.teamId),
       }),
     );
@@ -346,9 +349,14 @@ export const triageRoute = new Hono<AppEnv>()
       const name = user?.name ?? user?.email;
       if (name) names.set(userId, name);
     }
+    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
+    const targetRows = targetIds.length > 0 ? await store.issues.getMany(targetIds) : [];
+    const targetTitles = new Map(
+      targetRows.filter((t) => t.projectId === access.issue.projectId).map((t) => [t.id, issueTitle(t)]),
+    );
     return c.json(
       events.map((e) => {
-        const serialized = toIssueEvent(e, names);
+        const serialized = toIssueEvent(e, names, targetTitles);
         if (e.kind === "assignee") {
           return {
             ...serialized,

@@ -335,6 +335,13 @@ export function forgetBootIssue(id: string): void {
   issueDetailEntries.delete(id);
 }
 
+/** Drops every report list fetched ahead, answered or still on its way, so a
+ *  list opened next reads the reports as they are now: for a change (a merge,
+ *  or its undo) the list it would show was read before. */
+export function forgetIssueLists(): void {
+  issueListEntries.clear();
+}
+
 /** Drops the project list, so the next screen to need it fetches it again: for
  *  a change made where no `ProjectLayout` is mounted to update it. */
 export function forgetProjects(): void {
