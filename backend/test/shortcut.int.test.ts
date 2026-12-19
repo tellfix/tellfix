@@ -4,7 +4,8 @@ import type { IssueStatus } from "@tellfix/shared";
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openShortcut } from "../src/integrations/shortcut.ts";
-import { pushStatusToShortcut } from "../src/integrations/shortcut-sync.ts";
+import { shortcutSync } from "../src/integrations/shortcut-sync.ts";
+import { pushStatus } from "../src/integrations/status-sync.ts";
 import { asSealedCredentials } from "../src/store/credentials.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -395,11 +396,13 @@ describe("Tellfix to Shortcut", () => {
     expect(sc.moves()[1]?.state).toBe(READY);
   });
 
+  const pushToShortcut = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, shortcutSync, before, issue);
+
   it("leaves a story already on that side where it is", async () => {
     const { sc, issue, storyId } = await filed();
     sc.stories.get(storyId)!.workflow_state_id = DEPLOYED;
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToShortcut(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToShortcut("new", (await getStore().issues.get(issue.id))!);
     // Deployed is done already: not moved back to Done.
     expect(sc.moves()).toEqual([]);
   });
@@ -408,7 +411,7 @@ describe("Tellfix to Shortcut", () => {
     const { sc, issue, storyId } = await filed();
     Object.assign(sc.stories.get(storyId)!, { workflow_id: 500000020, workflow_state_id: 500000021 });
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToShortcut(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToShortcut("new", (await getStore().issues.get(issue.id))!);
     expect(sc.moves()).toEqual([{ path: `/api/v3/stories/${storyId}`, state: 500000023 }]);
   });
 
@@ -416,12 +419,12 @@ describe("Tellfix to Shortcut", () => {
     const { sc, issue } = await filed();
     const row = (await getStore().issues.get(issue.id))!;
     const at = (status: IssueStatus) => ({ ...row, status });
-    await pushStatusToShortcut(testDeps, "new", at("in_progress"));
-    await pushStatusToShortcut(testDeps, "resolved", at("closed"));
+    await pushToShortcut("new", at("in_progress"));
+    await pushToShortcut("resolved", at("closed"));
     expect(sc.calls.filter((c) => c.path.startsWith("/api/v3/stories/"))).toEqual([]);
 
     const off = await filed({ syncStatus: false });
-    await pushStatusToShortcut(testDeps, "new", { ...(await getStore().issues.get(off.issue.id))!, status: "resolved" });
+    await pushToShortcut("new", { ...(await getStore().issues.get(off.issue.id))!, status: "resolved" });
     expect(off.sc.moves()).toEqual([]);
   });
 
@@ -431,7 +434,7 @@ describe("Tellfix to Shortcut", () => {
     fakeShortcut({ rejectAll: true });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToShortcut(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToShortcut("new", (await getStore().issues.get(issue.id))!);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("Unauthorized"));
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     error.mockRestore();

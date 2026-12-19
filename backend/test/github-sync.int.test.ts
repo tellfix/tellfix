@@ -4,7 +4,8 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
-import { pushStatusToGithub } from "../src/integrations/github-sync.ts";
+import { githubSync } from "../src/integrations/github-sync.ts";
+import { pushStatus } from "../src/integrations/status-sync.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
 import { fakeGithub, sendGithubEvent } from "./github-fake.ts";
@@ -48,6 +49,8 @@ async function statusOf(issueId: string) {
   return { status: issue?.status, closeReason: issue?.closeReason };
 }
 
+const pushToGithub = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, githubSync, before, issue);
+
 describe("Tellfix to GitHub", () => {
   it("closes the GitHub issue when the report is resolved or closed, and reopens it", async () => {
     const { github, issue, cookie, path: issuePath } = await filed();
@@ -80,12 +83,12 @@ describe("Tellfix to GitHub", () => {
     const { github, issue } = await filed();
     const row = (await getStore().issues.get(issue.id))!;
     const at = (status: IssueStatus) => ({ ...row, status });
-    await pushStatusToGithub(testDeps, "new", at("in_progress"));
-    await pushStatusToGithub(testDeps, "resolved", at("closed"));
+    await pushToGithub("new", at("in_progress"));
+    await pushToGithub("resolved", at("closed"));
     expect(github.stateCalls()).toEqual([]);
 
     const off = await filed({ syncStatus: false });
-    await pushStatusToGithub(testDeps, "new", { ...(await getStore().issues.get(off.issue.id))!, status: "resolved" });
+    await pushToGithub("new", { ...(await getStore().issues.get(off.issue.id))!, status: "resolved" });
     expect(off.github.stateCalls()).toEqual([]);
   });
 
@@ -93,7 +96,7 @@ describe("Tellfix to GitHub", () => {
     const { github, issue } = await filed();
     // A resolve whose push is overtaken by a reopen: the report is open again.
     const row = (await getStore().issues.get(issue.id))!;
-    await pushStatusToGithub(testDeps, "new", { ...row, status: "resolved" });
+    await pushToGithub("new", { ...row, status: "resolved" });
     expect(github.stateCalls().map((c) => c.body)).toEqual([{ state: "open" }]);
   });
 
@@ -110,7 +113,7 @@ describe("Tellfix to GitHub", () => {
     });
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
     const row = (await getStore().issues.get(issue.id))!;
-    await pushStatusToGithub(testDeps, "new", row);
+    await pushToGithub("new", row);
     expect(github.stateCalls().map((c) => c.body)).toEqual([
       { state: "closed", state_reason: "completed" },
       { state: "open" },
@@ -122,7 +125,7 @@ describe("Tellfix to GitHub", () => {
     fakeGithub({ setIssueState: () => ({ status: 403, body: { message: "Resource not accessible by integration" } }) });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const row = (await getStore().issues.get(issue.id))!;
-    await pushStatusToGithub(testDeps, "new", { ...row, status: "resolved" });
+    await pushToGithub("new", { ...row, status: "resolved" });
     expect(error).toHaveBeenCalledWith(expect.stringContaining("Resource not accessible by integration"));
     error.mockRestore();
   });

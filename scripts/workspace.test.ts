@@ -2,7 +2,9 @@
 // gets published, and that every setting the backend reads is documented.
 // Run with `pnpm test:repo` (part of `pnpm verify`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -296,13 +298,98 @@ describe("steps that can't be taken back", () => {
     expect(job.slice(migrate)).toMatch(/^\s*run: .*\n\s*env:\n(?:\s*#.*\n)*\s*DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}/);
   });
 
+  type LintConfig = {
+    categories?: Record<string, unknown>;
+    rules: Record<string, unknown>;
+    overrides?: { rules?: Record<string, unknown> }[];
+  };
+  // oxlint takes "error"/"deny"/2 for error and "warn"/1 for warn; compare one spelling.
+  const severity = (v: unknown) => {
+    const s = Array.isArray(v) ? v[0] : v;
+    if (s === 2 || s === "deny") return "error";
+    if (s === 1) return "warn";
+    return s;
+  };
+
   it("never switches a lint rule off: the rule count only goes up", () => {
-    const config = JSON.parse(read(".oxlintrc.json")) as { rules: Record<string, unknown> };
-    const on = Object.values(config.rules).filter((v) => v === "error" || (Array.isArray(v) && v[0] === "error"));
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const on = Object.values(config.rules).filter((v) => severity(v) === "error");
     // Raise this when a rule comes on; never lower it.
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
   });
+
+  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const all = [
+      ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
+      ...Object.entries(config.rules),
+      ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
+    ];
+    expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
+  });
 });
+
+type WorkflowJob = {
+  id: string;
+  hasRunsOn: boolean;
+  timeoutMinutes: string | undefined;
+};
+
+function parseWorkflowJobs(source: string): WorkflowJob[] {
+  const jobs: WorkflowJob[] = [];
+  let inJobs = false;
+  let jobIndent: number | undefined;
+  let propIndent: number | undefined;
+  let blockIndent: number | undefined;
+  let current: WorkflowJob | undefined;
+
+  for (const rawLine of source.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (blockIndent !== undefined) {
+      if (indent > blockIndent) continue;
+      blockIndent = undefined;
+    }
+
+    if (!inJobs) {
+      if (indent === 0 && /^jobs:\s*(?:#.*)?$/.test(trimmed)) inJobs = true;
+      continue;
+    }
+
+    if (indent === 0) break;
+
+    if (jobIndent === undefined) jobIndent = indent;
+    if (indent === jobIndent) {
+      const match = /^(["']?)([A-Za-z0-9_-]+)\1:\s*(?:#.*)?$/.exec(trimmed);
+      // A key this parser can't read must fail loudly: skipping it would
+      // credit that job's runs-on and timeout to the job before it.
+      if (!match) throw new Error(`unrecognised workflow job key: ${trimmed}`);
+      current = { id: match[2] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
+      jobs.push(current);
+      propIndent = undefined;
+      continue;
+    }
+
+    if (!current || indent < jobIndent) continue;
+    if (propIndent === undefined) propIndent = indent;
+
+    if (indent === propIndent) {
+      if (/^runs-on:(?:\s|$)/.test(trimmed)) current.hasRunsOn = true;
+      const timeout = /^timeout-minutes:\s*(.*)$/.exec(trimmed);
+      if (timeout) {
+        current.timeoutMinutes = (timeout[1] ?? "").replace(/\s+#.*$/, "").trim();
+      }
+    }
+
+    if (/:\s*[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmed)) {
+      blockIndent = indent;
+    }
+  }
+
+  return jobs;
+}
 
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
@@ -329,6 +416,89 @@ describe("GitHub Actions", () => {
     expect(external).toBeGreaterThan(0);
     expect(offences).toEqual([]);
   });
+
+  it("sets a positive integer timeout-minutes on every runnable workflow job", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) =>
+      parseWorkflowJobs(read(file)).flatMap((job) => {
+        if (!job.hasRunsOn) return [];
+        checked.push(`${file}: jobs.${job.id}`);
+        return job.timeoutMinutes !== undefined && /^[1-9]\d*$/.test(job.timeoutMinutes)
+          ? []
+          : [`${file}: jobs.${job.id} (timeout-minutes: ${job.timeoutMinutes ?? "missing"})`];
+      }),
+    );
+    // Named jobs, not a count: proves the parser reads each workflow without
+    // breaking whenever a job is added or removed.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.scope",
+        ".github/workflows/ci.yml: jobs.changes",
+        ".github/workflows/ci.yml: jobs.release-cli",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.release",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("ignores reusable workflow callers, step-level timeouts, and block scalars when parsing workflow jobs", () => {
+    const jobs = parseWorkflowJobs(`
+name: Example
+jobs:
+  step-only-timeout:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run
+        timeout-minutes: 5
+        run: |
+          echo "timeout-minutes: 10"
+  reusable-caller:
+    uses: ./.github/workflows/other.yml
+  valid-job:
+    if: >-
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5 # inline comment
+`);
+    expect(jobs).toEqual([
+      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined },
+      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+  });
+
+  it("reads quoted job keys and refuses job keys it can't read", () => {
+    expect(
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  "b":
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+`),
+    ).toEqual([
+      { id: "a", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "b", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+    expect(() =>
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  ? b
+  : runs-on: ubuntu-latest
+`),
+    ).toThrow("unrecognised workflow job key");
+  });
 });
 
 describe("typecheck", () => {
@@ -337,5 +507,120 @@ describe("typecheck", () => {
     expect(scripts.typecheck).toContain("bun check -p tsconfig.json");
     expect(scripts.typecheck).toContain("bun check -p convex/tsconfig.json");
     expect(scripts["typecheck:convex"]).toBe("bun check -p convex/tsconfig.json");
+  });
+});
+
+describe("Node version parity", () => {
+  it("keeps Dockerfile, CI setup action, and @types/node on the same Node major version", () => {
+    const dockerfileMajors = [...read("Dockerfile").matchAll(/^FROM\s+(?:--\S+\s+)*node:(\d+)\b/gm)].map((m) => m[1]);
+    expect(dockerfileMajors.length).toBeGreaterThanOrEqual(2);
+
+    const setupMatch = /^\s*node-version:\s*["']?(\d+)\b/m.exec(read(".github/actions/setup/action.yml"));
+    expect(setupMatch).not.toBeNull();
+    const ciMajor = setupMatch?.[1];
+
+    const typesMatch = /^\s*["']?@types\/node["']?:\s*["']?[~^>=]*(\d+)\./m.exec(read("pnpm-workspace.yaml"));
+    expect(typesMatch).not.toBeNull();
+    const typesMajor = typesMatch?.[1];
+
+    expect(ciMajor).toBeDefined();
+    expect(typesMajor).toBe(ciMajor);
+    for (const major of dockerfileMajors) {
+      expect(major).toBe(ciMajor);
+    }
+  });
+});
+
+describe("git hooks", () => {
+  // Git's mode in the index, not the file system's: Windows and core.fileMode=false lose the bit.
+  it("tracks executable pre-commit and pre-push POSIX scripts with strict mode", () => {
+    const modes = execFileSync("git", ["ls-files", "-s", "--", ".githooks", "scripts/install-githooks.sh"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    });
+    for (const file of [".githooks/pre-commit", ".githooks/pre-push", "scripts/install-githooks.sh"]) {
+      expect(modes, file).toMatch(new RegExp(`^100755 \\S+ 0\\t${file}$`, "m"));
+      expect(read(file), file).toMatch(/^#!\/bin\/sh\n(#.*\n)*set -eu\n/);
+    }
+    expect(read(".githooks/pre-commit")).toMatch(/\npnpm lint\npnpm test:repo\n$/);
+    expect(read(".githooks/pre-push")).toMatch(/\npnpm typecheck\n$/);
+  });
+
+  it("installs them from prepare, and only in a local checkout with no hooks of its own", () => {
+    expect(manifest(".").scripts?.prepare).toBe("sh scripts/install-githooks.sh");
+    const script = fileURLToPath(new URL("scripts/install-githooks.sh", ROOT));
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-hooks-"));
+    const globalConfig = join(dir, "global.gitconfig");
+    const repo = join(dir, "repo");
+    // Nothing from the calling git leaks in: inside a hook (in a worktree, say) git
+    // sets GIT_DIR, which would point every call here at this repository instead.
+    const env = (extra: Record<string, string> = {}) => ({
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "CI")),
+      GIT_CONFIG_GLOBAL: globalConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      ...extra,
+    });
+    const prepare = (extra?: Record<string, string>) =>
+      spawnSync("/bin/sh", [script], { cwd: repo, env: env(extra), encoding: "utf8" });
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, env: env(), encoding: "utf8" });
+    const hooksPath = () => spawnSync("git", ["config", "--get", "core.hooksPath"], { cwd: repo, env: env(), encoding: "utf8" }).stdout.trim();
+    try {
+      writeFileSync(globalConfig, "");
+      mkdirSync(repo);
+      // No .git (a Docker build, a tarball): nothing to do.
+      expect(prepare().status).toBe(0);
+
+      git("init", "-q");
+      for (const ci of ["true", "1"]) {
+        expect(prepare({ CI: ci }).status).toBe(0);
+        expect(hooksPath(), `CI=${ci}`).toBe("");
+      }
+      expect(prepare({ PATH: "" }).status).toBe(0);
+      expect(hooksPath(), "without git").toBe("");
+
+      // A hooksPath someone already set stays, and they're told how to switch.
+      git("config", "--file", globalConfig, "core.hooksPath", "~/.git-hooks");
+      const kept = prepare();
+      expect(kept.status).toBe(0);
+      expect(kept.stderr).toContain("core.hooksPath is already ~/.git-hooks");
+      expect(hooksPath()).toBe("~/.git-hooks");
+      writeFileSync(globalConfig, "");
+
+      // So do hooks in .git/hooks, which a hooksPath would switch off; samples don't count.
+      writeFileSync(join(repo, ".git/hooks/pre-commit"), "#!/bin/sh\n");
+      expect(prepare().stderr).toContain("pre-commit would stop running");
+      expect(hooksPath()).toBe("");
+      rmSync(join(repo, ".git/hooks/pre-commit"));
+
+      expect(prepare({ CI: "false" }).status).toBe(0);
+      expect(hooksPath()).toBe(".githooks");
+      const again = prepare();
+      expect([again.status, again.stderr]).toEqual([0, ""]);
+      expect(hooksPath()).toBe(".githooks");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("installs them from a worktree, whose .git is a file", () => {
+    const script = fileURLToPath(new URL("scripts/install-githooks.sh", ROOT));
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-hooks-"));
+    const env = {
+      ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && key !== "CI")),
+      GIT_CONFIG_GLOBAL: join(dir, "global.gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+    };
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
+    try {
+      writeFileSync(join(dir, "global.gitconfig"), "");
+      mkdirSync(join(dir, "main"));
+      git(join(dir, "main"), "init", "-q");
+      git(join(dir, "main"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init");
+      git(join(dir, "main"), "worktree", "add", "-q", join(dir, "wt"));
+      expect(spawnSync("/bin/sh", [script], { cwd: join(dir, "wt"), env }).status).toBe(0);
+      expect(git(join(dir, "main"), "config", "--get", "core.hooksPath").trim()).toBe(".githooks");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
