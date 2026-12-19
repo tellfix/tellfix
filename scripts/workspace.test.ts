@@ -297,10 +297,20 @@ describe("steps that can't be taken back", () => {
   });
 
   it("never switches a lint rule off: the rule count only goes up", () => {
-    const config = JSON.parse(read(".oxlintrc.json")) as { rules: Record<string, unknown> };
-    const on = Object.values(config.rules).filter((v) => v === "error" || (Array.isArray(v) && v[0] === "error"));
+    const config = JSON.parse(read(".oxlintrc.json")) as {
+      rules: Record<string, unknown>;
+      overrides?: { rules?: Record<string, unknown> }[];
+    };
+    const severity = (v: unknown) => (Array.isArray(v) ? v[0] : v);
+    const on = Object.values(config.rules).filter((v) => severity(v) === "error");
     // Raise this when a rule comes on; never lower it.
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
+    const allRules = [
+      ...Object.entries(config.rules),
+      ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
+    ];
+    const warnings = allRules.filter(([, v]) => severity(v) === "warn" || severity(v) === 1).map(([rule]) => rule);
+    expect(warnings).toEqual([]);
   });
 });
 
