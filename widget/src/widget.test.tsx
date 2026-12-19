@@ -561,6 +561,7 @@ describe("TellfixWidget flow", () => {
 
     // A bug report's screenshot alone is the flow's, not the user's: close() throws it out.
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     expect(findButton("Send")).toBeDefined();
@@ -1121,6 +1122,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Record")?.click());
 
     // RecordOverlay is active with elapsed/cap clock and Cancel button

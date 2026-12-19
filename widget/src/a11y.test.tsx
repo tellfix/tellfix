@@ -368,6 +368,7 @@ describe("widget keyboard accessibility and live regions", () => {
     const host = document.getElementById("tellfix-widget")!;
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     expect(host.getAttribute("aria-label")).toBe("Send feedback");
 
     act(() => findButton("Screenshot")?.click());
