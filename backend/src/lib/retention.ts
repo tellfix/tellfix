@@ -33,7 +33,7 @@ export interface RetentionOptions {
   log?: (line: string) => void;
 }
 
-export type RetentionOutcome =
+type RetentionOutcome =
   | { status: "off" }
   /** The store has no `retention` module, or the storage cannot delete. */
   | { status: "unsupported"; reason: string }

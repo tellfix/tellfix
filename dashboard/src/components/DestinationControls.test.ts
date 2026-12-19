@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DESTINATION_SELECT_CLASS,
+  DestinationHeading,
+  DestinationSettingsFooter,
   DestinationStatusBadge,
   DisconnectButton,
   OAuthConnectionHeader,
@@ -139,5 +141,126 @@ describe("DestinationControls primitives", () => {
       }),
     );
     expect(stale.textContent).toBe("");
+  });
+
+  it("renders DestinationHeading with expected label and styling", () => {
+    const host = render(createElement(DestinationHeading, null, "Where stories go"));
+    const heading = host.firstElementChild;
+    expect(heading?.textContent).toBe("Where stories go");
+    expect(heading?.className).toContain("font-bold");
+  });
+
+  it("renders DestinationSettingsFooter for unsaved, saved, busy, stop-confirm, error, and test-link states", () => {
+    const onTest = vi.fn();
+    const onRequestStop = vi.fn();
+    const onConfirmStop = vi.fn();
+    const onCancelStop = vi.fn();
+
+    const unsaved = render(
+      createElement(DestinationSettingsFooter, {
+        saved: false,
+        ready: false,
+        busy: false,
+        pending: null,
+        createLabel: "Send reports to Shortcut",
+        onTest,
+        confirmingStop: true,
+        stopMessage: "Stop?",
+        onRequestStop,
+        onConfirmStop,
+        onCancelStop,
+        error: null,
+        sent: null,
+        draftKey: "d1",
+        testLinkText: "",
+      }),
+    );
+    const createBtn = unsaved.querySelector('button[type="submit"]') as HTMLButtonElement | null;
+    expect(createBtn?.textContent).toBe("Send reports to Shortcut");
+    expect(createBtn?.disabled).toBe(true);
+    expect(unsaved.textContent).not.toContain("Stop sending");
+    expect(unsaved.textContent).not.toContain("Send a test report");
+    expect(unsaved.querySelector('[role="alert"]')).toBeNull();
+
+    const saved = render(
+      createElement(DestinationSettingsFooter, {
+        saved: true,
+        ready: true,
+        busy: false,
+        pending: null,
+        createLabel: "Send reports to Shortcut",
+        onTest,
+        confirmingStop: true,
+        stopMessage: "Stop sending reports from Web App?",
+        onRequestStop,
+        onConfirmStop,
+        onCancelStop,
+        error: "Failed to load",
+        sent: { url: "https://shortcut.test/story/7", draft: "d1" },
+        draftKey: "d1",
+        testLinkText: "story #7",
+      }),
+    );
+    const buttons = [...saved.querySelectorAll("button")];
+    const byLabel = (label: string) => buttons.find((b) => b.textContent?.trim() === label);
+    expect(byLabel("Save")).toBeDefined();
+    expect(byLabel("Send a test report")).toBeDefined();
+    expect(saved.querySelector('[role="alert"]')?.textContent).toContain("Stop sending reports from Web App?");
+    expect(saved.textContent).toContain("Failed to load");
+    expect(saved.querySelector('a[href="https://shortcut.test/story/7"]')?.textContent).toContain("story #7");
+
+    act(() => byLabel("Send a test report")?.click());
+    expect(onTest).toHaveBeenCalledTimes(1);
+    act(() => byLabel("Stop sending")?.click());
+    expect(onRequestStop).toHaveBeenCalledTimes(1);
+    const confirmStopBtn = saved.querySelector('[role="alert"] button') as HTMLButtonElement | null;
+    act(() => confirmStopBtn?.click());
+    expect(onConfirmStop).toHaveBeenCalledTimes(1);
+    act(() => byLabel("Cancel")?.click());
+    expect(onCancelStop).toHaveBeenCalledTimes(1);
+
+    const saving = render(
+      createElement(DestinationSettingsFooter, {
+        saved: true,
+        ready: true,
+        busy: true,
+        pending: "save",
+        createLabel: "Send reports to Shortcut",
+        onTest,
+        confirmingStop: false,
+        stopMessage: "Stop?",
+        onRequestStop,
+        onConfirmStop,
+        onCancelStop,
+        error: null,
+        sent: { url: "https://shortcut.test/story/7", draft: "d1" },
+        draftKey: "d2",
+        testLinkText: "story #7",
+      }),
+    );
+    expect(saving.querySelector('button[type="submit"]')?.textContent).toBe("Saving…");
+    expect(saving.querySelector("a")).toBeNull();
+
+    const stopping = render(
+      createElement(DestinationSettingsFooter, {
+        saved: true,
+        ready: true,
+        busy: true,
+        pending: "stop",
+        createLabel: "Send reports to Shortcut",
+        onTest,
+        confirmingStop: true,
+        stopMessage: "Stop?",
+        onRequestStop,
+        onConfirmStop,
+        onCancelStop,
+        error: null,
+        sent: null,
+        draftKey: "d1",
+        testLinkText: "",
+      }),
+    );
+    expect(stopping.querySelector('[role="alert"] button')?.textContent).toBe("Stopping…");
+    expect(stopping.querySelector('button[type="submit"]')?.textContent).toBe("Save");
   });
 });

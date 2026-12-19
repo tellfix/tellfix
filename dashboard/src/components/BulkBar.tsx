@@ -16,17 +16,22 @@ import { PriorityMenu, StatusMenu } from "./TriageControls";
  */
 export function BulkBar({
   count,
+  total,
   busy,
   error,
   onApply,
+  onSelectAll,
   onClear,
   returnFocus,
 }: {
   /** Ticked rows in view. Zero closes the bar. */
   count: number;
+  /** Visible rows in the current view, for Select all / Deselect all. */
+  total?: number;
   busy: boolean;
   error: string | null;
   onApply: (patch: IssueTriagePatch) => void;
+  onSelectAll?: () => void;
   onClear: () => void;
   /** Where focus goes if it was on the bar when the bar closed. */
   returnFocus: () => HTMLElement | null | undefined;
@@ -35,6 +40,7 @@ export function BulkBar({
   // Hidden, it still says what it said, not "0 selected".
   const [shown, setShown] = useState(count);
   if (open && count !== shown) setShown(count);
+  const allSelected = total !== undefined && total > 0 && count >= total;
 
   // Inert drops focus to <body>; a keyboard user who pressed Clear carries on
   // from the list instead of from the top of the page.
@@ -66,9 +72,19 @@ export function BulkBar({
           open ? "pointer-events-auto" : "invisible",
         )}
       >
-        <span className="shrink-0 text-xs text-emphasis">
+        <span className="shrink-0 whitespace-nowrap text-xs text-emphasis">
           <span className="tabular-nums">{shown}</span> selected
         </span>
+        {onSelectAll && total !== undefined && total > 0 && (
+          <button
+            type="button"
+            onClick={allSelected ? onClear : onSelectAll}
+            disabled={busy}
+            className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+          >
+            {allSelected ? "Deselect all" : "Select all"}
+          </button>
+        )}
         <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
         <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
         {error && (
@@ -80,7 +96,7 @@ export function BulkBar({
           type="button"
           onClick={onClear}
           disabled={busy}
-          className="ml-auto shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+          className="ml-auto shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
         >
           Clear
         </button>
