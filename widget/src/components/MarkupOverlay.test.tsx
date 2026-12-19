@@ -219,4 +219,157 @@ describe("MarkupOverlay", () => {
       expect.objectContaining({ kind: "blur", x: 15, y: 25, width: 100, height: 40 }),
     ]);
   });
+
+  it("supports Redo via Cmd+Shift+Z, Ctrl+Shift+Z, Ctrl+Y, and toolbar button, and clears redo stack on new commit", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    const overlaySvg = surface.querySelector(":scope > svg");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    const undoBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Undo (⌘Z)"]');
+    const redoBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Redo (⇧⌘Z)"]');
+
+    expect(undoBtn()?.disabled).toBe(true);
+    expect(redoBtn()?.disabled).toBe(true);
+
+    // Draw two boxes
+    pointerAs(surface, "pointerdown", mouse, 10, 10);
+    pointerAs(surface, "pointermove", mouse, 60, 50);
+    pointerAs(surface, "pointerup", mouse, 60, 50);
+
+    pointerAs(surface, "pointerdown", mouse, 100, 100);
+    pointerAs(surface, "pointermove", mouse, 180, 160);
+    pointerAs(surface, "pointerup", mouse, 180, 160);
+
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
+    expect(undoBtn()?.disabled).toBe(false);
+    expect(redoBtn()?.disabled).toBe(true);
+
+    // Undo twice with Cmd+Z
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
+    expect(redoBtn()?.disabled).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(0);
+    expect(undoBtn()?.disabled).toBe(true);
+
+    // Redo with Cmd+Shift+Z
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: true }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
+
+    // Redo with Ctrl+Y
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
+    expect(redoBtn()?.disabled).toBe(true);
+
+    // Undo and redo via toolbar button and Ctrl+Shift+Z
+    act(() => undoBtn()?.click());
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
+    act(() => redoBtn()?.click());
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
+
+    act(() => undoBtn()?.click());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Z", ctrlKey: true, shiftKey: true }));
+    });
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
+
+    // Undo once, then draw a new box -> redo stack clears
+    act(() => undoBtn()?.click());
+    expect(redoBtn()?.disabled).toBe(false);
+    pointerAs(surface, "pointerdown", mouse, 200, 200);
+    pointerAs(surface, "pointermove", mouse, 260, 250);
+    pointerAs(surface, "pointerup", mouse, 260, 250);
+    expect(redoBtn()?.disabled).toBe(true);
+    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
+
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone.mock.calls[0]?.[0]).toHaveLength(2);
+  });
+
+  it("loads initialMarks for re-editing and prompts Discard annotations? only when dirty", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const onCancel = vi.fn();
+    const existing: Mark = { kind: "box", id: "m1", color: "#ef4444", x: 10, y: 10, width: 50, height: 40 };
+
+    // Clean overlay cancels immediately on Cancel button
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={onCancel} />);
+    });
+    const cancelBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Cancel (Esc)"]');
+    act(() => cancelBtn()?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Overlay with initialMarks renders them and cancels immediately if unchanged
+    onCancel.mockClear();
+    act(() => {
+      root.render(<MarkupOverlay key="reedit" initialMarks={[existing]} onDone={onDone} onCancel={onCancel} />);
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+    act(() => cancelBtn()?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Drawing a mark makes it dirty -> Escape prompts Discard annotations?
+    onCancel.mockClear();
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 80, 80);
+    pointerAs(surface, "pointermove", mouse, 140, 120);
+    pointerAs(surface, "pointerup", mouse, 140, 120);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Discard annotations?");
+
+    // Keep editing dismisses the confirmation bar
+    const keepBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Keep editing",
+    );
+    act(() => keepBtn?.click());
+    expect(container.textContent).not.toContain("Discard annotations?");
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // Cancel again -> Discard confirms and calls onCancel
+    act(() => cancelBtn()?.click());
+    expect(container.textContent).toContain("Discard annotations?");
+    const discardBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Discard",
+    );
+    act(() => discardBtn?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("prompts Discard annotations? when open text is present on Escape or Cancel", () => {
+    const onCancel = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={onCancel} />);
+    });
+
+    typeNote("unsaved note");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Discard annotations?");
+
+    const discardBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Discard",
+    );
+    act(() => discardBtn?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
 });

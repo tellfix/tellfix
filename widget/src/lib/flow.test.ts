@@ -94,6 +94,28 @@ describe("reduceFlow", () => {
     expect(reduceFlow(marking, { type: "dropScreenshot" }).step.name).toBe("requesting");
   });
 
+  it("returns from bug composing to marking to re-edit markup, keeping Composer mounted", () => {
+    const composing = run([{ type: "mark" }, { type: "marked" }]);
+    expect(composing.step).toEqual({ name: "composing" });
+
+    const reediting = reduceFlow(composing, { type: "editMarkup" });
+    expect(reediting.step).toEqual({ name: "marking", returnToForm: true });
+    expect(formMounted(reediting)).toBe(true);
+
+    // Next returns to composing
+    expect(reduceFlow(reediting, { type: "marked" }).step).toEqual({ name: "composing" });
+    // Cancel also returns to composing without resetting
+    const cancelled = reduceFlow(reediting, { type: "cancelMarkup" });
+    expect(cancelled.step).toEqual({ name: "composing" });
+    expect(cancelled.run).toBe(composing.run);
+
+    // Ignored outside bug composing / re-editing
+    const initialMarking = run([{ type: "mark" }]);
+    expect(reduceFlow(initialMarking, { type: "cancelMarkup" })).toBe(initialMarking);
+    const featureForm = run([{ type: "feature" }]);
+    expect(reduceFlow(featureForm, { type: "editMarkup" })).toBe(featureForm);
+  });
+
   it("writes a comment in its popover, kept mounted through a failed send", () => {
     const commenting = run([{ type: "comment" }]);
     expect(commenting).toMatchObject({ kind: "bug", comment: true, step: { name: "commenting" } });

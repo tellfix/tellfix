@@ -4,6 +4,7 @@ import {
   Grid3x3,
   MousePointer2,
   Pencil,
+  Redo2,
   Square,
   Trash2,
   Type,
@@ -31,11 +32,13 @@ export interface MarkupToolbarProps {
   tool: Tool;
   color: string;
   canUndo: boolean;
+  canRedo?: boolean;
   /** A mark is selected. */
   canDelete: boolean;
   onTool: (t: Tool) => void;
   onColor: (c: string) => void;
   onUndo: () => void;
+  onRedo?: () => void;
   onDelete: () => void;
   onCancel: () => void;
   /** Next: the marks are done. */
@@ -46,10 +49,12 @@ export function MarkupToolbar({
   tool,
   color,
   canUndo,
+  canRedo = false,
   canDelete,
   onTool,
   onColor,
   onUndo,
+  onRedo,
   onDelete,
   onCancel,
   onDone,
@@ -180,6 +185,11 @@ export function MarkupToolbar({
         <IconButton label="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
           <Undo2 className="h-4 w-4" />
         </IconButton>
+        {onRedo && (
+          <IconButton label="Redo (⇧⌘Z)" disabled={!canRedo} onClick={onRedo}>
+            <Redo2 className="h-4 w-4" />
+          </IconButton>
+        )}
         <IconButton label="Delete (⌫)" disabled={!canDelete} onClick={onDelete}>
           <Trash2 className="h-4 w-4" />
         </IconButton>

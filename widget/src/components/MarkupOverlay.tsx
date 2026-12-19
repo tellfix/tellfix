@@ -37,6 +37,8 @@ export interface MarkupOverlayProps {
   captureFailed?: boolean;
   /** What the line above the toolbar says once the screenshot is up. */
   hint?: string;
+  /** Marks already drawn on this screenshot when re-editing from Composer. */
+  initialMarks?: Mark[];
   /** Next: every mark drawn, including a note still being typed. */
   onDone: (marks: Mark[]) => void;
   /** Cancel or Escape. */
@@ -56,18 +58,35 @@ export function MarkupOverlay({
   capturePending = false,
   captureFailed = false,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
+  initialMarks,
   onDone,
   onCancel,
 }: MarkupOverlayProps) {
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
-  const [marks, setMarks] = useState<Mark[]>([]);
+  const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [past, setPast] = useState<Mark[][]>([]);
+  const [future, setFuture] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [imgLoaded, setImgLoaded] = useState(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const blurCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const hasInitialMarks = (initialMarks?.length ?? 0) > 0;
+  const hasOpenText = !!typing?.value.trim();
+  const dirty = hasInitialMarks ? past.length > 0 || hasOpenText : marks.length > 0 || hasOpenText;
+  const confirming = confirmDiscard && dirty;
+
+  const requestCancel = useCallback(() => {
+    if (dirty) {
+      setConfirmDiscard(true);
+    } else {
+      setTyping(null);
+      onCancel();
+    }
+  }, [dirty, onCancel]);
 
   // Both updaters stay pure - React may call one more than once, and pushing
   // history from inside `setMarks` would then record the same step twice and
@@ -75,6 +94,7 @@ export function MarkupOverlay({
   const commit = useCallback(
     (next: Mark[]) => {
       setPast((p) => [...p, marks]);
+      setFuture([]);
       setMarks(next);
     },
     [marks],
@@ -84,9 +104,19 @@ export function MarkupOverlay({
     const prev = past[past.length - 1];
     if (!prev) return;
     setPast(past.slice(0, -1));
+    setFuture((f) => [...f, marks]);
     setMarks(prev);
     setSelected(null);
-  }, [past]);
+  }, [marks, past]);
+
+  const redo = useCallback(() => {
+    const next = future[future.length - 1];
+    if (!next) return;
+    setFuture(future.slice(0, -1));
+    setPast((p) => [...p, marks]);
+    setMarks(next);
+    setSelected(null);
+  }, [future, marks]);
 
   const removeSelected = useCallback(() => {
     if (!selected) return;
@@ -124,7 +154,13 @@ export function MarkupOverlay({
       if (typing) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        undo();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
         return;
       }
       if (e.key === "Backspace" || e.key === "Delete") {
@@ -146,7 +182,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [removeSelected, typing, undo]);
+  }, [redo, removeSelected, typing, undo]);
 
   // Committed marks accumulate here (unlike the recording overlay, where they
   // fade into the replay), so the hook hands each finished shape to the undo
@@ -155,6 +191,7 @@ export function MarkupOverlay({
   const { draft, begin, extend, finish } = useDrawing({ color, onCommit: onDrawn });
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (confirmDiscard) setConfirmDiscard(false);
     // A click anywhere else closes an open text box rather than losing it.
     if (typing) {
       commitTyping();
@@ -220,7 +257,11 @@ export function MarkupOverlay({
 
   return (
     <EnsureDismissLayerProvider>
-      <MarkupDismissLayer onCancel={onCancel} />
+      <MarkupDismissLayer
+        onCancel={requestCancel}
+        confirmDiscard={confirming}
+        onKeepEditing={() => setConfirmDiscard(false)}
+      />
       <div
         className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden ${cursor}`}
       onPointerDown={onPointerDown}
@@ -280,7 +321,10 @@ export function MarkupOverlay({
           color={color}
           onChange={(value) => setTyping({ ...typing, value })}
           onCommit={commitTyping}
-          onCancel={() => setTyping(null)}
+          onCancel={() => {
+            if (typing.value.trim()) setConfirmDiscard(true);
+            else setTyping(null);
+          }}
         />
       )}
 
@@ -293,7 +337,36 @@ export function MarkupOverlay({
           Squared off, not a pill, and at body size: it is the one sentence on
           this screen. */}
       <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
-        {capturePending ? (
+        {confirming ? (
+          <div
+            role="region"
+            aria-label="Discard confirmation"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex items-center gap-3 rounded-xl border border-default bg-elevated px-3 py-1.5 shadow-3xl"
+          >
+            <span className="text-xs text-muted">Discard annotations?</span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="rounded-md border border-default bg-interactive px-2.5 py-1 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTyping(null);
+                  setConfirmDiscard(false);
+                  onCancel();
+                }}
+                className="rounded-md border border-error bg-error px-2.5 py-1 text-xs font-bold text-error outline-none hover:bg-error-hover focus-visible:ring-[3px] focus-visible:ring-error"
+              >
+                Discard
+              </button>
+            </div>
+          </div>
+        ) : capturePending ? (
           // Static words, not a spinner: nothing in the widget moves.
           <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
             Freezing the page…
@@ -314,6 +387,7 @@ export function MarkupOverlay({
         tool={tool}
         color={color}
         canUndo={past.length > 0}
+        canRedo={future.length > 0}
         canDelete={!!selected}
         onTool={(t) => {
           commitTyping();
@@ -322,8 +396,9 @@ export function MarkupOverlay({
         }}
         onColor={setColor}
         onUndo={undo}
+        onRedo={redo}
         onDelete={removeSelected}
-        onCancel={onCancel}
+        onCancel={requestCancel}
         // The toolbar swallows its own pointerdowns, so pressing Next never
         // reaches the surface handler that closes the text box - the note
         // still being typed has to be folded in here or it's silently dropped.
@@ -338,7 +413,16 @@ export function MarkupOverlay({
   );
 }
 
-function MarkupDismissLayer({ onCancel }: { onCancel: () => void }) {
-  useDismissLayer(true, onCancel, 10);
+function MarkupDismissLayer({
+  onCancel,
+  confirmDiscard,
+  onKeepEditing,
+}: {
+  onCancel: () => void;
+  confirmDiscard: boolean;
+  onKeepEditing: () => void;
+}) {
+  useDismissLayer(!confirmDiscard, onCancel, 10);
+  useDismissLayer(confirmDiscard, onKeepEditing, 35);
   return null;
 }

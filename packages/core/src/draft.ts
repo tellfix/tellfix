@@ -23,6 +23,9 @@ const MAX_SESSION_BYTES = 15 * 1024 * 1024;
 export interface DraftState {
   /** Object URL of the latest screenshot (plain or baked), for previews. */
   screenshotUrl: string | null;
+  /** Object URL of the unmarked capture, kept alive so the user can re-edit
+   *  markup without double-baking onto an earlier baked shot. */
+  rawScreenshotUrl: string | null;
   /** A screenshot, or the bake of the user's marks onto it, is still rendering. */
   screenshotPending: boolean;
   /** The screenshot could not be taken. The report can still go out without it. */
@@ -35,6 +38,7 @@ export interface DraftState {
 
 const EMPTY: DraftState = {
   screenshotUrl: null,
+  rawScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
   hasSession: false,
@@ -182,6 +186,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  this, never onto an earlier bake, so marking up twice doesn't stack the
    *  first set of marks under the second. */
   let base: Promise<Blob> | null = null;
+  /** The settled unmarked blob behind `rawScreenshotUrl`, so reverting to it
+   *  can reuse `rawScreenshotUrl` instead of allocating a second object URL. */
+  let rawShot: Blob | null = null;
   let session: Blob | null = null;
   let voice: Blob | null = null;
   let region: Region | null = null;
@@ -236,9 +243,20 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     return { ...bounds, selector: cssPath(el), ...(component && { component }) };
   };
 
+  const revoke = (url: string | null) => {
+    if (url) URL.revokeObjectURL(url);
+  };
+
   const setShot = (blob: Blob) => {
     shot = blob;
-    if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
+    const prevShot = state.screenshotUrl;
+    const prevRaw = state.rawScreenshotUrl;
+    if (blob === rawShot && prevRaw) {
+      if (prevShot && prevShot !== prevRaw) revoke(prevShot);
+      set({ screenshotUrl: prevRaw });
+      return;
+    }
+    if (prevShot && prevShot !== prevRaw) revoke(prevShot);
     set({ screenshotUrl: URL.createObjectURL(blob) });
   };
 
@@ -335,24 +353,50 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     captureScreenshot() {
       if (until === null) holdPage();
       set({ screenshotFailed: false });
-      base = shoot();
+      const r = run;
+      const nextBase = shoot();
+      base = nextBase;
+      nextBase.then(
+        (blob) => {
+          if (run !== r || base !== nextBase) return;
+          const prevRaw = state.rawScreenshotUrl;
+          rawShot = blob;
+          const nextRawUrl = URL.createObjectURL(blob);
+          const patch: Partial<DraftState> = { rawScreenshotUrl: nextRawUrl };
+          if (state.screenshotUrl && state.screenshotUrl === prevRaw) {
+            patch.screenshotUrl = nextRawUrl;
+          }
+          revoke(prevRaw);
+          set(patch);
+        },
+        () => {},
+      );
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
-      track(base, failShot);
+      track(nextBase, failShot);
     },
 
     markUp(marks) {
+      const plain = base;
+      if (marks.length === 0) {
+        region = null;
+        if (!plain) return;
+        set({ screenshotFailed: false });
+        track(plain, failShot);
+        return;
+      }
       // What the user drew *is* the region, so the issue still records where
       // on the page it happened.
       region = regionOf(marks) ?? region;
-      const plain = base;
-      if (!plain || marks.length === 0) return;
+      if (!plain) return;
       const hasBlur = marks.some((m) => m.kind === "blur");
       if (hasBlur) {
         // Fail closed for redaction: drop any settled unredacted shot so a
         // failed bake can never fall back to uploading it.
         shot = null;
-        if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
+        if (state.screenshotUrl && state.screenshotUrl !== state.rawScreenshotUrl) {
+          revoke(state.screenshotUrl);
+        }
         set({ screenshotUrl: null, screenshotFailed: false });
       }
       // Without redaction marks, a failed bake falls back to the plain shot.
@@ -486,6 +530,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       run += 1;
       pending = null;
       base = null;
+      rawShot = null;
       shot = null;
       session = null;
       voice = null;
@@ -503,7 +548,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         rec.handle.annotations.clear();
         void rec.raw.stop().catch(() => {});
       }
-      if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
+      if (state.screenshotUrl && state.screenshotUrl !== state.rawScreenshotUrl) {
+        revoke(state.screenshotUrl);
+      }
+      revoke(state.rawScreenshotUrl);
       set(EMPTY);
     },
   };

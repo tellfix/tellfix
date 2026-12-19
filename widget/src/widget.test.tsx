@@ -886,8 +886,16 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(textarea);
     expect(textarea.value).toBe("Keyboard shortcuts");
 
-    // Escape on FeatureComposer closes the widget.
+    // Escape on dirty FeatureComposer shows Discard this draft? confirmation;
+    // Escape again keeps editing, and Discard closes the widget and restores focus.
     pressKey(textarea, "Escape");
+    expect(shadow()?.textContent).toContain("Discard this draft?");
+    pressKey(textarea, "Escape");
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(textarea.value).toBe("Keyboard shortcuts");
+
+    pressKey(textarea, "Escape");
+    act(() => findButton("Discard")?.click());
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
@@ -1033,5 +1041,153 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     // Escape closes custom chooser and restores focus to Launcher.
     pressKey(shot, "Escape");
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
+  });
+
+  it("guards dirty Composer on Close/Escape and preserves dirty drafts across ui.close() and ui.open()", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <HostControls />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    // Bug Composer: type text -> Close prompts Discard this draft?
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    act(() => findButton("Prefer to type?")?.click());
+    const bugTextarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "bug textarea");
+    act(() => typeInto(bugTextarea, "Checkout button stays disabled"));
+
+    act(() => findButton("Close")?.click());
+    expect(shadow()?.textContent).toContain("Discard this draft?");
+    act(() => findButton("Keep editing")?.click());
+    expect(shadow()?.textContent).not.toContain("Discard this draft?");
+    expect(bugTextarea.value).toBe("Checkout button stays disabled");
+
+    // Host ui.close() hides the dirty Composer without wiping draft text, and ui.open() restores it.
+    act(() => hostClick("Never mind"));
+    expect(hostSees()).toBe("closed");
+    expect(findButton("Send feedback")).toBeDefined();
+
+    act(() => hostClick("Report a problem"));
+    expect(hostSees()).toBe("open");
+    expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
+      "Checkout button stays disabled",
+    );
+
+    // Explicit Discard resets the draft.
+    act(() => findButton("Close")?.click());
+    act(() => findButton("Discard")?.click());
+    expect(hostSees()).toBe("closed");
+
+    // FeatureComposer: host ui.close() also preserves dirty text and ui.open() restores it.
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Suggest a feature")?.click());
+    const featureTextarea = must(
+      shadow()?.querySelector<HTMLTextAreaElement>("textarea"),
+      "feature textarea",
+    );
+    act(() => typeInto(featureTextarea, "Add keyboard shortcuts"));
+
+    act(() => hostClick("Never mind"));
+    expect(hostSees()).toBe("closed");
+
+    act(() => hostClick("Report a problem"));
+    expect(hostSees()).toBe("open");
+    expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe(
+      "Add keyboard shortcuts",
+    );
+  });
+
+  it("lets a bug reporter return from Composer to edit markup without losing typed text", async () => {
+    const captureSource = vi.fn(async () => new Blob(["png"], { type: "image/png" }));
+    let urlCounter = 0;
+    const createUrlSpy = vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:test-${++urlCounter}`);
+    const revokeUrlSpy = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const ctxStub = {
+      drawImage: () => {},
+      scale: () => {},
+      save: () => {},
+      restore: () => {},
+      strokeRect: () => {},
+      fillRect: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      closePath: () => {},
+      stroke: () => {},
+      fill: () => {},
+      fillText: () => {},
+      strokeText: () => {},
+      clearRect: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockReturnValue(ctxStub);
+    const toBlobSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "toBlob")
+      .mockImplementation((cb) => cb(new Blob(["baked"], { type: "image/png" })));
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 100, height: 80, close: () => {} }));
+
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport} screenshot={{ source: captureSource }}>
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await uiReady();
+
+      act(() => findButton("Send feedback")?.click());
+      act(() => findButton("Screenshot")?.click());
+      await settle(20);
+      expect(captureSource).toHaveBeenCalledTimes(1);
+
+      // Draw a box on MarkupOverlay and advance to Composer
+      const overlay = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "markup surface");
+      const pointer = (type: string, x: number, y: number) =>
+        act(() => {
+          const e = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+          Object.defineProperty(e, "pointerId", { value: 1 });
+          Object.defineProperty(e, "isPrimary", { value: true });
+          Object.defineProperty(e, "pointerType", { value: "mouse" });
+          overlay.dispatchEvent(e);
+        });
+      pointer("pointerdown", 10, 10);
+      pointer("pointermove", 60, 50);
+      pointer("pointerup", 60, 50);
+
+      act(() => findButton("Next")?.click());
+      await settle(20);
+
+      // Type text in Composer
+      act(() => findButton("Prefer to type?")?.click());
+      const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
+      act(() => typeInto(textarea, "Misaligned badge"));
+
+      // Click Edit markup -> reopens MarkupOverlay with prior mark and without a second capture
+      const editBtn = must(findButton("Edit markup"), "Edit markup button");
+      act(() => editBtn.click());
+      expect(captureSource).toHaveBeenCalledTimes(1);
+      expect(findButton("Next")).toBeDefined();
+      const reeditOverlay = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "reedit surface");
+      expect(reeditOverlay.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+
+      // Cancel re-edit without changes -> returns to Composer with typed text intact
+      act(() => findButton("Cancel (Esc)")?.click());
+      expect(findButton("Next")).toBeUndefined();
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Misaligned badge");
+      expect(findButton("Edit markup")).toBeDefined();
+    } finally {
+      createUrlSpy.mockRestore();
+      revokeUrlSpy.mockRestore();
+      getContextSpy.mockRestore();
+      toBlobSpy.mockRestore();
+    }
   });
 });

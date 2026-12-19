@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import { Camera, ImageOff, Send, X } from "./icons.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
+import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
 const IMPORTANCE: Array<{ value: Importance; label: string }> = [
   { value: "nice", label: "Nice to have" },
@@ -32,6 +33,10 @@ export interface FeatureComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Reports whether this composer currently holds unsaved draft work. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Whether this panel is currently visible and accepting Escape dismissal. */
+  active?: boolean;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -46,10 +51,13 @@ export function FeatureComposer({
   onCancel,
   onSubmit,
   caption,
+  onDirtyChange,
+  active = true,
 }: FeatureComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -64,6 +72,20 @@ export function FeatureComposer({
 
   const canSend = !voiceBusy && (!!text.trim() || !!audio);
   const hasShot = !!screenshotUrl || !!capturePending;
+  const dirty = !!text.trim() || !!audio || voiceBusy || hasShot;
+  const confirming = confirmDiscard && dirty && active;
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  const requestClose = useCallback(() => {
+    if (dirty) setConfirmDiscard(true);
+    else onCancel();
+  }, [dirty, onCancel]);
+
+  useDismissLayer(active && !confirming, requestClose, 10);
+  useDismissLayer(confirming, () => setConfirmDiscard(false), 20);
 
   return (
     <div
@@ -72,7 +94,7 @@ export function FeatureComposer({
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
         <button
-          onClick={onCancel}
+          onClick={requestClose}
           aria-label="Close"
           className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
@@ -80,6 +102,35 @@ export function FeatureComposer({
         </button>
       </div>
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+
+      {confirming && (
+        <div
+          role="region"
+          aria-label="Discard confirmation"
+          className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-default bg-background px-3 py-2"
+        >
+          <span className="text-xs text-muted">Discard this draft?</span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setConfirmDiscard(false)}
+              className="rounded-md border border-default bg-interactive px-2.5 py-1 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+            >
+              Keep editing
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirmDiscard(false);
+                onCancel();
+              }}
+              className="rounded-md border border-error bg-error px-2.5 py-1 text-xs font-bold text-error outline-none hover:bg-error-hover focus-visible:ring-[3px] focus-visible:ring-error"
+            >
+              Discard
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
         <textarea

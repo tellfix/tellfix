@@ -120,6 +120,23 @@ export function App({
   const draft = useMemo(() => tellfix.draft({ exclude: hostEl }), [tellfix, hostEl]);
   const report = useDraft(draft);
 
+  // Marks drawn in the current run, kept so re-editing from Composer can
+  // reopen MarkupOverlay with the user's existing vector annotations.
+  const [marks, setMarks] = useState<Mark[]>([]);
+
+  // Whether the mounted form holds unsaved work, and whether `ui.close()`
+  // tucked a dirty form away instead of discarding it.
+  const formDirtyRef = useRef(false);
+  const setFormDirty = useCallback((dirty: boolean) => {
+    formDirtyRef.current = dirty;
+  }, []);
+  const [hidden, setHidden] = useState(false);
+  const hiddenRef = useRef(false);
+  const setPanelHidden = useCallback((next: boolean) => {
+    hiddenRef.current = next;
+    setHidden(next);
+  }, []);
+
   // Comments sent this session, pinned to the page. Per instance, like the
   // open state, so they outlive this component.
   const pins = useMemo(() => pinStore(tellfix), [tellfix]);
@@ -136,16 +153,19 @@ export function App({
     try {
       draft.cancel();
       pointed.current = null;
+      formDirtyRef.current = false;
+      setPanelHidden(false);
+      setMarks([]);
       dispatch({ type: "reset" });
       ui.close();
     } finally {
       resetting.current = false;
     }
-  }, [draft, dispatch, ui]);
+  }, [draft, dispatch, setPanelHidden, ui]);
 
   // Fetch the capture libraries while the user is still choosing, so the
   // screenshot or recording they pick isn't waiting on the network.
-  const open = step.name !== "idle";
+  const open = step.name !== "idle" && !hidden;
   useEffect(() => {
     if (open) tellfix.preloadCapture();
   }, [open, tellfix]);
@@ -155,15 +175,36 @@ export function App({
   const modal = open && step.name !== "recording" && step.name !== "commenting";
 
   const startMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) draft.captureScreenshot();
+    if (dispatch({ type: "mark" })) {
+      setMarks([]);
+      draft.captureScreenshot();
+    }
   }, [draft, dispatch]);
 
   const onMarksDone = useCallback(
-    (marks: Mark[]) => {
-      if (dispatch({ type: "marked" })) draft.markUp(marks);
+    (nextMarks: Mark[]) => {
+      if (dispatch({ type: "marked" })) {
+        setMarks(nextMarks);
+        draft.markUp(nextMarks);
+      }
     },
     [draft, dispatch],
   );
+
+  const canEditMarkup =
+    !report.hasSession &&
+    !report.screenshotPending &&
+    !report.screenshotFailed &&
+    !!report.rawScreenshotUrl;
+
+  const editMarkup = useCallback(() => {
+    if (!canEditMarkup) return;
+    dispatch({ type: "editMarkup" });
+  }, [canEditMarkup, dispatch]);
+
+  const cancelMarkup = useCallback(() => {
+    dispatch({ type: "cancelMarkup" });
+  }, [dispatch]);
 
   const startFeature = useCallback(() => {
     dispatch({ type: "feature" });
@@ -194,7 +235,10 @@ export function App({
   // Back to the form without the screenshot. The draft holds nothing else of a
   // feature request; its words live in the form.
   const dropScreenshot = useCallback(() => {
-    if (dispatch({ type: "dropScreenshot" })) draft.cancel();
+    if (dispatch({ type: "dropScreenshot" })) {
+      setMarks([]);
+      draft.cancel();
+    }
   }, [draft, dispatch]);
 
   const finishRecording = useCallback(
@@ -235,7 +279,20 @@ export function App({
   // feature request, unless a report is already under way.
   useEffect(() => {
     const sync = () => {
-      if (!ui.isOpen()) return reset();
+      if (!ui.isOpen()) {
+        if (resetting.current) return;
+        const current = flowRef.current.step.name;
+        if ((current === "composing" || current === "requesting") && formDirtyRef.current) {
+          setPanelHidden(true);
+          return;
+        }
+        return reset();
+      }
+      if (hiddenRef.current) {
+        ui.takeStart();
+        setPanelHidden(false);
+        return;
+      }
       const mode = ui.takeStart();
       if (!mode) return void dispatch({ type: "open" });
       if (!canStart(flowRef.current)) return;
@@ -257,7 +314,7 @@ export function App({
       live = false;
       unsubscribe();
     };
-  }, [ui, reset, dispatch, startMarkup, startRecord, startFeature, startComment]);
+  }, [ui, reset, dispatch, setPanelHidden, startMarkup, startRecord, startFeature, startComment]);
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
@@ -303,11 +360,12 @@ export function App({
   }, [dispatch]);
 
   // The form stays mounted, hidden, through the steps that come back to it
-  // (the feature request's markup, sending, a failed send), so what the user
-  // typed or said is still there.
+  // (the feature request's markup, re-editing bug markup, sending, a failed
+  // send, or a dirty form tucked away by `ui.close()`), so what the user typed
+  // or said is still there.
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
-  const formHidden = step.name !== formStep;
+  const formHidden = step.name !== formStep || hidden;
 
   const { onBeforeCommit } = useModalDialog({
     hostEl,
@@ -319,13 +377,21 @@ export function App({
   });
 
   const modalDismissible =
-    step.name === "choosing" ||
-    step.name === "composing" ||
-    step.name === "requesting" ||
-    step.name === "done" ||
-    step.name === "error" ||
-    step.name === "marking";
-  const onModalDismiss = step.name === "marking" && kind === "feature" ? dropScreenshot : reset;
+    !hidden &&
+    (step.name === "choosing" ||
+      step.name === "composing" ||
+      step.name === "requesting" ||
+      step.name === "done" ||
+      step.name === "error" ||
+      step.name === "marking");
+  const onModalDismiss =
+    step.name === "marking"
+      ? step.returnToForm
+        ? cancelMarkup
+        : kind === "feature"
+          ? dropScreenshot
+          : reset
+      : reset;
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -339,7 +405,7 @@ export function App({
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
       {/* Under every panel, and gone while the page is a frozen screenshot. */}
       {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
-      {trigger === "floating" && step.name === "idle" && (
+      {trigger === "floating" && (step.name === "idle" || hidden) && (
         <Launcher
           position={corner}
           onClick={ui.open}
@@ -360,11 +426,12 @@ export function App({
       )}
       {step.name === "marking" && (
         <MarkupOverlay
-          screenshotUrl={report.screenshotUrl ?? undefined}
+          screenshotUrl={report.rawScreenshotUrl ?? report.screenshotUrl ?? undefined}
+          initialMarks={step.returnToForm ? marks : undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : reset}
+          onCancel={step.returnToForm ? cancelMarkup : kind === "feature" ? dropScreenshot : reset}
         />
       )}
       {step.name === "recording" && (
@@ -396,6 +463,10 @@ export function App({
             voiceCaptured={report.hasVoice}
             capturePending={report.screenshotPending}
             captureFailed={report.screenshotFailed}
+            hasMarks={marks.length > 0}
+            active={!formHidden}
+            onDirtyChange={setFormDirty}
+            onEditMarkup={canEditMarkup ? editMarkup : undefined}
             position={corner}
             onCancel={reset}
             onSubmit={(text, audio) => void send({ text, audio })}
@@ -409,6 +480,8 @@ export function App({
             screenshotUrl={report.screenshotUrl ?? undefined}
             capturePending={report.screenshotPending}
             captureFailed={report.screenshotFailed}
+            active={!formHidden}
+            onDirtyChange={setFormDirty}
             position={corner}
             onScreenshot={startMarkup}
             onRemoveScreenshot={dropScreenshot}

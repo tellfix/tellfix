@@ -50,6 +50,7 @@ function drawBox(scope: ParentNode, from: [number, number], to: [number, number]
 function fakeDraft() {
   let state: DraftState = {
     screenshotUrl: null,
+    rawScreenshotUrl: null,
     screenshotPending: false,
     screenshotFailed: false,
     hasSession: false,
