@@ -106,7 +106,7 @@ export default defineConfig(({ command, mode }) => {
             formats: ["iife"],
             fileName: () => "widget-app.js",
           },
-          rollupOptions: { external: captureLibs },
+          rolldownOptions: { external: captureLibs },
           cssCodeSplit: false,
           // the first build (package.json)
           emptyOutDir: true,
