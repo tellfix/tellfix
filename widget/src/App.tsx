@@ -338,7 +338,7 @@ export function App({
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
       {/* Under every panel, and gone while the page is a frozen screenshot. */}
-      {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
+      {step.name !== "marking" && pinned.length > 0 && <CommentPins pins={pinned} onRemove={pins.remove} />}
       {trigger === "floating" && step.name === "idle" && (
         <Launcher
           position={corner}

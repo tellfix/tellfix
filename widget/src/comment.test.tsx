@@ -5,6 +5,7 @@ import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
+import { CommentPins } from "./components/CommentPins.tsx";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
 // something on the live page, write about it, send it, find its pin.
@@ -243,5 +244,130 @@ describe("comment mode", () => {
     expect(container.querySelector("output")?.textContent).toBe("closed");
     act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
     expect(pageClicks).toBe(1);
+  });
+});
+
+describe("idle comment pin tracking", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it("registers no viewport listeners, intervals, or CommentPins while idle with default floating trigger", async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    const addListener = vi.spyOn(window, "addEventListener");
+    const setInt = vi.spyOn(globalThis, "setInterval");
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    // Floating launcher is mounted, but CommentPins is not mounted while zero pins exist.
+    expect(shadow()?.querySelector("button")).not.toBeNull();
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+
+    expect(
+      addListener.mock.calls.filter(
+        ([type, , opts]) => type === "scroll" && (opts === true || (typeof opts === "object" && opts?.capture === true)),
+      ),
+    ).toHaveLength(0);
+    expect(addListener.mock.calls.filter(([type]) => type === "resize")).toHaveLength(0);
+    expect(setInt.mock.calls.filter(([, delay]) => delay === 1000)).toHaveLength(0);
+
+    vi.useFakeTimers();
+    raf.mockClear();
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersByTime(5000);
+    });
+    expect(raf).not.toHaveBeenCalled();
+  });
+
+  it("mounts CommentPins on first pin and cleans up listeners and timer when the last pin is removed", async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    const addListener = vi.spyOn(window, "addEventListener");
+    const removeListener = vi.spyOn(window, "removeEventListener");
+    const setInt = vi.spyOn(globalThis, "setInterval");
+    const clearInt = vi.spyOn(globalThis, "clearInterval");
+
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Fix label"));
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    act(() => findButton("Stop commenting")?.click());
+
+    expect(inWidget("[data-tellfix-pins]")).not.toBeNull();
+    const pin = findButton("Comment 1: Fix label");
+    expect(pin).toBeDefined();
+    expect(
+      addListener.mock.calls.some(
+        ([type, , opts]) => type === "scroll" && (opts === true || (typeof opts === "object" && opts?.capture === true)),
+      ),
+    ).toBe(true);
+    expect(addListener.mock.calls.some(([type]) => type === "resize")).toBe(true);
+    expect(setInt.mock.calls.filter(([, delay]) => delay === 1000)).toHaveLength(1);
+
+    removeListener.mockClear();
+    clearInt.mockClear();
+
+    act(() => pin!.click());
+    act(() => findButton("Remove pin")?.click());
+
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+    expect(
+      removeListener.mock.calls.some(
+        ([type, , opts]) => type === "scroll" && (opts === true || (typeof opts === "object" && opts?.capture === true)),
+      ),
+    ).toBe(true);
+    expect(removeListener.mock.calls.some(([type]) => type === "resize")).toBe(true);
+    expect(clearInt).toHaveBeenCalled();
+
+    vi.useFakeTimers();
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersByTime(5000);
+    });
+    expect(raf).not.toHaveBeenCalled();
+  });
+
+  it("registers no viewport listeners or interval when CommentPins is rendered directly with empty pins", () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    const addListener = vi.spyOn(window, "addEventListener");
+    const setInt = vi.spyOn(globalThis, "setInterval");
+
+    act(() => {
+      root.render(<CommentPins pins={[]} onRemove={() => {}} />);
+    });
+
+    expect(addListener.mock.calls.filter(([type]) => type === "scroll" || type === "resize")).toHaveLength(0);
+    expect(setInt).not.toHaveBeenCalled();
   });
 });

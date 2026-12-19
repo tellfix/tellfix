@@ -18,7 +18,7 @@ export function CommentPins({
   onRemove: (id: string) => void;
 }) {
   // A timer too, for layout that moves without a scroll or resize.
-  useViewportTick(1000);
+  useViewportTick(1000, pins.length > 0);
   const [open, setOpen] = useState<string | null>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const here = pageOf();
