@@ -3,9 +3,9 @@ import { describe, expect, it } from "vitest";
 import { planTriageWrite, triageError } from "./issue-triage.ts";
 
 const now = new Date("2026-10-13T12:00:00Z");
-const fresh = { id: "a", status: "new", priority: "none", closeReason: null, duplicateOf: null } as const;
-const closed = { id: "a", status: "closed", priority: "none", closeReason: "wont_fix", duplicateOf: null } as const;
-const merged = { id: "a", status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "b" } as const;
+const fresh = { id: "a", status: "new", priority: "none", closeReason: null, duplicateOf: null, assigneeId: null } as const;
+const closed = { id: "a", status: "closed", priority: "none", closeReason: "wont_fix", duplicateOf: null, assigneeId: null } as const;
+const merged = { id: "a", status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "b", assigneeId: null } as const;
 
 describe("triageError", () => {
   it("accepts ordinary status and priority changes", () => {
@@ -45,9 +45,19 @@ describe("triageError", () => {
 describe("planTriageWrite", () => {
   it("writes the new status with an event and stamps when it changed", () => {
     expect(planTriageWrite(fresh, { status: "open" }, now)).toEqual({
-      values: { status: "open", priority: "none", closeReason: null, duplicateOf: null, statusChangedAt: now },
+      values: { status: "open", priority: "none", closeReason: null, duplicateOf: null, assigneeId: null, statusChangedAt: now },
       events: [{ kind: "status", from: "new", to: "open" }],
     });
+  });
+
+  it("writes assignee changes with an assignee event", () => {
+    const assigned = planTriageWrite(fresh, { assigneeId: "user-1" }, now);
+    expect(assigned).toEqual({
+      values: { status: "new", priority: "none", closeReason: null, duplicateOf: null, assigneeId: "user-1" },
+      events: [{ kind: "assignee", from: null, to: "user-1" }],
+    });
+    const unassigned = planTriageWrite({ ...fresh, assigneeId: "user-1" }, { assigneeId: null }, now);
+    expect(unassigned?.events).toEqual([{ kind: "assignee", from: "user-1", to: null }]);
   });
 
   it("logs one event per changed field", () => {
@@ -80,7 +90,7 @@ describe("planTriageWrite", () => {
 
   it("logs a changed reason on an issue that stays closed", () => {
     expect(planTriageWrite(closed, { closeReason: "spam" }, now)).toEqual({
-      values: { status: "closed", priority: "none", closeReason: "spam", duplicateOf: null },
+      values: { status: "closed", priority: "none", closeReason: "spam", duplicateOf: null, assigneeId: null },
       events: [{ kind: "close_reason", from: "wont_fix", to: "spam" }],
     });
   });
@@ -93,7 +103,14 @@ describe("planTriageWrite", () => {
 
   it("merges: closes as a duplicate pointing at the other report, and logs each change", () => {
     expect(planTriageWrite(fresh, { duplicateOf: "b" }, now)).toEqual({
-      values: { status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "b", statusChangedAt: now },
+      values: {
+        status: "closed",
+        priority: "none",
+        closeReason: "duplicate",
+        duplicateOf: "b",
+        assigneeId: null,
+        statusChangedAt: now,
+      },
       events: [
         { kind: "status", from: "new", to: "closed" },
         { kind: "close_reason", from: null, to: "duplicate" },

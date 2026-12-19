@@ -44,6 +44,7 @@ jobs:
   # frameworks test: a push runs it only when the push changed its files.
   scope:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     # paths-filter lists a pull request's files through the API
     permissions:
       contents: read
@@ -421,6 +422,7 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
       cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
