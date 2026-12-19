@@ -39,6 +39,7 @@ import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { planForProductId, type DodoSettings } from "../lib/dodo.ts";
 import { requireBilling } from "../lib/billing.ts";
+import { sendResolutionEmailsForMoves } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
 import type { DestinationRecord, SubscriptionChange } from "../store/types.ts";
@@ -167,6 +168,7 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "github"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "github" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
       return c.json({ received: true });
     } catch (err) {
@@ -307,6 +309,7 @@ export const linearWebhook = new Hono<AppEnv>().post("/linear", async (c) => {
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "linear"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "linear" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
       return c.json({ received: true });
     } catch (err) {
@@ -380,6 +383,7 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "shortcut"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "shortcut" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync shortcut story ${storyId}'s status:`, err);
@@ -528,6 +532,7 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "jira"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "jira" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
     return c.json({ received: true });
   } catch (err) {
@@ -591,6 +596,7 @@ export const gitlabWebhook = new Hono<AppEnv>().post("/gitlab/:connectionId", as
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "gitlab"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "gitlab" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
     return c.json({ received: true });
   } catch (err) {
@@ -661,6 +667,7 @@ export const clickupWebhook = new Hono<AppEnv>().post("/clickup/:connectionId/:p
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "clickup"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "clickup" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync clickup task ${event.taskId}'s status:`, err);
@@ -725,6 +732,7 @@ export const trelloWebhook = new Hono<AppEnv>()
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "trello"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "trello" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync trello card ${event.shortLink}'s status:`, err);

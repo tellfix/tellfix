@@ -158,7 +158,18 @@ function projectsInMemory(): Store["projects"] {
     listForTeams: async (teamIds) =>
       rows.filter((p) => teamIds.includes(p.teamId)).map((p) => ({ ...p, issueCount: 0, featureRequestCount: 0 })),
     create: async (input) => {
-      const row = { ...input, allowedApps: input.allowedApps ?? [], sentryOrg: null, aiKey: null, id: crypto.randomUUID(), createdAt: new Date() };
+      const row: ProjectRecord = {
+        ...input,
+        allowedApps: input.allowedApps ?? [],
+        sentryOrg: null,
+        aiKey: null,
+        emailCapture: input.emailCapture ?? "off",
+        sendReceiptEmail: input.sendReceiptEmail ?? false,
+        sendResolutionEmail: input.sendResolutionEmail ?? false,
+        teamAlertEmails: input.teamAlertEmails ?? [],
+        id: crypto.randomUUID(),
+        createdAt: new Date(),
+      };
       rows.unshift(row);
       return row;
     },
@@ -167,6 +178,8 @@ function projectsInMemory(): Store["projects"] {
     update: async () => null,
     recordInstallSignal: async () => {},
     delete: async () => {},
+    isEmailUnsubscribed: async () => false,
+    unsubscribeEmail: async () => {},
   };
 }
 
