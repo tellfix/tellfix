@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { optInChoice, takeOptInLink } from "@tellfix/core";
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import type { Position } from "./lib/position.ts";
@@ -52,6 +52,8 @@ export interface TellfixWidgetProps {
   components?: WidgetComponents;
   /** A line under each panel's title, such as "Reporting to Acme staging". */
   caption?: string;
+  /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
+  emailCapture?: EmailCaptureMode;
 }
 
 /**
@@ -72,6 +74,7 @@ export function TellfixWidget({
   draggable = true,
   components,
   caption,
+  emailCapture,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
   const host = useShadowHost(theme, { id: TELLFIX_HOST_ID });
@@ -104,9 +107,9 @@ export function TellfixWidget({
   const [wanted, setWanted] = useState(false);
   if (!wanted && (launcher || isOpen)) setWanted(true);
 
-  const shown = useShown(tellfix);
+  const access = useAccess(tellfix);
 
-  if (!tellfix || !host || !wanted || !shown) return null;
+  if (!tellfix || !host || !wanted || !access.show) return null;
   return createPortal(
     <Suspense fallback={null}>
       <WidgetUi
@@ -120,33 +123,44 @@ export function TellfixWidget({
         draggable={draggable}
         components={components}
         caption={caption}
+        emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+        reviewerEmail={access.reviewerEmail}
       />
     </Suspense>,
     host.container,
   );
 }
 
-/** Whether this page view gets the widget at all. A project can be for
- *  review-link visitors only, which only the transport's access check knows.
- *  Until it answers, the widget shows, as it did before review links, unless
- *  the transport says to hold it back (a project that hid it last time, so a
- *  link-only site's launcher doesn't flash up and vanish on every page). The
- *  transport answers yes when it can't find out. */
-function useShown(tellfix: Tellfix | null): boolean {
-  const [answer, setAnswer] = useState<{ for: Tellfix; show: boolean } | null>(null);
+/** Whether this page view gets the widget, and what the project's access
+ *  check says about email capture and any verified review link. */
+function useAccess(tellfix: Tellfix | null): {
+  show: boolean;
+  emailCapture?: EmailCaptureMode;
+  reviewerEmail?: string;
+} {
+  const [answer, setAnswer] = useState<{
+    for: Tellfix;
+    show: boolean;
+    emailCapture?: EmailCaptureMode;
+    reviewerEmail?: string;
+  } | null>(null);
   useEffect(() => {
     if (!tellfix) return;
     let current = true;
-    void tellfix.access().then(({ show }) => {
-      if (current) setAnswer({ for: tellfix, show });
+    void tellfix.access().then(({ show, emailCapture, reviewer }) => {
+      if (current) {
+        setAnswer({ for: tellfix, show, emailCapture, reviewerEmail: reviewer?.email });
+      }
     });
     return () => {
       current = false;
     };
   }, [tellfix]);
-  if (!tellfix) return false;
-  if (answer?.for === tellfix) return answer.show;
-  return !tellfix.holdForAccess();
+  if (!tellfix) return { show: false };
+  if (answer?.for === tellfix) {
+    return { show: answer.show, emailCapture: answer.emailCapture, reviewerEmail: answer.reviewerEmail };
+  }
+  return { show: !tellfix.holdForAccess() };
 }
 
 const optedOutOnServer = () => false;
