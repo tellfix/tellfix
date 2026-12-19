@@ -12,6 +12,10 @@ export interface DismissRegistry {
 
 export const DismissContext = createContext<DismissRegistry | null>(null);
 
+/** True while a form stays mounted inside a `[hidden]` wrapper (for example,
+ *  during submitting or retryable error states). */
+export const FormHiddenContext = createContext(false);
+
 let nextLayerId = 1;
 
 /**

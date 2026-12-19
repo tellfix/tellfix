@@ -16,13 +16,18 @@ const transport: Transport = {
     return { id: `r${reports.length}` };
   },
 };
-// jsdom has no mic: this one is granted at once and hands back a clip.
+// jsdom has no mic: by default this one is granted at once and hands back a clip.
+const defaultStartAudio = () =>
+  Promise.resolve({
+    stream: { getAudioTracks: () => [], getTracks: () => [] },
+    stop: async () => new Blob(["voice"], { type: "audio/webm" }),
+  });
+let startAudioImpl: () => Promise<{
+  stream: { getAudioTracks: () => unknown[]; getTracks: () => unknown[] };
+  stop: () => Promise<Blob>;
+}> = defaultStartAudio;
 vi.mock("../../packages/core/src/audio.ts", () => ({
-  startAudioRecording: () =>
-    Promise.resolve({
-      stream: { getAudioTracks: () => [], getTracks: () => [] },
-      stop: async () => new Blob(["voice"], { type: "audio/webm" }),
-    }),
+  startAudioRecording: () => startAudioImpl(),
 }));
 
 // jsdom can't rasterise: the screenshot fails at once, and the comment goes
@@ -100,6 +105,7 @@ function render(forAgent: boolean) {
 }
 
 afterEach(() => {
+  startAudioImpl = defaultStartAudio;
   act(() => root.unmount());
   container.remove();
   page.remove();
@@ -243,5 +249,246 @@ describe("comment mode", () => {
     expect(container.querySelector("output")?.textContent).toBe("closed");
     act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
     expect(pageClicks).toBe(1);
+  });
+
+  it("enables modal dialog attributes and traps Tab / Shift+Tab inside Popover while picked", async () => {
+    await startCommenting();
+    const host = document.getElementById("tellfix-widget")!;
+    expect(host.getAttribute("role")).toBeNull();
+    expect(host.getAttribute("aria-modal")).toBeNull();
+
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+
+    expect(host.getAttribute("role")).toBe("dialog");
+    expect(host.getAttribute("aria-modal")).toBe("true");
+
+    const closeBtn = findButton("Pick something else")!;
+    const textarea = inWidget("textarea") as HTMLTextAreaElement;
+    act(() => typeInto(textarea, "Check focus trap"));
+    const sendBtn = findButton("Send comment")!;
+    expect(sendBtn.disabled).toBe(false);
+
+    // Tab from the last tabbable control wraps to the first inside Popover
+    act(() => sendBtn.focus());
+    expect(shadow()?.activeElement).toBe(sendBtn);
+    act(() => {
+      sendBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }));
+    });
+    expect(shadow()?.activeElement).toBe(closeBtn);
+
+    // Shift+Tab from the first tabbable control wraps to the last inside Popover
+    act(() => {
+      closeBtn.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, composed: true, cancelable: true }),
+      );
+    });
+    expect(shadow()?.activeElement).toBe(sendBtn);
+
+    // Returning to picking clears modal attributes
+    act(() => closeBtn.click());
+    await settle();
+    expect(host.getAttribute("role")).toBeNull();
+    expect(host.getAttribute("aria-modal")).toBeNull();
+  });
+
+  it("blocks outside clicks behind Popover from reaching host elements and returns to picking", async () => {
+    await startCommenting();
+    const buy = page.querySelector<HTMLButtonElement>("#buy")!;
+    act(() => buy.click());
+    await settle();
+
+    // Clicking the transparent click-shield returns to picking without clicking the host
+    const backdrop = inWidget("[data-tellfix-backdrop]")!;
+    expect(backdrop).not.toBeNull();
+    act(() => backdrop.click());
+    await settle();
+    expect(pageClicks).toBe(0);
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(findButton("Stop commenting")).toBeDefined();
+
+    // Re-pick and click directly on the host button: still zero host clicks, returns to picking
+    act(() => buy.click());
+    await settle();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+    act(() => buy.click());
+    await settle();
+    expect(pageClicks).toBe(0);
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(findButton("Stop commenting")).toBeDefined();
+  });
+
+  it("dismisses Popover before Comment mode on Escape even when focus is outside, and restores focus on unpick", async () => {
+    await startCommenting();
+    const buy = page.querySelector<HTMLButtonElement>("#buy")!;
+    act(() => buy.click());
+    await settle();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+
+    // First Escape closes Popover even when dispatched on window/document.body
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(findButton("Stop commenting")).toBeDefined();
+    // Focus restores to the focusable picked element
+    expect(document.activeElement).toBe(buy);
+
+    // Pick a non-focusable paragraph, then Escape: falls back to PickBar control
+    const total = page.querySelector<HTMLElement>("#total")!;
+    act(() => total.click());
+    await settle();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+    await press(document.body, "Escape");
+    await settle();
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(shadow()?.activeElement).toBe(findButton("Stop commenting"));
+
+    // Second Escape closes Comment mode
+    await press(document.body, "Escape");
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+  });
+
+  it("cancels a pending microphone permission request when sending via click or Ctrl+Enter", async () => {
+    const runCase = async (submitWithKey: boolean) => {
+      let resolveMic!: (rec: {
+        stream: { getAudioTracks: () => unknown[]; getTracks: () => unknown[] };
+        stop: () => Promise<Blob>;
+      }) => void;
+      const stop = vi.fn(async () => new Blob(["late"], { type: "audio/webm" }));
+      startAudioImpl = () =>
+        new Promise((resolve) => {
+          resolveMic = resolve;
+        });
+
+      await startCommenting();
+      act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+      await settle();
+
+      act(() => findButton("Record a voice note")?.click());
+      await settle();
+      expect(inWidget('[role="dialog"]')?.textContent).toContain("Waiting for the microphone");
+
+      const textarea = inWidget("textarea") as HTMLTextAreaElement;
+      act(() => typeInto(textarea, "Typed while mic prompt is open"));
+
+      if (submitWithKey) {
+        act(() => {
+          textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+        });
+      } else {
+        act(() => findButton("Send comment")?.click());
+      }
+      await settle();
+
+      // Late mic permission grant must be stopped immediately
+      await act(async () => {
+        resolveMic({ stream: { getAudioTracks: () => [], getTracks: () => [] }, stop });
+        await Promise.resolve();
+      });
+      expect(stop).toHaveBeenCalledTimes(1);
+
+      act(() => findButton("Stop commenting")?.click());
+      await settle();
+    };
+
+    await runCase(false);
+    await runCase(true);
+  });
+
+  it("measures tall PinCard before placing near the bottom edge and closes it on Escape or outside pointerdown", async () => {
+    const origInnerHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 600, configurable: true });
+    const origGetRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.getAttribute("role") === "dialog") {
+        return { left: 0, top: 0, width: 288, height: 320, right: 288, bottom: 320, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+      }
+      return origGetRect.call(this);
+    };
+
+    try {
+      const total = page.querySelector<HTMLElement>("#total")!;
+      total.getBoundingClientRect = () =>
+        ({ left: 100, top: 520, width: 300, height: 24, right: 400, bottom: 544, x: 100, y: 520 }) as DOMRect;
+
+      await startCommenting();
+      const range = document.createRange();
+      range.setStart(total.firstChild!, 0);
+      range.setEnd(total.firstChild!, 12);
+      window.getSelection()?.addRange(range);
+      act(() => total.click());
+      await settle();
+
+      const textarea = inWidget("textarea") as HTMLTextAreaElement;
+      act(() => typeInto(textarea, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5"));
+      act(() => findButton("Send comment")?.click());
+      await settle();
+
+      act(() => findButton("Stop commenting")?.click());
+      await settle();
+
+      const pin = findButton("Comment 1:")!;
+      expect(pin).toBeDefined();
+      act(() => pin.click());
+      await settle();
+
+      const card = inWidget('[role="dialog"]')!;
+      expect(card).not.toBeNull();
+      const top = Number(card.style.top.replace(/px$/, ""));
+      expect(top).toBeGreaterThanOrEqual(8);
+      expect(top + 320).toBeLessThanOrEqual(600 - 8);
+
+      // Escape from outside the card closes it via useDismissLayer and restores focus to the pin
+      await press(document.body, "Escape");
+      await settle();
+      expect(inWidget('[role="dialog"]')).toBeNull();
+      expect(shadow()?.activeElement).toBe(pin);
+
+      // Re-open and close via outside pointerdown
+      act(() => pin.click());
+      await settle();
+      expect(inWidget('[role="dialog"]')).not.toBeNull();
+      act(() => {
+        document.body.dispatchEvent(new Event("pointerdown", { bubbles: true, composed: true }));
+      });
+      await settle();
+      expect(inWidget('[role="dialog"]')).toBeNull();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origGetRect;
+      Object.defineProperty(window, "innerHeight", { value: origInnerHeight, configurable: true });
+    }
+  });
+
+  it("applies standard focus-visible ring classes to all interactive buttons in CommentOverlay and CommentPins", async () => {
+    const assertFocusRing = (btn: HTMLButtonElement | undefined, name: string) => {
+      expect(btn, `expected button "${name}"`).toBeDefined();
+      expect(btn!.className).toContain("outline-none");
+      expect(btn!.className).toContain("focus-visible:ring-[3px]");
+      expect(btn!.className).toContain("focus-visible:ring-focus");
+    };
+
+    await startCommenting();
+    assertFocusRing(findButton("Stop commenting"), "PickBar X");
+
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    assertFocusRing(findButton("Pick something else"), "Popover X");
+    assertFocusRing(findButton("Send comment"), "Popover Send comment");
+
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Ring check"));
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    assertFocusRing(findButton("Stop commenting"), "PickBar Done");
+
+    act(() => findButton("Stop commenting")?.click());
+    await settle();
+    const pin = findButton("Comment 1: Ring check");
+    assertFocusRing(pin, "Pin button");
+
+    act(() => pin!.click());
+    await settle();
+    assertFocusRing(findButton("Close comment"), "PinCard Close");
+    assertFocusRing(findButton("Remove pin"), "PinCard Remove pin");
   });
 });
