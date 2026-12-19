@@ -1,4 +1,13 @@
-import type { Identity, Importance, IssueKind, PageComment, Region, ReportField, SentryContext } from "@tellfix/shared";
+import type {
+  Identity,
+  Importance,
+  IssueKind,
+  PageComment,
+  Region,
+  ReportField,
+  SentryContext,
+  SlowInteraction,
+} from "@tellfix/shared";
 import { createAnnotations, type Annotations } from "./annotate.ts";
 import { pointAt, type CommentTarget, type Pointed } from "./comment.ts";
 import { bakeMarks, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
@@ -153,6 +162,10 @@ interface DraftContext {
    *  default now) and gives a reader for them, or undefined when the
    *  instance keeps no trail. */
   trail?(until?: number): (() => TrailSnapshot) | undefined;
+  /** Holds the interactions the page was slow to answer that were over by
+   *  `until` (epoch ms, default now) and gives a reader for them, or
+   *  undefined when the instance keeps none. */
+  slowInteractions?(until?: number): (() => SlowInteraction[] | undefined) | undefined;
   /** The page's Sentry ids right now, if it runs Sentry. */
   sentry?(): SentryContext | undefined;
   /** Called with each report the transport accepted, to file it in Sentry's
@@ -224,10 +237,14 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  Sentry saw before the user started reporting, not one the composer
    *  itself causes. Null until then. */
   let heldSentry: SentryContext | undefined | null = null;
-  /** Hold the trail and the Sentry ids as they are now. */
+  /** The slow interactions held at `until`, like the trail: the user's
+   *  clicks on a janky page while they write can't push the bug's out. */
+  let heldSlow: (() => SlowInteraction[] | undefined) | undefined | null = null;
+  /** Hold the trail, the slow interactions and the Sentry ids as they are now. */
   const holdPage = () => {
     until = Date.now();
     held = ctx.trail?.(until);
+    heldSlow = ctx.slowInteractions?.(until);
     heldSentry = readSentryIds();
   };
   const readSentryIds = (): SentryContext | undefined => {
@@ -337,6 +354,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
         trail: feature ? undefined : (held === null ? ctx.trail?.() : held)?.(),
+        slowInteractions: feature ? undefined : (heldSlow === null ? ctx.slowInteractions?.() : heldSlow)?.(),
         identity,
         fields: ctx.fields(),
         selector: region?.selector,
@@ -557,6 +575,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       sent = null;
       until = null;
       held = null;
+      heldSlow = null;
       heldSentry = null;
       // an abandoned recording must release the mic and the DOM observers
       const rec = recording;

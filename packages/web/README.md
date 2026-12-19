@@ -90,7 +90,7 @@ Call it once, when your app starts. The handle works at once: `init()`
 fetches the widget's code as a chunk of its own, and calls made before it has
 arrived are kept and run in order. Reports go to Tellfix Cloud; `endpoint` sends them to another address. The rest of
 what the engine takes (`privacy`, `beforeSend`, `onSubmitted`, `consoleErrors`,
-`trail`, `sentry`, `sentryFeedback`, `recording`, `screenshot`, `loader`) goes in the same object: see the
+`trail`, `slowInteractions`, `sentry`, `sentryFeedback`, `recording`, `screenshot`, `loader`) goes in the same object: see the
 [install guides](https://tellfix.app/install).
 
 Bug reports carry the page's console errors and warnings, uncaught errors and
@@ -98,6 +98,13 @@ unhandled rejections from the moment `init()` runs. For the ones from before,
 paste the one-line snippet from
 [Errors from before the widget loads](https://tellfix.app/install/html) as the
 first thing in your HTML's `<head>`: `init()` reads what it kept.
+
+Bug reports also carry the page's last 10 slow interactions: each click or key
+press it took 200 ms or more to answer, with the element's CSS path, how long
+it took and when, so "it froze when I clicked Save" comes with evidence. They
+come from the browser's Event Timing API, which also keeps the ones from
+before `init()` ran; Safari has none, and sends none. `slowInteractions: false`
+turns it off.
 
 On a server there is no page, so `init()` returns a handle that does nothing.
 Code that runs in both places (a Nuxt plugin, a SvelteKit layout) can call it

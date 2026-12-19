@@ -11,21 +11,27 @@ import {
   formatPayload,
   relativeClock,
   requestRows,
+  slowInteractionRows,
   type ConsoleRow,
   type RequestRow,
+  type SlowInteractionRow,
 } from "../lib/trail";
 import { cn } from "../lib/utils";
 import { Eyebrow } from "./Eyebrow";
 
-type FilterTab = "all" | "errors" | "failed";
+type FilterTab = "all" | "errors" | "failed" | "slow";
 type InspectTab = "headers" | "request" | "response";
 
 type TrailItem =
   | { kind: "console"; key: string; at?: number; row: ConsoleRow }
-  | { kind: "request"; key: string; at: number; row: RequestRow };
+  | { kind: "request"; key: string; at: number; row: RequestRow }
+  | { kind: "slow"; key: string; at: number; row: SlowInteractionRow };
 
 export interface IssueTrailProps {
   metadata: CapturedMetadata;
+  /** The report's ISO time: how long before it each slow interaction was,
+   *  for a report without a replay to set the clock. */
+  reportedAt?: string;
   /** Recording start epoch ms from SessionReplay, when a replay is present. */
   replayStart?: number;
   /** Current playback offset in ms from recording start. */
@@ -53,6 +59,13 @@ function matchesQuery(item: TrailItem, needle: string): boolean {
     return (
       item.row.text.toLowerCase().includes(needle) ||
       item.row.level.toLowerCase().includes(needle)
+    );
+  }
+  if (item.kind === "slow") {
+    return (
+      "slow".includes(needle) ||
+      item.row.kind.toLowerCase().includes(needle) ||
+      Boolean(item.row.target?.toLowerCase().includes(needle))
     );
   }
   const { row } = item;
@@ -186,12 +199,13 @@ function RequestDetails({ row }: { row: RequestRow }) {
   );
 }
 
-/** The page's console messages and requests from just before the report:
- *  searchable, filterable, synced with SessionReplay, and expandable inline
- *  when opt-in redacted request payloads are present. */
-export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueTrailProps) {
+/** The page's console messages, requests and slow interactions from just
+ *  before the report: searchable, filterable, synced with SessionReplay, and
+ *  expandable inline when opt-in redacted request payloads are present. */
+export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSeek }: IssueTrailProps) {
   const { errors, others } = useMemo(() => consoleRows(metadata), [metadata]);
   const requests = useMemo(() => requestRows(metadata), [metadata]);
+  const slow = useMemo(() => slowInteractionRows(metadata, reportedAt), [metadata, reportedAt]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterTab>("all");
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
@@ -211,10 +225,16 @@ export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueT
       at: row.at,
       row,
     }));
-    return [...allConsole, ...allRequests].sort(
+    const allSlow: TrailItem[] = slow.map((row, i) => ({
+      kind: "slow",
+      key: `s-${i}-${row.at}`,
+      at: row.at,
+      row,
+    }));
+    return [...allConsole, ...allRequests, ...allSlow].sort(
       (a, b) => (a.at ?? Number.NEGATIVE_INFINITY) - (b.at ?? Number.NEGATIVE_INFINITY),
     );
-  }, [errors, others, requests]);
+  }, [errors, others, requests, slow]);
 
   const needle = query.trim().toLowerCase();
   const visible = useMemo(
@@ -222,6 +242,7 @@ export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueT
       items.filter((item) => {
         if (filter === "errors" && !(item.kind === "console" && item.row.level === "error")) return false;
         if (filter === "failed" && !(item.kind === "request" && item.row.failed)) return false;
+        if (filter === "slow" && item.kind !== "slow") return false;
         return matchesQuery(item, needle);
       }),
     [items, filter, needle],
@@ -281,6 +302,8 @@ export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueT
             { key: "all", label: "All" },
             { key: "errors", label: `Errors · ${errors.length}` },
             { key: "failed", label: `Failed · ${failedCount}` },
+            // Only reports that carry them; most pages have none.
+            ...(slow.length > 0 ? [{ key: "slow", label: `Slow · ${slow.length}` } as const] : []),
           ] as const
         ).map((tab) => {
           const active = filter === tab.key;
@@ -354,6 +377,43 @@ export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueT
                     >
                       {content}
                     </div>
+                  )}
+                </li>
+              );
+            }
+
+            if (item.kind === "slow") {
+              const { row } = item;
+              const content = (
+                <>
+                  {clock !== undefined && <span className="shrink-0 tabular-nums text-muted">{clock}</span>}
+                  <span className="shrink-0 font-bold text-muted">slow</span>
+                  <span className="min-w-0 flex-1 truncate text-default" title={row.target}>
+                    {row.kind}
+                    {row.target && <span className="text-muted"> on {row.target}</span>}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-muted">
+                    {row.took}
+                    {clock === undefined && row.before && <> · {row.before}</>}
+                  </span>
+                </>
+              );
+              const rowClass = cn(
+                "flex w-full items-baseline gap-2 rounded-lg px-2.5 py-2 text-left text-xs leading-relaxed",
+                isActive && "bg-interactive-hover",
+              );
+              return (
+                <li key={item.key} data-active={isActive ? "true" : undefined}>
+                  {onSeek ? (
+                    <button
+                      type="button"
+                      onClick={() => onSeek(row.at)}
+                      className={cn(rowClass, "hover:bg-interactive-hover")}
+                    >
+                      {content}
+                    </button>
+                  ) : (
+                    <div className={rowClass}>{content}</div>
                   )}
                 </li>
               );
