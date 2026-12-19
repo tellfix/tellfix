@@ -170,13 +170,43 @@
   }
 }
 
-.bb-replay__range {
+.bb-replay__scrubber {
+  position: relative;
   flex: 1;
+  display: flex;
+  align-items: center;
   min-width: 0;
+}
+
+.bb-replay__range {
   width: 100%;
   accent-color: var(--bb-replay-accent);
   /* A sideways drag scrubs at once; an up-and-down one still scrolls the page. */
   touch-action: pan-y;
+}
+
+.bb-replay__markers {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.bb-replay__marker {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 2px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: var(--bb-replay-muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.bb-replay__marker--error {
+  background: var(--bb-replay-error-fg);
 }
 
 /* Too narrow for the timeline beside every control (a phone): the timeline
@@ -187,7 +217,7 @@
     row-gap: 4px;
   }
 
-  .bb-replay__range {
+  .bb-replay__scrubber {
     order: -1;
     flex-basis: 100%;
   }

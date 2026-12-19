@@ -28,10 +28,11 @@ export interface TellfixOptions {
   consoleErrors?: boolean | ErrorLog;
   /** Keep the page's recent console messages (errors and warnings, unless
    *  asked for every level) and the requests it makes (method, address,
-   *  status and time, never headers or bodies), each with its time, for bug
-   *  reports. Default true. False keeps neither; `consoleErrors: false`
-   *  leaves the console alone here too. Or a trail from `captureTrail()`
-   *  started earlier; the engine then owns it and stops it on `destroy()`. */
+   *  status and time; headers and text bodies only when `capturePayloads` is
+   *  opted in), each with its time, for bug reports. Default true. False keeps
+   *  neither; `consoleErrors: false` leaves the console alone here too. Or a
+   *  trail from `captureTrail()` started earlier; the engine then owns it and
+   *  stops it on `destroy()`. */
   trail?: boolean | TrailOptions | Trail;
   /** Where a bug report's Sentry ids (last error event, replay, trace) come
    *  from, read when the page is captured. Your Sentry namespace (`import *

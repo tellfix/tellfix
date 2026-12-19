@@ -1,7 +1,7 @@
-import { act } from "react";
+import { act, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionReplay } from "./SessionReplay.tsx";
+import { SessionReplay, type SessionReplayHandle, type SessionReplayMeta } from "./SessionReplay.tsx";
 
 // jsdom can't run a real Replayer; this one only has to exist and answer the
 // few calls the player makes. Created by hand, so a test can hold it back.
@@ -226,6 +226,44 @@ describe("SessionReplay", () => {
       range()?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2 }));
     });
     expect(replayers.calls).toEqual([]);
+  });
+
+  it("reports metadata, emits time changes, exposes imperative seek, and seeks when clicking a marker", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    const handle = createRef<SessionReplayHandle>();
+    let meta: SessionReplayMeta | null = null;
+    const times: number[] = [];
+
+    act(() =>
+      root.render(
+        <SessionReplay
+          ref={handle}
+          url="/a.json"
+          vw={800}
+          vh={600}
+          onMeta={(m) => (meta = m)}
+          onTimeChange={(ms) => times.push(ms)}
+          markers={[{ at: 400, label: "POST /api/checkout (500)" }]}
+        />,
+      ),
+    );
+    await settle();
+    expect(meta).toEqual({ startTime: 0, totalTime: 1000 });
+
+    act(() => handle.current?.seek(250));
+    expect(replayers.calls.at(-1)).toBe("pause 250");
+    expect(times.at(-1)).toBe(250);
+
+    // Clamping negative and overflow values
+    act(() => handle.current?.seek(-100));
+    expect(replayers.calls.at(-1)).toBe("pause 0");
+
+    const marker = container.querySelector<HTMLButtonElement>(".bb-replay__marker--error");
+    expect(marker?.getAttribute("aria-label")).toBe("POST /api/checkout (500)");
+    expect(marker?.style.left).toBe("40%");
+    act(() => marker?.click());
+    expect(replayers.calls.at(-1)).toBe("pause 400");
+    expect(times.at(-1)).toBe(400);
   });
 
   it("cycles playback speed and keeps voice playbackRate synchronized", async () => {
