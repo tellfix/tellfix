@@ -1,6 +1,6 @@
 {
     "name": "tellfix/wordpress-plugin",
-    "description": "The Tellfix WordPress plugin's development tools: its unit tests.",
+    "description": "The Tellfix WordPress plugin's development tools: its PHP lint and unit tests.",
     "type": "wordpress-plugin",
     "license": "GPL-2.0-or-later",
     "require": {
@@ -11,6 +11,7 @@
         "phpunit/phpunit": "^9.6"
     },
     "scripts": {
+        "lint": "find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l",
         "test": "phpunit"
     },
     "config": {
