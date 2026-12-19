@@ -26,6 +26,7 @@ const micStop = vi.hoisted(() => ({ hangs: false, empty: false }));
 const micControls = vi.hoisted(() => ({
   pause: vi.fn(),
   resume: vi.fn(),
+  stops: 0,
   gate: Promise.resolve() as Promise<void>,
 }));
 
@@ -40,7 +41,7 @@ vi.mock("./audio.ts", () => ({
       pause: micControls.pause,
       resume: micControls.resume,
       stop: () =>
-        micStop.hangs
+        ++micControls.stops && micStop.hangs
           ? new Promise<Blob>(() => {})
           : Promise.resolve(micStop.empty ? new Blob() : new Blob(["voice"], { type: "audio/webm" })),
     }));
@@ -408,6 +409,110 @@ describe("pause and resume", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("snapshots the page again on resume when it dropped events while paused, on the replay's timeline", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    let emit: ((e: { type: number; timestamp: number }) => void) | undefined;
+    const takeFullSnapshot = vi.fn(() => {
+      // rrweb emits a Meta and a FullSnapshot of the page as it is now
+      emit?.({ type: 4, timestamp: Date.now() });
+      emit?.({ type: 2, timestamp: Date.now() });
+    });
+    record.mockImplementationOnce(((options: { emit: (e: { type: number; timestamp: number }) => void }) => {
+      emit = options.emit;
+      return stopRecorder;
+    }) as unknown as () => typeof stopRecorder);
+    const withSnapshot = Object.assign(record, { takeFullSnapshot });
+    try {
+      const rec = startSessionRecording();
+      await vi.advanceTimersByTimeAsync(0);
+      emit?.({ type: 4, timestamp: 10_000 });
+      emit?.({ type: 2, timestamp: 10_000 });
+
+      // a pause and resume with nothing dropped needs no new snapshot
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(100);
+      rec.resume();
+      expect(takeFullSnapshot).not.toHaveBeenCalled();
+
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(1_000);
+      // a modal opened while paused: a mutation the log never gets
+      emit?.({ type: 3, timestamp: 11_100 });
+      rec.resume();
+      expect(takeFullSnapshot).toHaveBeenCalledExactlyOnceWith(true);
+
+      vi.useRealTimers();
+      const { session } = await rec.stop();
+      const payload = JSON.parse(await readText(session)) as { events: { type: number; timestamp: number }[] };
+      // the new snapshot sits 1.1 s of paused time earlier, right where the replay left off
+      expect(payload.events).toEqual([
+        { type: 4, timestamp: 10_000 },
+        { type: 2, timestamp: 10_000 },
+        { type: 4, timestamp: 10_000 },
+        { type: 2, timestamp: 10_000 },
+      ]);
+    } finally {
+      Reflect.deleteProperty(withSnapshot, "takeFullSnapshot");
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts the replay's timeline where a pause began when rrweb loads during it", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    let open = () => {};
+    recorderGate = new Promise((r) => (open = r));
+    let emit: ((e: { type: number; timestamp: number }) => void) | undefined;
+    const takeFullSnapshot = vi.fn(() => {
+      emit?.({ type: 4, timestamp: Date.now() });
+      emit?.({ type: 2, timestamp: Date.now() });
+    });
+    record.mockImplementationOnce(((options: { emit: (e: { type: number; timestamp: number }) => void }) => {
+      emit = options.emit;
+      // rrweb's own first snapshot, made while paused: dropped
+      options.emit({ type: 4, timestamp: Date.now() });
+      options.emit({ type: 2, timestamp: Date.now() });
+      return stopRecorder;
+    }) as unknown as () => typeof stopRecorder);
+    const withSnapshot = Object.assign(record, { takeFullSnapshot });
+    try {
+      const rec = startSessionRecording();
+      await vi.advanceTimersByTimeAsync(500);
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(1_500);
+      open();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(3_000);
+      rec.resume();
+      // without this the log would have no full snapshot, and nothing to replay
+      expect(takeFullSnapshot).toHaveBeenCalledOnce();
+
+      vi.useRealTimers();
+      const { session } = await rec.stop();
+      const payload = JSON.parse(await readText(session)) as {
+        events: { type: number; timestamp: number }[];
+        audioOffsetMs?: number;
+      };
+      // paused at 1.5 s for 4.5 s: the replay starts at 1.5 s, and so did the mic
+      expect(payload.events.map((e) => e.timestamp)).toEqual([1_500, 1_500]);
+      expect(payload.audioOffsetMs).toBe(0);
+    } finally {
+      recorderGate = Promise.resolve();
+      Reflect.deleteProperty(withSnapshot, "takeFullSnapshot");
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the mic go when a paused recording is stopped", async () => {
+    micControls.stops = 0;
+    const rec = startSessionRecording();
+    await micUp();
+    rec.pause();
+    await rec.stop();
+    expect(micControls.stops).toBe(1);
   });
 
   it("pauses the mic immediately when paused before mic permission resolves", async () => {

@@ -142,6 +142,15 @@ describe("startAudioRecording", () => {
     expect(trackStop).toHaveBeenCalledOnce();
   });
 
+  it("lets the mic go when stopped while paused, so the browser's recording light goes off", async () => {
+    stubMedia();
+    const rec = await startAudioRecording();
+    rec.pause();
+    await rec.stop();
+    expect(FakeRecorder.last?.stops).toBe(1);
+    expect(trackStop).toHaveBeenCalledOnce();
+  });
+
   it("falls back to audio/mp4 on Safari and preserves codec-qualified recorder mimeType", async () => {
     stubMedia();
     FakeRecorder.isTypeSupported = (mime) => mime === "audio/mp4";

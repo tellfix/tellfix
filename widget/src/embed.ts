@@ -1,5 +1,6 @@
 import {
   captureErrors,
+  captureShortcut,
   captureTrail,
   optInChoice,
   shortcutModePreference,
@@ -26,7 +27,6 @@ import {
   TELLFIX_HOST_ID,
   type ShadowHost,
 } from "./lib/shadow-host.ts";
-import { isEditableEvent, matchCaptureShortcut } from "./lib/shortcuts.ts";
 import { applyTheme } from "./lib/theme.ts";
 import { createVanillaLauncher, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
 import type { StartMode } from "./lib/widget-store.ts";
@@ -316,20 +316,16 @@ function boot() {
     syncLauncher();
   });
 
+  // Alt+Shift+F, S and R before the UI has loaded (it listens itself once
+  // it has), as long as the user can see the widget at all and hasn't turned
+  // shortcuts off: off from the tag or from the user is off.
   const onKeyDown = (e: KeyboardEvent) => {
-    if (widget || !booted?.shown) return;
-    const action = matchCaptureShortcut(e);
-    if (!action || isEditableEvent(e)) return;
-    if (action === "open") {
-      e.preventDefault();
-      api.open();
-    } else if (action === "screenshot") {
-      e.preventDefault();
-      api.start("screenshot");
-    } else if (action === "record" && typeof MutationObserver !== "undefined") {
-      e.preventDefault();
-      api.start("record");
-    }
+    if (widget || !booted?.shown || (config.optIn && !optIn.isEnabled())) return;
+    const action = captureShortcut(e, shortcuts.get());
+    if (!action || (action === "record" && typeof MutationObserver === "undefined")) return;
+    e.preventDefault();
+    if (action === "open") api.open();
+    else api.start(action);
   };
   let stopShortcuts = () => {};
   if (config.shortcuts) {

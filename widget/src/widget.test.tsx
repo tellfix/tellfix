@@ -1518,6 +1518,97 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(findButton("Screenshot")?.getAttribute("title")).toBeNull();
   });
 
+  it("keeps the page-wide shortcuts to the user's mode, before the UI loads and after", async () => {
+    const press = (key: string) => {
+      const e = new KeyboardEvent("keydown", { key: "Ï", code: `Key${key}`, altKey: true, shiftKey: true, cancelable: true });
+      act(() => {
+        window.dispatchEvent(e);
+      });
+      return e;
+    };
+    try {
+      shortcutModePreference().set("off");
+      // a host's own trigger: nothing loads the UI before the first press
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      expect(press("S").defaultPrevented).toBe(false);
+      await uiReady();
+      expect(findButton("Next")).toBeUndefined();
+
+      // Alt mode still has them: they always take Alt+Shift
+      shortcutModePreference().set("alt");
+      expect(press("S").defaultPrevented).toBe(true);
+      await uiReady();
+      expect(findButton("Next")).toBeTruthy();
+      act(() => findButton("Cancel")?.click());
+
+      // and with the UI loaded, off is off there too
+      act(() => shortcutModePreference().set("off"));
+      expect(press("F").defaultPrevented).toBe(false);
+      expect(findButton("Screenshot")).toBeUndefined();
+      act(() => shortcutModePreference().set("single"));
+      press("F");
+      expect(findButton("Screenshot")).toBeTruthy();
+    } finally {
+      act(() => shortcutModePreference().set("single"));
+    }
+  });
+
+  it("brings back a report a host's close() put away, on the shortcut as on the launcher", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <HostControls />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    act(() => findButton("Prefer to type?")?.click());
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Half a thought"));
+    act(() => hostClick("Never mind"));
+    expect(hostSees()).toBe("closed");
+
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Ï", code: "KeyF", altKey: true, shiftKey: true, cancelable: true }),
+      );
+    });
+    expect(hostSees()).toBe("open");
+    expect(shadow()!.querySelector("textarea")?.value).toBe("Half a thought");
+  });
+
+  it("turns every shortcut off when the host does, whatever the user picked", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget shortcuts={false} />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    expect(findButton("Next")).toBeTruthy();
+    // no mode to pick, no hints, and the markup's single keys do nothing
+    expect(findButton("Keyboard shortcuts")).toBeUndefined();
+    expect(findButton("Arrow")?.getAttribute("aria-keyshortcuts")).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", cancelable: true }));
+    });
+    expect(findButton("Arrow")?.getAttribute("aria-pressed")).toBe("false");
+    // the user's own choice is left as it was
+    expect(shortcutModePreference().get()).toBe("single");
+  });
+
   it("cancels an active recording immediately without entering the Finishing screen", async () => {
     vi.stubGlobal("CompressionStream", undefined);
     act(() => {

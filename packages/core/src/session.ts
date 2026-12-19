@@ -63,7 +63,7 @@ export interface SessionRecording {
    *  call more than once: every call gets the same result. */
   stop: () => Promise<SessionCapture>;
   /** Pause the recording: freezes the duration cap, drops rrweb events, and
-   *  pauses the mic until `resume()`. */
+   *  pauses the mic until `resume()`, which snapshots the page afresh. */
   pause: () => void;
   /** Resume a paused recording, shifting subsequent replay timestamps so the
    *  paused interval is omitted from playback. */
@@ -136,15 +136,27 @@ export function startSessionRecording({
   // start with the recorder, not before it: the replay's timeline begins at
   // rrweb's first event, and `audioOffsetMs` is measured against it. A Stop
   // that beats the load never starts the recorder at all.
+  /** rrweb's `record`, once it is recording: a resume takes a fresh full
+   *  snapshot through it. */
+  let rrwebRecord: { takeFullSnapshot?: (isCheckout?: boolean) => void } | null = null;
+  /** An event was dropped while paused: the log no longer describes the page
+   *  as it is, so the resume has to snapshot it again. */
+  let missed = false;
   const recorder = loader.recorder().then(({ record }) => {
     if (stopped) return undefined;
-    startedAt = Date.now();
+    // On the replay's timeline, which leaves paused time out: loaded during
+    // a pause, the replay starts where the pause did.
+    startedAt = (paused && pausedAt !== null ? pausedAt : Date.now()) - totalPausedMs;
+    rrwebRecord = record;
     return record({
       recordCanvas: false,
       collectFonts: false,
       ...rrweb,
       emit(event) {
-        if (paused) return;
+        if (paused) {
+          missed = true;
+          return;
+        }
         if (totalPausedMs > 0 && typeof event.timestamp === "number") {
           event.timestamp -= totalPausedMs;
         }
@@ -218,6 +230,18 @@ export function startSessionRecording({
     timerStartedAt = now;
     timer = setTimeout(fire, remainingMs);
     mic?.resume?.();
+    // What changed on the page while paused never reached the log, and the
+    // events after this would point at nodes the replay hasn't seen (or, if
+    // paused before rrweb loaded, there is no first snapshot at all): start
+    // again from the page as it is now.
+    if (missed && rrwebRecord) {
+      missed = false;
+      try {
+        rrwebRecord.takeFullSnapshot?.(true);
+      } catch {
+        /* rrweb not recording after all: nothing to bring up to date */
+      }
+    }
   };
 
   const ready = recorder.then(() => {});

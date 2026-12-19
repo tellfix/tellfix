@@ -41,3 +41,24 @@ it("records the page but masks rich-text editors and the address's secrets", asy
   for (const typed of ["first draft", "typed later", "pasted words", "abc123"]) expect(log).not.toContain(typed);
   expect(log).toContain("/reset?token=redacted&step=2");
 });
+
+it("snapshots the page again on resume, so what changed while paused is in the replay", async () => {
+  document.body.innerHTML = `<p>before the pause</p>`;
+  const rec = startSessionRecording({ audio: false });
+  await rec.ready;
+  rec.pause();
+  const modal = document.createElement("div");
+  modal.textContent = "opened while paused";
+  document.body.appendChild(modal);
+  await new Promise((r) => setTimeout(r, 20));
+  rec.resume();
+  await new Promise((r) => setTimeout(r, 20));
+  const { events } = JSON.parse(await readText((await rec.stop()).session)) as {
+    events: { type: number }[];
+  };
+
+  // rrweb's EventType.FullSnapshot: the first, and one more after the resume
+  const snapshots = events.filter((e) => e.type === 2);
+  expect(snapshots).toHaveLength(2);
+  expect(JSON.stringify(snapshots[1])).toContain("opened while paused");
+});

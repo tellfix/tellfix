@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   canSessionRecord,
+  captureShortcut,
   type CommentTarget,
   type FixedReports,
   type Tellfix,
@@ -35,7 +36,7 @@ import { panelClass, type Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
-import { isEditableEvent, matchCaptureShortcut } from "./lib/shortcuts.ts";
+import { useShortcutMode } from "./lib/shortcut-mode.ts";
 import { FormHiddenContext, useDismissLayer } from "./lib/use-dismiss-layer.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
@@ -57,7 +58,7 @@ export function App({
   featureRequests,
   commentsForAgent = true,
   draggable = true,
-  shortcuts = true,
+  pageShortcuts = true,
   components = {},
   caption,
   emailCapture = "off",
@@ -79,8 +80,10 @@ export function App({
   commentsForAgent?: boolean;
   /** Whether the end user may drag the launcher to another corner. */
   draggable?: boolean;
-  /** Whether global keyboard shortcuts launch chooser, screenshot, or recording. */
-  shortcuts?: boolean;
+  /** Whether Alt+Shift+F, S and R may open the widget or start a capture
+   *  from the page: false for a user who hasn't opted in. The mode they are
+   *  in (`useShortcutMode`, off when the host says so) decides as well. */
+  pageShortcuts?: boolean;
   /** The host's own screens, in place of ours, step by step. */
   components?: WidgetComponents;
   /** A line under each panel's title: which project reports go to. */
@@ -339,30 +342,35 @@ export function App({
     });
   }, [draft, dispatch, finishRecording]);
 
-  // Global capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S (screenshot),
-  // Alt+Shift+R (record). Active only from idle or choosing, and never while
-  // typing in an editable field or during IME composition.
+  // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
+  // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
+  // the user's). They start a report only from idle or the chooser, and bring
+  // back one a host's close() put away, as the launcher would.
+  const [shortcutMode] = useShortcutMode();
+  const captureMode = pageShortcuts ? shortcutMode : "off";
   useEffect(() => {
-    if (!shortcuts) return;
+    if (captureMode === "off") return;
     const onKeyDown = (e: KeyboardEvent) => {
-      const action = matchCaptureShortcut(e);
-      if (!action) return;
-      if (!canStart(flowRef.current) || isEditableEvent(e)) return;
+      const action = captureShortcut(e, captureMode);
+      if (!action || (action === "record" && !canSessionRecord())) return;
+      if (parkedRef.current) {
+        e.preventDefault();
+        ui.open();
+        return;
+      }
+      if (!canStart(flowRef.current)) return;
       if (action === "open") {
         if (flowRef.current.step.name !== "idle") return;
         e.preventDefault();
         ui.open();
-      } else if (action === "screenshot") {
+      } else {
         e.preventDefault();
-        ui.start("screenshot");
-      } else if (action === "record" && canSessionRecord()) {
-        e.preventDefault();
-        ui.start("record");
+        ui.start(action);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shortcuts, ui]);
+  }, [captureMode, ui]);
 
   // The fixed notice counts as told once it is on screen, so the next page
   // view doesn't repeat it, and it goes once the widget opens over it. One
@@ -573,7 +581,7 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
-          shortcuts={shortcuts}
+          shortcuts={captureMode !== "off"}
           caption={caption}
         />
       )}
@@ -604,13 +612,11 @@ export function App({
           onMuteChange={step.recording.setMicMuted}
           paused={recordingPaused}
           onPauseToggle={() => {
-            if (step.recording.isPaused()) {
-              step.recording.resume();
-              setRecordingPaused(false);
-            } else {
-              step.recording.pause();
-              setRecordingPaused(true);
-            }
+            const rec = step.recording;
+            if (rec.isPaused()) rec.resume();
+            else rec.pause();
+            // what the recording says: neither does anything once it is finishing
+            setRecordingPaused(rec.isPaused());
           }}
         />
       )}

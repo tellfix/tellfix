@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   SHORTCUT_MODE_KEY,
+  captureShortcut,
   formatAriaKeyShortcuts,
   formatShortcutHint,
   isShortcutMode,
@@ -244,5 +245,56 @@ describe("formatShortcutHint and formatAriaKeyShortcuts", () => {
     expect(formatAriaKeyShortcuts("J", "off")).toBeUndefined();
     expect(formatAriaKeyShortcuts("J", "alt")).toBe("Alt+J");
     expect(formatAriaKeyShortcuts("/", "single")).toBe("/");
+  });
+});
+
+describe("captureShortcut", () => {
+  const down = (init: KeyboardEventInit) => new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+
+  it("takes Alt+Shift+F, S and R in single and alt mode, and nothing in off mode", () => {
+    for (const mode of ["single", "alt"] as const) {
+      expect(captureShortcut(down({ key: "F", code: "KeyF", altKey: true, shiftKey: true }), mode)).toBe("open");
+      expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true }), mode)).toBe("screenshot");
+      expect(captureShortcut(down({ key: "R", code: "KeyR", altKey: true, shiftKey: true }), mode)).toBe("record");
+    }
+    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true }), "off")).toBeNull();
+  });
+
+  it("needs both Alt and Shift, and no other modifier", () => {
+    expect(captureShortcut(down({ key: "s", code: "KeyS", altKey: true }), "single")).toBeNull();
+    expect(captureShortcut(down({ key: "S", code: "KeyS", shiftKey: true }), "single")).toBeNull();
+    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, metaKey: true }), "single")).toBeNull();
+    // Ctrl+Alt is Windows' AltGr
+    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, ctrlKey: true }), "single")).toBeNull();
+    expect(captureShortcut(down({ key: "X", code: "KeyX", altKey: true, shiftKey: true }), "single")).toBeNull();
+  });
+
+  it("reads Option+Shift's character on a Mac by the key, as this layout names it", async () => {
+    expect(captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single")).toBe("screenshot");
+    // where the browser has the layout map, it names the key: on French AZERTY the
+    // key in the US Q position prints "a", which is no capture shortcut
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      keyboard: { getLayoutMap: () => Promise.resolve(new Map([["KeyQ", "a"], ["KeyA", "q"], ["KeyS", "s"]])) },
+    });
+    captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(captureShortcut(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }), "single")).toBe("screenshot");
+    expect(captureShortcut(down({ key: "Æ", code: "KeyQ", altKey: true, shiftKey: true }), "single")).toBeNull();
+  });
+
+  it("never fires while typing, nor once the page has handled the key", () => {
+    const input = document.createElement("input");
+    document.body.append(input);
+    let seen: string | null = "unset";
+    input.addEventListener("keydown", (e) => (seen = captureShortcut(e, "single")));
+    input.dispatchEvent(down({ key: "Í", code: "KeyS", altKey: true, shiftKey: true }));
+    expect(seen).toBeNull();
+    expect(captureShortcut(down({ key: "S", code: "KeyS", altKey: true, shiftKey: true, isComposing: true }), "single")).toBeNull();
+
+    const handled = down({ key: "S", code: "KeyS", altKey: true, shiftKey: true });
+    handled.preventDefault();
+    expect(captureShortcut(handled, "single")).toBeNull();
   });
 });

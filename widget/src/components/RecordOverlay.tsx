@@ -136,15 +136,23 @@ export function RecordOverlay({
     muteRef.current = onMuteChange;
   }, [onMuteChange]);
 
+  /** Time recorded before the current stretch, so a pause and resume never
+   *  loses the part-second since the last tick: the clock stays with the
+   *  recording's own cap, which counts the same way. */
+  const recordedMs = useRef(0);
   useEffect(() => {
     setMicOn(micRef.current());
     if (paused) return;
+    const from = Date.now();
     const t = setInterval(() => {
-      setSecs((s) => s + 1);
+      setSecs(Math.floor((recordedMs.current + Date.now() - from) / 1000));
       // the mic can arrive seconds in, once the permission prompt is answered
       setMicOn(micRef.current());
-    }, 1000);
-    return () => clearInterval(t);
+    }, 250);
+    return () => {
+      clearInterval(t);
+      recordedMs.current += Date.now() - from;
+    };
   }, [paused]);
 
   useEffect(() => {
