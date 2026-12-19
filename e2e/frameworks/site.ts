@@ -70,7 +70,14 @@ export async function build(app: FrameworkApp, projectKey: string, testInfo: Tes
   writeFileSync(config, text);
 
   if (app.name === "script-tag" || app.name === "tag-manager" || app.name === "segment") {
-    for (const file of ["widget.js", "widget-capture.js"]) copyFileSync(here(`../../widget/dist/${file}`), join(dir, file));
+    for (const file of [
+      "widget.js",
+      "widget-app.js",
+      "widget-capture-screenshot.js",
+      "widget-capture-record.js",
+    ]) {
+      copyFileSync(here(`../../widget/dist/${file}`), join(dir, file));
+    }
     return dir;
   }
 

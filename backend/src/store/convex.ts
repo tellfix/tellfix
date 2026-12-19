@@ -16,6 +16,7 @@ import type {
   FeatureRecord,
   IssueFilter,
   IssueRecord,
+  IssueShareRecord,
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
@@ -105,6 +106,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async update(id, patch) {
         return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
       },
+      async isEmailUnsubscribed(projectId, email) {
+        return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
+      },
+      async unsubscribeEmail(projectId, email) {
+        await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
+      },
       async recordInstallSignal(id, signal) {
         await convex.mutation(api.projects.recordInstallSignal, {
           id,
@@ -163,6 +170,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           status: outcome.status,
           ...(outcome.status === "done" && { text: outcome.text }),
         });
+      },
+      async markEmailSent(id, kind, at) {
+        await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },
     },
 
@@ -394,6 +404,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listDeliveries(issueId) {
         return (await convex.query(api.integrations.listDeliveries, { issueId })).map(toDelivery);
       },
+      async listDeliveriesForIssues(issueIds) {
+        if (issueIds.length === 0) return [];
+        return (
+          await convex.query(api.integrations.listDeliveriesForIssues, { issueIds: [...issueIds] })
+        ).map(toDelivery);
+      },
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
@@ -579,6 +595,34 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         await convex.mutation(api.reviewLinks.setRequired, { projectId, required });
       },
     },
+    shares: {
+      async create({ expiresAt, ...input }, now) {
+        return toIssueShare(
+          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+        );
+      },
+      async getForIssue(issueId) {
+        return maybe(await convex.query(api.shares.getForIssue, { issueId }), toIssueShare);
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
+      },
+      async updateForIssue(issueId, patch) {
+        const hasExpiresAt = patch.expiresAt !== undefined;
+        return maybe(
+          await convex.mutation(api.shares.updateForIssue, {
+            issueId,
+            ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            hasExpiresAt,
+            expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
+          }),
+          toIssueShare,
+        );
+      },
+      async revokeForIssue(issueId, at) {
+        return maybe(await convex.mutation(api.shares.revokeForIssue, { issueId, at: at.getTime() }), toIssueShare);
+      },
+    },
 
     auth: {
       adapter() {
@@ -668,7 +712,17 @@ function toProject(
   row: Stamped<
     Omit<
       ProjectRecord,
-      "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey" | "installOkAt" | "installBlockedAt"
+      | "key"
+      | "teamId"
+      | "allowedApps"
+      | "sentryOrg"
+      | "aiKey"
+      | "emailCapture"
+      | "sendReceiptEmail"
+      | "sendResolutionEmail"
+      | "teamAlertEmails"
+      | "installOkAt"
+      | "installBlockedAt"
     >,
     "createdAt"
   > & {
@@ -677,6 +731,10 @@ function toProject(
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
+    emailCapture?: ProjectRecord["emailCapture"];
+    sendReceiptEmail?: boolean;
+    sendResolutionEmail?: boolean;
+    teamAlertEmails?: string[];
     installOkAt?: number | null;
     installBlockedAt?: number | null;
   },
@@ -690,6 +748,10 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    emailCapture: row.emailCapture ?? "off",
+    sendReceiptEmail: row.sendReceiptEmail ?? false,
+    sendResolutionEmail: row.sendResolutionEmail ?? false,
+    teamAlertEmails: row.teamAlertEmails ?? [],
     installOkOrigin: row.installOkOrigin ?? null,
     installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
     installBlockedOrigin: row.installBlockedOrigin ?? null,
@@ -718,6 +780,8 @@ type IssueDoc = Omit<
   | "embedding"
   | "importSource"
   | "importId"
+  | "receiptEmailSentAt"
+  | "resolutionEmailSentAt"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
@@ -728,6 +792,8 @@ type IssueDoc = Omit<
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    receiptEmailSentAt?: number | null;
+    resolutionEmailSentAt?: number | null;
   };
 
 function toIssue({
@@ -740,6 +806,8 @@ function toIssue({
   embedding,
   importSource,
   importId,
+  receiptEmailSentAt,
+  resolutionEmailSentAt,
   ...row
 }: IssueDoc): IssueRecord {
   return {
@@ -760,6 +828,8 @@ function toIssue({
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
     statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
+    receiptEmailSentAt: receiptEmailSentAt == null ? null : new Date(receiptEmailSentAt),
+    resolutionEmailSentAt: resolutionEmailSentAt == null ? null : new Date(resolutionEmailSentAt),
   };
 }
 
@@ -875,6 +945,15 @@ function toReviewLink(
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
     lastUsedAt: date(row.lastUsedAt),
+  };
+}
+
+function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: date(row.expiresAt),
+    revokedAt: date(row.revokedAt),
   };
 }
 

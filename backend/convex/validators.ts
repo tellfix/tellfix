@@ -41,6 +41,13 @@ export const requestEntry = v.object({
   responseBody: v.optional(v.string()),
 });
 
+export const slowInteraction = v.object({
+  at: v.number(),
+  type: v.union(v.literal("click"), v.literal("keypress")),
+  target: v.optional(v.string()),
+  ms: v.number(),
+});
+
 export const capturedMetadata = v.object({
   url: v.string(),
   title: v.string(),
@@ -54,6 +61,7 @@ export const capturedMetadata = v.object({
   consoleErrors: v.array(v.string()),
   console: v.optional(v.array(consoleEntry)),
   requests: v.optional(v.array(requestEntry)),
+  slowInteractions: v.optional(v.array(slowInteraction)),
   identity: v.optional(
     v.object({
       id: v.optional(v.string()),
@@ -122,6 +130,7 @@ export const issueStatus = v.union(
   v.literal("resolved"),
   v.literal("closed"),
 );
+export const emailCaptureMode = v.union(v.literal("off"), v.literal("optional"), v.literal("required"));
 export const issuePriority = v.union(
   v.literal("none"),
   v.literal("low"),
@@ -375,6 +384,8 @@ export const issueFields = {
   // before imports have neither, and read as not imported.
   importSource: v.optional(nullable(v.string())),
   importId: v.optional(nullable(v.string())),
+  receiptEmailSentAt: v.optional(nullable(v.number())),
+  resolutionEmailSentAt: v.optional(nullable(v.number())),
 };
 
 export const featureFields = {
