@@ -5,6 +5,8 @@ import {
   SHORTCUT_MODES,
   formatAriaKeyShortcuts,
   formatShortcutHint,
+  isShortcutMode,
+  isTyping,
   shortcutEventKey,
   shortcutModePreference,
   type ShortcutMode,
@@ -16,6 +18,7 @@ export {
   SHORTCUT_MODES,
   formatAriaKeyShortcuts,
   formatShortcutHint,
+  isShortcutMode,
   type ShortcutMode,
 };
 
@@ -38,9 +41,10 @@ export function useShortcutMode(): ShortcutMode {
 /**
  * Whether a key press belongs to something other than the page's character-key
  * shortcuts (J/K, X, A, E, S, P, /): shortcuts disabled, wrong modifier state,
- * text being typed, or an open menu or dialog, whose own keys (typeahead, arrows)
- * it is. A focused tick box isn't typing: ticking a row with the mouse leaves
- * focus there.
+ * text being typed (an IME composing too), or an open menu or dialog, whose own
+ * keys (typeahead, arrows) it is. A focused tick box isn't typing: ticking a row
+ * with the mouse leaves focus there. A key that isn't a character, such as
+ * Escape, passes `"single"` so the mode doesn't touch it.
  */
 export function notForShortcuts(e: KeyboardEvent, mode: ShortcutMode = getShortcutMode()): boolean {
   if (mode === "off") return true;
@@ -48,10 +52,9 @@ export function notForShortcuts(e: KeyboardEvent, mode: ShortcutMode = getShortc
   if (mode === "single" && e.altKey) return true;
   if (mode === "alt" && !e.altKey) return true;
   if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return true;
+  if (isTyping(e)) return true;
   const t = e.target;
   if (!(t instanceof HTMLElement)) return false;
-  if (t.isContentEditable || t.tagName === "TEXTAREA" || t.tagName === "SELECT") return true;
-  if (t instanceof HTMLInputElement && t.type !== "checkbox" && t.type !== "radio") return true;
   return t.closest('[role="menu"], [role="dialog"], [role="listbox"]') !== null;
 }
 

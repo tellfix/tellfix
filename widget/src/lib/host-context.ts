@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { OptInChoice } from "@tellfix/core";
+import type { OptInChoice, ShortcutModePreference } from "@tellfix/core";
 import type { Position } from "./position.ts";
 import type { ShadowHost } from "./shadow-host.ts";
 
@@ -15,6 +15,9 @@ export interface LoaderHandoff {
    *  it holds a `?tellfix=on` or an `enable()` in memory only, which a new
    *  choice in this bundle would not see. */
   optIn?: OptInChoice;
+  /** `widget.js`'s keyboard shortcut mode for the project, for the same
+   *  reason: where storage is blocked it is held in memory only. */
+  shortcuts?: ShortcutModePreference;
   /** Where the user dragged `widget.js`'s launcher, for storage that didn't
    *  keep it; null for the tag's own corner. */
   corner?: Position | null;

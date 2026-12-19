@@ -4,15 +4,21 @@ import {
   formatAriaKeyShortcuts,
   formatShortcutHint,
   isShortcutMode,
+  isTyping,
   loadShortcutMode,
+  resetShortcutLayout,
   saveShortcutMode,
   shortcutEventKey,
+  shortcutModeKey,
   shortcutModePreference,
 } from "./shortcuts.ts";
 
 afterEach(() => {
-  localStorage.clear();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  localStorage.clear();
+  resetShortcutLayout();
+  document.body.replaceChildren();
 });
 
 describe("shortcut mode persistence", () => {
@@ -39,7 +45,7 @@ describe("shortcut mode persistence", () => {
       throw new DOMException("full", "QuotaExceededError");
     });
 
-    const pref = shortcutModePreference("tellfix:test-fallback");
+    const pref = shortcutModePreference("pk_fallback");
     expect(pref.get()).toBe("single");
     expect(() => pref.set("off")).not.toThrow();
     expect(pref.get()).toBe("off");
@@ -48,8 +54,8 @@ describe("shortcut mode persistence", () => {
   });
 
   it("notifies subscribers on change and cross-tab storage events", () => {
-    const key = "tellfix:test-sync";
-    const pref = shortcutModePreference(key);
+    const key = shortcutModeKey("pk_sync");
+    const pref = shortcutModePreference("pk_sync");
     const listener = vi.fn();
     const unsub = pref.subscribe(listener);
 
@@ -73,7 +79,128 @@ describe("shortcut mode persistence", () => {
   });
 });
 
+describe("shortcut mode scope", () => {
+  it("keeps one mode per project key, apart from the unscoped one", () => {
+    shortcutModePreference("pk_one").set("off");
+    shortcutModePreference("pk_two").set("alt");
+    expect(localStorage.getItem("tellfix:shortcut-mode:pk_one")).toBe("off");
+    expect(localStorage.getItem("tellfix:shortcut-mode:pk_two")).toBe("alt");
+    expect(shortcutModePreference("pk_one").get()).toBe("off");
+    expect(shortcutModePreference("pk_two").get()).toBe("alt");
+    expect(shortcutModePreference()).not.toBe(shortcutModePreference("pk_one"));
+    expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBeNull();
+  });
+
+  it("doesn't throw where reading window.localStorage itself throws", () => {
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("denied", "SecurityError");
+    });
+    expect(loadShortcutMode(shortcutModeKey("pk_blocked"))).toBe("single");
+    const pref = shortcutModePreference("pk_blocked");
+    expect(() => pref.set("off")).not.toThrow();
+    expect(pref.get()).toBe("off");
+  });
+});
+
+/** The key `listener` saw for a press dispatched on `target`, as a listener
+ *  on window would: composedPath() only answers during dispatch. */
+function pressOn(target: EventTarget, init: KeyboardEventInit, mode: "single" | "alt" = "single") {
+  let seen: string | null | undefined;
+  const listener = (e: KeyboardEvent) => {
+    seen = shortcutEventKey(e, mode);
+  };
+  window.addEventListener("keydown", listener);
+  target.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, composed: true, ...init }));
+  window.removeEventListener("keydown", listener);
+  return seen;
+}
+
+describe("typing never fires a shortcut", () => {
+  it("ignores keys typed into fields on the page", () => {
+    for (const html of ["<input>", '<input type="search">', "<textarea></textarea>", "<select></select>"]) {
+      document.body.innerHTML = html;
+      expect(pressOn(document.body.firstElementChild!, { key: "j" })).toBeNull();
+      expect(pressOn(document.body.firstElementChild!, { key: "å", code: "KeyA", altKey: true }, "alt")).toBeNull();
+    }
+    document.body.innerHTML = '<div contenteditable="true"><p>text</p></div>';
+    expect(pressOn(document.querySelector("p")!, { key: "j" })).toBeNull();
+  });
+
+  it("ignores keys typed into a field inside a shadow root", () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const input = document.createElement("input");
+    host.attachShadow({ mode: "open" }).appendChild(input);
+    let target: EventTarget | null = null;
+    window.addEventListener("keydown", (e) => (target = e.target), { once: true });
+    expect(pressOn(input, { key: "j" })).toBeNull();
+    // what a listener on window sees as the target: the host, not the input
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, composed: true }));
+    expect(target).toBe(host);
+  });
+
+  it("still takes keys on a focused tick box or button", () => {
+    document.body.innerHTML = '<input type="checkbox"><button>Go</button>';
+    expect(pressOn(document.querySelector("input")!, { key: "x" })).toBe("x");
+    expect(pressOn(document.querySelector("button")!, { key: "j" })).toBe("j");
+  });
+
+  it("ignores keys an IME is composing", () => {
+    expect(isTyping(new KeyboardEvent("keydown", { key: "k", isComposing: true }))).toBe(true);
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "k", isComposing: true }), "single")).toBeNull();
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "Process", keyCode: 229 }), "single")).toBeNull();
+    expect(
+      shortcutEventKey(new KeyboardEvent("keydown", { key: "å", code: "KeyA", altKey: true, isComposing: true }), "alt"),
+    ).toBeNull();
+  });
+});
+
 describe("shortcutEventKey", () => {
+  it("never takes AltGr: Ctrl+Alt on Windows, AltGraph on Linux", () => {
+    // AltGr+Q on a German Windows keyboard types @
+    const windowsAltGr = { key: "@", code: "KeyQ", ctrlKey: true, altKey: true };
+    expect(shortcutEventKey(new KeyboardEvent("keydown", windowsAltGr), "alt")).toBeNull();
+    expect(shortcutEventKey(new KeyboardEvent("keydown", windowsAltGr), "single")).toBeNull();
+    // AltGr+E on a Polish keyboard types ę, Linux reports AltGraph without Alt
+    const linuxAltGr = { key: "e", code: "KeyE", modifierAltGraph: true } as KeyboardEventInit;
+    expect(shortcutEventKey(new KeyboardEvent("keydown", linuxAltGr), "single")).toBeNull();
+    expect(shortcutEventKey(new KeyboardEvent("keydown", linuxAltGr), "alt")).toBeNull();
+  });
+
+  it("matches Option+letter by e.code on macOS, where e.key is another character", () => {
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "∫", code: "KeyB", altKey: true }), "alt")).toBe("b");
+  });
+
+  it("names the key as this keyboard layout does where the browser can say", async () => {
+    // French AZERTY: the key in the US Q position prints "a", the one in the A position "q"
+    const azerty = new Map([
+      ["KeyQ", "a"],
+      ["KeyA", "q"],
+      ["KeyM", ","],
+    ]);
+    vi.stubGlobal("navigator", { ...navigator, keyboard: { getLayoutMap: () => Promise.resolve(azerty) } });
+    // the first press asks, and goes by the US positions until the answer comes
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "æ", code: "KeyQ", altKey: true }), "alt")).toBe("q");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "æ", code: "KeyQ", altKey: true }), "alt")).toBe("a");
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "‡", code: "KeyA", altKey: true }), "alt")).toBe("q");
+    // a key that prints no shortcut character on this layout has no shortcut
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "∞", code: "KeyM", altKey: true }), "alt")).toBeNull();
+    // Windows and Linux give the layout's own letter in e.key: that wins
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "a", code: "KeyQ", altKey: true }), "alt")).toBe("a");
+  });
+
+  it("goes by the US key positions where the layout map is refused", async () => {
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      keyboard: { getLayoutMap: () => Promise.reject(new DOMException("blocked", "SecurityError")) },
+    });
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "∫", code: "KeyB", altKey: true }), "alt")).toBe("b");
+    await Promise.resolve();
+    expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "∫", code: "KeyB", altKey: true }), "alt")).toBe("b");
+  });
+
   it("matches unmodified keys in single mode and ignores modifiers", () => {
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "a" }), "single")).toBe("a");
     expect(shortcutEventKey(new KeyboardEvent("keydown", { key: "J" }), "single")).toBe("j");

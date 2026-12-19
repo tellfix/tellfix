@@ -104,6 +104,31 @@ export function MarkupToolbar({
   useDismissLayer(showPicker, dismissPicker, 20);
   useDismissLayer(shortcutsOpen, dismissShortcuts, 20);
 
+  // A menu: focus goes to the mode in use when it opens, and the arrow keys,
+  // Home and End move between modes; Enter, Space or a click picks one.
+  const shortcutsMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!shortcutsOpen) return;
+    shortcutsMenuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+  }, [shortcutsOpen]);
+  const moveInShortcutsMenu = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+    const at = items.indexOf(e.target as HTMLElement);
+    const to =
+      e.key === "ArrowDown" || e.key === "ArrowRight"
+        ? (at + 1) % items.length
+        : e.key === "ArrowUp" || e.key === "ArrowLeft"
+          ? (at - 1 + items.length) % items.length
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? items.length - 1
+              : null;
+    if (to === null) return;
+    e.preventDefault();
+    items[to]?.focus();
+  };
+
   // Popovers are transient - anything else the user reaches for closes them.
   useEffect(() => {
     if (!showPicker && !shortcutsOpen) return;
@@ -250,7 +275,7 @@ export function MarkupToolbar({
             title={shortcutsLabel}
             aria-label={shortcutsLabel}
             aria-expanded={shortcutsOpen}
-            aria-haspopup="true"
+            aria-haspopup="menu"
             onClick={() => {
               setPickerOpen(false);
               setShortcutsOpen((o) => !o);
@@ -272,16 +297,20 @@ export function MarkupToolbar({
 
           {shortcutsOpen && (
             <div
-              role="radiogroup"
+              ref={shortcutsMenuRef}
+              role="menu"
+              tabIndex={-1}
               aria-label="Keyboard shortcuts"
+              onKeyDown={moveInShortcutsMenu}
               className="absolute bottom-11 right-0 flex min-w-36 flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
             >
               {SHORTCUT_MODES.map((m) => (
                 <button
                   key={m}
                   type="button"
-                  role="radio"
+                  role="menuitemradio"
                   aria-checked={m === shortcutMode}
+                  tabIndex={m === shortcutMode ? 0 : -1}
                   onClick={() => {
                     onShortcutMode(m);
                     setShortcutsOpen(false);

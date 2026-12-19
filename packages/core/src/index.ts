@@ -75,9 +75,11 @@ export {
   formatAriaKeyShortcuts,
   formatShortcutHint,
   isShortcutMode,
+  isTyping,
   loadShortcutMode,
   saveShortcutMode,
   shortcutEventKey,
+  shortcutModeKey,
   shortcutModePreference,
   type ShortcutModePreference,
 } from "./shortcuts.ts";

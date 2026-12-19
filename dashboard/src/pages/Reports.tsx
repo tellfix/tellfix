@@ -632,7 +632,8 @@ export function Reports() {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
         if (
-          notForShortcuts(e) ||
+          // not a character key, so the shortcut mode doesn't apply to it
+          notForShortcuts(e, "single") ||
           document.querySelector('[role="menu"], [role="listbox"]') !== null ||
           !hasSelectionRef.current ||
           bulkBusyRef.current

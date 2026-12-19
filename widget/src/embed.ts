@@ -2,10 +2,12 @@ import {
   captureErrors,
   captureTrail,
   optInChoice,
+  shortcutModePreference,
   takeOptInLink,
   tellfixTransport,
   type ErrorLog,
   type OptInChoice,
+  type ShortcutModePreference,
   type Identity,
   type ProjectKey,
   type ReportField,
@@ -52,6 +54,9 @@ interface BootState {
   transport: Transport;
   host: ShadowHost;
   optIn: OptInChoice;
+  /** The user's keyboard shortcut mode for the project, read before the UI
+   *  loads and handed to it. */
+  shortcuts: ShortcutModePreference;
   launcher: VanillaLauncherHandle | null;
   /** Whether this page view gets the widget, as the access check says. */
   shown: boolean;
@@ -82,7 +87,7 @@ function ensureApp(): void {
   appLoading = loadApp()
     .then(({ mount }) => {
       if (widget) return;
-      const { config, transport, host, optIn, launcher } = state;
+      const { config, transport, host, optIn, shortcuts, launcher } = state;
       // Mounted first and only then is our own launcher taken down, so a
       // mount that throws leaves the page as it was, launcher and all, for
       // the next click to try again.
@@ -113,9 +118,10 @@ function ensureApp(): void {
             window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
         },
         // widget-app.js has its own copy of core and of our modules: the
-        // host, the opt-in choice (held in memory where storage is blocked)
-        // and a dragged launcher's corner are handed over, not looked up again.
-        { host, optIn, corner: launcher?.corner() ?? null },
+        // host, the opt-in choice and shortcut mode (held in memory where
+        // storage is blocked) and a dragged launcher's corner are handed
+        // over, not looked up again.
+        { host, optIn, shortcuts, corner: launcher?.corner() ?? null },
       );
 
       // The UI owns the host from here.
@@ -273,6 +279,7 @@ function boot() {
 
   const optIn = optInChoice(config.projectKey);
   if (config.optIn && config.optInLink) takeOptInLink(optIn);
+  const shortcuts = shortcutModePreference(config.projectKey);
 
   const launcher =
     config.trigger === "floating"
@@ -306,6 +313,7 @@ function boot() {
     transport,
     host,
     optIn,
+    shortcuts,
     launcher,
     // Until the access check answers, shown unless the transport says to hold
     // it back (a project that hid it last time), as TellfixWidget does.

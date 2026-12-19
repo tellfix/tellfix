@@ -8,7 +8,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { optInChoice, takeOptInLink } from "@tellfix/core";
+import { optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
@@ -18,6 +18,7 @@ import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
 import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
+import { ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
@@ -52,8 +53,9 @@ export interface TellfixWidgetProps {
   /** With `optIn`, whether `?tellfix=on` / `?tellfix=off` in the page address
    *  opts the user in or out (default `true`). */
   optInLink?: boolean;
-  /** Names the remembered choice, so two projects on one site keep their own.
-   *  `mount()`, the script tag and `@tellfix/web` pass the project key. */
+  /** Names the remembered choices (opt-in and keyboard shortcut mode), so two
+   *  projects on one site keep their own. `mount()`, the script tag and
+   *  `@tellfix/web` pass the project key. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`).
    *  Where they drop it is remembered on this site, over `position`; `false`
@@ -112,6 +114,7 @@ export function TellfixWidget({
     });
   }, [optIn, choice, tellfix]);
   const launcher = trigger === "floating" && (!optIn || enabled);
+  const shortcuts = handoff?.shortcuts ?? shortcutModePreference(optInScope);
 
   // Our floating launcher renders directly from this wrapper with minimal
   // CSS, so `widget-ui.tsx` (all seven screens and the full stylesheet) is
@@ -160,6 +163,7 @@ export function TellfixWidget({
   return createPortal(
     // a host's own launcher waits for the stylesheet, as it always has
     <Suspense fallback={ownLauncher ? null : idleLauncher}>
+      <ShortcutModeContext.Provider value={shortcuts}>
       <WidgetUi
         tellfix={tellfix}
         hostEl={host.element}
@@ -174,6 +178,7 @@ export function TellfixWidget({
         emailCapture={emailCapture ?? access.emailCapture ?? "off"}
         reviewerEmail={access.reviewerEmail}
       />
+      </ShortcutModeContext.Provider>
     </Suspense>,
     host.container,
   );

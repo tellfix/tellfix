@@ -262,6 +262,20 @@ describe("dashboard shortcut gating and hint synchronization", () => {
     const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(checkbox?.checked).toBe(true);
 
+    // Escape isn't a character key: it clears the ticks in every mode
+    const escape = () =>
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+    escape();
+    expect(checkbox?.checked).toBe(false);
+    act(() => setShortcutMode("off"));
+    act(() => checkbox?.click());
+    expect(checkbox?.checked).toBe(true);
+    escape();
+    expect(checkbox?.checked).toBe(false);
+    act(() => setShortcutMode("alt"));
+
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", altKey: true, bubbles: true, cancelable: true }));
     });

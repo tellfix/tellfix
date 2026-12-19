@@ -1,6 +1,7 @@
 import {
   SHORTCUT_MODES,
   SHORTCUT_MODE_LABELS,
+  isShortcutMode,
   setShortcutMode,
   useShortcutMode,
   type ShortcutMode,
@@ -13,9 +14,7 @@ import {
 } from "./ui/dropdown-menu";
 
 function onModeChange(value: string) {
-  if (value === "single" || value === "alt" || value === "off") {
-    setShortcutMode(value);
-  }
+  if (isShortcutMode(value)) setShortcutMode(value);
 }
 
 /** Radio items for choosing how single-character shortcuts behave. */

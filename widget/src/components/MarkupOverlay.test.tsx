@@ -2,6 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SHORTCUT_MODE_KEY, shortcutModePreference, type Mark } from "@tellfix/core";
+import { ShortcutModeContext } from "../lib/shortcut-mode.ts";
 import { MarkupOverlay } from "./MarkupOverlay.tsx";
 
 let container: HTMLDivElement;
@@ -246,7 +247,7 @@ describe("MarkupOverlay", () => {
 
     // Open shortcuts popover and choose Off
     act(() => shortcutsBtn.click());
-    const offRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
+    const offRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
       (b) => b.textContent?.trim() === "Off",
     );
     expect(offRadio).toBeTruthy();
@@ -309,7 +310,7 @@ describe("MarkupOverlay", () => {
 
     const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
     act(() => shortcutsBtn.click());
-    const altRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
+    const altRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
       (b) => b.textContent?.trim() === "Alt + key",
     );
     act(() => altRadio?.click());
@@ -354,7 +355,7 @@ describe("MarkupOverlay", () => {
 
     const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
     act(() => shortcutsBtn.click());
-    const offRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
+    const offRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
       (b) => b.textContent?.trim() === "Off",
     );
     act(() => offRadio?.click());
@@ -378,13 +379,84 @@ describe("MarkupOverlay", () => {
     });
 
     act(() => remountedBtn.click());
-    const altRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find(
+    const altRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')).find(
       (b) => b.textContent?.trim() === "Alt + key",
     );
     expect(() => {
       act(() => altRadio?.click());
     }).not.toThrow();
     expect(remountedBtn.getAttribute("aria-label")).toBe("Keyboard shortcuts: Alt + key");
+  });
+
+  it("keeps the mode in the store it is given, the project's own", () => {
+    const project = shortcutModePreference("pk_markup");
+    act(() => {
+      root.render(
+        <ShortcutModeContext.Provider value={project}>
+          <MarkupOverlay onDone={() => {}} onCancel={() => {}} />
+        </ShortcutModeContext.Provider>,
+      );
+    });
+    act(() => container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!.click());
+    const off = [...container.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find(
+      (b) => b.textContent?.trim() === "Off",
+    );
+    act(() => off?.click());
+    expect(localStorage.getItem("tellfix:shortcut-mode:pk_markup")).toBe("off");
+    expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBeNull();
+    expect(shortcutModePreference().get()).toBe("single");
+    project.set("single");
+  });
+
+  it("ignores tool keys typed into a field, in a shadow root too, or composed by an IME", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const arrow = container.querySelector<HTMLButtonElement>('button[aria-label="Arrow"]')!;
+    const host = document.createElement("div");
+    container.appendChild(host);
+    const input = document.createElement("input");
+    host.attachShadow({ mode: "open" }).appendChild(input);
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, composed: true }));
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", isComposing: true }));
+    });
+    expect(arrow.getAttribute("aria-pressed")).toBe("false");
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    });
+    expect(arrow.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("opens the shortcuts menu on the mode in use and moves between modes with the arrow keys", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const toggle = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
+    expect(toggle.getAttribute("aria-haspopup")).toBe("menu");
+    act(() => toggle.click());
+    const menu = container.querySelector<HTMLElement>('[role="menu"][aria-label="Keyboard shortcuts"]')!;
+    const items = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+    expect(items.map((b) => b.textContent?.trim())).toEqual(["Single keys", "Alt + key", "Off"]);
+    expect(document.activeElement).toBe(items[0]);
+    expect(items.map((b) => b.tabIndex)).toEqual([0, -1, -1]);
+
+    const press = (key: string) =>
+      act(() => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+      });
+    press("ArrowDown");
+    expect(document.activeElement).toBe(items[1]);
+    press("End");
+    expect(document.activeElement).toBe(items[2]);
+    press("ArrowDown");
+    expect(document.activeElement).toBe(items[0]);
+    press("ArrowUp");
+    expect(document.activeElement).toBe(items[2]);
+    // moving isn't choosing
+    expect(toggle.getAttribute("aria-label")).toBe("Keyboard shortcuts: Single keys");
   });
 
   it("supports redo via Cmd/Ctrl+Shift+Z, Ctrl+Y, and the Redo button, and clears redo on new marks", () => {

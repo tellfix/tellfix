@@ -5,6 +5,7 @@ import {
   hitTest,
   DEFAULT_COLOR,
   isDegenerate,
+  isTyping,
   nextColor,
   pixelateRegion,
   shortcutEventKey,
@@ -300,9 +301,10 @@ export function MarkupOverlay({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // While the text box is open every key belongs to it; once the capture
-      // has failed, the drawing and history keys are off with their buttons.
-      if (typing || captureFailed) return;
+      // While the text box is open every key belongs to it, as do keys typed
+      // into any other field; once the capture has failed, the drawing and
+      // history keys are off with their buttons.
+      if (typing || captureFailed || isTyping(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
