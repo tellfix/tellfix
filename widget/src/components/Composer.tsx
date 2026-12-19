@@ -127,6 +127,7 @@ export function Composer({
             key={voiceKey}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
+            onError={() => setTyping(true)}
             autoFocus={!typing}
           />
         )}
