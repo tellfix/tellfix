@@ -166,9 +166,27 @@ describe("merging", () => {
   });
 
   it("forgets the merge when the report reopens", () => {
-    const merged = issue({ id: "1", status: "closed", closeReason: "duplicate", duplicateOf: "2" });
-    expect(applyTriage(merged, { status: "open" }).duplicateOf).toBeUndefined();
+    const merged = issue({
+      id: "1",
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "2",
+      duplicateTarget: { id: "2", title: "Checkout freezes", status: "open" },
+    });
+    const reopened = applyTriage(merged, { status: "open" });
+    expect(reopened.duplicateOf).toBeUndefined();
+    expect(reopened.duplicateTarget).toBeUndefined();
+    expect(revertTriage(reopened, merged, { status: "open" }).duplicateTarget).toEqual({
+      id: "2",
+      title: "Checkout freezes",
+      status: "open",
+    });
     expect(applyTriage(merged, { priority: "low" }).duplicateOf).toBe("2");
+    expect(applyTriage(merged, { priority: "low" }).duplicateTarget).toEqual({
+      id: "2",
+      title: "Checkout freezes",
+      status: "open",
+    });
   });
 
   it("undoes a merge back to where the report stood", () => {
@@ -181,8 +199,11 @@ describe("merging", () => {
     expect(undoPatch(was, { status: "open" })).toEqual({ status: "closed", closeReason: "duplicate", duplicateOf: "3" });
   });
 
-  it("logs a merge and an unmerge", () => {
+  it("logs a merge and an unmerge, naming the target when known", () => {
     const base = { id: "e", issueId: "1", createdAt: "2026-10-01T10:00:00.000Z", actor: { id: "u", name: "Ada" } };
+    expect(
+      describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2", targetTitle: "Checkout freezes" }),
+    ).toBe("Ada merged it into Checkout freezes");
     expect(describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2" })).toBe("Ada merged it into another report");
     expect(describeEvent({ ...base, kind: "duplicate_of", from: "2", to: null })).toBe("Ada unmerged it");
   });

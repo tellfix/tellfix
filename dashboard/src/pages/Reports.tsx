@@ -1,12 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Camera, ChevronDown, Copy, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import { Camera, ChevronDown, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssuePriority, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
+import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { PriorityIcon, StatusDot } from "../components/TriageControls";
 import {
   DropdownMenu,
@@ -20,6 +22,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect } from "../lib/api";
+import { consumeIssues } from "../lib/boot-cache";
 import {
   type IndexedIssue,
   indexIssue,
@@ -240,6 +243,16 @@ const ReportRow = memo(function ReportRow({
           </Chip>
         )}
       </span>
+      {issue.mergedCount !== undefined && issue.mergedCount > 0 && (
+        <Tip label="Duplicate reports merged into this one">
+          <span className="flex">
+            <Chip>
+              <GitMerge className="h-2.5 w-2.5" aria-hidden />
+              {issue.mergedCount} <span className="sr-only sm:not-sr-only">merged</span>
+            </Chip>
+          </span>
+        </Tip>
+      )}
       {issue.similarCount !== undefined && issue.similarCount > 0 && (
         <Tip label="Open reports that look like the same problem">
           <span className="flex">
@@ -460,7 +473,7 @@ function announceRestored(restored: ReadonlyMap<string, Issue>) {
 }
 
 export function Reports() {
-  const { project, projects } = useProject();
+  const { project, projects, setProject } = useProject();
   const { has } = useModules();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
@@ -664,19 +677,17 @@ export function Reports() {
       });
     void Promise.allSettled(
       shown.map((p) =>
-        api
-          .listIssues(p.id, {
-            kind,
-            stopped,
-            onPage: (issues) => {
-              if (cancelled) return;
-              sofar.set(p.id, issues);
-              show(true);
-            },
-          })
-          .then((issues) => {
+        consumeIssues(p.id, {
+          kind,
+          stopped,
+          onPage: (issues) => {
+            if (cancelled) return;
             sofar.set(p.id, issues);
-          }),
+            show(true);
+          },
+        }).then((issues) => {
+          sofar.set(p.id, issues);
+        }),
       ),
     ).then((outcomes) => {
       if (cancelled) return;
@@ -1051,23 +1062,34 @@ export function Reports() {
     );
   }
 
-  // First-run: the snippet lives where the first report will land.
+  // First-run: channel hub, live install verifier, and local widget preview.
   if (project && issues && issues.length === 0) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6 py-16">
-        <div className="w-full max-w-lg">
-          <EmptyState icon={<Camera />} title="Waiting for the first report">
-            <p className="mt-1 text-sm text-muted">
-              Paste this into your app, just before <code>&lt;/body&gt;</code>.
-              Reports land here as end-users send them. Lock reporting to your own domains in{" "}
-              <Link to={`/projects/${project.id}/settings`} className="text-emphasis underline underline-offset-4">
-                Settings
-              </Link>
-              .
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
+          <header className="space-y-1.5">
+            <h1 className="text-2xl font-bold tracking-tight text-emphasis">Waiting for the first report</h1>
+            <p className="text-sm text-muted">
+              Install the widget on your app, verify the connection, or preview capture right here.
             </p>
-          </EmptyState>
-          <div className="mt-6">
-            <InstallSnippet projectKey={project.key} />
+          </header>
+
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <div className="flex flex-col gap-6 lg:col-span-7">
+              <InstallSnippet projectKey={project.key} projectId={project.id} />
+              <VerifyInstallPanel project={project} onProjectChange={setProject} showSettingsLink />
+            </div>
+            <div className="lg:col-span-5">
+              <PreviewCapturePanel
+                projectId={project.id}
+                projectName={project.name}
+                onSampleCreated={(created) => {
+                  setResult((prev) =>
+                    prev?.scope === scope ? { ...prev, issues: [created, ...(prev.issues ?? [])] } : prev,
+                  );
+                }}
+              />
+            </div>
           </div>
         </div>
       </div>

@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 
 import { accountIdFrom, identify } from "../lib/analytics";
-import { api, isAuthRedirect } from "../lib/api";
+import { isAuthRedirect } from "../lib/api";
+import { consumeMe } from "../lib/boot-cache";
 import { EVERY_MODULE, ModulesContext, modulesFrom } from "../lib/modules";
 import { signedInLoginTarget } from "../lib/sign-in";
 import { Loading as LoadingText } from "./ui/loading";
 
-function Loading() {
+/** The whole screen, waiting: the session, the modules, or the page's code. */
+export function PageLoading() {
   return (
     <div className="grid min-h-dvh place-items-center bg-background">
       <LoadingText />
@@ -21,7 +23,7 @@ export function ProtectedRoute() {
   const { status } = useSession();
   const location = useLocation();
 
-  if (status === "loading") return <Loading />;
+  if (status === "loading") return <PageLoading />;
   if (status === "unauthenticated") {
     // Carry where they were headed. Login turns this into the OAuth
     // callbackUrl, so a deep link survives the sign-in round trip instead of
@@ -37,7 +39,7 @@ export function ProtectedRoute() {
 export function GuestOnly({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
   const location = useLocation();
-  if (status === "loading") return <Loading />;
+  if (status === "loading") return <PageLoading />;
   if (status === "authenticated") {
     const from = (location.state as { from?: { pathname: string; search: string } } | null)?.from;
     const to = signedInLoginTarget(location.search, from);
@@ -54,8 +56,7 @@ function WithModules() {
   useEffect(() => {
     let cancelled = false;
     // Never rejects: the catch below turns every failure into a result.
-    void api
-      .getMe()
+    void consumeMe()
       .then((me) => {
         const accountId = accountIdFrom(me);
         if (accountId) identify(accountId);
@@ -74,7 +75,7 @@ function WithModules() {
     };
   }, []);
 
-  if (!modules) return <Loading />;
+  if (!modules) return <PageLoading />;
   return (
     <ModulesContext.Provider value={modules}>
       <Outlet />

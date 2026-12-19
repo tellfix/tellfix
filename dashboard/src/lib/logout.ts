@@ -1,6 +1,7 @@
 import { signOut } from "@hono/auth-js/react";
 
 import { resetAnalytics } from "./analytics";
+import { clearBootCache } from "./boot-cache";
 import { LAST_PROJECT_KEY } from "./useProject";
 
 /**
@@ -17,6 +18,7 @@ import { LAST_PROJECT_KEY } from "./useProject";
  * redirects, which showed up as a flash of the spinner and a second navigation.
  */
 export async function logout(): Promise<void> {
+  clearBootCache();
   try {
     localStorage.removeItem(LAST_PROJECT_KEY);
   } catch {

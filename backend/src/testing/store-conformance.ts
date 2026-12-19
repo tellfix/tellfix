@@ -208,7 +208,18 @@ function everyField(projectId: string): Complete<NewIssue> {
       consoleErrors: ["TypeError: x is undefined"],
       console: [{ at: 1_700_000_000_000, level: "warn", text: "slow", repeats: 3 }],
       requests: [
-        { at: 1_700_000_000_100, method: "POST", url: "https://api.example.com/save", status: 0, ms: 12.5, failed: "network" },
+        {
+          at: 1_700_000_000_100,
+          method: "POST",
+          url: "https://api.example.com/save",
+          status: 0,
+          ms: 12.5,
+          failed: "network",
+          requestHeaders: { "content-type": "application/json", authorization: "redacted" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"ok":true}',
+          responseBody: '{"error":"failed"}',
+        },
       ],
       identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
       fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],
@@ -835,6 +846,56 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     expect((await store.teams.rename(team.id, "Acme Inc"))?.name).toBe("Acme Inc");
   });
 
+  it("batches owner lookups across teams and excludes non-owners", async () => {
+    const store = get();
+    const ownerA = await newUser(store);
+    const ownerB = await newUser(store);
+    const admin = await newUser(store);
+    const member = await newUser(store);
+    const teamA = await store.teams.create({ name: "Team A", ownerId: ownerA.id });
+    const teamB = await store.teams.create({ name: "Team B", ownerId: ownerB.id });
+
+    const expiresAt = new Date(Date.now() + 60_000);
+    const invAdmin = await store.teams.createInvite({
+      teamId: teamA.id,
+      email: admin.email,
+      role: "admin",
+      invitedBy: ownerA.id,
+      expiresAt,
+    });
+    const invMember = await store.teams.createInvite({
+      teamId: teamA.id,
+      email: member.email,
+      role: "member",
+      invitedBy: ownerA.id,
+      expiresAt,
+    });
+    const invCoOwner = await store.teams.createInvite({
+      teamId: teamB.id,
+      email: ownerA.email,
+      role: "admin",
+      invitedBy: ownerB.id,
+      expiresAt,
+    });
+    await store.teams.acceptInvite(invAdmin.id, admin.id, new Date());
+    await store.teams.acceptInvite(invMember.id, member.id, new Date());
+    await store.teams.acceptInvite(invCoOwner.id, ownerA.id, new Date());
+    await store.teams.setRole(teamB.id, ownerA.id, "owner", ownerB.id);
+
+    expect(await store.teams.ownersForTeams([])).toEqual([]);
+    expect(await store.teams.ownersForTeams([crypto.randomUUID()])).toEqual([]);
+
+    const owners = await store.teams.ownersForTeams([teamA.id, teamB.id, teamA.id, crypto.randomUUID()]);
+    expect(owners).toHaveLength(3);
+    expect(owners).toEqual(
+      expect.arrayContaining([
+        { teamId: teamA.id, userId: ownerA.id, email: ownerA.email },
+        { teamId: teamB.id, userId: ownerB.id, email: ownerB.email },
+        { teamId: teamB.id, userId: ownerA.id, email: ownerA.email },
+      ]),
+    );
+  });
+
   it("never leaves a Team without an Owner", async () => {
     const store = get();
     const owner = await newUser(store);
@@ -1058,10 +1119,13 @@ function triageTests(get: () => StoreWith<"triage">) {
       (await store.issues.listForProject(project.id, { duplicateOf: kept.id })).map((r) => r.id).sort();
     expect(await into()).toEqual([a.id, b.id].sort());
     expect(await store.issues.countForProject(project.id, { duplicateOf: kept.id })).toBe(2);
+    expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 2]]));
+    expect(await store.issues.mergedCounts(project.id, [])).toEqual(new Map());
 
     const [reopened] = await store.triage.apply([a.id], { status: "open" }, null);
     expect(reopened).toMatchObject({ status: "open", closeReason: null, duplicateOf: null });
     expect(await into()).toEqual([b.id]);
+    expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 1]]));
   });
 
   it("refuses to merge an issue into itself, changing nothing", async () => {
@@ -1618,6 +1682,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(sent.issueId).toBe(issue.id);
     expect(await store.integrations.findSentDeliveryByExternalId("azure-devops", externalId)).toBeNull();
     expect(await store.integrations.findSentDeliveryByExternalId("github", `${externalId}0`)).toBeNull();
+    // Kept to one destination's when asked: the same id from another is not it.
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, claim.destinationId)).toEqual(sent);
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
   it("swaps refreshed credentials in only over the ones they replace", async () => {
@@ -1784,6 +1851,54 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
     expect(await store.billing.applySubscriptionEvent(event)).toBe("applied");
     expect(await store.billing.subscriptionFor(user.id)).toMatchObject({ userId: user.id, status: "active", plan: "pro" });
     expect(await store.billing.applySubscriptionEvent(event)).toBe("duplicate");
+  });
+
+  it("batches subscription lookups across users and omits unsubscribed accounts", async () => {
+    const store = get();
+    const paid = await newUser(store);
+    const unpaid = await newUser(store);
+    const lapsed = await newUser(store);
+
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.active",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "active",
+        currentPeriodEnd: null,
+        sentAt: new Date(),
+        create: { userId: paid.id, dodoCustomerId: "cus_paid", dodoProductId: "pdt_pro", plan: "pro", period: "monthly" },
+      },
+    });
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.on_hold",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "on_hold",
+        currentPeriodEnd: null,
+        sentAt: new Date(),
+        create: {
+          userId: lapsed.id,
+          dodoCustomerId: "cus_lapsed",
+          dodoProductId: "pdt_biz",
+          plan: "business",
+          period: "annual",
+        },
+      },
+    });
+
+    expect(await store.billing.subscriptionsForUsers([])).toEqual([]);
+    expect(await store.billing.subscriptionsForUsers([unpaid.id])).toEqual([]);
+
+    const rows = await store.billing.subscriptionsForUsers([paid.id, unpaid.id, lapsed.id, paid.id]);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => ({ userId: r.userId, status: r.status, plan: r.plan }))).toEqual(
+      expect.arrayContaining([
+        { userId: paid.id, status: "active", plan: "pro" },
+        { userId: lapsed.id, status: "on_hold", plan: "business" },
+      ]),
+    );
   });
 
   it("ignores an event older than the state it has", async () => {

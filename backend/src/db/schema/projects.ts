@@ -34,6 +34,13 @@ export const projects = pgTable("projects", {
   // The widget shows only to visitors who came through a working review link
   // (review-links.ts), and reports without one are refused.
   reviewLinksOnly: boolean("review_links_only").notNull().default(false),
+  // The latest widget access pings (POST /ingest/access) let in and turned
+  // away by allowedOrigins, at most one write a minute each
+  // (lib/install-status.ts). Overwritten in place: never more than one each.
+  installOkOrigin: text("install_ok_origin"),
+  installOkAt: timestamp("install_ok_at", { mode: "date", withTimezone: true }),
+  installBlockedOrigin: text("install_blocked_origin"),
+  installBlockedAt: timestamp("install_blocked_at", { mode: "date", withTimezone: true }),
   createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
     .notNull()
     .defaultNow(),

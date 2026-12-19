@@ -72,10 +72,12 @@ export const listForUser = serverQuery({
       .query("teamMembers")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .collect();
+    const found = await Promise.all(memberships.map((m) => findTeam(ctx.db, m.teamId)));
     const teams = [];
-    for (const membership of memberships) {
-      const team = await findTeam(ctx.db, membership.teamId);
-      if (team) teams.push({ ...strip(team), role: membership.role });
+    for (let i = 0; i < memberships.length; i++) {
+      const team = found[i];
+      const membership = memberships[i];
+      if (team && membership) teams.push({ ...strip(team), role: membership.role });
     }
     return teams.sort((a, b) => a.createdAt - b.createdAt);
   },
@@ -96,13 +98,19 @@ export const members = serverQuery({
       .query("teamMembers")
       .withIndex("by_team_user", (q) => q.eq("teamId", teamId))
       .collect();
+    const users = await Promise.all(
+      rows.map((row) =>
+        ctx.db
+          .query("users")
+          .withIndex("with_id", (q) => q.eq("id", row.userId))
+          .unique(),
+      ),
+    );
     const profiles = [];
-    for (const row of rows) {
-      const user = await ctx.db
-        .query("users")
-        .withIndex("with_id", (q) => q.eq("id", row.userId))
-        .unique();
-      if (!user) continue;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i];
+      const user = users[i];
+      if (!row || !user) continue;
       profiles.push({
         ...strip(row),
         email: user.email,
@@ -111,6 +119,44 @@ export const members = serverQuery({
       });
     }
     return profiles.sort((a, b) => a.createdAt - b.createdAt);
+  },
+});
+
+export const ownersForTeams = serverQuery({
+  args: { teamIds: v.array(v.string()) },
+  handler: async (ctx, { teamIds }) => {
+    const uniqueTeamIds = [...new Set(teamIds)];
+    if (uniqueTeamIds.length === 0) return [];
+    const perTeam = await Promise.all(
+      uniqueTeamIds.map((teamId) =>
+        ctx.db
+          .query("teamMembers")
+          .withIndex("by_team_user", (q) => q.eq("teamId", teamId))
+          .collect(),
+      ),
+    );
+    const ownerRows = perTeam.flat().filter((row) => row.role === "owner");
+    const uniqueUserIds = [...new Set(ownerRows.map((row) => row.userId))];
+    const users = await Promise.all(
+      uniqueUserIds.map((userId) =>
+        ctx.db
+          .query("users")
+          .withIndex("with_id", (q) => q.eq("id", userId))
+          .unique(),
+      ),
+    );
+    const emailByUserId = new Map<string, string>();
+    for (const user of users) {
+      if (user) emailByUserId.set(user.id, user.email);
+    }
+    const owners: Array<{ teamId: string; userId: string; email: string }> = [];
+    for (const row of ownerRows) {
+      const email = emailByUserId.get(row.userId);
+      if (email !== undefined) {
+        owners.push({ teamId: row.teamId, userId: row.userId, email });
+      }
+    }
+    return owners;
   },
 });
 

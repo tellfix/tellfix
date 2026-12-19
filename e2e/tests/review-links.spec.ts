@@ -30,7 +30,7 @@ test("an agency's client reports through a review link, until it is revoked", as
   });
 
   await test.step("make a link for the client", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=install`);
     await expect(section.getByText("No review links yet.")).toBeVisible();
     await ada.say("makes a review link for Dana at Client Co");
     await section.getByLabel("Reviewer name").fill("Dana at Client Co");
@@ -82,7 +82,7 @@ test("an agency's client reports through a review link, until it is revoked", as
   });
 
   await test.step("revoke it", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=install`);
     await ada.say("revokes the link once the review is over");
     page.once("dialog", (dialog) => void dialog.accept());
     await section.getByRole("button", { name: "Revoke Dana at Client Co" }).click();

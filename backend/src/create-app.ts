@@ -35,6 +35,7 @@ import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
+  azureDevopsWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
@@ -47,7 +48,7 @@ import {
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
-export type { AppDeps, AppOptions, AuthOptions, BillingOptions } from "./deps.ts";
+export type { AppDeps, AppOptions, AuthOptions, BillingOptions, ProxyTrust } from "./deps.ts";
 
 /** API paths any origin may call: OAuth's, which take no cookie. */
 const OPEN_CORS_PATHS = new Set([
@@ -95,6 +96,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   if (deps.billing) app.route("/webhooks", dodoWebhook);
   if (store.integrations) {
     app.route("/webhooks", githubWebhook);
+    app.route("/webhooks", azureDevopsWebhook);
     app.route("/webhooks", slackWebhook);
     app.route("/webhooks", jiraWebhook);
     app.route("/webhooks", linearWebhook);

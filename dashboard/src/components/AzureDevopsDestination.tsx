@@ -3,6 +3,7 @@ import type {
   AzureDevopsDestinationConfig,
   AzureDevopsIterationConfig,
   AzureDevopsTeamSettings,
+  AzureDevopsWebhookSetup,
   AzureDevopsWorkItemConfig,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
@@ -11,7 +12,7 @@ import type {
   ProjectDestination,
 } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { useLoaded } from "../lib/use-loaded";
 import {
   bugVisibilityWarning,
@@ -20,12 +21,16 @@ import {
   iterationInput,
   parseLabels,
   stopSendingConfirmationText,
+  syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { CopyButton } from "./CopyButton";
 import {
+  Checkbox,
   DESTINATION_SELECT_CLASS,
   DestinationHeading,
   DestinationSettingsFooter,
+  SendToggle,
 } from "./DestinationControls";
 import { AzureDevopsMark } from "./ProviderMark";
 import { TokenDestinationCard } from "./TokenDestinationCard";
@@ -200,11 +205,33 @@ function WorkItemSettings({
   const [assignedTo, setAssignedTo] = useState(saved?.assignedTo ?? "");
   const [bug, setBug] = useState(() => draftOf(saved?.bug, ["tellfix", "feedback"]));
   const [feature, setFeature] = useState(() => draftOf(saved?.feature, ["tellfix", "feature-request"]));
+  const [enabled, setEnabled] = useState(destination?.enabled ?? true);
+  const [syncStatus, setSyncStatus] = useState(() => syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
   // edited, "created" no longer describes what Save would do.
   const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([project, team, areaPath, assignedTo, bug, feature]);
+  const draftKey = JSON.stringify([project, team, areaPath, assignedTo, bug, feature, enabled, syncStatus]);
+
+  // The saved destination's Service Hook: one Tellfix added, one to add by
+  // hand (a secret but no id), or none yet (saved with sync off, or before
+  // sync, which saving again adds). Only the by-hand one fetches its setup.
+  const syncedHook: "added" | "manual" | "none" =
+    !destination || !syncsStatus(saved) || !saved?.hook ? "none" : saved.hook.id ? "added" : "manual";
+  const needsManualHook = syncedHook === "manual";
+  const webhook = useLoaded(
+    useMemo(
+      () =>
+        needsManualHook
+          ? () =>
+              api.adoWebhook(projectId).catch((err) => {
+                if (err instanceof ApiError && err.status === 404) return null;
+                throw err;
+              })
+          : null,
+      [needsManualHook, projectId],
+    ),
+  );
 
   // Each picker loads from the one before: project, then its teams and types.
   const adoProject = project?.id;
@@ -256,11 +283,11 @@ function WorkItemSettings({
       ...(assignedTo.trim() && { assignedTo: assignedTo.trim() }),
       bug: kindInput(bug, bugType, bugIterationInput, bugInfo.data),
       feature: kindInput(feature, featureType, featureIterationInput, featureInfo.data),
+      syncStatus,
     };
     void run("save", async () => {
       setSent(null);
-      // Every new report is sent once saved: there's no paused state here.
-      await api.saveDestination(projectId, "azure-devops", { connectionId: conn, config, enabled: true });
+      await api.saveDestination(projectId, "azure-devops", { connectionId: conn, config, enabled });
       onChanged();
     });
   }
@@ -367,6 +394,23 @@ function WorkItemSettings({
       {board && (
         <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />
       )}
+
+      <div className="space-y-2 pt-3">
+        <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
+        <div>
+          <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
+            Close and reopen work items on both sides
+          </Checkbox>
+          {syncStatus && (
+            <WebhookNote
+              hook={syncedHook}
+              setup={webhook.data}
+              loading={needsManualHook && !webhook.data && !webhook.error}
+              error={webhook.error}
+            />
+          )}
+        </div>
+      </div>
 
       <DestinationSettingsFooter
         saved={Boolean(destination)}
@@ -543,6 +587,60 @@ function KindFields({
           )}
         </label>
       ))}
+    </div>
+  );
+}
+
+/** How Azure DevOps tells Tellfix a work item changed state: the Service
+ *  Hook Tellfix added, the one an admin adds by hand, or none until saved. */
+function WebhookNote({
+  hook,
+  setup,
+  loading,
+  error,
+}: {
+  /** What the saved destination has: "added" by Tellfix, "manual" to add by
+   *  hand, or "none" (not saved with sync on, or saved before sync). */
+  hook: "added" | "manual" | "none";
+  setup: AzureDevopsWebhookSetup | null;
+  loading: boolean;
+  error: string | null;
+}) {
+  if (hook === "none") {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        Saving adds a Service Hook in Azure DevOps, so a work item's state change comes back to Tellfix.
+      </p>
+    );
+  }
+  if (hook === "added") {
+    return (
+      <p className="mt-2 text-xs text-muted">
+        Azure DevOps tells Tellfix when a work item changes state: the Service Hook was added with your token.
+      </p>
+    );
+  }
+  if (error) return <p className="mt-2 text-xs text-error">{error}</p>;
+  if (loading || !setup) return null;
+  return (
+    <div className="mt-2 space-y-2 text-xs text-muted">
+      <p>
+        Your token couldn't add a Service Hook, so Azure DevOps doesn't tell Tellfix yet when a work item changes
+        state. Tellfix still moves work items when reports change. A project admin adds a{" "}
+        <span className="text-default">Web Hooks</span> subscription for{" "}
+        <span className="text-default">Work item updated</span> (filtered on <span className="text-default">State</span>)
+        in <span className="text-default">Project Settings → Service hooks</span>, with this URL and HTTP header.
+      </p>
+      <div className="flex items-center gap-2">
+        <span className="w-24 shrink-0">Webhook URL</span>
+        <span className="min-w-0 flex-1 truncate text-default">{setup.url}</span>
+        <CopyButton text={setup.url} />
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="w-24 shrink-0">HTTP header</span>
+        <span className="min-w-0 flex-1 truncate text-default">X-Tellfix-Secret: {setup.secret}</span>
+        <CopyButton text={`X-Tellfix-Secret: ${setup.secret}`} />
+      </div>
     </div>
   );
 }
