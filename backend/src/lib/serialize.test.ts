@@ -1,9 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { describe, expect, it, vi } from "vitest";
 import type { CapturedMetadata, Region } from "@tellfix/shared";
 
 import type { ConnectionRecord, IssueRecord, ProjectRecord } from "../store/types.ts";
-import type { Storage } from "../storage/types.ts";
-import { issueTitle, toConnection, toDuplicateTarget, toIssue, toIssueEvent, toProject, toTicket } from "./serialize.ts";
+import { LocalStorage } from "../storage/local.ts";
+import { R2BucketStorage, type R2BucketLike } from "../storage/r2-bucket.ts";
+import { S3Storage } from "../storage/s3.ts";
+import { PRESIGN_CONCURRENCY, type Storage } from "../storage/types.ts";
+import {
+  issueTitle,
+  toConnection,
+  toDuplicateTarget,
+  toIssue,
+  toIssueEvent,
+  toIssues,
+  toProject,
+  toTicket,
+} from "./serialize.ts";
 
 const region: Region = { x: 0, y: 0, width: 10, height: 10 };
 const metadata: CapturedMetadata = {
@@ -236,6 +251,47 @@ describe("toIssue", () => {
     expect(issue.text).toBeUndefined();
   });
 
+  it("resolves all 7 attachment keys for one row in a single presignGetMany call", async () => {
+    const full = makeFullIssue("i1", base);
+    const presignGet = vi.fn(async (key: string) => `https://signed/${key}`);
+    const presignGetMany = vi.fn(
+      async (keys: readonly string[]) => new Map(keys.map((k) => [k, `https://batched/${k}`])),
+    );
+    const batchStorage: Storage = { put: async () => {}, presignGet, presignGetMany };
+
+    const issue = await toIssue(full, batchStorage);
+    expect(presignGet).not.toHaveBeenCalled();
+    expect(presignGetMany).toHaveBeenCalledTimes(1);
+    expect(presignGetMany.mock.calls[0]?.[0]).toHaveLength(7);
+    expect(issue.screenshot?.url).toBe("https://batched/p1/i1/screenshot.png");
+    expect(issue.crop?.url).toBe("https://batched/p1/i1/crop.png");
+    expect(issue.video?.url).toBe("https://batched/p1/i1/recording.webm");
+    expect(issue.session?.url).toBe("https://batched/p1/i1/session.json.gz");
+    expect(issue.events?.url).toBe("https://batched/p1/i1/events.json");
+    expect(issue.crash?.url).toBe("https://batched/p1/i1/crash.json");
+    expect(issue.audio?.url).toBe("https://batched/p1/i1/audio.webm");
+  });
+
+  it("resolves all 7 attachment keys concurrently when storage lacks presignGetMany", async () => {
+    const full = makeFullIssue("i1", base);
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const concurrentStorage: Storage = {
+      put: async () => {},
+      presignGet: async (key) => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return `https://signed/${key}`;
+      },
+    };
+
+    const issue = await toIssue(full, concurrentStorage);
+    expect(maxInFlight).toBe(7);
+    expect(issue.audio?.url).toBe("https://signed/p1/i1/audio.webm");
+  });
+
   it("includes duplicateTarget when provided and omits it when absent", async () => {
     expect((await toIssue(base, storage)).duplicateTarget).toBeUndefined();
     const target = toDuplicateTarget({ ...base, id: "parent-1", text: "Checkout freezes", status: "open" });
@@ -259,6 +315,252 @@ describe("toIssue", () => {
       const shot = toTicket({ ...base, screenshotKey: key }, links).files?.screenshot;
       expect(shot).toMatchObject({ name: key.split("/").pop(), contentType: type });
     }
+  });
+});
+
+function makeFullIssue(id: string, base: IssueRecord): IssueRecord {
+  return {
+    ...base,
+    id,
+    screenshotKey: `p1/${id}/screenshot.png`,
+    cropKey: `p1/${id}/crop.png`,
+    videoKey: `p1/${id}/recording.webm`,
+    videoMime: "video/webm",
+    sessionKey: `p1/${id}/session.json.gz`,
+    eventsKey: `p1/${id}/events.json`,
+    crashKey: `p1/${id}/crash.json`,
+    crash: {
+      kind: "crash",
+      at: 1000,
+      reason: "REASON_CRASH",
+      appVersion: "2.3.0",
+      build: "45",
+      stackHead: "boom",
+      stackLines: 1,
+    },
+    audioKey: `p1/${id}/audio.webm`,
+    audioMime: "audio/webm",
+  };
+}
+
+describe("toIssues", () => {
+  const base: IssueRecord = {
+    id: "i0",
+    projectId: "p1",
+    createdAt: new Date("2024-01-01T00:00:00Z"),
+    status: "new",
+    priority: "none",
+    closeReason: null,
+    statusChangedAt: null,
+    duplicateOf: null,
+    assigneeId: null,
+    embedding: null,
+    kind: "bug",
+    importance: null,
+    featureId: null,
+    text: "hi",
+    screenshotKey: null,
+    cropKey: null,
+    videoKey: null,
+    videoMime: null,
+    videoTranscript: null,
+    videoTranscriptStatus: null,
+    sessionKey: null,
+    eventsKey: null,
+    crashKey: null,
+    crash: null,
+    audioKey: null,
+    audioMime: null,
+    audioTranscript: null,
+    audioTranscriptStatus: null,
+    region,
+    metadata,
+    importSource: null,
+    importId: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
+  };
+
+  it("invokes presignGetMany once with all 700 unique keys for 100 7-attachment issues", async () => {
+    const rows = Array.from({ length: 100 }, (_, i) => makeFullIssue(`i${i}`, base));
+    const presignGet = vi.fn(async (key: string) => `https://signed/${key}`);
+    const presignGetMany = vi.fn(
+      async (keys: readonly string[]) => new Map(keys.map((k) => [k, `https://batched/${k}`])),
+    );
+    const batchStorage: Storage = { put: async () => {}, presignGet, presignGetMany };
+
+    const issues = await toIssues(rows, batchStorage);
+    expect(issues).toHaveLength(100);
+    expect(presignGet).not.toHaveBeenCalled();
+    expect(presignGetMany).toHaveBeenCalledTimes(1);
+    expect(presignGetMany.mock.calls[0]?.[0]).toHaveLength(700);
+    expect(issues[0]?.screenshot?.url).toBe("https://batched/p1/i0/screenshot.png");
+    expect(issues[99]?.audio?.url).toBe("https://batched/p1/i99/audio.webm");
+  });
+
+  it("deduplicates shared attachment keys across rows", async () => {
+    const rowA = makeFullIssue("shared", base);
+    const rowB = { ...rowA, id: "i2" };
+    const presignGetMany = vi.fn(
+      async (keys: readonly string[]) => new Map(keys.map((k) => [k, `https://batched/${k}`])),
+    );
+    const batchStorage: Storage = {
+      put: async () => {},
+      presignGet: async () => {
+        throw new Error("should not call presignGet");
+      },
+      presignGetMany,
+    };
+
+    const issues = await toIssues([rowA, rowB], batchStorage);
+    expect(issues).toHaveLength(2);
+    expect(presignGetMany).toHaveBeenCalledTimes(1);
+    expect(presignGetMany.mock.calls[0]?.[0]).toHaveLength(7);
+    expect(issues[0]?.screenshot?.url).toBe(issues[1]?.screenshot?.url);
+  });
+
+  it("caps concurrent presignGet calls on drivers without presignGetMany", async () => {
+    const rows = Array.from({ length: 10 }, (_, i) => makeFullIssue(`i${i}`, base));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const calls: string[] = [];
+    const fallbackStorage: Storage = {
+      put: async () => {},
+      presignGet: async (key) => {
+        calls.push(key);
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return `https://signed/${key}`;
+      },
+    };
+
+    const issues = await toIssues(rows, fallbackStorage);
+    expect(issues).toHaveLength(10);
+    expect(calls).toHaveLength(70);
+    expect(maxInFlight).toBe(PRESIGN_CONCURRENCY);
+    expect(issues.every((issue, i) => issue.audio?.url === `https://signed/p1/i${i}/audio.webm`)).toBe(true);
+  });
+
+  it("gives every driver the same URL presignGet gives for each key", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-20T00:00:00Z"), toFake: ["Date"] });
+    try {
+      const bucket: R2BucketLike = { put: async () => undefined, get: async () => null, delete: async () => {} };
+      const drivers: Storage[] = [
+        new LocalStorage({ publicUrl: "http://localhost:8787", dir: join(tmpdir(), "tellfix-unused") }),
+        new R2BucketStorage(bucket, { publicUrl: "https://api.example" }),
+        new S3Storage({
+          bucket: "feedback",
+          region: "us-east-1",
+          credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+        }),
+      ];
+      const rows = [makeFullIssue("i1", base), makeFullIssue("i2", base)];
+      for (const driver of drivers) {
+        const issues = await toIssues(rows, driver);
+        for (const [i, row] of rows.entries()) {
+          const issue = issues[i];
+          expect(issue?.screenshot?.url).toBe(await driver.presignGet(row.screenshotKey ?? ""));
+          expect(issue?.audio?.url).toBe(await driver.presignGet(row.audioKey ?? ""));
+          expect(issue?.crash?.url).toBe(await driver.presignGet(row.crashKey ?? ""));
+        }
+      }
+      // S3's batch URLs keep the single-key hour-long expiry.
+      const s3 = await toIssues(rows, drivers[2] as Storage);
+      expect(new URL(s3[0]?.screenshot?.url ?? "").searchParams.get("X-Amz-Expires")).toBe("3600");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives each row only its own files' URLs in a batch across projects", async () => {
+    const a = { ...makeFullIssue("i1", base), projectId: "p1" };
+    const full = makeFullIssue("i2", base);
+    const inP2 = (key: string | null) => key?.replace(/^p1\//, "p2/") ?? null;
+    const b: IssueRecord = {
+      ...full,
+      projectId: "p2",
+      screenshotKey: inP2(full.screenshotKey),
+      cropKey: inP2(full.cropKey),
+      videoKey: inP2(full.videoKey),
+      sessionKey: inP2(full.sessionKey),
+      eventsKey: inP2(full.eventsKey),
+      crashKey: inP2(full.crashKey),
+      audioKey: null,
+    };
+    const issues = await toIssues([a, b], storage);
+    expect(issues[0]?.screenshot?.key).toBe("p1/i1/screenshot.png");
+    expect(issues[1]?.screenshot?.key).toBe("p2/i2/screenshot.png");
+    expect(issues[1]?.screenshot?.url).toContain("p2/i2/screenshot.png");
+    expect(issues[1]?.audio).toBeUndefined();
+    for (const issue of issues) {
+      for (const f of [issue.screenshot, issue.crop, issue.video, issue.session, issue.events, issue.crash, issue.audio]) {
+        if (f) expect(f.key.startsWith(`${issue.projectId}/`)).toBe(true);
+      }
+    }
+  });
+
+  it("leaves out an attachment whose file is gone instead of failing the list", async () => {
+    const rows = [makeFullIssue("i1", base), makeFullIssue("i2", base)];
+    const gone = new Set(["p1/i1/screenshot.png", "p1/i2/crash.json"]);
+    const batchStorage: Storage = {
+      put: async () => {},
+      presignGet: async () => {
+        throw new Error("should not call presignGet");
+      },
+      presignGetMany: async (keys) =>
+        new Map(keys.filter((k) => !gone.has(k)).map((k) => [k, `https://batched/${k}`])),
+    };
+    const issues = await toIssues(rows, batchStorage);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]?.screenshot).toBeUndefined();
+    expect(issues[0]?.audio?.url).toBe("https://batched/p1/i1/audio.webm");
+    expect(issues[1]?.screenshot?.url).toBe("https://batched/p1/i2/screenshot.png");
+    expect(issues[1]?.crash).toBeUndefined();
+  });
+
+  it("works with S3Storage (no presignGetMany) and signs every attachment URL", async () => {
+    const s3 = new S3Storage({
+      bucket: "feedback",
+      region: "us-east-1",
+      credentials: { accessKeyId: "AKIDEXAMPLE", secretAccessKey: "secret" },
+    });
+    const rows = [makeFullIssue("i1", base), makeFullIssue("i2", base)];
+    const issues = await toIssues(rows, s3);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]?.screenshot?.url).toContain("feedback.s3.us-east-1.amazonaws.com/p1/i1/screenshot.png");
+    expect(issues[1]?.audio?.url).toContain("feedback.s3.us-east-1.amazonaws.com/p1/i2/audio.webm");
+  });
+
+  it("makes zero storage calls for empty input or rows without attachments", async () => {
+    const presignGet = vi.fn(async (key: string) => `https://signed/${key}`);
+    const presignGetMany = vi.fn(async () => new Map<string, string>());
+    const spyStorage: Storage = { put: async () => {}, presignGet, presignGetMany };
+
+    expect(await toIssues([], spyStorage)).toEqual([]);
+    const issues = await toIssues([base, { ...base, id: "i2" }], spyStorage);
+    expect(issues).toHaveLength(2);
+    expect(presignGet).not.toHaveBeenCalled();
+    expect(presignGetMany).not.toHaveBeenCalled();
+  });
+
+  it("supports per-row sentryOrg lookup for cross-project batches", async () => {
+    const withSentry = (id: string, projectId: string): IssueRecord => ({
+      ...base,
+      id,
+      projectId,
+      metadata: { ...metadata, sentry: { eventId: "evt1" } },
+    });
+    const orgs = new Map([
+      ["i1", "acme"],
+      ["i2", "globex"],
+    ]);
+    const issues = await toIssues([withSentry("i1", "p1"), withSentry("i2", "p2")], storage, {
+      sentryOrg: (row) => orgs.get(row.id),
+    });
+    expect(issues[0]?.sentry?.org).toBe("acme");
+    expect(issues[1]?.sentry?.org).toBe("globex");
   });
 });
 

@@ -9,7 +9,7 @@ import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { issueTitle, toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
+import { issueTitle, toDelivery, toIssue, toIssueEvent, toIssues } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
 import { triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
@@ -199,13 +199,16 @@ export const issuesRoute = new Hono<AppEnv>()
     });
     const found = findSimilar(access.issue, candidates);
     const org = access.project.sentryOrg;
-    const similar: SimilarIssue[] = await Promise.all(
-      found.map(async ({ row, score, reasons }) => ({
-        issue: await toIssue(row, storage, undefined, org),
-        score,
-        reasons,
-      })),
+    const issues = await toIssues(
+      found.map((f) => f.row),
+      storage,
+      { sentryOrg: org },
     );
+    const byId = new Map(issues.map((issue) => [issue.id, issue]));
+    const similar: SimilarIssue[] = found.flatMap(({ row, score, reasons }) => {
+      const issue = byId.get(row.id);
+      return issue ? [{ issue, score, reasons }] : [];
+    });
     return c.json(similar);
   });
 
