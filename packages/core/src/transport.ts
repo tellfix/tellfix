@@ -55,6 +55,27 @@ export const SHOW_WIDGET: WidgetAccess = { show: true, review: "none" };
 /** How long the widget waits on the access check before showing anyway. */
 export const ACCESS_TIMEOUT_MS = 4000;
 
+/** Bounded retry policy for transient upload failures: the request never got
+ *  an answer, or the server or a proxy in front of it failed for now. */
+const MAX_UPLOAD_RETRIES = 2;
+const INITIAL_RETRY_DELAY_MS = 300;
+/** Server errors worth sending again. 501 or 505 won't change on a retry. */
+const RETRY_STATUSES = new Set([500, 502, 503, 504]);
+/** A `Retry-After` longer than this isn't waited out: the error shows instead. */
+const MAX_RETRY_WAIT_MS = 5000;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** One key per upload, sent with every attempt, so a retry after a lost
+ *  answer gets the report already stored instead of filing a second one.
+ *  `randomUUID` exists only in secure contexts; an http page gets the same
+ *  shape from `getRandomValues`. */
+function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 /** A value, or a function that produces it at send time: tokens expire and
  *  the current clinic changes, so a static object would go stale. */
 type Lazy<T> = T | (() => T);
@@ -109,35 +130,56 @@ export function tellfixTransport({
         metadata: report.metadata,
         ...(reviewToken && { reviewToken }),
       };
-      const fd = new FormData();
-      fd.append("json", JSON.stringify(payload));
-      if (context) fd.append("context", JSON.stringify(resolve(context)));
-      if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
-      if (report.session) {
-        const name = report.session.type.includes("gzip") ? "session.json.gz" : "session.json";
-        fd.append("session", report.session, name);
-      }
-      if (report.audio && report.audio.size > 0) {
-        fd.append("audio", report.audio, audioFilename(report.audio.type));
-      }
-
-      const init: RequestInit = {
-        method: "POST",
-        body: fd,
-        mode: "cors",
-        credentials,
-        headers: headers ? resolve(headers) : undefined,
+      const resolvedContext = context ? JSON.stringify(resolve(context)) : undefined;
+      const requestHeaders = new Headers(headers ? resolve(headers) : undefined);
+      requestHeaders.set("Idempotency-Key", newIdempotencyKey());
+      // A fresh body per attempt: one already sent may not be readable again.
+      const buildInit = (): RequestInit => {
+        const fd = new FormData();
+        fd.append("json", JSON.stringify(payload));
+        if (resolvedContext !== undefined) fd.append("context", resolvedContext);
+        if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
+        if (report.session) {
+          const name = report.session.type.includes("gzip") ? "session.json.gz" : "session.json";
+          fd.append("session", report.session, name);
+        }
+        if (report.audio && report.audio.size > 0) {
+          fd.append("audio", report.audio, audioFilename(report.audio.type));
+        }
+        return { method: "POST", body: fd, mode: "cors", credentials, headers: requestHeaders };
       };
-      // The upload itself isn't part of the page's story: keep it off the
-      // trail, or the next report would list this one going out.
-      const res = await untracked(() => fetch(endpoint, init));
-      if (res.status === 429) throw new RateLimitedError(await retryAfterSeconds(res));
-      if (!res.ok) {
-        throw new Error(await errorMessage(res));
+
+      for (let attempt = 0; ; attempt += 1) {
+        const init = buildInit();
+        const backoff = INITIAL_RETRY_DELAY_MS * 2 ** attempt;
+        let res: Response;
+        try {
+          // The upload itself isn't part of the page's story: keep it off the
+          // trail, or the next report would list this one going out.
+          res = await untracked(() => fetch(endpoint, init));
+        } catch (err) {
+          // fetch rejects with a TypeError when no answer came back at all.
+          if (err instanceof TypeError && attempt < MAX_UPLOAD_RETRIES) {
+            await sleep(backoff);
+            continue;
+          }
+          throw err;
+        }
+        if (res.status === 429) throw new RateLimitedError(await retryAfterSeconds(res));
+        if (RETRY_STATUSES.has(res.status) && attempt < MAX_UPLOAD_RETRIES) {
+          const asked = retryAfterHeaderMs(res);
+          if (asked === null || asked <= MAX_RETRY_WAIT_MS) {
+            await sleep(Math.max(backoff, asked ?? 0));
+            continue;
+          }
+        }
+        if (!res.ok) {
+          throw new Error(await errorMessage(res));
+        }
+        const data: { id?: string } = await res.json();
+        if (!data.id) throw new Error("Malformed response");
+        return { id: data.id };
       }
-      const data: { id?: string } = await res.json();
-      if (!data.id) throw new Error("Malformed response");
-      return { id: data.id };
     },
     holdForAccess() {
       return hold;
@@ -254,6 +296,16 @@ async function retryAfterSeconds(res: Response): Promise<number | null> {
   } catch {
     return null;
   }
+}
+
+/** How long a 5xx's `Retry-After` header asks to wait, in ms: seconds or an
+ *  HTTP date. Null when it says nothing usable. */
+function retryAfterHeaderMs(res: Response): number | null {
+  const value = res.headers.get("retry-after")?.trim();
+  if (!value) return null;
+  if (/^\d+$/.test(value)) return Number(value) * 1000;
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, at - Date.now());
 }
 
 const AUDIO_EXT: Record<string, string> = {
