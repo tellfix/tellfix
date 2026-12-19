@@ -56,6 +56,8 @@ const issueHaystack = sql`lower(concat_ws(' ',
   ${issues.metadata}->>'url', ${issues.metadata}->>'title',
   (select string_agg(e, ' ') from jsonb_array_elements_text(${issues.metadata}->'consoleErrors') as e),
   ${issues.metadata}->'identity'->>'email', ${issues.metadata}->'identity'->>'name',
+  ${issues.metadata}->'identity'->>'phone',
+  case when jsonb_typeof(${issues.metadata}->'fields') = 'array' then (select string_agg(f->>'value', ' ') from jsonb_array_elements(${issues.metadata}->'fields') as f) end,
   ${issues.metadata}->'app'->>'id', ${issues.metadata}->'app'->>'version', ${issues.metadata}->'app'->>'build',
   ${issues.metadata}->'device'->>'manufacturer', ${issues.metadata}->'device'->>'model',
   ${issues.metadata}->'device'->>'osVersion'))`;

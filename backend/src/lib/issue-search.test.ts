@@ -33,6 +33,18 @@ describe("issueMatches", () => {
     expect(issueMatches(row({}), searchWords("cart nan ada@acme.test"))).toBe(true);
   });
 
+  it("reads the reporter phone and custom metadata field values", () => {
+    const withFields = row({});
+    withFields.metadata = {
+      ...withFields.metadata,
+      identity: { ...withFields.metadata.identity, phone: "+1 555 201 8842" },
+      fields: [{ label: "Clinic", value: "Acme Vet" }],
+    };
+    expect(issueMatches(withFields, searchWords("201 8842"))).toBe(true);
+    expect(issueMatches(withFields, searchWords("acme vet"))).toBe(true);
+    expect(issueMatches(withFields, searchWords("clinic"))).toBe(false);
+  });
+
   it("reads the app version and build and the device a report from an app came from", () => {
     const fromApp = row({});
     fromApp.metadata = {

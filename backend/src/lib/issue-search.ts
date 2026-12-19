@@ -30,6 +30,8 @@ export function issueMatches(row: Searchable, words: readonly string[]): boolean
     ...metadata.consoleErrors,
     metadata.identity?.email,
     metadata.identity?.name,
+    metadata.identity?.phone,
+    ...(metadata.fields ?? []).map((field) => field.value),
     // a report from an app: "2.3.0", "45" or "Pixel" finds it
     metadata.app?.id,
     metadata.app?.version,

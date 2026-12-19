@@ -246,3 +246,68 @@ describe("listIssues", () => {
     expect(new URL(fetch.mock.calls[0]![0]).searchParams.has("kind")).toBe(false);
   });
 });
+
+describe("listIssuesPage", () => {
+  it("sends kind, status, q, cursor, limit, and signal and returns issues, next cursor, and total count", async () => {
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () =>
+      new Response(JSON.stringify([{ id: "i1" }, { id: "i2" }]), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json",
+          "X-Next-Cursor": "cur_2",
+          "X-Total-Count": "250",
+        },
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await freshApi();
+    const controller = new AbortController();
+
+    const page = await api.listIssuesPage("p1", {
+      kind: "bug",
+      status: ["open", "in_progress"],
+      q: "  checkout error  ",
+      limit: 50,
+      signal: controller.signal,
+    });
+
+    expect(page).toEqual({
+      issues: [{ id: "i1" }, { id: "i2" }],
+      next: "cur_2",
+      total: 250,
+    });
+    const [urlStr, init] = fetch.mock.calls[0]!;
+    const url = new URL(urlStr);
+    expect(url.pathname).toBe("/api/projects/p1/issues");
+    expect(url.searchParams.get("limit")).toBe("50");
+    expect(url.searchParams.get("kind")).toBe("bug");
+    expect(url.searchParams.get("status")).toBe("open,in_progress");
+    expect(url.searchParams.get("q")).toBe("checkout error");
+    expect(url.searchParams.has("cursor")).toBe(false);
+    expect(init?.signal).toBe(controller.signal);
+  });
+
+  it("returns null total and next on cursor pages when headers are omitted", async () => {
+    const fetch = vi.fn<(url: string) => Promise<Response>>(async () =>
+      new Response(JSON.stringify([{ id: "i3" }]), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const { api, ISSUE_PAGE_SIZE } = await freshApi();
+
+    const page = await api.listIssuesPage("p1", { cursor: "cur_2", q: "   " });
+
+    expect(page).toEqual({
+      issues: [{ id: "i3" }],
+      next: null,
+      total: null,
+    });
+    const url = new URL(fetch.mock.calls[0]![0]);
+    expect(url.searchParams.get("limit")).toBe(String(ISSUE_PAGE_SIZE));
+    expect(url.searchParams.get("cursor")).toBe("cur_2");
+    expect(url.searchParams.has("q")).toBe(false);
+    expect(url.searchParams.has("status")).toBe(false);
+  });
+});
