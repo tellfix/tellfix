@@ -49,6 +49,9 @@ interface OwnedProps {
    *  reports: `{ console: "all" }` for every console level, `{ network:
    *  false }` for no requests, false for neither. Default true. */
   trail?: boolean | TrailOptions;
+  /** Keep the last 10 clicks and key presses the page took 200 ms or more to
+   *  answer, for bug reports. Default true; Safari can't time them. */
+  slowInteractions?: boolean;
   /** Record narration with sessions (default yes), and extra rrweb options. */
   recording?: RecordingOptions;
   /** Screenshot pixel density, asset timeout and size budget. */
@@ -75,6 +78,7 @@ interface GivenProps {
   privacy?: never;
   consoleErrors?: never;
   trail?: never;
+  slowInteractions?: never;
   recording?: never;
   screenshot?: never;
   loader?: never;
@@ -111,6 +115,7 @@ function OwnedProvider({
   privacy,
   consoleErrors,
   trail,
+  slowInteractions,
   recording,
   screenshot,
   loader,
@@ -130,10 +135,19 @@ function OwnedProvider({
     beforeSendRef.current = beforeSend;
   }, [beforeSend]);
   // What the instance is created with; read only when `transport` changes.
-  const setupRef = useRef({ privacy, consoleErrors, trail, recording, screenshot, loader, sentryFeedback });
+  const setupRef = useRef({
+    privacy,
+    consoleErrors,
+    trail,
+    slowInteractions,
+    recording,
+    screenshot,
+    loader,
+    sentryFeedback,
+  });
   useEffect(() => {
-    setupRef.current = { privacy, consoleErrors, trail, recording, screenshot, loader, sentryFeedback };
-  }, [privacy, consoleErrors, trail, recording, screenshot, loader, sentryFeedback]);
+    setupRef.current = { privacy, consoleErrors, trail, slowInteractions, recording, screenshot, loader, sentryFeedback };
+  }, [privacy, consoleErrors, trail, slowInteractions, recording, screenshot, loader, sentryFeedback]);
   const sentryRef = useRef(sentry);
   useEffect(() => {
     sentryRef.current = sentry;

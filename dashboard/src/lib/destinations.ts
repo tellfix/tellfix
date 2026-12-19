@@ -1,0 +1,117 @@
+import type { IntegrationConnection, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
+
+export const DESTINATION_PROVIDERS: ReadonlyArray<{ provider: IntegrationProvider; name: string }> = [
+  { provider: "github", name: "GitHub" },
+  { provider: "azure-devops", name: "Azure DevOps" },
+  { provider: "gitlab", name: "GitLab" },
+  { provider: "jira", name: "Jira" },
+  { provider: "linear", name: "Linear" },
+  { provider: "shortcut", name: "Shortcut" },
+  { provider: "clickup", name: "ClickUp" },
+  { provider: "trello", name: "Trello" },
+  { provider: "asana", name: "Asana" },
+  { provider: "slack", name: "Slack" },
+  { provider: "teams", name: "Microsoft Teams" },
+  { provider: "discord", name: "Discord" },
+  { provider: "webhook", name: "Webhook" },
+];
+
+const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana"] as const;
+export type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
+
+/** Returns the provider that just redirected back from OAuth, if any. */
+export function oauthCallbackProvider(params: URLSearchParams): OAuthCallbackProvider | null {
+  for (const provider of OAUTH_PROVIDERS) {
+    if (params.has(provider)) return provider;
+  }
+  return null;
+}
+
+/** A copy of the params without any OAuth callback outcome. */
+export function withoutOauthParams(params: URLSearchParams): URLSearchParams {
+  const next = new URLSearchParams(params);
+  for (const provider of OAUTH_PROVIDERS) next.delete(provider);
+  return next;
+}
+
+export type DestinationSummaryStatus = "Sending" | "Paused" | "Not configured";
+
+export interface DestinationSummary {
+  target: string | null;
+  status: DestinationSummaryStatus;
+}
+
+/** Summarizes a provider's configured target and neutral status without exposing secrets. */
+export function destinationSummary(
+  provider: IntegrationProvider,
+  destinations: ProjectDestination[],
+  connections: IntegrationConnection[],
+): DestinationSummary {
+  if (provider === "webhook") {
+    const webhooks = destinations.filter((d) => d.provider === "webhook");
+    const first = webhooks[0];
+    if (!first) return { target: null, status: "Not configured" };
+    const status: DestinationSummaryStatus = webhooks.some((w) => w.enabled) ? "Sending" : "Paused";
+    if (webhooks.length > 1) return { target: `${webhooks.length} endpoints`, status };
+    const conn = connections.find((c) => c.id === first.connectionId);
+    return { target: conn?.label || first.label || "Endpoint", status };
+  }
+
+  const dest = destinations.find((d) => d.provider === provider);
+  if (!dest) return { target: null, status: "Not configured" };
+  const conn = connections.find((c) => c.id === dest.connectionId);
+  const status: DestinationSummaryStatus = dest.enabled ? "Sending" : "Paused";
+
+  switch (dest.provider) {
+    case "github":
+      return { target: `${dest.config.owner}/${dest.config.repo}`, status };
+    case "azure-devops":
+      return { target: `${dest.config.project.name} / ${dest.config.team.name}`, status };
+    case "gitlab":
+      return { target: dest.config.project.pathWithNamespace, status };
+    case "jira":
+      return {
+        target: conn?.label
+          ? `${conn.label} / ${dest.config.project.key}`
+          : `${dest.config.project.name} (${dest.config.project.key})`,
+        status,
+      };
+    case "linear":
+      return {
+        target: conn?.label
+          ? `${conn.label} / ${dest.config.team.key}`
+          : `${dest.config.team.name} (${dest.config.team.key})`,
+        status,
+      };
+    case "shortcut":
+      return {
+        target: dest.config.group
+          ? `${dest.config.workflow.name} / ${dest.config.group.name}`
+          : dest.config.workflow.name,
+        status,
+      };
+    case "clickup":
+      return {
+        target: dest.config.folder
+          ? `${dest.config.space.name} / ${dest.config.folder.name} / ${dest.config.list.name}`
+          : `${dest.config.space.name} / ${dest.config.list.name}`,
+        status,
+      };
+    case "trello":
+      return { target: `${dest.config.board.name} / ${dest.config.list.name}`, status };
+    case "asana":
+      return {
+        target: dest.config.section
+          ? `${dest.config.project.name} / ${dest.config.section.name}`
+          : dest.config.project.name,
+        status,
+      };
+    case "slack":
+      return { target: `#${dest.config.channel.name}`, status };
+    case "teams":
+    case "discord":
+      return { target: conn?.label || dest.label || null, status };
+    case "webhook":
+      return { target: conn?.label || dest.label || "Endpoint", status };
+  }
+}

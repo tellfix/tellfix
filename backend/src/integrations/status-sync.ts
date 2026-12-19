@@ -16,8 +16,8 @@ import type { IssueStatusMove } from "./webhook-events.ts";
 // or report already on that side.
 //
 // Each tool supplies how to read and set where its item is (a `StatusSync`):
-// github-sync.ts, linear-sync.ts, shortcut-sync.ts, gitlab-sync.ts,
-// jira-sync.ts, clickup-sync.ts, trello-sync.ts and asana-sync.ts. syncs.ts lists them,
+// github-sync.ts, azure-devops-sync.ts, linear-sync.ts, shortcut-sync.ts,
+// gitlab-sync.ts, jira-sync.ts, clickup-sync.ts, trello-sync.ts and asana-sync.ts. syncs.ts lists them,
 // and is the one way a report's change reaches every tracker it was sent to.
 
 /** Resolved and closed are done; the rest are still to do. */
@@ -45,10 +45,10 @@ export type SyncTarget = Awaited<ReturnType<IntegrationStore["deliveryTargets"]>
  *  Shortcut) or by its id (Linear). */
 export type SentItem = Pick<DeliveryRecord, "externalId" | "externalUrl">;
 
-export type SetResult = { ok: true } | { ok: false; error: string };
+type SetResult = { ok: true } | { ok: false; error: string };
 
 /** Moves one item to the side a report status is on. */
-export type SetSide = (status: IssueStatus) => Promise<SetResult>;
+type SetSide = (status: IssueStatus) => Promise<SetResult>;
 
 /** What a tool gives the sync. */
 export interface StatusSync {
@@ -133,7 +133,8 @@ export async function pushStatus(deps: Deps, sync: StatusSync, before: IssueStat
  * was filed with. The item is read
  * from the tool rather than taken from the event, since no tool promises
  * events arrive in order or only once. The item is found by its id
- * (`externalId`), or by its links (`externalUrls`), newest first, as it may
+ * (`externalId`, within `destinationId` when given), or by its links
+ * (`externalUrls`), newest first, as it may
  * have been filed under an older one; the first that was filed counts.
  * Returns the report's status before and the report after when it moved, so
  * the caller can tell the other trackers (`pushStatusEverywhere`, syncs.ts)
@@ -143,7 +144,7 @@ export async function pushStatus(deps: Deps, sync: StatusSync, before: IssueStat
 export async function pullStatus(
   deps: Deps,
   sync: StatusSync,
-  event: ({ externalId: string } | { externalUrls: readonly string[] }) & {
+  event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
     from: (conn: ConnectionRecord, destination: DestinationRecord) => boolean;
   },
 ): Promise<IssueStatusMove | null> {
@@ -151,7 +152,7 @@ export async function pullStatus(
   if (!store.integrations || !store.triage) return null;
   let delivery: DeliveryRecord | null = null;
   if ("externalId" in event) {
-    delivery = await store.integrations.findSentDeliveryByExternalId(sync.provider, event.externalId);
+    delivery = await store.integrations.findSentDeliveryByExternalId(sync.provider, event.externalId, event.destinationId);
   } else {
     for (const externalUrl of new Set(event.externalUrls)) {
       delivery = await store.integrations.findSentDelivery(sync.provider, externalUrl);

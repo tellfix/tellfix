@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { jiraAccess, openJira, refreshJiraWebhooks, type StoredJira } from "../src/integrations/jira.ts";
-import { pushStatusToJira } from "../src/integrations/jira-sync.ts";
+import { jiraSync } from "../src/integrations/jira-sync.ts";
+import { pushStatus } from "../src/integrations/status-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
@@ -417,6 +419,8 @@ describe("Jira to Tellfix", () => {
   });
 });
 
+const pushToJira = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, jiraSync, before, issue);
+
 describe("Tellfix to Jira", () => {
   it("moves the issue to done when the report is resolved or closed, and back when it is reopened", async () => {
     const { jira, issue, cookie, key } = await filed();
@@ -430,13 +434,13 @@ describe("Tellfix to Jira", () => {
   it("leaves the issue alone for a move within a side, and when sync is off", async () => {
     const { jira, issue } = await filed();
     const row = (await getStore().issues.get(issue.id))!;
-    await pushStatusToJira(testDeps, "new", { ...row, status: "in_progress" });
+    await pushToJira("new", { ...row, status: "in_progress" });
     expect(jira.calls.filter((c) => c.path.endsWith("/transitions"))).toEqual([]);
 
     const off = await filed({ syncStatus: false });
     const offRow = (await getStore().issues.get(off.issue.id))!;
     await getStore().triage.apply([off.issue.id], { status: "resolved" }, null);
-    await pushStatusToJira(testDeps, "new", { ...offRow, status: "resolved" });
+    await pushToJira("new", { ...offRow, status: "resolved" });
     expect(off.jira.issues[0]?.status.name).toBe("To Do");
   });
 
@@ -445,7 +449,7 @@ describe("Tellfix to Jira", () => {
     jira.denyTransitions = true;
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToJira(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToJira("new", (await getStore().issues.get(issue.id))!);
     expect(jira.issues[0]?.status.name).toBe("To Do");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("no Jira transition takes"));
   });

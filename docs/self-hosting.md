@@ -75,7 +75,8 @@ accounts let past the paywall without a subscription).
 | A Reply-To on the email Tellfix sends | `EMAIL_REPLY_TO` |
 | A waitlist form on your own site | `MARKETING_ORIGIN`, the comma-separated origins allowed to POST `/waitlist` |
 | Bigger or smaller uploads | `MAX_SCREENSHOT_BYTES` (5 MB), `MAX_AUDIO_BYTES` (10 MB), `MAX_VIDEO_BYTES` (50 MB), `MAX_SESSION_BYTES` (15 MB) |
-| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas. The client IP comes from `CF-Connecting-IP` or `X-Forwarded-For`, so put a proxy that sets it in front |
+| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas |
+| Client IP extraction behind a reverse proxy | `TRUSTED_PROXY`: `none` (default, ignores proxy headers and uses the socket peer address), `cloudflare` (trusts `CF-Connecting-IP`, set automatically on Cloudflare Workers), or a positive whole number of trusted reverse proxies appending to `X-Forwarded-For`. `compose.yaml` sets `1` (Caddy in front) and `compose.behind-proxy.yaml` `2` (your proxy, then Caddy); change it in the root `.env`, since compose overrides `backend/.env`. Unset on Azure Functions (the host sets `FUNCTIONS_WORKER_RUNTIME`) means `1`. With Cloudflare's proxy in front of the bundled Caddy, add [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) to `trusted_proxies` in `deploy/Caddyfile` and set `2`: Caddy drops `CF-Connecting-IP`, since anyone could send it. Before this setting existed the headers were always read; with `none`, everyone behind a proxy shares one IP, and the API logs a warning once |
 | Another port for the Node server | `PORT` (default 8787) |
 | Delete old reports | `RETENTION_DAYS` (below; default 0, which keeps every report) |
 | Delete old webhook de-duplication ids | `WEBHOOK_EVENTS_RETENTION_DAYS` (below; default 30; 0 keeps them forever) |
@@ -825,6 +826,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

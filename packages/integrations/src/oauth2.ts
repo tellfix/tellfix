@@ -1,13 +1,12 @@
 import { errorMessage, type FetchLike } from "./destination.ts";
 import { base64url, utf8 } from "./encoding.ts";
-import { isRecord } from "./github/client.ts";
+import { DEFAULT_TIMEOUT_MS } from "./http.ts";
+import { isRecord, nonEmptyStr as str } from "./json.ts";
 
 // The OAuth 2.0 authorization code grant with PKCE and refresh tokens, as
 // tools with short-lived access tokens use it (Trello through Atlassian;
 // Asana, Notion and monday next). Each tool gives its endpoints, scopes and
 // whether its token endpoint takes JSON or a form; the rest is the same.
-
-const TIMEOUT_MS = 15_000;
 
 export interface OAuth2ClientOptions {
   clientId: string;
@@ -89,7 +88,7 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
           accept: "application/json",
         },
         body: json ? JSON.stringify(all) : new URLSearchParams(all).toString(),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
     } catch (err) {
       throw new OAuth2Error(0, "network", `${options.name} sign-in could not be reached: ${errorMessage(err)}`);
@@ -146,10 +145,6 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
       );
     },
   };
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v ? v : undefined;
 }
 
 /** The S256 PKCE challenge for a verifier. */

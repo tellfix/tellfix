@@ -50,7 +50,7 @@ function isDisabled(el: HTMLElement): boolean {
 }
 
 /** Whether `el` is currently visible, enabled, and reachable via Tab. */
-export function isVisibleTabbable(el: Element | null): el is HTMLElement {
+function isVisibleTabbable(el: Element | null): el is HTMLElement {
   if (!(el instanceof HTMLElement)) return false;
   if (!el.matches(TABBABLE_SELECTOR)) return false;
   if (el.tabIndex < 0) return false;
@@ -105,12 +105,13 @@ function focusElement(el: HTMLElement | null): boolean {
   return true;
 }
 
-export interface UseModalDialogOptions {
+interface UseModalDialogOptions {
   hostEl: HTMLElement;
   open: boolean;
   modal: boolean;
   stepName: StepName;
   formHidden: boolean;
+  confirming?: boolean;
   trigger: TriggerMode;
 }
 
@@ -127,6 +128,7 @@ export function useModalDialog({
   modal,
   stepName,
   formHidden,
+  confirming = false,
   trigger,
 }: UseModalDialogOptions) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -136,7 +138,8 @@ export function useModalDialog({
     modal: boolean;
     stepName: StepName;
     formHidden: boolean;
-  }>({ modal: false, stepName: "idle", formHidden: true });
+    confirming: boolean;
+  }>({ modal: false, stepName: "idle", formHidden: true, confirming: false });
 
   /** Called from DialogMark's layout effect, before panel children commit autoFocus. */
   const onBeforeCommit = useCallback(() => {
@@ -252,8 +255,9 @@ export function useModalDialog({
     const modalEntered = modal && !prev.modal;
     const stepChanged = modal && prev.stepName !== stepName;
     const formUnhidden = modal && prev.formHidden && !formHidden;
+    const confirmingChanged = modal && prev.confirming !== confirming;
 
-    if (modalEntered || stepChanged || formUnhidden) {
+    if (modalEntered || stepChanged || formUnhidden || confirmingChanged) {
       const shadow = hostEl.shadowRoot;
       const current = shadow?.activeElement ?? null;
       const childAutofocused =
@@ -274,8 +278,8 @@ export function useModalDialog({
     }
 
     wasOpenRef.current = open;
-    prevStateRef.current = { modal, stepName, formHidden };
-  }, [hostEl, open, modal, stepName, formHidden, trigger, focusPanel]);
+    prevStateRef.current = { modal, stepName, formHidden, confirming };
+  }, [hostEl, open, modal, stepName, formHidden, confirming, trigger, focusPanel]);
 
   return { onBeforeCommit };
 }

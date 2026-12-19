@@ -80,10 +80,12 @@ test("a dashboard over a backend without triage, features or trackers shows only
     await page.goto(`${project}/settings`);
     await lin.say("opens Settings: domains and the key, no destinations");
     // each section is named by a heading, not a label, so it reads as one to screen readers too
-    for (const name of ["Install", "Project key", "Domains"]) {
+    for (const name of ["Name", "Project key", "Domains"]) {
       await expect(page.getByRole("heading", { level: 2, name, exact: true })).toBeVisible();
     }
     await expect(page.getByText("Destinations", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Install", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Install", exact: true })).toBeVisible();
     // let the last frame sit in the video
     await page.waitForTimeout(1500);
   });

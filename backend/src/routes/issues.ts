@@ -6,12 +6,14 @@ import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
+import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
+import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
+import { issueTitle, toDelivery, toIssue, toIssueEvent, toIssues } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
 import { triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
-import type { IssueRecord } from "../store/types.ts";
+import type { IssueRecord, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 const featureLink = z.object({ featureId: z.string().min(1).nullable() });
@@ -34,12 +36,97 @@ const triageSchema = z
     closeReason: z.enum(["wont_fix", "duplicate", "not_reproducible", "spam"]).nullable().optional(),
     /** Merge into this report: closes as a duplicate pointing there. */
     duplicateOf: z.string().min(1).nullable().optional(),
+    /** When resolving, set false to suppress the automated resolution email. */
+    notifyReporter: z.boolean().optional(),
+    /** Assigned team member's user ID, or null to unassign. */
+    assigneeId: z.string().min(1).nullable().optional(),
+    /** Replace the issue's governed project tags with this exact list of tag IDs. */
+    tagIds: z.array(z.string().min(1)).max(50).optional(),
+    /** Attach these governed project tag IDs (for single or bulk updates). */
+    addTagIds: z.array(z.string().min(1)).max(50).optional(),
+    /** Detach these governed project tag IDs (for single or bulk updates). */
+    removeTagIds: z.array(z.string().min(1)).max(50).optional(),
   })
   .refine(
     (p) =>
-      p.status !== undefined || p.priority !== undefined || p.closeReason !== undefined || p.duplicateOf !== undefined,
+      p.status !== undefined ||
+      p.priority !== undefined ||
+      p.closeReason !== undefined ||
+      p.duplicateOf !== undefined ||
+      p.assigneeId !== undefined ||
+      p.tagIds !== undefined ||
+      p.addTagIds !== undefined ||
+      p.removeTagIds !== undefined,
     { message: "nothing to update" },
   );
+
+function hasTriageField(p: IssueTriagePatch): boolean {
+  return (
+    p.status !== undefined ||
+    p.priority !== undefined ||
+    p.closeReason !== undefined ||
+    p.duplicateOf !== undefined ||
+    p.assigneeId !== undefined
+  );
+}
+
+function hasTagField(p: IssueTriagePatch): boolean {
+  return p.tagIds !== undefined || p.addTagIds !== undefined || p.removeTagIds !== undefined;
+}
+
+/** Rejects assignment to a user who is not a member of every affected project's team. */
+async function validateAssignee(
+  c: Context<AppEnv>,
+  projects: readonly ProjectRecord[],
+  assigneeId: string | null | undefined,
+): Promise<Response | null> {
+  if (typeof assigneeId !== "string") return null;
+  const store = c.get("store");
+  if (store.teams) {
+    const teamIds = [...new Set(projects.map((p) => p.teamId))];
+    for (const teamId of teamIds) {
+      const member = await store.teams.membership(teamId, assigneeId);
+      if (!member) {
+        return c.json({ error: "Assignee must be a member of the project's team" }, 400);
+      }
+    }
+    return null;
+  }
+  if (store.auth) {
+    const user = await store.auth.adapter().getUser?.(assigneeId);
+    if (!user) return c.json({ error: "Assignee not found" }, 400);
+  }
+  return null;
+}
+
+/** Validates the tags a patch attaches (tagIds / addTagIds) against each affected project's tag catalog. */
+async function validateTagPatch(
+  c: Context<AppEnv>,
+  projects: readonly ProjectRecord[],
+  patch: IssueTriagePatch,
+): Promise<Response | null> {
+  if (!hasTagField(patch)) return null;
+  if (patch.tagIds !== undefined && (patch.addTagIds !== undefined || patch.removeTagIds !== undefined)) {
+    return c.json({ error: "Provide either tagIds or addTagIds/removeTagIds, not both" }, 400);
+  }
+  const collab = c.get("store").collaboration;
+  if (!collab) return c.json({ error: "Collaboration module is not available" }, 404);
+  // only tags being attached must be the project's own; detaching an id the
+  // issue doesn't carry (a tag deleted meanwhile, or another project's) does nothing
+  const referenced = [...new Set([...(patch.tagIds ?? []), ...(patch.addTagIds ?? [])])];
+  if (referenced.length === 0) return null;
+  const uniqueProjects = [...new Map(projects.map((p) => [p.id, p])).values()];
+  for (const project of uniqueProjects) {
+    const projectTags = await collab.listTags(project.id);
+    const valid = new Set(projectTags.map((t) => t.id));
+    for (const tagId of referenced) {
+      if (!valid.has(tagId)) {
+        return c.json({ error: "Tag does not belong to this project" }, 400);
+      }
+    }
+  }
+  return null;
+}
 
 /** How far a chain of merges is followed to the report at its end. */
 const MAX_MERGE_HOPS = 10;
@@ -88,9 +175,15 @@ export const issuesRoute = new Hono<AppEnv>()
   .get("/:id", async (c) => {
     const access = await issueAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
-    const { store, storage } = c.get("deps");
-    const sent = store.integrations ? await store.integrations.listDeliveries(access.issue.id) : undefined;
-    return c.json(await toIssue(access.issue, storage, sent, access.project.sentryOrg));
+    const deps = c.get("deps");
+    const sent = deps.store.integrations ? await deps.store.integrations.listDeliveries(access.issue.id) : undefined;
+    const [issue] = await enrichIssues(deps, [access.issue], {
+      deliveriesByIssue: sent ? new Map([[access.issue.id, sent]]) : undefined,
+      sentryOrgByIssue: new Map([[access.issue.id, access.project.sentryOrg]]),
+      duplicateTargets: true,
+      teamIds: [access.project.teamId],
+    });
+    return c.json(issue);
   })
   // The open reports that look like the same problem, most alike first
   // (lib/similarity.ts), among the project's newest open ones. Only a
@@ -106,38 +199,71 @@ export const issuesRoute = new Hono<AppEnv>()
     });
     const found = findSimilar(access.issue, candidates);
     const org = access.project.sentryOrg;
-    const similar: SimilarIssue[] = await Promise.all(
-      found.map(async ({ row, score, reasons }) => ({
-        issue: await toIssue(row, storage, undefined, org),
-        score,
-        reasons,
-      })),
+    const issues = await toIssues(
+      found.map((f) => f.row),
+      storage,
+      { sentryOrg: org },
     );
+    const byId = new Map(issues.map((issue) => [issue.id, issue]));
+    const similar: SimilarIssue[] = found.flatMap(({ row, score, reasons }) => {
+      const issue = byId.get(row.id);
+      return issue ? [{ issue, score, reasons }] : [];
+    });
     return c.json(similar);
   });
 
-/** Triage: status, priority and close reason, one issue or many, and the
- *  activity log. Mounted with the triage module. */
+/** Triage: status, priority, assignee, tags and close reason, one issue or many,
+ *  and the activity log. Mounted with the triage module. */
 export const triageRoute = new Hono<AppEnv>()
   .patch("/:id", async (c) => {
     const access = await issueAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const parsed = triageSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
-    const error = triageError(access.issue, parsed.data);
+    const { notifyReporter, ...triageInput } = parsed.data;
+    const error = triageError(access.issue, triageInput);
     if (error) return c.json({ error }, 400);
-    const patch = await mergeTarget(c, [access.issue], parsed.data);
+    const assigneeErr = await validateAssignee(c, [access.project], parsed.data.assigneeId);
+    if (assigneeErr) return assigneeErr;
+    const tagErr = await validateTagPatch(c, [access.project], parsed.data);
+    if (tagErr) return tagErr;
+    const patch = await mergeTarget(c, [access.issue], triageInput);
     if (patch instanceof Response) return patch;
-    const triage = requireModule(c.get("store"), "triage");
-    const [row] = await triage.apply([access.issue.id], patch, access.uid);
-    if (!row) return c.json({ error: "Not found" }, 404);
+    const store = c.get("store");
+    let row: IssueRecord | undefined = access.issue;
+    if (hasTriageField(patch)) {
+      const triage = requireModule(store, "triage");
+      [row] = await triage.apply([access.issue.id], patch, access.uid);
+      if (!row) return c.json({ error: "Not found" }, 404);
+    }
+    if (hasTagField(patch) && store.collaboration) {
+      if (patch.tagIds !== undefined) {
+        await store.collaboration.setIssueTags(row.id, patch.tagIds, access.uid);
+      } else {
+        await store.collaboration.bulkUpdateIssueTags(
+          [row.id],
+          { addTagIds: patch.addTagIds, removeTagIds: patch.removeTagIds },
+          access.uid,
+        );
+      }
+    }
     const deps = c.get("deps");
     runInBackground(c, pushStatusEverywhere(deps, access.issue.status, row));
     runInBackground(
       c,
       sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
     );
-    return c.json(await toIssue(row, deps.storage, undefined, access.project.sentryOrg));
+    if (access.issue.status !== "resolved" && row.status === "resolved" && notifyReporter !== false) {
+      runInBackground(c, sendResolutionEmail(deps, access.project, row));
+    }
+    // The reply replaces the report in the list, so it keeps its deliveries.
+    const [enriched] = await enrichIssues(deps, [row], {
+      deliveriesByIssue: await deliveriesForIssues(deps.store, [row.id]),
+      sentryOrgByIssue: new Map([[row.id, access.project.sentryOrg]]),
+      duplicateTargets: true,
+      teamIds: [access.project.teamId],
+    });
+    return c.json(enriched);
   })
   .patch("/", async (c) => {
     const uid = c.get("authUser").token?.sub;
@@ -153,18 +279,42 @@ export const triageRoute = new Hono<AppEnv>()
     const before = new Map<string, IssueStatus>();
     const sentryOrgs = new Map<string, string | null>();
     const found: IssueRecord[] = [];
+    const { notifyReporter, ...triageInput } = parsed.data.patch;
+    const affectedProjects: ProjectRecord[] = [];
     for (const id of unique) {
       const issue = access.issues.get(id);
       if (!issue) return c.json({ error: "Not found" }, 404);
-      const error = triageError(issue, parsed.data.patch);
+      const error = triageError(issue, triageInput);
       if (error) return c.json({ error, id }, 400);
       before.set(id, issue.status);
-      sentryOrgs.set(id, access.projects.get(issue.projectId)?.sentryOrg ?? null);
+      const project = access.projects.get(issue.projectId);
+      sentryOrgs.set(id, project?.sentryOrg ?? null);
+      if (project) affectedProjects.push(project);
       found.push(issue);
     }
-    const patch = await mergeTarget(c, found, parsed.data.patch);
+    const assigneeErr = await validateAssignee(c, affectedProjects, parsed.data.patch.assigneeId);
+    if (assigneeErr) return assigneeErr;
+    const tagErr = await validateTagPatch(c, affectedProjects, parsed.data.patch);
+    if (tagErr) return tagErr;
+    const patch = await mergeTarget(c, found, triageInput);
     if (patch instanceof Response) return patch;
-    const updated = await requireModule(c.get("store"), "triage").apply(unique, patch, access.uid);
+    const store = c.get("store");
+    const updated = hasTriageField(patch)
+      ? await requireModule(store, "triage").apply(unique, patch, access.uid)
+      : found;
+    if (hasTagField(patch) && store.collaboration) {
+      if (patch.tagIds !== undefined) {
+        for (const id of unique) {
+          await store.collaboration.setIssueTags(id, patch.tagIds, access.uid);
+        }
+      } else {
+        await store.collaboration.bulkUpdateIssueTags(
+          unique,
+          { addTagIds: patch.addTagIds, removeTagIds: patch.removeTagIds },
+          access.uid,
+        );
+      }
+    }
     const deps = c.get("deps");
     runInBackground(
       c,
@@ -178,8 +328,30 @@ export const triageRoute = new Hono<AppEnv>()
         { type: "user", id: uid },
       ),
     );
+    if (notifyReporter !== false) {
+      const newlyResolved = updated.filter((row) => before.get(row.id) !== "resolved" && row.status === "resolved");
+      if (newlyResolved.length > 0) {
+        runInBackground(
+          c,
+          Promise.all(
+            newlyResolved.map((row) => {
+              const project = access.projects.get(row.projectId);
+              return project ? sendResolutionEmail(deps, project, row) : Promise.resolve();
+            }),
+          ),
+        );
+      }
+    }
     return c.json(
-      await Promise.all(updated.map((row) => toIssue(row, deps.storage, undefined, sentryOrgs.get(row.id)))),
+      await enrichIssues(deps, updated, {
+        deliveriesByIssue: await deliveriesForIssues(
+          deps.store,
+          updated.map((r) => r.id),
+        ),
+        sentryOrgByIssue: sentryOrgs,
+        duplicateTargets: true,
+        teamIds: affectedProjects.map((p) => p.teamId),
+      }),
     );
   })
   .get("/:id/activity", async (c) => {
@@ -188,14 +360,38 @@ export const triageRoute = new Hono<AppEnv>()
     const store = c.get("store");
     const events = await requireModule(store, "triage").listEvents(access.issue.id);
     const adapter = requireModule(store, "auth").adapter();
-    const names = new Map<string, string>();
-    for (const actorId of new Set(events.map((e) => e.actorId))) {
-      if (!actorId) continue;
-      const user = await adapter.getUser?.(actorId);
-      const name = user?.name ?? user?.email;
-      if (name) names.set(actorId, name);
+    const userIds = new Set<string>();
+    for (const e of events) {
+      if (e.actorId) userIds.add(e.actorId);
+      if (e.kind === "assignee") {
+        if (e.from) userIds.add(e.from);
+        if (e.to) userIds.add(e.to);
+      }
     }
-    return c.json(events.map((e) => toIssueEvent(e, names)));
+    const names = new Map<string, string>();
+    for (const userId of userIds) {
+      const user = await adapter.getUser?.(userId);
+      const name = user?.name ?? user?.email;
+      if (name) names.set(userId, name);
+    }
+    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
+    const targetRows = targetIds.length > 0 ? await store.issues.getMany(targetIds) : [];
+    const targetTitles = new Map(
+      targetRows.filter((t) => t.projectId === access.issue.projectId).map((t) => [t.id, issueTitle(t)]),
+    );
+    return c.json(
+      events.map((e) => {
+        const serialized = toIssueEvent(e, names, targetTitles);
+        if (e.kind === "assignee") {
+          return {
+            ...serialized,
+            ...(e.from && { from: names.get(e.from) ?? e.from }),
+            ...(e.to && { to: names.get(e.to) ?? e.to }),
+          };
+        }
+        return serialized;
+      }),
+    );
   });
 
 /** Attach a feature request to one of its project's features, or send it

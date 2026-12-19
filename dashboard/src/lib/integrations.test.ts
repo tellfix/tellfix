@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Delivery, ShortcutWorkflow } from "@tellfix/shared";
+import type { Delivery, ProjectDestination, ShortcutWorkflow } from "@tellfix/shared";
 
 import {
   autoPauseNotice,
@@ -49,6 +49,7 @@ import {
   slackInstallResult,
   stopSendingConfirmationText,
   syncsStatus,
+  unsentDestinations,
   webhookEventsOf,
 } from "./integrations";
 import { ApiError } from "./api";
@@ -62,6 +63,32 @@ const base: Delivery = {
   createdAt: "2026-10-11T00:00:00.000Z",
   updatedAt: "2026-10-11T00:00:00.000Z",
 };
+
+describe("unsentDestinations", () => {
+  const dest = (id: string, provider: ProjectDestination["provider"], config: unknown = {}) =>
+    ({ id, projectId: "p1", connectionId: `c-${id}`, provider, config, enabled: true, createdAt: "" }) as ProjectDestination;
+  const github = dest("gh", "github");
+  const slack = dest("sl", "slack");
+  const hookA = dest("wa", "webhook", { url: "https://a.example", events: ["issue.created"] });
+  const hookB = dest("wb", "webhook", { url: "https://b.example" });
+  const statusOnly = dest("ws", "webhook", { url: "https://s.example", events: ["issue.status_changed"] });
+
+  it("offers every destination when the report went nowhere yet", () => {
+    expect(unsentDestinations([github, slack], []).map((d) => d.id)).toEqual(["gh", "sl"]);
+  });
+
+  it("leaves out destinations with a sent, failed or pending delivery, matched by destination", () => {
+    expect(unsentDestinations([github, slack, hookA, hookB], [{ destinationId: "sl" }, { destinationId: "wa" }]).map((d) => d.id)).toEqual(["gh", "wb"]);
+  });
+
+  it("still offers a destination when the delivery of its provider went to one since removed", () => {
+    expect(unsentDestinations([github], [{ destinationId: undefined }]).map((d) => d.id)).toEqual(["gh"]);
+  });
+
+  it("never offers a webhook that only takes status changes", () => {
+    expect(unsentDestinations([statusOnly, hookB], []).map((d) => d.id)).toEqual(["wb"]);
+  });
+});
 
 describe("deliveryLabel", () => {
   it("links a sent delivery by issue number", () => {

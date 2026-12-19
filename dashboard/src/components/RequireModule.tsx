@@ -1,5 +1,5 @@
 import type { BackendModule } from "@tellfix/shared";
-import { Navigate, Outlet, useOutletContext, useParams } from "react-router-dom";
+import { Navigate, Outlet, useOutletContext, useParams } from "react-router";
 
 import { useModules } from "../lib/modules";
 
