@@ -1,7 +1,7 @@
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
+import { crashSummary, maxIngestBodyBytes, parseIngest, type IngestResult } from "@tellfix/server";
 import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
@@ -99,7 +99,15 @@ ingest.post(
   },
 );
 
-ingest.post("/", async (c) => {
+/** Caps the whole multipart upload to the deployment's configured limits
+ *  before `request.formData()` buffers it or the handler queries the store. */
+export const ingestBodyLimit: MiddlewareHandler<AppEnv> = (c, next) =>
+  bodyLimit({
+    maxSize: maxIngestBodyBytes(c.get("deps").options.limits),
+    onError: (ctx) => ctx.json({ error: "Body too large" }, 413),
+  })(c, next);
+
+ingest.post("/", ingestBodyLimit, async (c) => {
   // The wire format itself (parts, schema, types, sizes) is @tellfix/server's
   // job; from here on it is ours: which project, where files go, what we store.
   const deps = c.get("deps");

@@ -6,6 +6,7 @@ import {
   APP_LIMITS,
   COMPONENT_LIMITS,
   feedbackSchema,
+  METADATA_LIMITS,
   REPORT_FIELD_LIMITS,
   TRAIL_LIMITS,
 } from "./schema.ts";
@@ -186,6 +187,50 @@ describe("feedbackSchema", () => {
 
   it("refuses a review token too long to be one", () => {
     expect(feedbackSchema.safeParse({ ...valid, reviewToken: "a".repeat(201) }).success).toBe(false);
+  });
+
+  it("caps projectKey, region.selector, consoleErrors and all metadata strings", () => {
+    const withMeta = (over: Record<string, unknown>) =>
+      feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, ...over } }).success;
+
+    // At-limit values are accepted.
+    expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 3)}` }).success).toBe(true);
+    expect(feedbackSchema.safeParse({ ...valid, region: { ...valid.region, selector: "a".repeat(METADATA_LIMITS.selector) } }).success).toBe(true);
+    expect(
+      withMeta({
+        url: "u".repeat(METADATA_LIMITS.url),
+        title: "t".repeat(METADATA_LIMITS.title),
+        userAgent: "a".repeat(METADATA_LIMITS.userAgent),
+        language: "l".repeat(METADATA_LIMITS.language),
+        timezone: "z".repeat(METADATA_LIMITS.timezone),
+        selector: "s".repeat(METADATA_LIMITS.selector),
+        consoleErrors: Array.from({ length: TRAIL_LIMITS.entries }, () => "e".repeat(TRAIL_LIMITS.text)),
+        identity: {
+          id: "i".repeat(METADATA_LIMITS.identityId),
+          email: "e".repeat(METADATA_LIMITS.identityEmail),
+        },
+      }),
+    ).toBe(true);
+
+    // Over-limit values are rejected.
+    expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 2)}` }).success).toBe(false);
+    expect(feedbackSchema.safeParse({ ...valid, region: { ...valid.region, selector: "a".repeat(METADATA_LIMITS.selector + 1) } }).success).toBe(false);
+
+    const over: Record<string, unknown>[] = [
+      { url: "u".repeat(METADATA_LIMITS.url + 1) },
+      { title: "t".repeat(METADATA_LIMITS.title + 1) },
+      { userAgent: "a".repeat(METADATA_LIMITS.userAgent + 1) },
+      { language: "l".repeat(METADATA_LIMITS.language + 1) },
+      { timezone: "z".repeat(METADATA_LIMITS.timezone + 1) },
+      { selector: "s".repeat(METADATA_LIMITS.selector + 1) },
+      { consoleErrors: Array.from({ length: TRAIL_LIMITS.entries + 1 }, () => "err") },
+      { consoleErrors: ["e".repeat(TRAIL_LIMITS.text + 1)] },
+      { identity: { id: "i".repeat(METADATA_LIMITS.identityId + 1) } },
+      { identity: { email: "e".repeat(METADATA_LIMITS.identityEmail + 1) } },
+    ];
+    for (const bad of over) {
+      expect(withMeta(bad)).toBe(false);
+    }
   });
 });
 

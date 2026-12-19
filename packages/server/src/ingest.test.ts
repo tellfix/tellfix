@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_INGEST_LIMITS, parseIngest, type IngestLimits } from "./ingest.ts";
+import { DEFAULT_INGEST_LIMITS, maxIngestBodyBytes, parseIngest, type IngestLimits } from "./ingest.ts";
 
 const payload = {
   projectKey: "pk_test",
@@ -133,6 +133,51 @@ describe("parseIngest", () => {
     });
     // at the limit is fine
     expect((await parse(upload(payload, { screenshot: png(3) }), small)).ok).toBe(true);
+  });
+
+  it("rejects a json part over jsonBytes with 413 before JSON.parse", async () => {
+    const small: IngestLimits = { ...DEFAULT_INGEST_LIMITS, jsonBytes: 64 };
+    // Malformed JSON that exceeds jsonBytes must fail with 413, not 400 "Invalid json".
+    expect(await parse(upload("{not-json-" + "x".repeat(100)), small)).toEqual({
+      ok: false,
+      status: 413,
+      body: { error: "json too large" },
+    });
+
+    // Multi-byte UTF-8 characters are counted in bytes, not UTF-16 code units.
+    const serialized = JSON.stringify({ ...payload, text: "é".repeat(20) });
+    const byteLength = new TextEncoder().encode(serialized).byteLength;
+    expect(byteLength).toBeGreaterThan(serialized.length);
+    expect(await parse(upload(serialized), { ...DEFAULT_INGEST_LIMITS, jsonBytes: byteLength - 1 })).toMatchObject({
+      status: 413,
+      body: { error: "json too large" },
+    });
+    expect((await parse(upload(serialized), { ...DEFAULT_INGEST_LIMITS, jsonBytes: byteLength })).ok).toBe(true);
+  });
+
+  it("fast-rejects a request whose Content-Length exceeds totalBytes", async () => {
+    const maxBody = maxIngestBodyBytes(DEFAULT_INGEST_LIMITS);
+    const req = new Request("http://x/ingest", {
+      method: "POST",
+      headers: { "content-length": String(maxBody + 1) },
+      body: "not even multipart",
+    });
+    expect(await parse(req)).toEqual({
+      ok: false,
+      status: 413,
+      body: { error: "Body too large" },
+    });
+
+    const explicitTotal = new Request("http://x/ingest", {
+      method: "POST",
+      headers: { "content-length": "101" },
+      body: "not even multipart",
+    });
+    expect(await parse(explicitTotal, { ...DEFAULT_INGEST_LIMITS, totalBytes: 100 })).toEqual({
+      ok: false,
+      status: 413,
+      body: { error: "Body too large" },
+    });
   });
 
   it("accepts a feature request with only text, and keeps its kind and importance", async () => {

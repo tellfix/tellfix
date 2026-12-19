@@ -535,3 +535,129 @@ describe("POST /ingest — voice note transcription", () => {
     expect(transcribeMock).not.toHaveBeenCalled();
   });
 });
+
+describe("POST /ingest body, JSON, and metadata limits", () => {
+  /** Builds an app with tight custom limits so oversized body tests stay fast. */
+  function limitedApp(limits: Parameters<typeof createApp>[0]["options"]["limits"]) {
+    const base = fromEnv();
+    return createApp({ ...base, options: { ...base.options, limits } });
+  }
+
+  /** Serializes a FormData body into a chunked ReadableStream without Content-Length. */
+  async function chunkedRequest(path: string, fd: FormData, headers: Record<string, string> = {}): Promise<Request> {
+    const raw = new Request(`http://localhost${path}`, { method: "POST", body: fd });
+    const contentType = raw.headers.get("content-type")!;
+    const bytes = new Uint8Array(await raw.arrayBuffer());
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const chunkSize = 1024;
+        for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+          controller.enqueue(bytes.subarray(offset, offset + chunkSize));
+        }
+        controller.close();
+      },
+    });
+    return new Request(`http://localhost${path}`, {
+      method: "POST",
+      headers: { "content-type": contentType, "transfer-encoding": "chunked", ...headers },
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+  }
+
+  it("rejects oversized multipart bodies with Content-Length (413) before querying the store", async () => {
+    const base = fromEnv();
+    const getByKey = vi.spyOn(getStore().projects, "getByKey");
+    const small = createApp({ ...base, options: { ...base.options, limits: { totalBytes: 2048 } } });
+    const fd = form(payload("pk_unknown_key"));
+    fd.append("extra", new Blob([new Uint8Array(4096)]), "extra.bin");
+    const raw = new Request("http://localhost/ingest", { method: "POST", body: fd });
+    const body = await raw.arrayBuffer();
+    const res = await small.request("/ingest", {
+      method: "POST",
+      headers: {
+        "content-type": raw.headers.get("content-type")!,
+        "content-length": String(body.byteLength),
+      },
+      body,
+    });
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Body too large" });
+    expect(getByKey).not.toHaveBeenCalled();
+    getByKey.mockRestore();
+  });
+
+  it("rejects oversized chunked multipart bodies without Content-Length (413) before querying the store", async () => {
+    const getByKey = vi.spyOn(getStore().projects, "getByKey");
+    const small = limitedApp({ totalBytes: 2048 });
+    const fd = form(payload("pk_unknown_key"));
+    fd.append("extra", new Blob([new Uint8Array(4096)]), "extra.bin");
+
+    const res = await small.request(await chunkedRequest("/ingest", fd));
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Body too large" });
+    expect(getByKey).not.toHaveBeenCalled();
+    getByKey.mockRestore();
+  });
+
+  it("accepts a valid chunked multipart body within the configured total limit", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const small = limitedApp({ totalBytes: 16 * 1024 });
+
+    const res = await small.request(await chunkedRequest("/ingest", form(payload(project.key))));
+    expect(res.status).toBe(201);
+  });
+
+  it("rejects oversized json parts with 413 before JSON.parse", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const small = limitedApp({ jsonBytes: 128 });
+    const fd = form(payload(project.key));
+
+    const res = await post(fd, {}, small);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "json too large" });
+  });
+
+  it("rejects oversized consoleErrors and metadata strings with 400 or 413", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const base = payload(project.key);
+
+    // Proof case 1: 20,000 consoleErrors + 250,000-char title (~2.3 MB JSON) -> 413
+    const hugeErrors = Array.from({ length: 20_000 }, (_, i) => `err_${i}_${"E".repeat(90)}`);
+    const hugeJsonRes = await post(
+      form({
+        ...base,
+        metadata: { ...base.metadata, title: "T".repeat(250_000), consoleErrors: hugeErrors },
+      }),
+    );
+    expect(hugeJsonRes.status).toBe(413);
+
+    // Under jsonBytes cap, schema bounds still reject oversized consoleErrors and metadata strings with 400.
+    const tooManyErrorsRes = await post(
+      form({
+        ...base,
+        metadata: { ...base.metadata, consoleErrors: Array.from({ length: 101 }, () => "err") },
+      }),
+    );
+    expect(tooManyErrorsRes.status).toBe(400);
+
+    const longTitleRes = await post(
+      form({
+        ...base,
+        metadata: { ...base.metadata, title: "T".repeat(1_001) },
+      }),
+    );
+    expect(longTitleRes.status).toBe(400);
+  });
+
+  it("rejects an 85 MB pre-auth multipart body with 413 instead of 401", async () => {
+    const fd = form(payload("pk_unknown_key"), null);
+    fd.append("extra", new Blob([new Uint8Array(85 * 1024 * 1024)]), "extra.bin");
+    const res = await post(fd);
+    expect(res.status).toBe(413);
+    expect(await res.json()).toEqual({ error: "Body too large" });
+  });
+});

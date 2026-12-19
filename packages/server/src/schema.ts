@@ -16,12 +16,25 @@ export const componentSchema = z.object({
     .optional(),
 });
 
+/** Caps on page metadata, selectors, reporter identity and project keys. */
+export const METADATA_LIMITS = {
+  url: 4_000,
+  title: 1_000,
+  userAgent: 1_000,
+  language: 100,
+  timezone: 100,
+  selector: 2_000,
+  identityId: 255,
+  identityEmail: 320,
+  projectKey: 200,
+} as const;
+
 export const regionSchema = z.object({
   x: z.number(),
   y: z.number(),
   width: z.number(),
   height: z.number(),
-  selector: z.string().optional(),
+  selector: z.string().max(METADATA_LIMITS.selector).optional(),
   component: componentSchema.optional(),
 });
 
@@ -110,22 +123,22 @@ export const sentryContextSchema = z.object({
 });
 
 export const metadataSchema = z.object({
-  url: z.string(),
-  title: z.string(),
+  url: z.string().max(METADATA_LIMITS.url),
+  title: z.string().max(METADATA_LIMITS.title),
   viewport: z.object({ width: z.number(), height: z.number() }),
   devicePixelRatio: z.number(),
-  userAgent: z.string(),
-  language: z.string(),
-  timezone: z.string(),
-  selector: z.string().optional(),
+  userAgent: z.string().max(METADATA_LIMITS.userAgent),
+  language: z.string().max(METADATA_LIMITS.language),
+  timezone: z.string().max(METADATA_LIMITS.timezone),
+  selector: z.string().max(METADATA_LIMITS.selector).optional(),
   component: componentSchema.optional(),
-  consoleErrors: z.array(z.string()),
+  consoleErrors: z.array(z.string().max(TRAIL_LIMITS.text)).max(TRAIL_LIMITS.entries),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   identity: z
     .object({
-      id: z.string().trim().optional(),
-      email: z.string().trim().optional(),
+      id: z.string().trim().max(METADATA_LIMITS.identityId).optional(),
+      email: z.string().trim().max(METADATA_LIMITS.identityEmail).optional(),
       name: z.string().trim().max(200).optional(),
       phone: z.string().trim().max(50).optional(),
     })
@@ -143,7 +156,7 @@ export const metadataSchema = z.object({
 
 export const feedbackSchema = z.object({
   projectKey: z.custom<`pk_${string}`>(
-    (v) => typeof v === "string" && v.startsWith("pk_"),
+    (v) => typeof v === "string" && v.startsWith("pk_") && v.length <= METADATA_LIMITS.projectKey,
   ),
   // Absent from clients older than feature requests; absent means "bug".
   kind: z.enum(["bug", "feature"]).optional(),
