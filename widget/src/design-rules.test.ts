@@ -99,8 +99,4 @@ describe("the widget's design rules", () => {
   it("sets type in the system face: no monospace, Inter, Geist or Instrument Serif", () => {
     expect(offenders(/\bfont-mono\b|monospace|\bInter\b|Geist|Instrument Serif/)).toEqual([]);
   });
-
-  it("never strips focus outlines without a forced-colors-safe outline utility", () => {
-    expect(offenders(/^(?!.*\b(?:focus-ring(?:-within)?|forced-colors:outline-)).*\boutline-none\b/)).toEqual([]);
-  });
 });

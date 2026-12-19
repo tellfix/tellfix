@@ -450,7 +450,7 @@ export function Billing() {
             <div
               role="radiogroup"
               aria-label="Billing period"
-              className="inline-flex rounded-lg border border-interactive p-1"
+              className="inline-flex rounded-lg border border-default p-1"
             >
               {PERIODS.map((p, i) => (
                 <button
@@ -475,7 +475,7 @@ export function Billing() {
                   }}
                   onClick={() => dispatch({ type: "period", period: p.value })}
                   className={cn(
-                    "rounded-md px-5 py-1.5 text-sm focus-ring",
+                    "rounded-md px-5 py-1.5 text-sm",
                     period === p.value
                       ? "bg-brand text-on-brand"
                       : "text-muted hover:text-emphasis",

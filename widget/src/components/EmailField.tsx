@@ -40,8 +40,8 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setTouched(true)}
         placeholder="you@company.com"
-        className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] focus-ring placeholder:text-muted ${
-          invalid ? "border-error" : "border-interactive"
+        className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted ${
+          invalid ? "border-error" : "border-default focus:border-interactive"
         }`}
       />
       {invalid && (

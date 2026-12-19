@@ -3,6 +3,7 @@ import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
@@ -36,6 +37,11 @@ export interface ComposerProps {
   /** Whether the form holds something the user typed or said, each time
    *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** Keep what the user types in this tab's `sessionStorage` under this name
+   *  (the widget passes the project key), so a reload on the same page brings
+   *  it back. Unset, the default, keeps it in memory only. Only the words are
+   *  kept; whoever sends the report calls `clearStoredDraft(draftScope)`. */
+  draftScope?: string;
   /** False while the form is put away with its draft: a voice note being
    *  recorded stops and keeps its clip. */
   active?: boolean;
@@ -54,15 +60,19 @@ export function Composer({
   emailMode = "off",
   defaultEmail = "",
   onDirtyChange,
+  draftScope,
   active = true,
 }: ComposerProps) {
-  const [text, setText] = useState("");
+  const [initialText] = useState(() =>
+    draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
+  );
+  const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
-  const [typing, setTyping] = useState(voiceDone);
+  const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
   // Whether the textarea takes focus when it opens. Not when it opens beside
   // a voice error the mic is worth retrying (focus stays on the mic), nor
   // while the form is put away (focus belongs to the host page then).
@@ -91,6 +101,10 @@ export function Composer({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
+  const handleTextChange = (next: string) => {
+    setText(next);
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
+  };
   const canSend =
     !voiceBusy &&
     (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
@@ -105,7 +119,7 @@ export function Composer({
         <button
           onClick={onCancel}
           aria-label="Close"
-          className="rounded-md text-muted hover:text-emphasis focus-ring"
+          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <X className="h-4 w-4" />
         </button>
@@ -157,7 +171,7 @@ export function Composer({
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
-      <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
+      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
         {!voiceDone && (
           <VoiceNote
             key={voiceKey}
@@ -175,9 +189,9 @@ export function Composer({
               maxLength={10000}
               autoFocus={focusTyping}
               data-autofocus={focusTyping ? "" : undefined}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-hidden placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
             />
           </div>
         )}
@@ -186,7 +200,7 @@ export function Composer({
       {!typing && (
         <button
           onClick={() => openTyping(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default hover:text-emphasis focus-ring"
+          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <Pencil className="h-3 w-3" /> Prefer to type?
         </button>
@@ -202,7 +216,7 @@ export function Composer({
           else onSubmit(text, audio);
         }}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover focus-ring disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send
       </button>

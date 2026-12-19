@@ -223,7 +223,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                       value={url}
                       aria-label="Guest share link URL"
                       onFocus={(e) => e.currentTarget.select()}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
                     />
                     <Button size="sm" onClick={() => copyUrl(url)}>
                       {copied ? (
@@ -264,7 +264,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 aria-checked={includeReporter}
                 disabled={busy}
                 onClick={() => void handleToggleReporter()}
-                className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-interactive p-0.5 focus-ring disabled:opacity-50 ${
+                className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
                   includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
                 }`}
               >
@@ -283,7 +283,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 disabled={busy}
                 aria-label="Link expires"
                 align="end"
-                className="h-8 w-28 rounded-md border border-interactive bg-background px-2.5 text-xs text-emphasis focus-ring"
+                className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
                 options={[...EXPIRY_OPTIONS]}
               />
             </div>

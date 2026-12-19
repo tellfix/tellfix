@@ -241,6 +241,11 @@ describe("dragging the widget's launcher", () => {
         <TellfixWidget trigger="manual" position="bottom-right" />
       </TellfixProvider>,
     );
+    // The panels are a lazy chunk; under a loaded parallel run its first
+    // import can outlast the polling below, so wait for it first.
+    await act(async () => {
+      await import("./widget-ui.tsx");
+    });
     let panel: Element | null | undefined = null;
     for (let i = 0; !panel && i < 100; i++) {
       await settle();

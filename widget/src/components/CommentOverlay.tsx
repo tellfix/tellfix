@@ -268,7 +268,7 @@ function PickBar({
             type="button"
             onClick={onCancel}
             aria-label="Stop commenting"
-            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover focus-ring"
+            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
           >
             Done
           </button>
@@ -279,7 +279,7 @@ function PickBar({
             onClick={onCancel}
             aria-label="Stop commenting"
             title="Stop commenting"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default hover:bg-interactive-hover hover:text-emphasis focus-ring"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
           >
             <X className="h-4 w-4" />
           </button>
@@ -389,7 +389,7 @@ function Popover({
             type="button"
             onClick={onBack}
             aria-label="Pick something else"
-            className="rounded-md text-muted hover:text-emphasis focus-ring"
+            className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
           >
             <X className="h-4 w-4" />
           </button>
@@ -405,7 +405,7 @@ function Popover({
           )
         )}
 
-        <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
+        <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
           <textarea
             value={text}
             maxLength={10000}
@@ -413,7 +413,7 @@ function Popover({
             aria-label="Your comment"
             onChange={(e) => onText(e.target.value)}
             placeholder="What should change here?"
-            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-hidden placeholder:text-muted"
+            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
           />
           {/* Saying it instead of typing it, or as well. */}
           <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
@@ -425,7 +425,7 @@ function Popover({
           type="button"
           onClick={submit}
           disabled={!ready}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover focus-ring disabled:opacity-40"
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>

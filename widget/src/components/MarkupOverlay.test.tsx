@@ -678,8 +678,9 @@ describe("MarkupOverlay", () => {
     const failedButtons = Array.from(container.querySelectorAll("button"));
     expect(failedButtons.length).toBeGreaterThan(0);
     for (const btn of failedButtons) {
-      expect(btn.className).toContain("focus-ring");
-      expect(btn.className).not.toContain("outline-none");
+      expect(btn.className).toContain("outline-none");
+      expect(btn.className).toContain("focus-visible:ring-[3px]");
+      expect(btn.className).toContain("focus-visible:ring-focus");
     }
 
     // Also open the colour picker in active mode and check swatch buttons
@@ -691,8 +692,9 @@ describe("MarkupOverlay", () => {
     const activeButtons = Array.from(container.querySelectorAll("button"));
     expect(activeButtons.length).toBeGreaterThan(failedButtons.length);
     for (const btn of activeButtons) {
-      expect(btn.className).toContain("focus-ring");
-      expect(btn.className).not.toContain("outline-none");
+      expect(btn.className).toContain("outline-none");
+      expect(btn.className).toContain("focus-visible:ring-[3px]");
+      expect(btn.className).toContain("focus-visible:ring-focus");
     }
   });
 });

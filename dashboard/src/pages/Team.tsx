@@ -30,7 +30,7 @@ import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { timeAgo, userInitial } from "../lib/utils";
 
 const selectClass =
-  "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-8 rounded-md border border-interactive px-2 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 function Avatar({ member }: { member: TeamMember }) {
   if (member.image) {
@@ -130,7 +130,7 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
           disabled={busy}
           aria-label="Role"
           align="end"
-          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
+          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
           options={[
             { value: "member", label: "Member" },
             { value: "admin", label: "Admin" },

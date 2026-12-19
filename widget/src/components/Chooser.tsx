@@ -44,7 +44,7 @@ export function Chooser({
         <button
           onClick={onCancel}
           aria-label="Close"
-          className="rounded-md text-muted hover:text-emphasis focus-ring"
+          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <X className="h-4 w-4" />
         </button>
@@ -53,7 +53,7 @@ export function Chooser({
 
       <button
         onClick={onScreenshot}
-        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left hover:bg-interactive-hover focus-ring"
+        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
       >
         <Camera className="h-5 w-5 shrink-0 text-emphasis" />
         <span>
@@ -65,7 +65,7 @@ export function Chooser({
       {canRecord && (
         <button
           onClick={onRecord}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left hover:bg-interactive-hover focus-ring"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -78,7 +78,7 @@ export function Chooser({
       {onComment && (
         <button
           onClick={onComment}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left hover:bg-interactive-hover focus-ring"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <MessageSquarePlus className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -91,7 +91,7 @@ export function Chooser({
       {onFeature && (
         <button
           onClick={onFeature}
-          className="flex w-full items-center gap-3 rounded-xl border border-interactive p-3 text-left hover:bg-interactive-hover focus-ring"
+          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <Lightbulb className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -105,7 +105,7 @@ export function Chooser({
         href="https://tellfix.app?ref=widget"
         target="_blank"
         rel="noopener noreferrer"
-        className="mt-3 block rounded-md text-center text-xs text-muted hover:text-emphasis focus-ring"
+        className="mt-3 block rounded-md text-center text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
       >
         Powered by Tellfix
       </a>

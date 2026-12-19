@@ -22,7 +22,7 @@ export function CopyButton({
           onCopied?.();
         });
       }}
-      className="flex shrink-0 items-center gap-1 rounded-md border border-interactive px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
+      className="flex shrink-0 items-center gap-1 rounded-md border border-default px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis"
     >
       {copied ? <Check className="h-3 w-3 text-emphasis" /> : <Copy className="h-3 w-3" />}
       {copied ? "Copied" : label}

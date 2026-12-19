@@ -58,7 +58,7 @@ export function CommentPins({
               aria-label={`Comment ${n}: ${pin.text}`}
               title={pin.text}
               onClick={() => setOpen(expanded ? null : pin.id)}
-              className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl hover:bg-brand-hover focus-ring"
+              className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
               style={{ left: at.x, top: at.y }}
             >
               {n}
@@ -152,7 +152,7 @@ function PinCard({
           onClick={() => onClose(true)}
           aria-label="Close comment"
           autoFocus
-          className="rounded-md text-muted hover:text-emphasis focus-ring"
+          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           <X className="h-4 w-4" />
         </button>
@@ -172,7 +172,7 @@ function PinCard({
         <button
           type="button"
           onClick={onRemove}
-          className="rounded-md text-xs text-muted hover:text-emphasis focus-ring"
+          className="rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           Remove pin
         </button>

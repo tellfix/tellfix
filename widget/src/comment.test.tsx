@@ -585,8 +585,9 @@ describe("comment mode", () => {
   it("applies standard focus-visible ring classes to all interactive buttons in CommentOverlay and CommentPins", async () => {
     const assertFocusRing = (btn: HTMLButtonElement | undefined, name: string) => {
       expect(btn, `expected button "${name}"`).toBeDefined();
-      expect(btn!.className).toContain("focus-ring");
-      expect(btn!.className).not.toContain("outline-none");
+      expect(btn!.className).toContain("outline-none");
+      expect(btn!.className).toContain("focus-visible:ring-[3px]");
+      expect(btn!.className).toContain("focus-visible:ring-focus");
     };
 
     await startCommenting();
@@ -611,6 +612,23 @@ describe("comment mode", () => {
     await settle();
     assertFocusRing(findButton("Close comment"), "PinCard Close");
     assertFocusRing(findButton("Remove pin"), "PinCard Remove pin");
+  });
+  it("sending a comment leaves a bug or feature draft saved for this tab alone", async () => {
+    const saved = JSON.stringify({ kind: "feature", text: "CSV export", page: window.location.pathname });
+    sessionStorage.setItem("tellfix:draft:default", saved);
+    try {
+      await startCommenting();
+      act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+      await settle();
+      act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Typo"));
+      act(() => findButton("Send comment")?.click());
+      await settle();
+
+      expect(reports).toHaveLength(1);
+      expect(sessionStorage.getItem("tellfix:draft:default")).toBe(saved);
+    } finally {
+      sessionStorage.removeItem("tellfix:draft:default");
+    }
   });
 });
 

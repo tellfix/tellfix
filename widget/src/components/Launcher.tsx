@@ -117,7 +117,7 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
       data-draggable={onMove ? "true" : undefined}
       data-dragging={offset ? "true" : undefined}
       style={offset ? { transform: `translate(${offset.dx}px, ${offset.dy}px)` } : undefined}
-      className={`fixed ${posClass(position)} z-[2147483647] flex h-12 w-12 items-center justify-center rounded-full bg-brand text-on-brand shadow-button hover:bg-brand-hover focus-ring${onMove ? " touch-none select-none" : ""}${offset ? " cursor-grabbing" : ""}`}
+      className={`fixed ${posClass(position)} z-[2147483647] flex h-12 w-12 items-center justify-center rounded-full bg-brand text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus${onMove ? " touch-none select-none" : ""}${offset ? " cursor-grabbing" : ""}`}
     >
       <MessageSquarePlus className="h-5 w-5" />
     </button>

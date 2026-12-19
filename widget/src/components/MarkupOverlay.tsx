@@ -480,7 +480,7 @@ export function MarkupOverlay({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
         tabIndex={0}
         aria-label={canvasAriaLabel(tool)}
-        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus:outline-hidden ${cursor}`}
+        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus:outline-none ${cursor}`}
         onFocus={reticle.onFocus}
         onBlur={reticle.onBlur}
         onKeyDown={reticle.onKeyDown}
@@ -606,7 +606,7 @@ export function MarkupOverlay({
                     setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
                   }
                 }}
-                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus-ring"
+                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus:outline-none focus:ring-2 focus:ring-focus"
                 style={{
                   left: Math.max(0, b.x - 4),
                   top: Math.max(0, b.y - 4),
@@ -656,7 +656,7 @@ export function MarkupOverlay({
               type="button"
               autoFocus
               onClick={keepEditing}
-              className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default hover:bg-interactive-hover hover:text-emphasis focus-ring"
+              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
             >
               Keep editing
             </button>
@@ -667,7 +667,7 @@ export function MarkupOverlay({
                 setTyping(null);
                 onCancel();
               }}
-              className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover focus-ring"
+              className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
             >
               Discard
             </button>
@@ -689,7 +689,7 @@ export function MarkupOverlay({
               <button
                 type="button"
                 onClick={onRetryCapture}
-                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover focus-ring"
+                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
               >
                 Retry capture
               </button>
@@ -697,7 +697,7 @@ export function MarkupOverlay({
             <button
               type="button"
               onClick={done}
-              className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default hover:bg-interactive-hover hover:text-emphasis focus-ring"
+              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
             >
               Continue without screenshot
             </button>
