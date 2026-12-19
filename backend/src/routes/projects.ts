@@ -1,4 +1,4 @@
-import type { CapturedMetadata, ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
@@ -334,6 +334,18 @@ export const projectsRoute = new Hono<AppEnv>()
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
     return c.json({ ok: true });
+  })
+  // How many of the project's issues match the list's filters, in each status
+  // (the Reports tabs) and in all: one grouped read, the same filters as
+  // GET /:id/issues, so a tab's count is what it lists.
+  .get("/:id/issues/counts", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = issueQuerySchema.omit({ limit: true, cursor: true }).safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, query.data);
+    const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
+    return c.json({ byStatus, total } satisfies IssueCounts);
   })
   .get("/:id/issues", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");

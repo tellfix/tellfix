@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { Camera, ChevronDown, CircleAlert, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssuePriority, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
+import type { Issue, IssueCounts, IssuePriority, IssueStatus, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
@@ -549,12 +549,32 @@ function useSearchText(urlQuery: string, write: (q: string) => void): [string, (
  * Reports a bulk Undo put back, for every list on screen: the Undo toast
  * outlives the list it came from, and the list may have been read again since.
  */
-const restoredListeners = new Set<(restored: ReadonlyMap<string, Issue>) => void>();
+const restoredListeners = new Set<
+  (restored: ReadonlyMap<string, Issue>, before: ReadonlyMap<string, IssueStatus>) => void
+>();
 
-function announceRestored(restored: ReadonlyMap<string, Issue>) {
+/** `before`: each report's status just before the undo, which the tab counts
+ *  move it out of. */
+function announceRestored(restored: ReadonlyMap<string, Issue>, before: ReadonlyMap<string, IssueStatus>) {
   if (restored.size === 0) return;
   for (const id of restored.keys()) forgetIssue(id);
-  for (const listener of restoredListeners) listener(restored);
+  for (const listener of restoredListeners) listener(restored, before);
+}
+
+type StatusCounts = Record<IssueStatus, number>;
+
+/** The counts with each report moved from one status to another. */
+function moveCounts(
+  byProject: Readonly<Record<string, StatusCounts>>,
+  moves: Iterable<{ projectId: string; from: IssueStatus; to: IssueStatus }>,
+): Record<string, StatusCounts> {
+  const next = { ...byProject };
+  for (const { projectId, from, to } of moves) {
+    const counts = next[projectId];
+    if (!counts || from === to) continue;
+    next[projectId] = { ...counts, [from]: Math.max(0, counts[from] - 1), [to]: counts[to] + 1 };
+  }
+  return next;
 }
 
 export function Reports() {
@@ -606,6 +626,13 @@ export function Reports() {
   // loading rather than stale data
   const [result, setResult] = useState<ReportsResult | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Each project's reports in each status, read apart from the pages: the
+  // tabs' and the header's counts
+  const [counts, setCounts] = useState<{
+    scope: string;
+    byProject: Record<string, StatusCounts>;
+    failed: boolean;
+  } | null>(null);
   // With no tab picked, an empty Inbox gives way to Open, once per project
   const [fallbackTab, setFallbackTab] = useState<{ scope: string; tab: TriageTabKey } | null>(null);
 
@@ -815,6 +842,36 @@ export function Reports() {
     };
   }, [project, projects, scope, featuresOn, activeTab, tabDef.statuses, debouncedQuery, attempt]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const kind = featuresOn ? "bug" : undefined;
+    const shown = project ? [project] : projects;
+    void Promise.allSettled(shown.map((p) => api.issueCounts(p.id, { kind }))).then((outcomes) => {
+      if (cancelled) return;
+      const byProject: Record<string, StatusCounts> = {};
+      outcomes.forEach((outcome, i) => {
+        const p = shown[i];
+        // a project that failed is left out, as its reports are
+        // (an answer that isn't counts, too)
+        const byStatus: Partial<StatusCounts> | undefined =
+          outcome.status === "fulfilled" ? (outcome.value as Partial<IssueCounts> | undefined)?.byStatus : undefined;
+        if (p && byStatus && typeof byStatus === "object") {
+          byProject[p.id] = {
+            new: byStatus.new ?? 0,
+            open: byStatus.open ?? 0,
+            in_progress: byStatus.in_progress ?? 0,
+            resolved: byStatus.resolved ?? 0,
+            closed: byStatus.closed ?? 0,
+          };
+        }
+      });
+      setCounts({ scope, byProject, failed: shown.length > 0 && Object.keys(byProject).length === 0 });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project, projects, scope, featuresOn, attempt]);
+
   const retryAll = useCallback(() => {
     setResult(null);
     setAttempt((n) => n + 1);
@@ -1017,6 +1074,29 @@ export function Reports() {
     () => Boolean(fresh && !fresh.error && visibleProjects.some((p) => Boolean(fresh.pages[p.id]?.next))),
     [fresh, visibleProjects],
   );
+  // what each tab holds across the ticked projects, whatever the search, as
+  // the tabs have always counted
+  const tabCounts = useMemo(() => {
+    if (!counts || counts.scope !== scope || counts.failed) return null;
+    const sums: Record<TriageTabKey, number> = { inbox: 0, open: 0, done: 0, all: 0 };
+    for (const p of visibleProjects) {
+      const byStatus = counts.byProject[p.id];
+      if (!byStatus) continue;
+      for (const t of TRIAGE_TABS) {
+        const statuses: readonly IssueStatus[] = t.statuses ?? (Object.keys(byStatus) as IssueStatus[]);
+        for (const status of statuses) sums[t.key] += byStatus[status];
+      }
+    }
+    return sums;
+  }, [counts, scope, visibleProjects]);
+  const countsFailed = counts?.scope === scope && counts.failed;
+  // whether the shown projects have any report at all, ticked or not: what
+  // the search and the filter pills wait for (unknown counts don't hide them)
+  const hasReports = useMemo(() => {
+    if (!counts || counts.scope !== scope) return false;
+    if (counts.failed) return true;
+    return Object.values(counts.byProject).some((byStatus) => Object.values(byStatus).some((n) => n > 0));
+  }, [counts, scope]);
   const tabIssues = useMemo(
     () => (scoped ? scoped.filter(tabDef.match) : null),
     [scoped, tabDef],
@@ -1107,7 +1187,21 @@ export function Reports() {
   useEffect(() => {
     const shownIds = (project ? [project] : projects).map((p) => p.id);
     // an undo puts reports back as they were, wherever the list they are in
-    const onRestored = (restored: ReadonlyMap<string, Issue>) =>
+    const onRestored = (restored: ReadonlyMap<string, Issue>, before: ReadonlyMap<string, IssueStatus>) => {
+      setCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              byProject: moveCounts(
+                prev.byProject,
+                [...restored.values()].flatMap((issue) => {
+                  const from = before.get(issue.id);
+                  return from ? [{ projectId: issue.projectId, from, to: issue.status }] : [];
+                }),
+              ),
+            }
+          : prev,
+      );
       setResult((prev) => {
         if (!prev || prev.error) return prev;
         const pages = restoreRows(prev.pages, restored, listHolds(prev.tab, featuresOn), (issue) =>
@@ -1115,6 +1209,7 @@ export function Reports() {
         );
         return withPages(prev, shownIds, pages);
       });
+    };
     restoredListeners.add(onRestored);
     return () => {
       restoredListeners.delete(onRestored);
@@ -1356,6 +1451,12 @@ export function Reports() {
                 projectId={project.id}
                 projectName={project.name}
                 onSampleCreated={(created) => {
+                  setCounts((prev) => {
+                    const byStatus = prev?.byProject[project.id];
+                    if (!prev || !byStatus) return prev;
+                    const status = created.status;
+                    return { ...prev, byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } } };
+                  });
                   setResult((prev) => {
                     if (!prev || prev.scope !== scope) return prev;
                     const existing = prev.pages[project.id];
@@ -1407,6 +1508,20 @@ export function Reports() {
       if (updated.size === 0) return;
       // a report fetched ahead must not open as it was
       for (const id of updated.keys()) forgetIssue(id);
+      setCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              byProject: moveCounts(
+                prev.byProject,
+                [...updated.values()].flatMap((item) => {
+                  const from = issueById.get(item.id)?.status;
+                  return from ? [{ projectId: item.projectId, from, to: item.status }] : [];
+                }),
+              ),
+            }
+          : prev,
+      );
       // on whatever tab is on screen by then: one switched to meanwhile keeps
       // its own reports
       setResult((prev) =>
@@ -1454,7 +1569,7 @@ export function Reports() {
         }
       } finally {
         undoing = false;
-        announceRestored(restored);
+        announceRestored(restored, new Map([...updated].map(([id, item]) => [id, item.status])));
       }
     };
     toast(describeBulkPatch(targetIds.length, patch), {
@@ -1469,29 +1584,31 @@ export function Reports() {
           <div className="flex items-baseline gap-3">
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Reports</h1>
             <span className="text-xs text-muted">
-              {totalCount !== null ? totalCount : "…"}
+              {tabCounts ? tabCounts.all : countsFailed && totalCount !== null ? totalCount : "…"}
             </span>
           </div>
-          <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-within:ring-[3px] focus-within:ring-focus sm:max-w-xs">
-            <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
-            <input
-              ref={search}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onBlur={flushQuery}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") flushQuery();
-                if (e.key === "Escape") e.currentTarget.blur();
-              }}
-              placeholder="Search title, reporter, or page…"
-              aria-label="Search reports"
-              aria-keyshortcuts="/"
-              className="peer w-full min-w-0 bg-transparent text-sm text-emphasis outline-none placeholder:text-muted"
-            />
-            {/* the key that comes here, until it has */}
-            <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">/</Kbd>
-          </label>
-          {(issues && issues.length > 0 || !project) && (
+          {hasReports && (
+            <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-within:ring-[3px] focus-within:ring-focus sm:max-w-xs">
+              <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <input
+                ref={search}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onBlur={flushQuery}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") flushQuery();
+                  if (e.key === "Escape") e.currentTarget.blur();
+                }}
+                placeholder="Search title, reporter, or page…"
+                aria-label="Search reports"
+                aria-keyshortcuts="/"
+                className="peer w-full min-w-0 bg-transparent text-sm text-emphasis outline-none placeholder:text-muted"
+              />
+              {/* the key that comes here, until it has */}
+              <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">/</Kbd>
+            </label>
+          )}
+          {hasReports && (
             <div className="ml-auto flex flex-wrap items-center gap-1">
               {/* presence keyed to everything fetched (stable while ticking
                   projects and switching tabs); the count is what this tab holds */}
@@ -1548,7 +1665,7 @@ export function Reports() {
           />
         )}
 
-        {triageOn && (
+        {triageOn && (tabCounts ? tabCounts.all > 0 : countsFailed) && (
           <div className="mt-5 flex flex-wrap items-center gap-1">
             {TRIAGE_TABS.map((t) => (
               <button
@@ -1563,12 +1680,12 @@ export function Reports() {
                     : "border-transparent text-muted hover:text-emphasis",
                 )}
               >
-                {t.label}
-                {activeTab === t.key && totalCount !== null && (
+                {tabCounts ? (
                   <>
-                    {" "}
-                    <span className="text-xs">{totalCount}</span>
+                    {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
                   </>
+                ) : (
+                  t.label
                 )}
               </button>
             ))}

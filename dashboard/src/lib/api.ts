@@ -27,6 +27,7 @@ import type {
   Issue,
   IssueComment,
   IssueEvent,
+  IssueCounts,
   IssueShare,
   IssueSharePatch,
   IssueShareState,
@@ -311,6 +312,10 @@ export const api = {
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listIssuesPage,
   listIssues,
+  /** How many of a project's reports are in each status, and in all, with the
+   *  list's filters: the Reports tabs' counts, in one read. */
+  issueCounts: (id: string, { kind }: { kind?: Issue["kind"] } = {}) =>
+    req<IssueCounts>(`/api/projects/${id}/issues/counts${kind ? `?kind=${kind}` : ""}`),
   getIssue: (id: string, opts?: RequestOpts) => req<Issue>(`/api/issues/${id}`, undefined, opts),
   /** Open reports that look like the same problem, most alike first. */
   getSimilarIssues: (id: string) => req<SimilarIssue[]>(`/api/issues/${id}/similar`),

@@ -543,6 +543,9 @@ export interface IssueStore {
   listForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueRecord[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
+  /** How many of the project's issues that match the filter are in each
+   *  status (every status listed, 0 for none): one read, not one per status. */
+  countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[]): Promise<Map<string, number>>;

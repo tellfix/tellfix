@@ -34,7 +34,7 @@ import {
   webhookEvents,
   rateLimits,
 } from "../db/schema/index.ts";
-import { searchTerms } from "../lib/issue-search.ts";
+import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
@@ -447,6 +447,16 @@ export function createPostgresStore(db: DB): FullStore {
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
         return row?.n ?? 0;
+      },
+      async countByStatus(projectId, filter) {
+        const rows = await db
+          .select({ status: issues.status, n: count() })
+          .from(issues)
+          .where(issuesWhere(projectId, filter))
+          .groupBy(issues.status);
+        const counts = noStatusCounts();
+        for (const { status, n } of rows) counts[status] += n;
+        return counts;
       },
       async mergedCounts(projectId, ids) {
         const counts = new Map<string, number>();

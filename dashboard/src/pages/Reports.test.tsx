@@ -119,6 +119,17 @@ function mockPagedIssues(allIssues: Issue[]) {
   );
 }
 
+/** Simulate GET /api/projects/:id/issues/counts, as the reports stand when asked. */
+function mockIssueCounts(allIssues: Issue[]) {
+  return vi.spyOn(api, "issueCounts").mockImplementation(async (projectId, { kind } = {}) => {
+    const byStatus = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+    for (const issue of allIssues) {
+      if (issue.projectId === projectId && (!kind || issue.kind === kind)) byStatus[issue.status] += 1;
+    }
+    return { byStatus, total: Object.values(byStatus).reduce((a, b) => a + b, 0) };
+  });
+}
+
 async function mountReports(
   issues: Issue[],
   project: Project | null = makeProject(),
@@ -126,6 +137,7 @@ async function mountReports(
   modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
 ) {
   const listPageSpy = mockPagedIssues(issues);
+  const countsSpy = mockIssueCounts(issues);
   const listAllSpy = vi.spyOn(api, "listIssues");
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
@@ -187,6 +199,7 @@ async function mountReports(
   return {
     host,
     listPageSpy,
+    countsSpy,
     listAllSpy,
     getLocation: () => locationBox.current!,
     navigate: (to: string | number) =>
@@ -500,6 +513,88 @@ describe("Reports", () => {
     });
     expect(ids()).toEqual(["open_a", "open_b"]);
     expect(openTab.textContent).toContain("2");
+  });
+
+  it("counts every tab and the header from one counts read per project, and keeps them right through a triage and its undo", async () => {
+    const issues = [
+      makeIssue(0, { id: "n1", status: "new" }),
+      makeIssue(1, { id: "n2", status: "new" }),
+      makeIssue(2, { id: "n3", status: "new" }),
+      makeIssue(3, { id: "o1", status: "open" }),
+      makeIssue(4, { id: "o2", status: "in_progress" }),
+      makeIssue(5, { id: "d1", status: "resolved" }),
+      // a feature request lives on the Features board, so isn't counted
+      makeIssue(6, { id: "f1", status: "new", kind: "feature" }),
+    ];
+    const resolved = issues.slice(0, 3).map((i) => ({ ...i, status: "resolved" as const }));
+    vi.spyOn(api, "triageIssues")
+      .mockResolvedValueOnce(resolved)
+      .mockImplementationOnce(async (ids) => issues.filter((i) => ids.includes(i.id)));
+    const { host, countsSpy } = await mountReports(issues);
+    const tabText = () =>
+      [...host.querySelectorAll("button[aria-pressed]")].map((b) => b.textContent).filter((t) => /^(Inbox|Open|Done|All)/.test(t));
+    const header = () => host.querySelector("h1")?.nextElementSibling?.textContent;
+
+    expect(countsSpy).toHaveBeenCalledTimes(1);
+    expect(countsSpy).toHaveBeenCalledWith("p1", { kind: "bug" });
+    expect(tabText()).toEqual(["Inbox 3", "Open 2", "Done 1", "All 6"]);
+    expect(header()).toBe("6");
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    await act(async () => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    expect(tabText()).toEqual(["Inbox 0", "Open 2", "Done 4", "All 6"]);
+    expect(header()).toBe("6");
+
+    const toasts = toast.getToasts();
+    const undo = (toasts[toasts.length - 1] as { action?: { onClick: () => void } } | undefined)?.action;
+    await act(async () => {
+      undo?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(tabText()).toEqual(["Inbox 3", "Open 2", "Done 1", "All 6"]);
+    // the counts were adjusted, not read again
+    expect(countsSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the counts once per project in the all view, whatever the tab or search", async () => {
+    vi.useFakeTimers();
+    const issues = [
+      makeIssue(0, { id: "a", projectId: "p1", status: "new" }),
+      makeIssue(1, { id: "b", projectId: "p2", status: "open" }),
+    ];
+    const { host, countsSpy } = await mountReports(issues, null);
+    expect(countsSpy).toHaveBeenCalledTimes(2);
+    expect(countsSpy).toHaveBeenCalledWith("p1", { kind: "bug" });
+    expect(countsSpy).toHaveBeenCalledWith("p2", { kind: "bug" });
+    const tabs = () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].filter((b) => /^(Inbox|Open|Done|All) /.test(b.textContent));
+    expect(tabs().map((b) => b.textContent)).toEqual(["Inbox 1", "Open 1", "Done 0", "All 2"]);
+
+    await act(async () => {
+      tabs()[1]!.click();
+      await Promise.resolve();
+    });
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    await act(async () => {
+      setInputValue(search, "report");
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(countsSpy).toHaveBeenCalledTimes(2);
+    expect(tabs().map((b) => b.textContent)).toEqual(["Inbox 1", "Open 1", "Done 0", "All 2"]);
   });
 
   it("opens on Open when no tab is picked and nothing is new", async () => {

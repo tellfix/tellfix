@@ -1,9 +1,10 @@
-import { issueFilter } from "../lib/issue-search.ts";
+import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
+  IssueFilter,
   IssueRecord,
   IssueShareRecord,
   ProjectRecord,
@@ -34,6 +35,23 @@ export function createMemoryStore(): Store {
   const earlier = (projectId: string, once: IdempotencyKey) => {
     const used = keys.get(keyOf(projectId, once.key));
     return used && used.at >= once.since && issues.some((i) => i.id === used.issueId) ? used.issueId : null;
+  };
+  // the project's issues that match the filter, as counted
+  const matchingIssues = (projectId: string, filter?: IssueFilter) => {
+    const matches = issueFilter(filter);
+    return issues.filter((i) => {
+      if (i.projectId !== projectId || !matches(i)) return false;
+      if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+        return false;
+      }
+      if (
+        filter?.unresolved &&
+        !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
+      ) {
+        return false;
+      }
+      return true;
+    });
   };
 
   return {
@@ -144,21 +162,13 @@ export function createMemoryStore(): Store {
           .slice(0, limit)
           .map(copyIssue);
       },
+      async countByStatus(projectId, filter) {
+        const counts = noStatusCounts();
+        for (const row of matchingIssues(projectId, filter)) counts[row.status] += 1;
+        return counts;
+      },
       async countForProject(projectId, filter) {
-        const matches = issueFilter(filter);
-        return issues.filter((i) => {
-          if (i.projectId !== projectId || !matches(i)) return false;
-          if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
-            return false;
-          }
-          if (
-            filter?.unresolved &&
-            !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
-          ) {
-            return false;
-          }
-          return true;
-        }).length;
+        return matchingIssues(projectId, filter).length;
       },
       async mergedCounts(projectId, ids) {
         const counts = new Map<string, number>();

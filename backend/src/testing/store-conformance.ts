@@ -515,6 +515,24 @@ function issueTests(get: () => Store) {
     expect(await count({ q: "checkout", kind: "bug" })).toBe(3);
   });
 
+  it("counts the project's issues in each status, with the list's filters, in one read", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    await newIssue(store, project.id, { text: "checkout broken" });
+    await newIssue(store, project.id, { text: "checkout slow" });
+    await newIssue(store, project.id, { text: "idea", kind: "feature", importance: "nice" });
+    await newIssue(store, other.id, { text: "checkout elsewhere" });
+    const none = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+
+    // every status listed, those with none at 0
+    expect(await store.issues.countByStatus(project.id)).toEqual({ ...none, new: 3 });
+    expect(await store.issues.countByStatus(project.id, { kind: "bug" })).toEqual({ ...none, new: 2 });
+    expect(await store.issues.countByStatus(project.id, { q: "CHECKOUT slow" })).toEqual({ ...none, new: 1 });
+    expect(await store.issues.countByStatus(project.id, { status: ["resolved"] })).toEqual(none);
+    expect(await store.issues.countByStatus(crypto.randomUUID())).toEqual(none);
+  });
+
   it("searches the reporter's phone, the host's fields, a crash and the app's name", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1066,6 +1084,38 @@ function triageTests(get: () => StoreWith<"triage">) {
       ["priority", "none", "high"],
     ]);
     expect(events[0]).toMatchObject({ issueId: issue.id, actorId: null });
+  });
+
+  it("counts a project's triaged issues in each status in one read", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const a = await newIssue(store, project.id, { text: "checkout broken" });
+    const b = await newIssue(store, project.id, { text: "checkout slow" });
+    const c = await newIssue(store, project.id, { text: "idea", kind: "feature", importance: "nice" });
+    await newIssue(store, project.id, { text: "checkout gone" });
+    await store.triage.apply([a.id], { status: "resolved" }, null);
+    await store.triage.apply([b.id], { status: "in_progress" }, null);
+    await store.triage.apply([c.id], { status: "closed", closeReason: "wont_fix" }, null);
+    const none = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+
+    expect(await store.issues.countByStatus(project.id)).toEqual({
+      ...none,
+      new: 1,
+      in_progress: 1,
+      resolved: 1,
+      closed: 1,
+    });
+    expect(await store.issues.countByStatus(project.id, { kind: "bug", q: "checkout" })).toEqual({
+      ...none,
+      new: 1,
+      in_progress: 1,
+      resolved: 1,
+    });
+    // what each status counts is what the list holds in it
+    for (const status of ["new", "in_progress", "resolved", "closed"] as const) {
+      const counted = (await store.issues.countByStatus(project.id))[status];
+      expect(counted).toBe(await store.issues.countForProject(project.id, { status: [status] }));
+    }
   });
 
   it("lists and counts a project's issues by status", async () => {

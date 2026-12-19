@@ -20,7 +20,7 @@ function seed(): { projectId: string; email: string } {
   return JSON.parse(out.trim().split("\n").at(-1) ?? "") as { projectId: string; email: string };
 }
 
-const tab = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name}( \\d+)?$`) });
+const tab = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^${name} \\d+$`) });
 const activity = (page: Page) => page.locator("ol", { hasText: "Reported" });
 // the list's rows, not a toast's (Sonner's toasts are list items too)
 const rows = (page: Page) => page.locator("main").getByRole("listitem");
@@ -41,6 +41,8 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await expect(tab(page, "Inbox")).toHaveAttribute("aria-pressed", "true");
     await ada.say("sees new reports waiting in the Inbox");
     await expect(tab(page, "Inbox")).toHaveText("Inbox 3");
+    await expect(tab(page, "Open")).toHaveText("Open 2");
+    await expect(tab(page, "Done")).toHaveText("Done 1");
     await expect(rows(page)).toHaveCount(3);
 
     await ada.say("rests the pointer on a report: it's fetched before she opens it");
@@ -125,6 +127,7 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await page.getByRole("button", { name: "Set status" }).click();
     await page.getByRole("menuitem", { name: "Resolved" }).click();
     await expect(tab(page, "Inbox")).toHaveText("Inbox 1");
+    await expect(tab(page, "Done")).toHaveText("Done 3");
   });
 
   await test.step("accept the last one with the A shortcut", async () => {

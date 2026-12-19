@@ -1,3 +1,5 @@
+import type { IssueStatus } from "@tellfix/shared";
+
 import type { IssueFilter, IssueRecord } from "../store/types.ts";
 
 /** What a search reads of an issue. */
@@ -51,6 +53,12 @@ export function issueMatches(row: Searchable, words: readonly string[]): boolean
     .join("\n")
     .toLowerCase();
   return words.every((word) => haystack.includes(word));
+}
+
+/** Every status at 0: what `countByStatus` counts into, so a status with
+ *  no issues is still listed. */
+export function noStatusCounts(): Record<IssueStatus, number> {
+  return { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
 }
 
 /** A test for whether an issue matches the filter (Store.issues), for a

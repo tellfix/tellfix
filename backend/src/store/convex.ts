@@ -138,6 +138,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async countForProject(projectId, filter) {
         return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });
       },
+      async countByStatus(projectId, filter) {
+        return convex.query(api.issues.countByStatus, { projectId, ...issueFilterArgs(filter) });
+      },
       async mergedCounts(projectId, ids) {
         if (ids.length === 0) return new Map();
         const record = await convex.query(api.issues.mergedCounts, { projectId, ids: [...new Set(ids)] });
