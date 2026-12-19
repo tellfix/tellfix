@@ -12,7 +12,7 @@ import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueT
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
 import { applyTriage, closeReasonLabel, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
-import { timeAgo } from "../lib/utils";
+import { cn, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
@@ -484,6 +484,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }
 
   const m = issue.metadata;
+  const trimmedNote = issue.text?.trim() ?? "";
+  const showNoteFigure = trimmedNote.length > 140 || /[\r\n]/.test(trimmedNote);
   // one transcript panel beside the media: a report has voice OR a recording
   const transcript = issue.audio?.transcriptStatus
     ? { label: "Voice transcript", text: issue.audio.transcript, status: issue.audio.transcriptStatus }
@@ -511,7 +513,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     <article className="mx-auto w-full max-w-6xl">
       <header className="px-4 pt-6 sm:px-6">
         {back}
-        <h2 className="line-clamp-2 text-lg tracking-tight text-emphasis wrap-anywhere">
+        <h2 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", showNoteFigure && "line-clamp-2")}>
           {issueTitle(issue)}
         </h2>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -603,11 +605,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               />
             </Figure>
           )}
-          {/* short notes already read in full as the header title */}
-          {issue.text && issue.text.trim().length > 140 && (
+          {/* single-line notes up to 140 chars already read in full as the header title */}
+          {showNoteFigure && (
             <Figure label="Note">
               {/* a pasted URL or stack trace has nowhere to break; break it anyway */}
-              <p className="rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
+              <p className="whitespace-pre-wrap rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
                 {issue.text}
               </p>
             </Figure>

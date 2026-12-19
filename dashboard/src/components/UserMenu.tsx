@@ -37,8 +37,8 @@ function Avatar({ image, initial, className }: { image?: string | null; initial:
   );
 }
 
-/** Sidebar footer: user card whose menu opens to the right, over the content area. */
-export function UserMenu() {
+/** Sidebar footer (default) or compact mobile header avatar menu. */
+export function UserMenu({ compact = false }: { compact?: boolean }) {
   const { data: session } = useSession();
   const user = session?.user;
   const name = user?.name ?? user?.email ?? "";
@@ -49,20 +49,34 @@ export function UserMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Account menu"
-        className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+        className={
+          compact
+            ? "grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-interactive outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+            : "flex w-full items-center gap-2.5 rounded-lg p-2 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+        }
       >
-        <Avatar image={user?.image} initial={initial} className="size-8" />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm text-emphasis">{name}</span>
-          {user?.email && user.name && (
-            <span className="block truncate text-xs text-muted">{user.email}</span>
-          )}
-        </span>
-        <EllipsisVertical className="h-4 w-4 shrink-0 text-muted" />
+        {compact ? (
+          <Avatar image={user?.image} initial={initial} className="size-full rounded-none" />
+        ) : (
+          <>
+            <Avatar image={user?.image} initial={initial} className="size-8" />
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-sm text-emphasis">{name}</span>
+              {user?.email && user.name && (
+                <span className="block truncate text-xs text-muted">{user.email}</span>
+              )}
+            </span>
+            <EllipsisVertical className="h-4 w-4 shrink-0 text-muted" />
+          </>
+        )}
       </DropdownMenuTrigger>
-      {/* footer has 8px padding, so 16px from the trigger = 8px of visible
-          air between the sidebar and the menu */}
-      <DropdownMenuContent side="right" align="end" sideOffset={16}>
+      {/* sidebar footer has 8px padding, so 16px from the trigger = 8px of
+          visible air between the sidebar and the menu */}
+      <DropdownMenuContent
+        side={compact ? "bottom" : "right"}
+        align="end"
+        sideOffset={compact ? 8 : 16}
+      >
         <DropdownMenuLabel className="flex items-center gap-2.5">
           <Avatar image={user?.image} initial={initial} className="size-8" />
           <span className="min-w-0 flex-1">
@@ -90,7 +104,7 @@ export function UserMenu() {
         )}
         <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
           <LogOut />
-          Log out
+          Sign out
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

@@ -242,7 +242,7 @@ const ReportListItem = memo(function ReportListItem({
       data-issue={issue.id}
       className={cn(
         // a row moved to with J stops clear of the floating bulk bar and the phone's sticky header
-        "group/row flex scroll-mt-16 scroll-mb-24 items-center",
+        "group/row flex scroll-mt-16 scroll-mb-36 items-center sm:scroll-mb-24",
         // the whole row lights on hover, tick box and all, not just the link beside it
         "hover:bg-interactive-hover",
         // J and K land on its link: the browser's own focus outline, drawn inside,
@@ -266,9 +266,9 @@ const ReportListItem = memo(function ReportListItem({
             aria-label={`Select "${title}"`}
             className={cn(
               "size-3.5 accent-current",
-              // shown on the row J/K is on too, for X to tick
+              // shown on the row J/K is on too, for X to tick; touch devices keep boxes visible
               !anySelected &&
-                "opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
+                "[@media(hover:hover)]:opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
             )}
           />
         </label>
@@ -793,7 +793,7 @@ export function Reports() {
         {/* Room under the last row for the floating bar, kept while triage is on:
             taking it away as the bar leaves would shorten the page and, scrolled
             to the bottom, move every row under the pointer. */}
-        <div ref={lists} className={cn("mt-6", triageOn ? "pb-24" : "pb-6")}>
+        <div ref={lists} className={cn("mt-6", triageOn ? "pb-36 sm:pb-24" : "pb-6")}>
           {!visible && <Loading className="block pt-10 text-center" />}
           {visible && visible.length > 0 && !grouped && (
             <ReportList issues={visible} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />

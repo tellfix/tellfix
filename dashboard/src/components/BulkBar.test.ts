@@ -79,4 +79,34 @@ describe("bulk bar", () => {
     render(0);
     expect(document.activeElement).toBe(search);
   });
+
+  it("wraps controls cleanly on narrow viewports and renders errors without clipping", () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() =>
+      root.render(
+        createElement(
+          TooltipProvider,
+          null,
+          createElement(BulkBar, {
+            count: 2,
+            busy: false,
+            error: "Couldn't update reports",
+            onApply: vi.fn(),
+            onClear: vi.fn(),
+            returnFocus: () => null,
+          }),
+        ),
+      ),
+    );
+    const toolbar = host.querySelector('[role="toolbar"]');
+    expect(toolbar?.className).toContain("flex-wrap");
+    expect(toolbar?.className).toContain("w-full");
+    expect(toolbar?.textContent).toContain("2 selected");
+    expect(toolbar?.textContent).toContain("Set status");
+    expect(toolbar?.textContent).toContain("Set priority");
+    expect(toolbar?.textContent).toContain("Couldn't update reports");
+    expect(toolbar?.textContent).toContain("Clear");
+  });
 });

@@ -11,8 +11,8 @@ import { PriorityMenu, StatusMenu } from "./TriageControls";
  * the list, so ticking a row never pushes the rows down under the pointer. It
  * stays mounted and is there or not at once, with no motion; closed, it is
  * hidden and inert, so nothing in it can be reached, and focus that was in it
- * goes back to the list. It never wraps: one line, the height the page leaves
- * room for under the last row.
+ * goes back to the list. On narrow viewports it wraps cleanly onto two rows;
+ * on wider screens it stays a single line.
  */
 export function BulkBar({
   count,
@@ -61,18 +61,23 @@ export function BulkBar({
         data-state={open ? "open" : "closed"}
         inert={!open}
         className={cn(
-          "flex max-w-full items-center gap-2 rounded-xl bg-elevated px-3 py-2 shadow-3xl",
+          "flex w-full max-w-full flex-wrap items-center gap-2 rounded-xl bg-elevated px-3 py-2 shadow-3xl sm:w-auto sm:flex-nowrap",
           // there or not, with nothing in between
           open ? "pointer-events-auto" : "invisible",
         )}
       >
-        <span className="shrink-0 text-xs text-emphasis">
+        <span className="order-1 shrink-0 text-xs text-emphasis">
           <span className="tabular-nums">{shown}</span> selected
         </span>
-        <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
-        <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
+        <div className="order-3 flex w-full flex-wrap items-center gap-2 sm:order-2 sm:w-auto sm:flex-nowrap">
+          <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
+          <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
+        </div>
         {error && (
-          <span title={error} className="min-w-0 truncate text-xs text-error">
+          <span
+            title={error}
+            className="order-4 min-w-0 basis-full text-xs text-error wrap-anywhere sm:order-3 sm:basis-auto sm:truncate"
+          >
             {error}
           </span>
         )}
@@ -80,7 +85,7 @@ export function BulkBar({
           type="button"
           onClick={onClear}
           disabled={busy}
-          className="ml-auto shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+          className="order-2 ml-auto shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50 sm:order-4"
         >
           Clear
         </button>

@@ -230,4 +230,17 @@ describe("Reports", () => {
     expect(pageLabelSpy).toHaveBeenCalledTimes(0);
     expect(pagePathSpy).toHaveBeenCalledTimes(0);
   }, 30_000);
+
+  it("guards hover-only checkbox hiding with @media (hover: hover) and reserves mobile bulk bar padding", async () => {
+    const { host } = await mountReports([makeIssue(0)]);
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+    expect(checkbox).not.toBeNull();
+    const classes = checkbox?.className.split(/\s+/) ?? [];
+    expect(classes).toContain("[@media(hover:hover)]:opacity-0");
+    expect(classes).not.toContain("opacity-0");
+
+    const listWrapper = host.querySelector("ul")?.parentElement;
+    expect(listWrapper?.className).toContain("pb-36");
+    expect(listWrapper?.className).toContain("sm:pb-24");
+  });
 });
