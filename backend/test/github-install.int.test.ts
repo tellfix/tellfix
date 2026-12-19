@@ -89,8 +89,8 @@ describe("GitHub App install round-trip", () => {
     expect(gh.calls.some((c) => c.path.startsWith("/user/installations"))).toBe(true);
   });
 
-  it("refuses an installation the user cannot see, and a bad code", async () => {
-    fakeGithub({ userInstallationIds: [7] });
+  it("refuses an installation the user cannot see, a bad code, and a malformed installation id", async () => {
+    const gh = fakeGithub({ userInstallationIds: [7] });
     const me = await makeUser();
     const project = await makeProject(me.id);
     const cookie = await authCookie(me.id);
@@ -102,6 +102,13 @@ describe("GitHub App install round-trip", () => {
     expect(badCode.headers.get("location")).toContain("?github=error");
     const noCode = await callback(cookie, { installation_id: "7", state });
     expect(noCode.headers.get("location")).toContain("?github=error");
+    const calls = gh.calls.length;
+    for (const installation_id of ["abc", "7x", ""]) {
+      const malformed = await callback(cookie, { installation_id, code: "good-code", state });
+      expect(malformed.status).toBe(302);
+      expect(malformed.headers.get("location")).toContain("?github=error");
+    }
+    expect(gh.calls).toHaveLength(calls);
     expect(await stored.connections()).toEqual([]);
   });
 
