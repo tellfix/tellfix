@@ -1046,6 +1046,8 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     URL.createObjectURL = () => `blob:shot-${++urlCount}`;
     URL.revokeObjectURL = () => {};
     HTMLCanvasElement.prototype.getContext = (() => ({
+      save: () => {},
+      restore: () => {},
       fillRect: () => {},
       drawImage: () => {},
     })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
@@ -1059,7 +1061,10 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
             transport={transport}
             loader={{
               rasteriser: async () => ({
-                domToCanvas: async () => document.createElement("canvas"),
+                domToCanvas: (async (node: Node, opts?: { onCloneEachNode?: (c: Node) => void }) => {
+                  opts?.onCloneEachNode?.(node.cloneNode(false));
+                  return document.createElement("canvas");
+                }) as never,
               }),
               recorder: () => Promise.reject(new Error("unused")),
             }}

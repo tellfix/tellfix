@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
-import { Eyebrow } from "./Eyebrow";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Wordmark } from "./Wordmark";
@@ -46,28 +45,16 @@ export function SettingsSection({
   label,
   hint,
   children,
-  variant = "eyebrow",
 }: {
   label: string;
   hint: ReactNode;
   children?: ReactNode;
-  variant?: "eyebrow" | "heading";
 }) {
-  if (variant === "heading") {
-    return (
-      <section className="mt-10 first:mt-0">
-        <h2 className="text-sm font-bold tracking-tight text-emphasis">{label}</h2>
-        <p className="mt-1 text-sm text-muted">{hint}</p>
-        <div className="mt-4">{children}</div>
-      </section>
-    );
-  }
-
   return (
-    <section className="mt-8 first:mt-0">
-      <Eyebrow className="block">{label}</Eyebrow>
+    <section className="mt-10 first:mt-0">
+      <h2 className="text-sm font-bold tracking-tight text-emphasis">{label}</h2>
       <p className="mt-1 text-sm text-muted">{hint}</p>
-      <div className="mt-3">{children}</div>
+      <div className="mt-4">{children}</div>
     </section>
   );
 }
