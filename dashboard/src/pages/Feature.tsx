@@ -5,6 +5,7 @@ import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
 
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
+import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
@@ -81,6 +82,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
   const [others, setOthers] = useState<Feature[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -120,7 +122,12 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
     return () => {
       cancelled = true;
     };
-  }, [fetchAll, show]);
+  }, [fetchAll, show, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   async function act(change: () => Promise<unknown>, after: () => Promise<void> | void = load) {
     setBusy(true);
@@ -149,7 +156,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
       <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
         {back}
         {error ? (
-          <p className="text-sm text-error">{error}</p>
+          <LoadError variant="section" message={error} onRetry={retry} />
         ) : (
           <Loading />
         )}
