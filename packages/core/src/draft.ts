@@ -6,7 +6,7 @@ import type { CaptureLoader } from "./loader.ts";
 import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import { componentPath, cssPath, elementAt } from "./selector.ts";
+import { componentPath, cssPath, elementIn } from "./selector.ts";
 import {
   startSessionRecording,
   type RecordingOptions,
@@ -229,17 +229,16 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     }
   };
 
-  /** The area `marks` cover (viewport coordinates) and the element under
-   *  its middle, with its React component on a React page, or null when
-   *  there are none. Blur marks are ignored when any non-blur annotation mark
-   *  exists so the region centres on the bug rather than redacted content. */
+  /** The area `marks` cover (viewport coordinates) and the element they
+   *  are drawn around (`elementIn`), with its React component on a React
+   *  page, or null when there are none. Blur marks are ignored when any
+   *  non-blur annotation mark exists so the region centres on the bug rather
+   *  than redacted content. */
   const regionOf = (marks: Mark[]): Region | null => {
     const focus = marks.filter((m) => m.kind !== "blur");
     const bounds = unionBounds(focus.length > 0 ? focus : marks);
     if (!bounds) return null;
-    const cx = bounds.x + bounds.width / 2;
-    const cy = bounds.y + bounds.height / 2;
-    const el = elementAt(cx, cy, exclude);
+    const el = elementIn(bounds, exclude);
     const component = componentPath(el);
     return { ...bounds, selector: cssPath(el), ...(component && { component }) };
   };
