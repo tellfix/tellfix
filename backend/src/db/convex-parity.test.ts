@@ -138,6 +138,8 @@ interface ZodDef {
   valueType?: z.ZodType;
   entries?: Record<string, string>;
   options?: z.ZodType[];
+  in?: z.ZodType;
+  out?: z.ZodType;
 }
 
 function zodDef(schema: z.ZodType): ZodDef {
@@ -173,6 +175,10 @@ function fromZod(schema: z.ZodType): Shape {
       };
     case "union":
       return { type: "union", of: def.options!.map(fromZod) };
+    // A value cut to fit (`z.string().transform(...)`): stored as what goes
+    // in, unless the pipe ends in a schema of its own.
+    case "pipe":
+      return fromZod(zodDef(def.out!).type === "transform" ? def.in! : def.out!);
     default:
       throw new Error(`no Shape for a zod ${def.type}`);
   }
@@ -263,6 +269,9 @@ const CONVEX_ONLY: Record<string, string[]> = {
   // The counts: Convex keeps them up to date rather than counting issues.
   projects: ["ownerId", "issueCount", "featureRequestCount"],
   connections: ["ownerId"],
+  // The issue's project, for an index of a project's open threads (the
+  // unresolved filter in convex/issues.ts); Postgres joins issues instead.
+  issueComments: ["projectId"],
 };
 
 /** Convex fields kept as one object where Postgres keeps several columns:

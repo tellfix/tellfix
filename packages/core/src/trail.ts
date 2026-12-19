@@ -17,7 +17,7 @@ import { stringify } from "./stringify.ts";
 /** How many of each the trail keeps. */
 export const TRAIL_MAX = 50;
 /** The longest a console message or an address is kept. */
-const TEXT_MAX = 2_000;
+export const TEXT_MAX = 2_000;
 const URL_MAX = 500;
 /** Default and maximum per-request body character cap for opt-in payload capture. */
 const DEFAULT_MAX_BODY_BYTES = 4_096;

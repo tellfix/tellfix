@@ -2,6 +2,7 @@
 // "@tellfix/replay/styles.css" alongside.
 export {
   SessionReplay,
+  type ReplaySpeed,
   type SessionReplayHandle,
   type SessionReplayMarker,
   type SessionReplayMeta,

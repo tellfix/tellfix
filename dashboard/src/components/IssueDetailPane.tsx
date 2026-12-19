@@ -1,40 +1,58 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router";
+import { useSession } from "@hono/auth-js/react";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, ExternalLink, Inbox, Lightbulb, RotateCcw, ZoomIn } from "lucide-react";
 import { toast } from "sonner";
-import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";
+import type { Issue, IssueComment, IssueEvent, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 import {
   SessionReplay,
   type SessionReplayHandle,
   type SessionReplayMarker,
   type SessionReplayMeta,
 } from "@tellfix/replay";
+import "@tellfix/replay/styles.css";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { consumeBootIssue } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
-import { applyTriage, closeReasonLabel, describeEvent, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
-import { timeAgo } from "../lib/utils";
+import { applyTriage, revertTriage, TRIAGE_TABS, undoPatch } from "../lib/triage";
+import { canAdmin } from "../lib/team";
+import { useProject } from "../lib/useProject";
+import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
 import { CopyButton } from "./CopyButton";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { Eyebrow } from "./Eyebrow";
 import { IssueDeliveries } from "./IssueDeliveries";
+import { IssueDiscussionPanel } from "./IssueDiscussionPanel";
 import { IssueFeature } from "./IssueFeature";
+import { IssuePropertiesCard } from "./IssuePropertiesCard";
 import { AppSteps, CrashBlock, VideoWithTaps } from "./IssueAppEvents";
 import { IssueTrail } from "./IssueTrail";
 import { ReporterCard } from "./IssueReporter";
 import { IssueSentry } from "./IssueSentry";
 import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
-import { PriorityMenu, StatusMenu } from "./TriageControls";
 import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
+
+function renderReplayFallback(error: Error, reset: () => void) {
+  return (
+    <LoadError
+      variant="inline"
+      message={`Session replay failed: ${error.message}`}
+      onRetry={reset}
+    />
+  );
+}
 
 function Figure({
   label,
@@ -72,7 +90,7 @@ function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: 
   );
 }
 
-/** Status, priority and the one obvious next step, with its shortcut. */
+/** The one obvious next triage action, with its shortcut. */
 function TriageBar({
   issue,
   busy,
@@ -90,11 +108,6 @@ function TriageBar({
   const done = issue.status === "resolved" || issue.status === "closed";
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
-      <StatusMenu status={issue.status} closeReason={issue.closeReason ?? undefined} onChange={onChange} disabled={busy} shortcut="s" />
-      <PriorityMenu priority={issue.priority} onChange={onChange} disabled={busy} shortcut="p" />
-      {issue.status === "closed" && issue.closeReason && (
-        <span className="text-xs text-muted">{closeReasonLabel(issue.closeReason)}</span>
-      )}
       {issue.status === "new" && (
         <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "open" })}>
           <Inbox /> Accept <kbd className="text-xs text-muted">A</kbd>
@@ -152,26 +165,6 @@ function Step({
   );
 }
 
-function Activity({ issue, events }: { issue: Issue; events: IssueEvent[] }) {
-  return (
-    <div className="mb-6">
-      <Eyebrow className="block px-1 pb-2">Activity</Eyebrow>
-      <ol className="space-y-2 px-1 text-xs">
-        <li className="flex items-baseline justify-between gap-3">
-          <span className="text-default">Reported</span>
-          <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
-        </li>
-        {events.map((e) => (
-          <li key={e.id} className="flex items-baseline justify-between gap-3">
-            <span className="text-default">{describeEvent(e)}</span>
-            <span className="shrink-0 text-xs text-muted">{timeAgo(e.createdAt)}</span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
 function Meta({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-baseline justify-between gap-4 py-2 text-xs">
@@ -187,8 +180,20 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // a report fetched ahead, as the one before or after, paints at once
   const [issue, setIssue] = useState<Issue | null>(() => cachedIssue(issueId) ?? null);
   const [error, setError] = useState<string | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [reloadAttempt, setReloadAttempt] = useState(0);
+  const [pollRetry, setPollRetry] = useState(0);
+  const hasIssueRef = useRef(issue !== null);
+  useEffect(() => {
+    hasIssueRef.current = issue !== null;
+  }, [issue]);
   const [zoomUrl, setZoomUrl] = useState<string | null>(null);
   const [events, setEvents] = useState<IssueEvent[]>([]);
+  const [comments, setComments] = useState<IssueComment[]>([]);
+  const [projectTags, setProjectTags] = useState<ProjectTag[]>([]);
+  const [members, setMembers] = useState<TeamMember[]>([]);
+  const { data: session } = useSession();
+  const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
@@ -208,7 +213,14 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, []);
 
   const { has } = useModules();
+  const { projects } = useProject();
   const triageOn = has("triage");
+  const collaborationOn = has("collaboration");
+  const teamsOn = has("teams");
+  const team = useMemo(() => projects.find((p) => p.id === projectId)?.team, [projects, projectId]);
+  const teamId = team?.id;
+  // owners and admins govern project tags and may delete anyone's comment
+  const teamAdmin = team ? canAdmin(team.role) : false;
   // An app's steps: loaded once per report, not again each time a poll
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
@@ -300,6 +312,40 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     return () => activityGate.invalidate();
   }, [loadActivity, activityGate]);
 
+  useEffect(() => {
+    if (!collaborationOn) return;
+    let cancelled = false;
+    api
+      .listIssueComments(issueId)
+      .then((list) => {
+        if (!cancelled) setComments(list);
+      })
+      .catch(() => undefined);
+    api
+      .listProjectTags(projectId)
+      .then((list) => {
+        if (!cancelled) setProjectTags(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [issueId, projectId, collaborationOn]);
+
+  useEffect(() => {
+    if (!teamsOn || !teamId) return;
+    let cancelled = false;
+    api
+      .listMembers(teamId)
+      .then((list) => {
+        if (!cancelled) setMembers(list);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [teamsOn, teamId]);
+
   /** A change made here, applied to the issue as it is now - not as it was
    *  when the action started - and outranking any poll already out. */
   const updateIssue = useCallback(
@@ -321,6 +367,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         priority: issue.priority,
         closeReason: issue.closeReason,
         duplicateOf: issue.duplicateOf,
+        assigneeId: issue.assigneeId,
+        assignee: issue.assignee,
       };
       triageInFlight.current = true;
       updateIssue((prev) => applyTriage(prev, patch));
@@ -457,18 +505,40 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   useEffect(() => {
     let cancelled = false;
     const ticket = issueGate.next();
-    api
-      .getIssue(issueId)
+    consumeBootIssue(issueId)
       .then((loaded) => {
-        if (!cancelled && issueGate.isCurrent(ticket)) setIssue(loaded);
+        if (!cancelled && issueGate.isCurrent(ticket)) {
+          setIssue(loaded);
+          setError(null);
+          setRefreshError(null);
+        }
       })
       .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
+        if (cancelled || isAuthRedirect(e)) return;
+        // gone, or no longer this person's to see: a cached copy must not
+        // stay on screen with its triage menus working
+        const gone = e instanceof ApiError && (e.status === 404 || e.status === 403);
+        if (hasIssueRef.current && !gone) {
+          setRefreshError(e.message);
+          return;
+        }
+        if (gone) {
+          forgetIssue(issueId);
+          setIssue(null);
+          setRefreshError(null);
+        }
+        setError(e.message);
       });
     return () => {
       cancelled = true;
     };
-  }, [issueId, issueGate]);
+  }, [issueId, issueGate, reloadAttempt]);
+
+  const retryLoad = () => {
+    setError(null);
+    setRefreshError(null);
+    setReloadAttempt((n) => n + 1);
+  };
 
   // transcription runs in the background after ingest - poll while pending so
   // the transcript appears without a manual refresh
@@ -479,6 +549,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       issue?.deliveries?.some((d) => d.status === "pending");
     if (!pending) return;
     let cancelled = false;
+    const delay = Math.min(30_000, 3_000 * 2 ** pollRetry);
     const t = setTimeout(() => {
       const ticket = issueGate.next();
       api
@@ -487,17 +558,21 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           // a triage still out would be undone by a read taken before it
           // landed; its answer re-arms this poll
           if (cancelled || triageInFlight.current || !issueGate.isCurrent(ticket)) return;
+          setPollRetry(0);
+          setRefreshError(null);
           setIssue(next);
         })
-        .catch(() => {
-          /* keep showing the stale issue; the next poll retries */
+        .catch((e: unknown) => {
+          // a read gone stale meanwhile says nothing about the current one
+          if (cancelled || isAuthRedirect(e) || !issueGate.isCurrent(ticket)) return;
+          setPollRetry((n) => n + 1);
         });
-    }, 3000);
+    }, delay);
     return () => {
       cancelled = true;
       clearTimeout(t);
     };
-  }, [issue, issueId, issueGate]);
+  }, [issue, issueId, issueGate, pollRetry]);
 
   // a feature request is reached from, and goes back to, Features
   const fromFeatures = issue?.kind === "feature";
@@ -527,11 +602,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     </div>
   );
 
-  if (error) {
+  if (error && !issue) {
     return (
       <div className="p-4 sm:p-6">
         {back}
-        <p className="text-sm text-error">{error}</p>
+        <LoadError variant="section" message={error} onRetry={retryLoad} />
       </div>
     );
   }
@@ -546,15 +621,20 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }
 
   const m = issue.metadata;
+  const trimmedNote = issue.text?.trim() ?? "";
+  const showNoteFigure = trimmedNote.length > 140 || /[\r\n]/.test(trimmedNote);
+  // a short one-line note is read in full as the title, so it isn't clamped;
+  // anything else in the title (a long note, a page title, a URL, a crash) is
+  const noteIsTitle = trimmedNote !== "" && !showNoteFigure;
   // one transcript panel beside the media: a report has voice OR a recording
   const transcript = issue.audio?.transcriptStatus
     ? { label: "Voice transcript", text: issue.audio.transcript, status: issue.audio.transcriptStatus }
     : issue.video?.transcriptStatus
       ? { label: "Recording transcript", text: issue.video.transcript, status: issue.video.transcriptStatus }
       : null;
-  // A web report links its page. One from an app names its screen, and links
-  // it only when the app gave a web address: a deep link opens nothing here.
-  const pageHref = isAppReport(m) ? openableUrl(m) : m.url;
+  // Link the page or screen only when its URL is a valid http(s) address:
+  // deep links, custom schemes, relative paths, and unparseable values stay plain text.
+  const pageHref = openableUrl(m);
   const pageText = isAppReport(m) ? m.title.trim() || m.url : pageLabel(m.url);
   const pageLink = pageHref ? (
     <a
@@ -573,7 +653,15 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     <article className="mx-auto w-full max-w-6xl">
       <header className="px-4 pt-6 sm:px-6">
         {back}
-        <h2 className="line-clamp-2 text-lg tracking-tight text-emphasis wrap-anywhere">
+        {refreshError && (
+          <LoadError
+            variant="inline"
+            message={`Couldn't refresh report: ${refreshError}`}
+            onRetry={retryLoad}
+            className="mb-3"
+          />
+        )}
+        <h2 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
           {issueTitle(issue)}
         </h2>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
@@ -624,18 +712,20 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         <div className="min-w-0 space-y-6">
           {issue.session?.url && (
             <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
-              <SessionReplay
-                ref={replayRef}
-                url={issue.session.url}
-                audioUrl={issue.audio?.url}
-                vw={m.viewport.width}
-                vh={m.viewport.height}
-                // local storage serves files behind the session cookie
-                credentials="include"
-                onMeta={handleReplayMeta}
-                onTimeChange={handleReplayTime}
-                markers={replayMarkers}
-              />
+              <ErrorBoundary resetKey={issue.session.url} fallback={renderReplayFallback}>
+                <SessionReplay
+                  ref={replayRef}
+                  url={issue.session.url}
+                  audioUrl={issue.audio?.url}
+                  vw={m.viewport.width}
+                  vh={m.viewport.height}
+                  // local storage serves files behind the session cookie
+                  credentials="include"
+                  onMeta={handleReplayMeta}
+                  onTimeChange={handleReplayTime}
+                  markers={replayMarkers}
+                />
+              </ErrorBoundary>
             </Figure>
           )}
           {issue.crash && <CrashBlock crash={issue.crash} />}
@@ -669,11 +759,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               />
             </Figure>
           )}
-          {/* short notes already read in full as the header title */}
-          {issue.text && issue.text.trim().length > 140 && (
+          {/* single-line notes up to 140 chars already read in full as the header title */}
+          {showNoteFigure && (
             <Figure label="Note">
               {/* a pasted URL or stack trace has nowhere to break; break it anyway */}
-              <p className="rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
+              <p className="whitespace-pre-wrap rounded-xl bg-elevated p-4 text-sm leading-relaxed text-default wrap-anywhere">
                 {issue.text}
               </p>
             </Figure>
@@ -690,6 +780,40 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
         </div>
 
         <aside className="min-w-0">
+          {triageOn && (
+            <IssuePropertiesCard
+              issue={issue}
+              projectId={projectId}
+              members={members}
+              projectTags={projectTags}
+              busy={triage.busy}
+              collaborationOn={collaborationOn}
+              canManageTags={teamAdmin}
+              onTriage={(patch) => void changeTriage(patch)}
+              onProjectTagCreated={(tag) =>
+                setProjectTags((prev) =>
+                  [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)),
+                )
+              }
+            />
+          )}
+
+          <IssueDiscussionPanel
+            key={issue.id}
+            issue={issue}
+            comments={comments}
+            events={events}
+            members={members}
+            currentUserId={currentUserId}
+            teamAdmin={teamAdmin}
+            collaborationOn={collaborationOn}
+            onCommentsChange={(next) => {
+              setComments(next);
+              const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
+              updateIssue((prev) => ({ ...prev, unresolvedThreadCount: unresolved }));
+            }}
+          />
+
           <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} />
 
           {/* status is only set when transcription ran; "done" implies text */}
@@ -712,8 +836,6 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           )}
 
           <IssueSentry issue={issue} />
-
-          <Activity issue={issue} events={events} />
 
           <Eyebrow className="block px-1 pb-1">Environment</Eyebrow>
           {issue.imported && (

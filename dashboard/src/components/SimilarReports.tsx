@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Copy, GitMerge } from "lucide-react";
 import type { Issue, SimilarIssue } from "@tellfix/shared";
 
