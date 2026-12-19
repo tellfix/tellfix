@@ -1,0 +1,310 @@
+import { useEffect, useRef, useState } from "react";
+import { Check, Link2 } from "lucide-react";
+import type { IssueShare } from "@tellfix/shared";
+
+import { api, isAuthRedirect } from "../lib/api";
+import { useFlash } from "../lib/flash";
+import { Button } from "./ui/button";
+import { Select } from "./ui/select";
+
+const EXPIRY_OPTIONS = [
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+  { value: "never", label: "Never" },
+] as const;
+
+const DEFAULT_EXPIRY = "30";
+
+/** Remember URLs minted in this browser session per issue so reopening the
+ *  popover keeps the link copyable without ever storing the token on disk. */
+const sessionUrls = new Map<string, string>();
+
+function expiryToDays(value: string): number | null {
+  if (value === "never") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 30;
+}
+
+function expiryOptionFor(share: IssueShare): string {
+  if (!share.expiresAt) return "never";
+  const ms = new Date(share.expiresAt).getTime() - Date.now();
+  const days = Math.max(1, Math.round(ms / (24 * 60 * 60_000)));
+  if (days <= 10) return "7";
+  if (days <= 45) return "30";
+  return "90";
+}
+
+function formatExpiry(expiresAt: string | undefined): string {
+  if (!expiresAt) return "Does not expire";
+  return `Expires ${new Date(expiresAt).toLocaleDateString()}`;
+}
+
+export function ShareLinkPopover({ issueId }: { issueId: string }) {
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [share, setShare] = useState<IssueShare | null>(null);
+  const [url, setUrl] = useState<string | null>(() => sessionUrls.get(issueId) ?? null);
+  const [includeReporter, setIncludeReporter] = useState(false);
+  const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, flashCopied] = useFlash(1500);
+
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Load the share's state each time the popover opens: a teammate may have
+  // revoked or replaced the link, or it may have expired, since last time.
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    api
+      .getIssueShare(issueId)
+      .then(({ share: current }) => {
+        if (cancelled) return;
+        setError(null);
+        setShare(current);
+        setLoaded(true);
+        if (current) {
+          setIncludeReporter(current.includeReporter);
+          setExpiry(expiryOptionFor(current));
+          setUrl(sessionUrls.get(issueId) ?? null);
+        } else {
+          sessionUrls.delete(issueId);
+          setUrl(null);
+        }
+      })
+      .catch((err: Error) => {
+        if (!cancelled && !isAuthRedirect(err)) {
+          setError(err.message);
+          setLoaded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, issueId]);
+
+  // Close on Escape or click outside (ignoring Radix Select portal clicks).
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    function onPointerDown(e: PointerEvent) {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (containerRef.current?.contains(target)) return;
+      if (target.closest("[data-radix-popper-content-wrapper]")) return;
+      setOpen(false);
+    }
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [open]);
+
+  function copyUrl(link: string) {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(link).then(flashCopied);
+    }
+  }
+
+  async function handleCreate() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { share: created } = await api.createIssueShare(issueId, {
+        includeReporter,
+        expiresInDays: expiryToDays(expiry),
+      });
+      setShare(created);
+      setUrl(created.url);
+      sessionUrls.set(issueId, created.url);
+      setLoaded(true);
+      copyUrl(created.url);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleToggleReporter() {
+    const next = !includeReporter;
+    setIncludeReporter(next);
+    if (!share) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { share: updated } = await api.updateIssueShare(issueId, { includeReporter: next });
+      setShare(updated);
+      setIncludeReporter(updated.includeReporter);
+    } catch (err) {
+      setIncludeReporter(!next);
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExpiryChange(next: string) {
+    const prev = expiry;
+    setExpiry(next);
+    if (!share) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const { share: updated } = await api.updateIssueShare(issueId, { expiresInDays: expiryToDays(next) });
+      setShare(updated);
+    } catch (err) {
+      setExpiry(prev);
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevoke() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revokeIssueShare(issueId);
+      setShare(null);
+      setUrl(null);
+      sessionUrls.delete(issueId);
+      setIncludeReporter(false);
+      setExpiry(DEFAULT_EXPIRY);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div ref={containerRef} className="relative">
+      <Button
+        size="sm"
+        variant="secondary"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Link2 className="size-3.5" />
+        Share
+      </Button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Guest share link"
+          className="absolute right-0 top-full z-40 mt-2 w-80 rounded-lg border border-default bg-elevated p-4 shadow-3xl"
+        >
+          <div className="space-y-4">
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-emphasis">Guest share link</h3>
+              <p className="text-xs text-muted">
+                Anyone with this link can view this report without signing in.
+              </p>
+            </div>
+
+            {!loaded ? (
+              <p className="text-xs text-muted">Loading…</p>
+            ) : share ? (
+              <div className="space-y-1.5">
+                {url ? (
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      readOnly
+                      value={url}
+                      aria-label="Guest share link URL"
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+                    />
+                    <Button size="sm" onClick={() => copyUrl(url)}>
+                      {copied ? (
+                        <>
+                          <Check className="size-3.5" />
+                          Copied
+                        </>
+                      ) : (
+                        "Copy link"
+                      )}
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-default bg-background px-2.5 py-1.5">
+                    <span className="truncate text-xs text-muted">Active link (hidden after creation)</span>
+                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => void handleCreate()}>
+                      New link
+                    </Button>
+                  </div>
+                )}
+                <p className="text-xs text-muted">{formatExpiry(share.expiresAt)}</p>
+              </div>
+            ) : (
+              <Button size="sm" className="w-full" disabled={busy} onClick={() => void handleCreate()}>
+                {busy ? "Creating…" : "Create link"}
+              </Button>
+            )}
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-emphasis">Include reporter details</p>
+                <p className="text-xs text-muted">Their identity, custom fields, and request headers and bodies. Hidden by default.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="Include reporter details"
+                aria-checked={includeReporter}
+                disabled={busy}
+                onClick={() => void handleToggleReporter()}
+                className={`flex h-5 w-9 shrink-0 items-center rounded-md border border-default p-0.5 disabled:opacity-50 ${
+                  includeReporter ? "justify-end bg-brand" : "justify-start bg-background"
+                }`}
+              >
+                <span
+                  aria-hidden
+                  className={`size-3.5 rounded ${includeReporter ? "bg-background" : "bg-interactive-hover"}`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-xs text-muted">Link expires</span>
+              <Select
+                value={expiry}
+                onValueChange={(v) => void handleExpiryChange(v)}
+                disabled={busy}
+                aria-label="Link expires"
+                align="end"
+                className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                options={[...EXPIRY_OPTIONS]}
+              />
+            </div>
+
+            {error && <p className="text-xs text-error">{error}</p>}
+
+            {share && (
+              <div className="pt-1">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleRevoke()}
+                  className="text-xs text-error hover:underline underline-offset-4 disabled:opacity-50"
+                >
+                  Revoke link
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

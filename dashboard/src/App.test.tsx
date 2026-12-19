@@ -142,6 +142,7 @@ describe("lazy page routes", () => {
     const lazy = all.filter((l) => typeof l.route.lazy === "function");
     expect(lazy.map((l) => l.path)).toEqual([
       "/login (index)",
+      "/share/:token",
       "/billing",
       "/billing/return",
       "/invite/:inviteId",

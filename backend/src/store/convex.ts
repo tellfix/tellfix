@@ -16,6 +16,7 @@ import type {
   FeatureRecord,
   IssueFilter,
   IssueRecord,
+  IssueShareRecord,
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
@@ -594,6 +595,34 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         await convex.mutation(api.reviewLinks.setRequired, { projectId, required });
       },
     },
+    shares: {
+      async create({ expiresAt, ...input }, now) {
+        return toIssueShare(
+          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+        );
+      },
+      async getForIssue(issueId) {
+        return maybe(await convex.query(api.shares.getForIssue, { issueId }), toIssueShare);
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
+      },
+      async updateForIssue(issueId, patch) {
+        const hasExpiresAt = patch.expiresAt !== undefined;
+        return maybe(
+          await convex.mutation(api.shares.updateForIssue, {
+            issueId,
+            ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            hasExpiresAt,
+            expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
+          }),
+          toIssueShare,
+        );
+      },
+      async revokeForIssue(issueId, at) {
+        return maybe(await convex.mutation(api.shares.revokeForIssue, { issueId, at: at.getTime() }), toIssueShare);
+      },
+    },
 
     auth: {
       adapter() {
@@ -916,6 +945,15 @@ function toReviewLink(
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
     lastUsedAt: date(row.lastUsedAt),
+  };
+}
+
+function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: date(row.expiresAt),
+    revokedAt: date(row.revokedAt),
   };
 }
 

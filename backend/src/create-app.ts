@@ -30,6 +30,7 @@ import { projectsRoute } from "./routes/projects.ts";
 import { publicFiles } from "./routes/public-files.ts";
 import { createShopifyRoute, SHOPIFY_PATH } from "./routes/shopify.ts";
 import { reviewLinksRoute } from "./routes/review-links.ts";
+import { issueShareRoute, sharedRoute } from "./routes/shares.ts";
 import { signInOptions } from "./routes/sign-in-options.ts";
 import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
@@ -132,6 +133,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.use("/api/auth/*", authHandler());
     // How email sign-in works here (link, code or both), for the login page.
     app.route("/api/sign-in-options", signInOptions);
+    // Public guest report share links: read-only, token-gated, no session.
+    if (store.shares) app.route("/api/shared", sharedRoute);
     // Public: where a failed sign-in lands before it is sent on to the dashboard.
     app.route(AUTH_ERROR_PATH, authError);
 
@@ -201,6 +204,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     // /api/projects/:id/review-links. Not a plan of its own: any project on a
     // paying Team has them.
     if (store.reviewLinks) app.route("/api/projects", reviewLinksRoute);
+    if (store.shares) app.route("/api/issues", issueShareRoute);
   }
 
   // The dashboard, on deployments that serve it from the API. Last, so every
