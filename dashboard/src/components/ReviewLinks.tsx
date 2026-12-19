@@ -28,6 +28,8 @@ const SELECT_CLASS =
 function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allowedOrigins: string[] }) {
   const [page, setPage] = useState(() => defaultReviewPage(allowedOrigins));
   const url = reviewLinkUrl(page, link.token);
+  const showWildcardHint =
+    !url && (page.includes("*") || (page.trim() === "" && allowedOrigins.some((origin) => origin.includes("*"))));
   return (
     <div className="mt-3 space-y-2">
       <p className="text-sm text-default">
@@ -40,9 +42,14 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
         placeholder="https://staging.client.com/"
         aria-label="Page the link opens"
       />
+      {showWildcardHint && (
+        <p className="text-xs text-muted">
+          Wildcard origins like *.myapp.com cannot be used directly. Enter a specific page URL to generate the link.
+        </p>
+      )}
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
-        <code className="truncate text-xs text-default" aria-label="New review link">
-          {url ?? "Type the address of the page it should open."}
+        <code className={`truncate text-xs ${url ? "text-default" : "text-muted"}`} aria-label="New review link">
+          {url ?? "Enter a concrete http:// or https:// page URL above to build the link."}
         </code>
         {url && <CopyButton text={url} label="Copy link" />}
       </div>
@@ -182,8 +189,14 @@ export function ReviewLinks({
     }
   }
 
+  const activeCount = state ? state.links.filter((link) => reviewLinkStatus(link) === "active").length : 0;
+
   function revoke(link: ReviewLink) {
-    if (!window.confirm(`Revoke ${link.name}'s link? It stops working at once.`)) return;
+    const isLastActive = Boolean(state?.required) && reviewLinkStatus(link) === "active" && activeCount === 1;
+    const message = isLastActive
+      ? `Revoke ${link.name}'s link? No active review links will remain, so the widget will be hidden for all visitors and all reports will be refused until you create a new link.`
+      : `Revoke ${link.name}'s link? It stops working at once.`;
+    if (!window.confirm(message)) return;
     void act(link.id, async () => {
       await api.revokeReviewLink(projectId, link.id);
     });
@@ -191,6 +204,15 @@ export function ReviewLinks({
 
   /** Ticks at once, and goes back if the backend refuses. */
   function setRequired(required: boolean) {
+    if (
+      required &&
+      activeCount === 0 &&
+      !window.confirm(
+        "No active review links exist. Turning this on hides the widget for all visitors and refuses all reports until you create a link. Continue?",
+      )
+    ) {
+      return;
+    }
     setState((s) => s && { ...s, required });
     void act("required", async () => {
       try {
@@ -233,7 +255,7 @@ export function ReviewLinks({
                     <span className="block truncate text-sm text-emphasis">{link.name}</span>
                     <span className="block truncate text-xs text-muted">{reviewLinkDetail(link)}</span>
                   </span>
-                  <Badge variant={status === "active" ? "default" : "strong"}>{REVIEW_STATUS_LABELS[status]}</Badge>
+                  <Badge variant={status === "expired" ? "error" : "default"}>{REVIEW_STATUS_LABELS[status]}</Badge>
                   {admin && status !== "revoked" && (
                     <Button
                       variant="ghost"
@@ -260,6 +282,12 @@ export function ReviewLinks({
         <p className="mt-1 pl-6 text-xs text-muted">
           Everyone else sees no widget, and reports without a working link are refused.
         </p>
+        {state.required && activeCount === 0 && (
+          <p className="mt-3 text-xs text-error" role="alert">
+            No active review links exist. The widget is currently hidden for all visitors and all reports will be
+            refused. Create a link above or turn off link-only mode.
+          </p>
+        )}
       </div>
       {actionError && <p className="text-xs text-error">{actionError}</p>}
     </div>

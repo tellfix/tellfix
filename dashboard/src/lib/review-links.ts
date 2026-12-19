@@ -32,8 +32,8 @@ export const REVIEW_STATUS_LABELS: Record<ReviewLinkStatus, string> = {
 
 /**
  * The link to send: the page the reviewer should land on, with the token
- * added to its address. Null when the page isn't an http(s) address. The
- * widget takes the token off the address as the page loads.
+ * added to its address. Null when the page isn't a concrete http(s) address.
+ * The widget takes the token off the address as the page loads.
  */
 export function reviewLinkUrl(page: string, token: string): string | null {
   let url: URL;
@@ -43,14 +43,16 @@ export function reviewLinkUrl(page: string, token: string): string | null {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.hostname.includes("*")) return null;
   url.searchParams.set(REVIEW_LINK_PARAM, token);
   return url.href;
 }
 
 /** The page a new link opens on unless someone picks another: the project's
- *  first allowed site, or nothing for the admin to fill in. */
+ *  first concrete allowed site (skipping wildcards), or nothing for the admin
+ *  to fill in. */
 export function defaultReviewPage(allowedOrigins: readonly string[]): string {
-  const first = allowedOrigins[0];
+  const first = allowedOrigins.find((origin) => origin.length > 0 && !origin.includes("*"));
   return first ? `${first}/` : "";
 }
 
