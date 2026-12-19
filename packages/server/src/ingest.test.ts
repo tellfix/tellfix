@@ -125,6 +125,20 @@ describe("parseIngest", () => {
     });
   });
 
+  it("rejects a 0-byte audio file with 400", async () => {
+    const emptyAudio = new File([], "voice.m4a", { type: "audio/mp4" });
+    expect(await parse(upload(payload, { screenshot: png(), audio: emptyAudio }))).toEqual({
+      ok: false,
+      status: 400,
+      body: { error: "audio file is empty" },
+    });
+    expect(await parse(upload({ ...payload, text: undefined, kind: "bug" }, { audio: emptyAudio }))).toEqual({
+      ok: false,
+      status: 400,
+      body: { error: "audio file is empty" },
+    });
+  });
+
   it("rejects files over the limit with 413", async () => {
     const small: IngestLimits = { ...DEFAULT_INGEST_LIMITS, screenshotBytes: 3 };
     expect(await parse(upload(payload, { screenshot: png(4) }), small)).toMatchObject({

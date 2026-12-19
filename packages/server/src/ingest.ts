@@ -118,6 +118,7 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   const audio = file(form, "audio");
   if (audio) {
     if (!audio.type.startsWith("audio/")) return reject(400, "audio must be an audio file");
+    if (audio.size === 0) return reject(400, "audio file is empty");
     if (audio.size > limits.audioBytes) return reject(413, "audio too large");
   }
 

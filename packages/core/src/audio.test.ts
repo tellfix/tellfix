@@ -6,18 +6,24 @@ const trackStop = vi.fn();
 const stream = { getTracks: () => [{ stop: trackStop }] } as unknown as MediaStream;
 
 class FakeRecorder {
-  static isTypeSupported = () => true;
+  static isTypeSupported: (mime: string) => boolean = () => true;
   static throwOnCreate = false;
   /** A recorder that never reports back from stop(). */
   static silent = false;
+  static nextMimeType: string | undefined = undefined;
+  static nextChunkType = "";
   static last: FakeRecorder | null = null;
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
   onerror: (() => void) | null = null;
   state: "inactive" | "recording" = "inactive";
+  mimeType: string;
+  options: MediaRecorderOptions | undefined;
   stops = 0;
-  constructor() {
+  constructor(_stream: MediaStream, options?: MediaRecorderOptions) {
     if (FakeRecorder.throwOnCreate) throw new Error("NotSupportedError");
+    this.options = options;
+    this.mimeType = FakeRecorder.nextMimeType ?? options?.mimeType ?? "";
     FakeRecorder.last = this;
   }
   start() {
@@ -34,7 +40,9 @@ class FakeRecorder {
   /** What the browser does when the recorder stops, by request or not. */
   finish() {
     this.state = "inactive";
-    this.ondataavailable?.({ data: new Blob(["voice"]) });
+    this.ondataavailable?.({
+      data: new Blob(["voice"], FakeRecorder.nextChunkType ? { type: FakeRecorder.nextChunkType } : undefined),
+    });
     this.onstop?.();
   }
 }
@@ -49,8 +57,12 @@ function stubMedia() {
 afterEach(() => {
   vi.unstubAllGlobals();
   trackStop.mockClear();
+  FakeRecorder.isTypeSupported = () => true;
   FakeRecorder.throwOnCreate = false;
   FakeRecorder.silent = false;
+  FakeRecorder.nextMimeType = undefined;
+  FakeRecorder.nextChunkType = "";
+  FakeRecorder.last = null;
   vi.useRealTimers();
 });
 
@@ -94,5 +106,28 @@ describe("startAudioRecording", () => {
     FakeRecorder.throwOnCreate = true;
     await expect(startAudioRecording()).rejects.toThrow("NotSupportedError");
     expect(trackStop).toHaveBeenCalledOnce();
+  });
+
+  it("falls back to audio/mp4 on Safari and preserves codec-qualified recorder mimeType", async () => {
+    stubMedia();
+    FakeRecorder.isTypeSupported = (mime) => mime === "audio/mp4";
+    FakeRecorder.nextMimeType = "audio/mp4;codecs=mp4a.40.2";
+
+    const rec = await startAudioRecording();
+    expect(FakeRecorder.last?.options).toEqual({ mimeType: "audio/mp4" });
+    const clip = await rec.stop();
+    expect(clip.type).toBe("audio/mp4;codecs=mp4a.40.2");
+  });
+
+  it("constructs MediaRecorder without mimeType when none match and falls back to chunk type", async () => {
+    stubMedia();
+    FakeRecorder.isTypeSupported = () => false;
+    FakeRecorder.nextMimeType = "";
+    FakeRecorder.nextChunkType = "audio/mp4";
+
+    const rec = await startAudioRecording();
+    expect(FakeRecorder.last?.options).toBeUndefined();
+    const clip = await rec.stop();
+    expect(clip.type).toBe("audio/mp4");
   });
 });
