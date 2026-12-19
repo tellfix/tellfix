@@ -1,4 +1,4 @@
-import type { CapturedMetadata, ComponentInfo, ConsoleEntry, RequestEntry } from "@tellfix/shared";
+import type { CapturedMetadata, ComponentInfo, ConsoleEntry, RequestEntry, SlowInteraction } from "@tellfix/shared";
 
 import { oneLine } from "./format.ts";
 import type { Step } from "./steps.ts";
@@ -76,6 +76,23 @@ export function consoleLine(entry: ConsoleEntry): string {
   return `console.${entry.level}: ${oneLine(entry.text, CONSOLE_LINE_MAX)}${repeats}`;
 }
 
+/** `click on button#save took 480 ms`, and with `reportedAt` (epoch ms)
+ *  `(12 s before the report)` after it. */
+export function slowInteractionLine(entry: SlowInteraction, reportedAt?: number): string {
+  const on = entry.target ? ` on ${oneLine(entry.target, CONSOLE_LINE_MAX)}` : "";
+  const before = reportedAt === undefined ? undefined : ago(reportedAt - entry.at);
+  return `${entry.type}${on} took ${duration(entry.ms)}${before ? ` (${before} before the report)` : ""}`;
+}
+
+/** `12 s`, `3 min`, `2 h`; undefined for a time after the report, which only
+ *  a clock out of step can give. */
+export function ago(ms: number): string | undefined {
+  if (!(ms >= 0)) return undefined;
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  if (ms < 3_600_000) return `${Math.round(ms / 60_000)} min`;
+  return `${Math.round(ms / 3_600_000)} h`;
+}
+
 /** Whether the report carries a trail, as widgets since the trail send. Older
  *  reports have only `consoleErrors`. */
 export function hasTrail(metadata: CapturedMetadata): boolean {
@@ -102,6 +119,7 @@ function trailSteps(metadata: CapturedMetadata): Step[] {
   return [
     ...(metadata.console ?? []).map((entry) => ({ at: entry.at, text: consoleLine(entry) })),
     ...(metadata.requests ?? []).map((request) => ({ at: request.at, text: requestLine(request, metadata.url) })),
+    ...(metadata.slowInteractions ?? []).map((slow) => ({ at: slow.at, text: `slow ${slowInteractionLine(slow)}` })),
   ].sort((a, b) => a.at - b.at);
 }
 

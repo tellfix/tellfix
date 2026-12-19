@@ -206,6 +206,7 @@ function everyField(projectId: string): Complete<NewIssue> {
       requests: [
         { at: 1_700_000_000_100, method: "POST", url: "https://api.example.com/save", status: 0, ms: 12.5, failed: "network" },
       ],
+      slowInteractions: [{ at: 1_700_000_000_200, type: "click", target: "main > button", ms: 340 }],
       identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
       fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],
       source: "extension",

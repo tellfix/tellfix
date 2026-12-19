@@ -1,4 +1,13 @@
-import type { Identity, Importance, IssueKind, PageComment, Region, ReportField, SentryContext } from "@tellfix/shared";
+import type {
+  Identity,
+  Importance,
+  IssueKind,
+  PageComment,
+  Region,
+  ReportField,
+  SentryContext,
+  SlowInteraction,
+} from "@tellfix/shared";
 import { createAnnotations, type Annotations } from "./annotate.ts";
 import { pointAt, type CommentTarget, type Pointed } from "./comment.ts";
 import { bakeMarks, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
@@ -139,6 +148,9 @@ interface DraftContext {
    *  default now) and gives a reader for them, or undefined when the
    *  instance keeps no trail. */
   trail?(until?: number): (() => TrailSnapshot) | undefined;
+  /** The interactions the page was slow to answer that were over by `until`
+   *  (epoch ms, default now), or undefined when the instance keeps none. */
+  slowInteractions?(until?: number): SlowInteraction[] | undefined;
   /** The page's Sentry ids right now, if it runs Sentry. */
   sentry?(): SentryContext | undefined;
   /** Called with each report the transport accepted, to file it in Sentry's
@@ -296,6 +308,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
         trail: feature ? undefined : (held === null ? ctx.trail?.() : held)?.(),
+        slowInteractions: feature ? undefined : ctx.slowInteractions?.(until ?? undefined),
         identity: ctx.identity(),
         fields: ctx.fields(),
         selector: region?.selector,

@@ -1,7 +1,7 @@
 import type { CapturedMetadata } from "@tellfix/shared";
 import { describe, expect, it } from "vitest";
 
-import { consoleRows, othersLabel, requestRows } from "./trail";
+import { consoleRows, othersLabel, requestRows, slowInteractionRows } from "./trail";
 
 const T0 = 1_765_000_000_000;
 
@@ -71,5 +71,30 @@ describe("requestRows", () => {
 
   it("is empty for a report from before the trail", () => {
     expect(requestRows(metadata())).toEqual([]);
+  });
+});
+
+describe("slowInteractionRows", () => {
+  it("lists them newest first, with how slow and how long before the report", () => {
+    const rows = slowInteractionRows(
+      metadata({
+        slowInteractions: [
+          { at: T0, type: "keypress", ms: 240 },
+          { at: T0 + 50_000, type: "click", target: "button#save", ms: 1_480 },
+        ],
+      }),
+      new Date(T0 + 62_000).toISOString(),
+    );
+    expect(rows).toEqual([
+      { kind: "Click", target: "button#save", took: "1.5 s", before: "12 s before" },
+      { kind: "Key press", took: "240 ms", before: "1 min before" },
+    ]);
+  });
+
+  it("leaves out when for no report time, and is empty for a report without them", () => {
+    expect(slowInteractionRows(metadata({ slowInteractions: [{ at: T0, type: "click", ms: 300 }] }))).toEqual([
+      { kind: "Click", took: "300 ms" },
+    ]);
+    expect(slowInteractionRows(metadata())).toEqual([]);
   });
 });

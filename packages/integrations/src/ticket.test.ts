@@ -357,6 +357,63 @@ describe("renderTicket with uploaded files", () => {
   });
 });
 
+describe("slow interactions", () => {
+  // The ticket's createdAt is 2026-10-11T09:30:00Z.
+  const reported = Date.parse("2026-10-11T09:30:00.000Z");
+  const slowInteractions = [
+    { at: reported - 95_000, type: "keypress" as const, ms: 240 },
+    { at: reported - 12_000, type: "click" as const, target: "form#pay > button<b>", ms: 1_480 },
+  ];
+  const slow = ticket({ metadata: { ...metadata, slowInteractions, consoleErrors: ["TypeError: x"] } });
+
+  it("lists them newest first with how long before the report, folded below the console errors", () => {
+    const body = renderTicket(slow).body;
+    expect(body).toContain(
+      [
+        "<details>",
+        "<summary>2 slow interactions</summary>",
+        "",
+        "```",
+        "Click on form#pay > button<b> took 1.5 s (12 s before the report)",
+        "Keypress took 240 ms (2 min before the report)",
+        "```",
+        "",
+        "</details>",
+      ].join("\n"),
+    );
+    expect(body.indexOf("console error")).toBeLessThan(body.indexOf("slow interactions"));
+  });
+
+  it("caps the list at 10 and says how many more there were", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ at: reported - 1_000 * (12 - i), type: "click" as const, ms: 300 }));
+    const body = renderTicket(ticket({ metadata: { ...metadata, slowInteractions: many } })).body;
+    expect(body).toContain("<summary>12 slow interactions</summary>");
+    expect(body).toContain("Click took 300 ms (1 s before the report)");
+    expect(body).not.toContain("(11 s before");
+    expect(body).toContain("… and 2 more");
+  });
+
+  it("says the same in HTML and in Slack, escaped", () => {
+    const html = renderTicketHtml(slow).body;
+    expect(html).toContain(
+      "<p><strong>2 slow interactions</strong></p>\n<pre>Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)\nKeypress took 240 ms (2 min before the report)</pre>",
+    );
+    const contexts = renderTicketBlocks(slow).blocks.flatMap((b) =>
+      b.type === "context" ? b.elements.map((e) => e.text) : [],
+    );
+    expect(contexts).toContain(
+      "*2 slow interactions* · `Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)`",
+    );
+  });
+
+  it("adds nothing for a report with none, or from an older widget or a browser that can't time them", () => {
+    for (const m of [metadata, { ...metadata, slowInteractions: [] }]) {
+      expect(renderTicket(ticket({ metadata: m })).body).not.toContain("slow interaction");
+      expect(renderTicketHtml(ticket({ metadata: m })).body).not.toContain("slow interaction");
+    }
+  });
+});
+
 describe("renderTicketHtml", () => {
   it("says what the Markdown says, as HTML", () => {
     const { title, body } = renderTicketHtml(

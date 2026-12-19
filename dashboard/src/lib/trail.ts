@@ -1,5 +1,5 @@
 import type { CapturedMetadata, ConsoleLevel } from "@tellfix/shared";
-import { duration, requestAddress, requestFailed, untrailedErrors } from "@tellfix/cli/src/timeline.ts";
+import { ago, duration, requestAddress, requestFailed, untrailedErrors } from "@tellfix/cli/src/timeline.ts";
 
 // The page's trail (its console messages and requests) as the report's side
 // panel lists them. The words come from the CLI's timeline, so the dashboard,
@@ -60,4 +60,30 @@ export function requestRows(metadata: CapturedMetadata): RequestRow[] {
     ...(request.ms !== undefined && { took: duration(request.ms) }),
     failed: requestFailed(request),
   }));
+}
+
+export interface SlowInteractionRow {
+  /** `Click`, `Key press`. */
+  kind: string;
+  /** CSS path of the element, when the browser could still name it. */
+  target?: string;
+  /** `480 ms`, `1.5 s`. */
+  took: string;
+  /** `12 s before`, unless a clock out of step puts it after the report. */
+  before?: string;
+}
+
+/** The interactions the page was slow to answer, newest first, said against
+ *  `reportedAt` (an ISO time, the report's). */
+export function slowInteractionRows(metadata: CapturedMetadata, reportedAt?: string): SlowInteractionRow[] {
+  const reported = reportedAt ? Date.parse(reportedAt) : Number.NaN;
+  return [...(metadata.slowInteractions ?? [])].reverse().map((slow) => {
+    const before = Number.isNaN(reported) ? undefined : ago(reported - slow.at);
+    return {
+      kind: slow.type === "click" ? "Click" : "Key press",
+      ...(slow.target && { target: slow.target }),
+      took: duration(slow.ms),
+      ...(before && { before: `${before} before` }),
+    };
+  });
 }

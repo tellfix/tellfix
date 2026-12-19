@@ -15,7 +15,7 @@ afterEach(() => {
 
 const T0 = 1_765_000_000_000;
 
-function render(over: Partial<CapturedMetadata>) {
+function render(over: Partial<CapturedMetadata>, reportedAt?: string) {
   const metadata: CapturedMetadata = {
     url: "https://shop.test/checkout",
     title: "Checkout",
@@ -30,7 +30,7 @@ function render(over: Partial<CapturedMetadata>) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(IssueTrail, { metadata })));
+  act(() => root.render(createElement(IssueTrail, { metadata, reportedAt })));
   return host;
 }
 
@@ -62,6 +62,21 @@ describe("IssueTrail", () => {
   it("shows an older report's console errors as before, and nothing else", () => {
     const host = render({ consoleErrors: ["boom"] });
     expect(host.textContent).toBe("Console errors · 1boom");
+  });
+
+  it("lists the slow interactions, newest first", () => {
+    const host = render(
+      {
+        slowInteractions: [
+          { at: T0, type: "keypress", ms: 240 },
+          { at: T0 + 1_000, type: "click", target: "button#pay", ms: 900 },
+        ],
+      },
+      new Date(T0 + 4_000).toISOString(),
+    );
+    expect(host.textContent).toContain("Slow interactions · 2");
+    const rows = [...host.querySelectorAll("li")];
+    expect(rows.map((row) => row.textContent)).toEqual(["Clickbutton#pay900 ms · 3 s before", "Key press–240 ms · 4 s before"]);
   });
 
   it("shows nothing for a report with no errors and no trail", () => {

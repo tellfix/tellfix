@@ -11,6 +11,7 @@ import {
   requestLine,
   shownTimeline,
   signedClock,
+  slowInteractionLine,
   timelineLines,
   trailTimeline,
   untrailedErrors,
@@ -77,6 +78,23 @@ describe("failedRequests", () => {
   });
 });
 
+describe("slowInteractionLine", () => {
+  it("says what was slow, on which element, how slow and how long before the report", () => {
+    const click = { at: T0, type: "click" as const, target: "button#save", ms: 480 };
+    expect(slowInteractionLine(click)).toBe("click on button#save took 480 ms");
+    expect(slowInteractionLine(click, T0 + 12_400)).toBe("click on button#save took 480 ms (12 s before the report)");
+    expect(slowInteractionLine(click, T0 + 200)).toBe("click on button#save took 480 ms (1 s before the report)");
+    expect(slowInteractionLine(click, T0 + 3 * 60_000)).toBe("click on button#save took 480 ms (3 min before the report)");
+    expect(slowInteractionLine({ at: T0, type: "keypress", ms: 1_250 }, T0 + 2 * 3_600_000)).toBe(
+      "keypress took 1.3 s (2 h before the report)",
+    );
+  });
+
+  it("says nothing of when for a report time before it, a clock out of step", () => {
+    expect(slowInteractionLine({ at: T0, type: "click", ms: 300 }, T0 - 1)).toBe("click took 300 ms");
+  });
+});
+
 describe("timelines", () => {
   const trail = metadata({
     console: [{ at: T0 + 2_000, level: "error", text: "cart is undefined" }],
@@ -116,6 +134,11 @@ describe("timelines", () => {
       "0:07  POST /api/pay → 500 (120 ms)",
     ]);
     expect(trailTimeline(metadata())).toEqual([]);
+  });
+
+  it("puts the slow interactions on the timeline", () => {
+    const slow = metadata({ ...trail, slowInteractions: [{ at: T0 + 1_000, type: "click", target: "button#pay", ms: 900 }] });
+    expect(timelineLines(trailTimeline(slow))).toContain("0:06  slow click on button#pay took 900 ms");
   });
 
   it("tells a report with a trail from an older one", () => {

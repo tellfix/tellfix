@@ -59,6 +59,17 @@ export const requestEntrySchema = z.object({
   failed: z.enum(["network", "aborted", "timeout"]).optional(),
 });
 
+/** Caps on the slow interactions. The widget keeps 10 and cuts an element's
+ *  path at 500 characters. */
+export const SLOW_INTERACTION_LIMITS = { entries: 20, target: 1_000 } as const;
+
+export const slowInteractionSchema = z.object({
+  at: z.number(),
+  type: z.enum(["click", "keypress"]),
+  target: z.string().max(SLOW_INTERACTION_LIMITS.target).optional(),
+  ms: z.number().min(0),
+});
+
 /** Caps on what a native SDK says about the app, device and SDK. */
 export const APP_LIMITS = { id: 255, name: 100, version: 50, model: 100, osName: 30, sdkName: 50 } as const;
 
@@ -122,6 +133,7 @@ export const metadataSchema = z.object({
   consoleErrors: z.array(z.string()),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
+  slowInteractions: z.array(slowInteractionSchema).max(SLOW_INTERACTION_LIMITS.entries).optional(),
   identity: z
     .object({
       id: z.string().trim().optional(),

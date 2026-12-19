@@ -31,7 +31,14 @@ export {
   type ScreenshotSource,
   type ScreenshotSourceContext,
 } from "./capture.ts";
-export { captureErrors, captureMetadata, type ErrorLog, type MetadataInput } from "./metadata.ts";
+export {
+  captureErrors,
+  captureMetadata,
+  captureSlowInteractions,
+  type ErrorLog,
+  type MetadataInput,
+  type SlowInteractionLog,
+} from "./metadata.ts";
 export { EARLY_SNIPPET, EARLY_SNIPPET_HASH } from "./early.ts";
 export { redactUrl } from "./redact.ts";
 export { captureTrail, type Trail, type TrailOptions, type TrailSnapshot } from "./trail.ts";

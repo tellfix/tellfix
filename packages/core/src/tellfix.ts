@@ -2,7 +2,7 @@ import type { Identity, ReportField, WidgetAccess } from "@tellfix/shared";
 import type { ScreenshotOptions } from "./capture.ts";
 import { createDraft, type BeforeSend, type Draft, type DraftOptions } from "./draft.ts";
 import { defaultCaptureLoader, preloadCapture, type CaptureLoader } from "./loader.ts";
-import { captureErrors, type ErrorLog } from "./metadata.ts";
+import { captureErrors, captureSlowInteractions, type ErrorLog, type SlowInteractionLog } from "./metadata.ts";
 import { captureTrail, type Trail, type TrailOptions } from "./trail.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import type { RecordingOptions } from "./session.ts";
@@ -33,6 +33,12 @@ export interface TellfixOptions {
    *  leaves the console alone here too. Or a trail from `captureTrail()`
    *  started earlier; the engine then owns it and stops it on `destroy()`. */
   trail?: boolean | TrailOptions | Trail;
+  /** Keep the last 10 clicks and key presses the page took 200 ms or more to
+   *  answer (what kind, on which element, how long), for bug reports.
+   *  Default true; browsers that can't time them (Safari) keep none. Or a log
+   *  from `captureSlowInteractions()` started earlier; the engine then owns
+   *  it and stops it on `destroy()`. */
+  slowInteractions?: boolean | SlowInteractionLog;
   /** Where a bug report's Sentry ids (last error event, replay, trace) come
    *  from, read when the page is captured. Your Sentry namespace (`import *
    *  as Sentry from "@sentry/browser"`), or ids passed by hand (`{ eventId,
@@ -102,6 +108,7 @@ export function createTellfix({
   privacy,
   consoleErrors = true,
   trail: trailOption = true,
+  slowInteractions = true,
   sentry = true,
   sentryFeedback = false,
   recording,
@@ -115,6 +122,7 @@ export function createTellfix({
   let sentrySource = sentry;
   const errors = consoleErrors === true ? captureErrors() : consoleErrors || null;
   const trail = startTrail(trailOption, consoleErrors !== false);
+  const slow = slowInteractions === true ? captureSlowInteractions() : slowInteractions || null;
   const drafts = new Set<Draft>();
   let destroyed = false;
 
@@ -137,6 +145,7 @@ export function createTellfix({
           fields: () => details,
           consoleErrors: () => errors?.snapshot() ?? [],
           trail: (until) => trail?.hold(until),
+          slowInteractions: (until) => slow?.snapshot(until),
           sentry: () => readSentry(sentrySource),
           ...(sentryFeedback && {
             sentryFeedback: (report, result) => sendSentryFeedback(sentrySource, report, result.id),
@@ -178,6 +187,7 @@ export function createTellfix({
       drafts.clear();
       errors?.stop();
       trail?.stop();
+      slow?.stop();
     },
   };
 }

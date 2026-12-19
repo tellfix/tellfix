@@ -37,6 +37,13 @@ export const requestEntry = v.object({
   failed: v.optional(v.union(v.literal("network"), v.literal("aborted"), v.literal("timeout"))),
 });
 
+export const slowInteraction = v.object({
+  at: v.number(),
+  type: v.union(v.literal("click"), v.literal("keypress")),
+  target: v.optional(v.string()),
+  ms: v.number(),
+});
+
 export const capturedMetadata = v.object({
   url: v.string(),
   title: v.string(),
@@ -50,6 +57,7 @@ export const capturedMetadata = v.object({
   consoleErrors: v.array(v.string()),
   console: v.optional(v.array(consoleEntry)),
   requests: v.optional(v.array(requestEntry)),
+  slowInteractions: v.optional(v.array(slowInteraction)),
   identity: v.optional(
     v.object({
       id: v.optional(v.string()),

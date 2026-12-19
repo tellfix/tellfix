@@ -113,8 +113,10 @@ type DeliveryResult =
 `renderTicket(ticket)` produces the `{ title, body }` the GitHub destination
 sends: the first line of the end-user's words as the title; the cropped
 screenshot, the text, the transcript, a table of page/viewport/browser/user,
-console errors in a `<details>`, and a link back to the dashboard. It is plain
-Markdown, so a Linear destination can reuse it unchanged.
+console errors and any slow interactions (each click or key press the page
+took 200 ms or more to answer, newest first) in a `<details>`, and a link back
+to the dashboard. It is plain Markdown, so a Linear destination can reuse it
+unchanged.
 `renderTicketHtml(ticket, { crop?, screenshot? })` says the same as escaped
 HTML, for trackers whose rich text is HTML, plus an `environment` table (page,
 browser, viewport, locale) on its own. `crop` and `screenshot` are the

@@ -747,6 +747,39 @@ describe("Draft trail", () => {
     expect(sent[1]?.metadata.requests).toHaveLength(1);
   });
 
+  it("carries the slow interactions over by the moment the page was captured, never in a feature request", async () => {
+    bb.destroy();
+    const asked: (number | undefined)[] = [];
+    const log = {
+      snapshot: (until?: number) => {
+        asked.push(until);
+        return [{ at: 500, type: "click" as const, ms: 400 }];
+      },
+      stop: vi.fn(),
+    };
+    bb = createTellfix({ transport, slowInteractions: log });
+    capture.captureViewport.mockResolvedValue(blob("shot"));
+    const draft = bb.draft();
+    clock = 2_000;
+    draft.captureScreenshot();
+    clock = 3_000;
+    await draft.submit({ text: "froze on save" });
+    expect(asked).toEqual([2_000]);
+    expect(sent[0]?.metadata.slowInteractions).toEqual([{ at: 500, type: "click", ms: 400 }]);
+
+    await bb.draft().submit({ text: "Dark mode", kind: "feature" });
+    expect(sent[1]?.metadata).not.toHaveProperty("slowInteractions");
+    bb.destroy();
+    expect(log.stop).toHaveBeenCalled();
+  });
+
+  it("keeps no slow interactions when turned off", async () => {
+    bb.destroy();
+    bb = createTellfix({ transport, slowInteractions: false });
+    await bb.draft().submit({ text: "x" });
+    expect(sent[0]?.metadata).not.toHaveProperty("slowInteractions");
+  });
+
   it("asks for every console level when told", async () => {
     bb.destroy();
     vi.spyOn(console, "log").mockImplementation(() => {});

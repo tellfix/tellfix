@@ -59,6 +59,19 @@ export interface RequestEntry {
   failed?: "network" | "aborted" | "timeout";
 }
 
+/** One interaction (a click or tap, or a key press) the page was slow to
+ *  answer: from the input to the next frame painted, its worst moment. */
+export interface SlowInteraction {
+  /** When the input came, in epoch milliseconds. */
+  at: number;
+  type: "click" | "keypress";
+  /** CSS path of the element it was on, when that element was still on the
+   *  page to name. */
+  target?: string;
+  /** From the input to the next paint, in milliseconds. */
+  ms: number;
+}
+
 /** A comment left on the live page in the widget's Comment mode: what it was
  *  about. Its words are the report's `text`; the element's CSS path is
  *  `CapturedMetadata.selector`. */
@@ -168,6 +181,10 @@ export interface CapturedMetadata {
   /** Recent requests the page made, oldest first. Absent from widgets older
    *  than it, and when the host turned it off. */
   requests?: RequestEntry[];
+  /** Recent interactions the page took 200 ms or more to answer, oldest
+   *  first. Absent from widgets older than it, from browsers that can't time
+   *  them (Safari), and when the host turned it off. */
+  slowInteractions?: SlowInteraction[];
   identity?: Identity;
   /** The host app's own details, in the order it gave them. */
   fields?: ReportField[];

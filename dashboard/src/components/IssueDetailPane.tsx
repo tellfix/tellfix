@@ -661,7 +661,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Meta key={row.label} label={row.label} value={row.value} />
           ))}
 
-          <IssueTrail metadata={m} />
+          <IssueTrail metadata={m} reportedAt={issue.createdAt} />
         </aside>
       </div>
 

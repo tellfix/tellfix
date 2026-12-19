@@ -7,6 +7,7 @@ import {
   COMPONENT_LIMITS,
   feedbackSchema,
   REPORT_FIELD_LIMITS,
+  SLOW_INTERACTION_LIMITS,
   TRAIL_LIMITS,
 } from "./schema.ts";
 
@@ -166,6 +167,27 @@ describe("feedbackSchema", () => {
     ];
     for (const more of bad) {
       expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, ...more } }).success).toBe(false);
+    }
+  });
+
+  it("accepts the slow interactions the widget sends, and caps them", () => {
+    const slowInteractions = [
+      { at: 1, type: "click", target: "button#save", ms: 480 },
+      { at: 2, type: "keypress", ms: 216 },
+    ];
+    const parsed = feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, slowInteractions } });
+    expect(parsed.success && parsed.data.metadata.slowInteractions).toEqual(slowInteractions);
+
+    const entry = { at: 1, type: "click", ms: 300 };
+    const bad = [
+      Array.from({ length: SLOW_INTERACTION_LIMITS.entries + 1 }, () => entry),
+      [{ ...entry, type: "scroll" }],
+      [{ ...entry, ms: -1 }],
+      [{ ...entry, target: "a".repeat(SLOW_INTERACTION_LIMITS.target + 1) }],
+    ];
+    for (const slow of bad) {
+      const metadata = { ...valid.metadata, slowInteractions: slow };
+      expect(feedbackSchema.safeParse({ ...valid, metadata }).success).toBe(false);
     }
   });
 
