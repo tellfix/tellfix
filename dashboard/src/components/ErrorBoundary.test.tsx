@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, RouterProvider, useParams } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
 
@@ -170,5 +170,58 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     });
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Healthy content");
+  });
+
+  it("clears a layout-level route error when moving to another project", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    function CrashOnA() {
+      return <Crasher shouldThrow={useParams().projectId === "A"} />;
+    }
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId", element: <CrashOnA />, errorElement: <RouteErrorFallback /> }],
+      { initialEntries: ["/projects/A"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(<RouterProvider router={router} />);
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Render boom");
+
+    await act(async () => {
+      await router.navigate("/projects/B");
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Healthy content");
+  });
+
+  it("keeps the location's state and hash when Try again reloads the route", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let fail = true;
+    function CrashingReport() {
+      return <Crasher shouldThrow={fail} />;
+    }
+    const queue = { items: [{ id: "i1", projectId: "p1" }] };
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId/issues/:issueId", element: <CrashingReport />, errorElement: <RouteErrorFallback /> }],
+      { initialEntries: [{ pathname: "/projects/p1/issues/i1", search: "?tab=done", hash: "#replay", state: { queue } }] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(<RouterProvider router={router} />);
+    });
+
+    fail = false;
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    await act(async () => {
+      retry?.click();
+    });
+    expect(host.textContent).toContain("Healthy content");
+    expect(router.state.location.search).toBe("?tab=done");
+    expect(router.state.location.hash).toBe("#replay");
+    expect(router.state.location.state).toEqual({ queue });
   });
 });

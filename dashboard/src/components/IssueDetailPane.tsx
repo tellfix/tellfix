@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import type { Issue, IssueEvent, IssueTriagePatch } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
 
-import { api, isAuthRedirect } from "../lib/api";
+import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
@@ -425,8 +425,19 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       })
       .catch((e: Error) => {
         if (cancelled || isAuthRedirect(e)) return;
-        if (hasIssueRef.current) setRefreshError(e.message);
-        else setError(e.message);
+        // gone, or no longer this person's to see: a cached copy must not
+        // stay on screen with its triage menus working
+        const gone = e instanceof ApiError && (e.status === 404 || e.status === 403);
+        if (hasIssueRef.current && !gone) {
+          setRefreshError(e.message);
+          return;
+        }
+        if (gone) {
+          forgetIssue(issueId);
+          setIssue(null);
+          setRefreshError(null);
+        }
+        setError(e.message);
       });
     return () => {
       cancelled = true;
@@ -462,7 +473,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           setIssue(next);
         })
         .catch((e: unknown) => {
-          if (cancelled || isAuthRedirect(e)) return;
+          // a read gone stale meanwhile says nothing about the current one
+          if (cancelled || isAuthRedirect(e) || !issueGate.isCurrent(ticket)) return;
           setPollRetry((n) => n + 1);
         });
     }, delay);

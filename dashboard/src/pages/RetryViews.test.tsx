@@ -163,6 +163,41 @@ describe("inline LoadError and Try again across dashboard views", () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("Features shows a failed create without a Try again that would only reload the board", async () => {
+    const project = makeProject();
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    const createFeature = vi.spyOn(api, "createFeature").mockRejectedValue(new Error("500 Internal Server Error"));
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/projects/p1/features"]}>
+        <Routes>
+          <Route element={<ProjectOutletProvider project={project} />}>
+            <Route path="/projects/:projectId/features" element={<Features />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    const newFeature = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New feature"));
+    act(() => newFeature?.click());
+    const input = host.querySelector<HTMLInputElement>("form input");
+    act(() => {
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+      setValue?.call(input, "Export invoices");
+      input?.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector("form")?.requestSubmit();
+    });
+    await flush();
+
+    expect(createFeature).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("500 Internal Server Error");
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Try again")).toBe(false);
+  });
+
   it("Feature retries loading feature detail on Try again", async () => {
     const project = makeProject();
     const detail: FeatureDetail = {

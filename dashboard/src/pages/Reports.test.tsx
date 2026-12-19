@@ -348,6 +348,59 @@ describe("Reports", () => {
     expect(host.textContent).toContain("Checkout button unresponsive");
   });
 
+  it("leaves out a project that failed after its first page, and says nothing is wrong only when nothing failed", async () => {
+    const p1 = makeProject("p1", "Web App");
+    const p2 = makeProject("p2", "Marketing Site");
+    const partial = makeIssue(1, { id: "iss_partial", projectId: "p2", text: "Half-read report" });
+    vi.spyOn(api, "listIssues").mockImplementation(async (projectId, opts) => {
+      if (projectId === "p1") return [];
+      opts?.onPage?.([partial]);
+      throw new Error("503 Service Unavailable");
+    });
+
+    const outletCtx: ProjectOutletContext = {
+      project: null,
+      projects: [p1, p2],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+    function AllProjectsOutlet() {
+      return <Outlet context={outletCtx} />;
+    }
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        <ModulesContext.Provider value={TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={["/projects/all"]}>
+              <Routes>
+                <Route element={<AllProjectsOutlet />}>
+                  <Route path="/projects/:projectId" element={<Reports />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Couldn't load reports for Marketing Site. Showing reports from 1 of 2 projects.",
+    );
+    expect(host.textContent).not.toContain("Half-read report");
+    expect(host.textContent).not.toContain("Inbox zero");
+    expect(host.textContent).not.toContain("No reports yet");
+  });
+
   it("shows a full-view LoadError with Try again when every project fails", async () => {
     const p1 = makeProject("p1", "Web App");
     const listIssues = vi

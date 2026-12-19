@@ -644,6 +644,8 @@ export function Reports() {
         if (isAuthRedirect(outcome.reason)) return;
         const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
         failed.push({ id: p.id, name: p.name, error: message });
+        // the banner says this project isn't shown, so its first pages aren't
+        sofar.delete(p.id);
       }
       if (shown.length > 0 && failed.length === shown.length) {
         const firstError = failed[0]?.error ?? "Couldn't load reports.";
@@ -714,6 +716,7 @@ export function Reports() {
         if (isAuthRedirect(outcome.reason)) return;
         const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
         stillFailed.push({ id: fp.id, name: fp.name, error: message });
+        sofar.delete(fp.id);
       }
       show(false, stillFailed);
     });
@@ -1222,7 +1225,7 @@ export function Reports() {
               Loading older reports…
             </p>
           )}
-          {visible && visible.length === 0 && !current?.reading && (
+          {visible && visible.length === 0 && !current?.reading && failedProjects.length === 0 && (
             <p className="pb-4 pt-10 text-center text-sm text-muted">
               {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                 ? "No projects ticked - pick some in the Projects filter."

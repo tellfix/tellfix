@@ -71,7 +71,9 @@ export function SessionReplay({
   // `url` starts clean instead of staying stuck on the last one's error.
   const [attempt, setAttempt] = useState(0);
   const load = `${url}\n${audioUrl ?? ""}\n${vw}x${vh}\n${credentials}\n${attempt}`;
-  const [failure, setFailure] = useState<{ load: string; message: string } | null>(null);
+  // `retry` is false when loading again can't help: the recording itself is
+  // the problem, not the fetch.
+  const [failure, setFailure] = useState<{ load: string; message: string; retry: boolean } | null>(null);
   const [readyFor, setReadyFor] = useState<string | null>(null);
   // A new recording forgets the last one's outcome, including a failure of
   // this same url from an earlier visit: it is about to be loaded again.
@@ -82,6 +84,7 @@ export function SessionReplay({
     setReadyFor(null);
   }
   const error = failure?.load === load ? failure.message : null;
+  const retryable = failure?.load === load && failure.retry;
   const ready = readyFor === load;
   const [playing, setPlaying] = useState(false);
   // Held on the scrubber: playback stands still under the thumb, so the frame
@@ -122,7 +125,7 @@ export function SessionReplay({
         audioOffsetRef.current = audioOffsetMs;
         if (cancelled) return;
         if (events.length < 2) {
-          setFailure({ load, message: "Recording too short to replay" });
+          setFailure({ load, message: "Recording too short to replay", retry: false });
           return;
         }
 
@@ -161,7 +164,7 @@ export function SessionReplay({
         setReadyFor(load);
       } catch (e) {
         if (!cancelled) {
-          setFailure({ load, message: e instanceof Error ? e.message : "Could not load recording" });
+          setFailure({ load, message: e instanceof Error ? e.message : "Could not load recording", retry: true });
         }
       }
     })();
@@ -280,13 +283,15 @@ export function SessionReplay({
       {error && (
         <div role="alert" className="bb-replay__error">
           <p className="bb-replay__error-text">{error}</p>
-          <button
-            type="button"
-            className="bb-replay__retry"
-            onClick={() => setAttempt((n) => n + 1)}
-          >
-            Try again
-          </button>
+          {retryable && (
+            <button
+              type="button"
+              className="bb-replay__retry"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Try again
+            </button>
+          )}
         </div>
       )}
       <div className={classes} hidden={error !== null}>

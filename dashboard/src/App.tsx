@@ -1,6 +1,6 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 
-import { ErrorBoundary, RouteErrorFallback } from "./components/ErrorBoundary";
+import { RouteErrorFallback } from "./components/ErrorBoundary";
 import { ProjectLayout } from "./components/ProjectLayout";
 import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
@@ -67,11 +67,10 @@ export const router = createBrowserRouter([
       { path: "/", element: <Home /> },
       {
         path: "/projects/:projectId",
-        element: (
-          <ErrorBoundary>
-            <ProjectLayout />
-          </ErrorBoundary>
-        ),
+        // errorElement, not an ErrorBoundary around the element: the router's
+        // boundary resets when the location changes, so a crash on one
+        // project doesn't stay up after moving to another.
+        element: <ProjectLayout />,
         errorElement: <RouteErrorFallback />,
         children: [
           {

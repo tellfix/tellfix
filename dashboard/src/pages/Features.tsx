@@ -135,6 +135,9 @@ export function Features() {
 function FeaturesBoard({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const [data, setData] = useState<{ features: Feature[]; waiting: Issue[] } | null>(null);
+  // A failed read of the board, which Try again repeats; a failed change
+  // goes to `error` instead, since reading the board again wouldn't redo it.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FeatureFilterKey>("open");
   const [newTitle, setNewTitle] = useState<string | null>(null);
@@ -158,7 +161,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
         if (!cancelled) setData(next);
       })
       .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
+        if (!cancelled && !isAuthRedirect(e)) setLoadError(e.message);
       });
     return () => {
       cancelled = true;
@@ -166,7 +169,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
   }, [load, attempt]);
 
   const retry = () => {
-    setError(null);
+    setLoadError(null);
     setAttempt((n) => n + 1);
   };
 
@@ -245,16 +248,11 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
           </form>
         )}
 
-        {error && (
-          <LoadError
-            variant={data ? "inline" : "section"}
-            message={error}
-            onRetry={retry}
-            className="mt-4"
-          />
-        )}
+        {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
 
-        {!data && !error && (
+        {error && <p className="mt-4 text-sm text-error">{error}</p>}
+
+        {!data && !loadError && (
           <Loading className="mt-6 block" />
         )}
 

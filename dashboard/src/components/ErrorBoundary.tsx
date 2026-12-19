@@ -103,7 +103,14 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
           <Button
             type="button"
             variant="secondary"
-            onClick={() => void navigate(`${location.pathname}${location.search}`, { replace: true })}
+            // the same entry again, state included: a report opened from the
+            // inbox keeps its queue (J/K stepping, Back to the right row)
+            onClick={() =>
+              void navigate(
+                { pathname: location.pathname, search: location.search, hash: location.hash },
+                { replace: true, state: location.state },
+              )
+            }
           >
             Try again
           </Button>

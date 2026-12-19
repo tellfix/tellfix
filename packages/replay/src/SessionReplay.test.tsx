@@ -233,4 +233,14 @@ describe("SessionReplay", () => {
     expect(replayers.created).toBe(1);
     expect(play()?.disabled).toBe(false);
   });
+
+  it("offers no Try again for a recording too short to replay", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ v: 1, events: [{ type: 4 }] }))));
+
+    act(() => root.render(<SessionReplay url="/short.json" vw={800} vh={600} />));
+    await settle();
+
+    expect(error()).toBe("Recording too short to replay");
+    expect(retryButton()).toBeNull();
+  });
 });

@@ -4,8 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue } from "@tellfix/shared";
 
-import { api } from "../lib/api";
-import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
+import { api, ApiError } from "../lib/api";
+import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
@@ -144,6 +144,26 @@ describe("IssueDetailPane", () => {
     expect(getIssue).toHaveBeenCalledTimes(3);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Fresh report title");
+  });
+
+  it("drops a cached report when the fresh read says it is gone", async () => {
+    const cached = makeIssue("iss_cached", { text: "Cached report title" });
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue")
+      .mockResolvedValueOnce(cached)
+      .mockRejectedValueOnce(new ApiError("Not found", 404, { error: "Not found" }));
+
+    prefetchIssue("iss_cached");
+    await flush();
+
+    const host = renderPane("iss_cached");
+    await flush();
+
+    expect(host.textContent).not.toContain("Cached report title");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Not found");
+    expect(host.textContent).not.toContain("Couldn't refresh report");
+    expect(cachedIssue("iss_cached")).toBeUndefined();
   });
 
   it("retries background polling with backoff instead of stalling after a failed poll", async () => {
