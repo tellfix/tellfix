@@ -16,7 +16,10 @@ export const componentSchema = z.object({
     .optional(),
 });
 
-/** Caps on page metadata, selectors, reporter identity and project keys. */
+/** Caps on page metadata, selectors, reporter identity and project keys.
+ *  Everything here but the project key comes from the page or the host app,
+ *  which the widget sends as it finds it: a longer value is cut to fit
+ *  (`clipped`), never a reason to refuse the user's report. */
 export const METADATA_LIMITS = {
   url: 4_000,
   title: 1_000,
@@ -27,14 +30,33 @@ export const METADATA_LIMITS = {
   identityId: 255,
   identityEmail: 320,
   projectKey: 200,
+  identityName: 200,
+  identityPhone: 50,
 } as const;
+
+/** `text` cut to `max` UTF-16 units, without splitting an emoji: half a pair
+ *  is text a database's JSON rejects. */
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const code = text.charCodeAt(max - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
+}
+
+/** A string kept to `max` characters by cutting it, not by refusing it. */
+const clipped = (max: number) => z.string().transform((text) => cutText(text, max));
+/** The same, trimmed first. */
+const clippedTrim = (max: number) =>
+  z
+    .string()
+    .trim()
+    .transform((text) => cutText(text, max));
 
 export const regionSchema = z.object({
   x: z.number(),
   y: z.number(),
   width: z.number(),
   height: z.number(),
-  selector: z.string().max(METADATA_LIMITS.selector).optional(),
+  selector: clipped(METADATA_LIMITS.selector).optional(),
   component: componentSchema.optional(),
 });
 
@@ -123,24 +145,28 @@ export const sentryContextSchema = z.object({
 });
 
 export const metadataSchema = z.object({
-  url: z.string().max(METADATA_LIMITS.url),
-  title: z.string().max(METADATA_LIMITS.title),
+  url: clipped(METADATA_LIMITS.url),
+  title: clipped(METADATA_LIMITS.title),
   viewport: z.object({ width: z.number(), height: z.number() }),
   devicePixelRatio: z.number(),
-  userAgent: z.string().max(METADATA_LIMITS.userAgent),
-  language: z.string().max(METADATA_LIMITS.language),
-  timezone: z.string().max(METADATA_LIMITS.timezone),
-  selector: z.string().max(METADATA_LIMITS.selector).optional(),
+  userAgent: clipped(METADATA_LIMITS.userAgent),
+  language: clipped(METADATA_LIMITS.language),
+  timezone: clipped(METADATA_LIMITS.timezone),
+  selector: clipped(METADATA_LIMITS.selector).optional(),
   component: componentSchema.optional(),
-  consoleErrors: z.array(z.string().max(TRAIL_LIMITS.text)).max(TRAIL_LIMITS.entries),
+  // A host can keep more errors than this (`captureErrors({ max })`), and
+  // widgets up to 0.5 send each one whole: the newest are kept, each cut.
+  consoleErrors: z
+    .array(clipped(TRAIL_LIMITS.text))
+    .transform((errors) => errors.slice(-TRAIL_LIMITS.entries)),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   identity: z
     .object({
-      id: z.string().trim().max(METADATA_LIMITS.identityId).optional(),
-      email: z.string().trim().max(METADATA_LIMITS.identityEmail).optional(),
-      name: z.string().trim().max(200).optional(),
-      phone: z.string().trim().max(50).optional(),
+      id: clippedTrim(METADATA_LIMITS.identityId).optional(),
+      email: clippedTrim(METADATA_LIMITS.identityEmail).optional(),
+      name: clippedTrim(METADATA_LIMITS.identityName).optional(),
+      phone: clippedTrim(METADATA_LIMITS.identityPhone).optional(),
     })
     .optional(),
   fields: z.array(reportFieldSchema).max(REPORT_FIELD_LIMITS.count).optional(),

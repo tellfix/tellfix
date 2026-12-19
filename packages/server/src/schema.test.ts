@@ -189,48 +189,69 @@ describe("feedbackSchema", () => {
     expect(feedbackSchema.safeParse({ ...valid, reviewToken: "a".repeat(201) }).success).toBe(false);
   });
 
-  it("caps projectKey, region.selector, consoleErrors and all metadata strings", () => {
-    const withMeta = (over: Record<string, unknown>) =>
-      feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, ...over } }).success;
-
-    // At-limit values are accepted.
+  it("refuses a project key too long to be one", () => {
     expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 3)}` }).success).toBe(true);
-    expect(feedbackSchema.safeParse({ ...valid, region: { ...valid.region, selector: "a".repeat(METADATA_LIMITS.selector) } }).success).toBe(true);
-    expect(
-      withMeta({
-        url: "u".repeat(METADATA_LIMITS.url),
-        title: "t".repeat(METADATA_LIMITS.title),
-        userAgent: "a".repeat(METADATA_LIMITS.userAgent),
-        language: "l".repeat(METADATA_LIMITS.language),
-        timezone: "z".repeat(METADATA_LIMITS.timezone),
-        selector: "s".repeat(METADATA_LIMITS.selector),
-        consoleErrors: Array.from({ length: TRAIL_LIMITS.entries }, () => "e".repeat(TRAIL_LIMITS.text)),
-        identity: {
-          id: "i".repeat(METADATA_LIMITS.identityId),
-          email: "e".repeat(METADATA_LIMITS.identityEmail),
-        },
-      }),
-    ).toBe(true);
-
-    // Over-limit values are rejected.
     expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 2)}` }).success).toBe(false);
-    expect(feedbackSchema.safeParse({ ...valid, region: { ...valid.region, selector: "a".repeat(METADATA_LIMITS.selector + 1) } }).success).toBe(false);
+  });
 
-    const over: Record<string, unknown>[] = [
-      { url: "u".repeat(METADATA_LIMITS.url + 1) },
-      { title: "t".repeat(METADATA_LIMITS.title + 1) },
-      { userAgent: "a".repeat(METADATA_LIMITS.userAgent + 1) },
-      { language: "l".repeat(METADATA_LIMITS.language + 1) },
-      { timezone: "z".repeat(METADATA_LIMITS.timezone + 1) },
-      { selector: "s".repeat(METADATA_LIMITS.selector + 1) },
-      { consoleErrors: Array.from({ length: TRAIL_LIMITS.entries + 1 }, () => "err") },
-      { consoleErrors: ["e".repeat(TRAIL_LIMITS.text + 1)] },
-      { identity: { id: "i".repeat(METADATA_LIMITS.identityId + 1) } },
-      { identity: { email: "e".repeat(METADATA_LIMITS.identityEmail + 1) } },
-    ];
-    for (const bad of over) {
-      expect(withMeta(bad)).toBe(false);
-    }
+  it("cuts long page and host metadata to its caps instead of refusing the report", () => {
+    const parsed = feedbackSchema.parse({
+      ...valid,
+      region: { ...valid.region, selector: "r".repeat(METADATA_LIMITS.selector + 50) },
+      metadata: {
+        ...valid.metadata,
+        // An SPA that keeps its state in the query string.
+        url: `https://grafana.test/d/x?${"q".repeat(10_000)}`,
+        title: "t".repeat(METADATA_LIMITS.title + 1),
+        userAgent: "a".repeat(METADATA_LIMITS.userAgent + 1),
+        language: "l".repeat(METADATA_LIMITS.language + 1),
+        timezone: "z".repeat(METADATA_LIMITS.timezone + 1),
+        selector: "s".repeat(METADATA_LIMITS.selector + 1),
+        // A React error with its component stack, from a widget that sends it whole.
+        consoleErrors: ["first", ...Array.from({ length: 150 }, (_, i) => `${i}:${"e".repeat(20_000)}`)],
+        identity: {
+          id: ` ${"i".repeat(METADATA_LIMITS.identityId + 1)} `,
+          email: "e".repeat(METADATA_LIMITS.identityEmail + 1),
+          name: "n".repeat(METADATA_LIMITS.identityName + 1),
+          phone: "9".repeat(METADATA_LIMITS.identityPhone + 1),
+        },
+      },
+    });
+    const m = parsed.metadata;
+    expect(parsed.region?.selector).toBe("r".repeat(METADATA_LIMITS.selector));
+    expect(m.url).toHaveLength(METADATA_LIMITS.url);
+    expect(m.url.startsWith("https://grafana.test/d/x?")).toBe(true);
+    expect(m.title).toHaveLength(METADATA_LIMITS.title);
+    expect(m.userAgent).toHaveLength(METADATA_LIMITS.userAgent);
+    expect(m.language).toHaveLength(METADATA_LIMITS.language);
+    expect(m.timezone).toHaveLength(METADATA_LIMITS.timezone);
+    expect(m.selector).toHaveLength(METADATA_LIMITS.selector);
+    // The newest are kept, each cut.
+    expect(m.consoleErrors).toHaveLength(TRAIL_LIMITS.entries);
+    expect(m.consoleErrors[0]?.startsWith("50:")).toBe(true);
+    expect(m.consoleErrors.at(-1)?.startsWith("149:")).toBe(true);
+    expect(m.consoleErrors.every((e) => e.length === TRAIL_LIMITS.text)).toBe(true);
+    expect(m.identity).toEqual({
+      id: "i".repeat(METADATA_LIMITS.identityId),
+      email: "e".repeat(METADATA_LIMITS.identityEmail),
+      name: "n".repeat(METADATA_LIMITS.identityName),
+      phone: "9".repeat(METADATA_LIMITS.identityPhone),
+    });
+  });
+
+  it("never cuts an emoji in half", () => {
+    const title = `${"t".repeat(METADATA_LIMITS.title - 1)}😀`;
+    const parsed = feedbackSchema.parse({ ...valid, metadata: { ...valid.metadata, title } });
+    expect(parsed.metadata.title).toBe("t".repeat(METADATA_LIMITS.title - 1));
+  });
+
+  it("leaves metadata within its caps as sent", () => {
+    const metadata = {
+      ...valid.metadata,
+      url: "u".repeat(METADATA_LIMITS.url),
+      consoleErrors: Array.from({ length: TRAIL_LIMITS.entries }, () => "e".repeat(TRAIL_LIMITS.text)),
+    };
+    expect(feedbackSchema.parse({ ...valid, metadata }).metadata).toMatchObject(metadata);
   });
 });
 

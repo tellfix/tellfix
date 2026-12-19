@@ -735,13 +735,13 @@ describe("POST /ingest body, JSON, and metadata limits", () => {
     expect(await res.json()).toEqual({ error: "json too large" });
   });
 
-  it("rejects oversized consoleErrors and metadata strings with 400 or 413", async () => {
+  it("refuses a json part over the cap with 413, and cuts long metadata rather than refusing it", async () => {
     const user = await makeUser();
     const project = await makeProject(user.id);
     const base = payload(project.key);
 
-    // Proof case 1: 20,000 consoleErrors + 250,000-char title (~2.3 MB JSON) -> 413
-    const hugeErrors = Array.from({ length: 20_000 }, (_, i) => `err_${i}_${"E".repeat(90)}`);
+    // 40,000 console errors and a 250,000-character title: ~4.2 MB of JSON.
+    const hugeErrors = Array.from({ length: 40_000 }, (_, i) => `err_${i}_${"E".repeat(90)}`);
     const hugeJsonRes = await post(
       form({
         ...base,
@@ -749,23 +749,29 @@ describe("POST /ingest body, JSON, and metadata limits", () => {
       }),
     );
     expect(hugeJsonRes.status).toBe(413);
+    expect(await hugeJsonRes.json()).toEqual({ error: "json too large" });
 
-    // Under jsonBytes cap, schema bounds still reject oversized consoleErrors and metadata strings with 400.
-    const tooManyErrorsRes = await post(
+    // Under the json cap, a long address, title and console errors (a widget
+    // that sends them whole) are kept, cut to their caps.
+    const res = await post(
       form({
         ...base,
-        metadata: { ...base.metadata, consoleErrors: Array.from({ length: 101 }, () => "err") },
+        metadata: {
+          ...base.metadata,
+          url: `https://grafana.test/d/x?${"q".repeat(10_000)}`,
+          title: "T".repeat(1_001),
+          consoleErrors: Array.from({ length: 101 }, (_, i) => `${i}:${"e".repeat(5_000)}`),
+        },
       }),
     );
-    expect(tooManyErrorsRes.status).toBe(400);
-
-    const longTitleRes = await post(
-      form({
-        ...base,
-        metadata: { ...base.metadata, title: "T".repeat(1_001) },
-      }),
-    );
-    expect(longTitleRes.status).toBe(400);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const issue = await getStore().issues.get(id);
+    expect(issue?.metadata.url).toHaveLength(4_000);
+    expect(issue?.metadata.title).toHaveLength(1_000);
+    expect(issue?.metadata.consoleErrors).toHaveLength(100);
+    expect(issue?.metadata.consoleErrors[0]?.startsWith("1:")).toBe(true);
+    expect(issue?.metadata.consoleErrors.every((e) => e.length === 4_000)).toBe(true);
   });
 
   it("rejects an 85 MB pre-auth multipart body with 413 instead of 401", async () => {

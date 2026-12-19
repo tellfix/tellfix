@@ -226,6 +226,46 @@ describe("parseIngest", () => {
     expect((await parse(upload(serialized), { ...DEFAULT_INGEST_LIMITS, jsonBytes: byteLength })).ok).toBe(true);
   });
 
+  it("takes the largest json part the web widget sends under the default cap", async () => {
+    // The widget's own caps (packages/core): 50 console lines and 20 errors
+    // of 2,000 characters, 50 requests with 500-character addresses, 10,000
+    // characters of text, 30 fields, all in CJK text: three bytes a
+    // character in UTF-8. Over the 512KB first proposed for this cap.
+    const line = (i: number) => `${i}:${"漢".repeat(2_000)}`.slice(0, 2_000);
+    const at = Date.now();
+    const biggest = {
+      ...payload,
+      text: "漢".repeat(10_000),
+      metadata: {
+        ...payload.metadata,
+        url: `https://shop.test/?${"q".repeat(3_000)}`,
+        title: "漢".repeat(500),
+        consoleErrors: Array.from({ length: 20 }, (_, i) => line(i)),
+        console: Array.from({ length: 50 }, (_, i) => ({ at, level: "error", text: line(i), repeats: 9 })),
+        requests: Array.from({ length: 50 }, () => ({
+          at,
+          method: "POST",
+          url: `https://api.shop.test/${"p".repeat(477)}`,
+          status: 500,
+          ms: 1234,
+        })),
+        fields: Array.from({ length: 30 }, (_, i) => ({ label: `Field ${i}`, value: "漢".repeat(500) })),
+        identity: { id: "u".repeat(255), email: "e@x.test", name: "漢".repeat(200), phone: "+1 555 0100" },
+      },
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(biggest)).byteLength;
+    expect(bytes).toBeGreaterThan(512 * 1024);
+    expect(bytes * 2).toBeLessThan(DEFAULT_INGEST_LIMITS.jsonBytes!);
+    expect((await parse(upload(biggest))).ok).toBe(true);
+  });
+
+  it("reads limits written before jsonBytes existed with the default json cap", async () => {
+    const { jsonBytes: _, ...older } = DEFAULT_INGEST_LIMITS;
+    void _;
+    expect(maxIngestBodyBytes(older)).toBe(maxIngestBodyBytes(DEFAULT_INGEST_LIMITS));
+    expect((await parse(upload(payload), older)).ok).toBe(true);
+  });
+
   it("fast-rejects a request whose Content-Length exceeds totalBytes", async () => {
     const maxBody = maxIngestBodyBytes(DEFAULT_INGEST_LIMITS);
     const req = new Request("http://x/ingest", {

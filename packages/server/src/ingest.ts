@@ -13,15 +13,22 @@ export interface IngestLimits {
   eventsBytes: number;
   /** A native app's crash context (`crash`). */
   crashBytes: number;
-  /** The structured `json` part. */
-  jsonBytes: number;
+  /** The structured `json` part. Optional so a full set of limits written
+   *  before it existed still type-checks; absent means 2MB. */
+  jsonBytes?: number;
   /** Optional ceiling on the entire multipart request body; when omitted,
    *  derived from the sum of part limits plus modest framing overhead. */
   totalBytes?: number;
 }
 
+/** The `json` part's cap when `IngestLimits.jsonBytes` is absent. The web
+ *  widget's largest is a few hundred KB (50 console lines of 2,000
+ *  characters, 50 requests, 20 errors, 10,000 characters of text, escaped and
+ *  UTF-8 encoded); this leaves room above that. */
+const DEFAULT_JSON_BYTES = 2 * 1024 * 1024;
+
 /** Screenshot 5MB, video 50MB, session 15MB, audio 10MB, events and crash
- *  1MB each, structured `json` part 512KB. */
+ *  1MB each, structured `json` part 2MB. */
 export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   screenshotBytes: 5 * 1024 * 1024,
   videoBytes: 50 * 1024 * 1024,
@@ -29,7 +36,7 @@ export const DEFAULT_INGEST_LIMITS: IngestLimits = {
   audioBytes: 10 * 1024 * 1024,
   eventsBytes: 1024 * 1024,
   crashBytes: 1024 * 1024,
-  jsonBytes: 512 * 1024,
+  jsonBytes: DEFAULT_JSON_BYTES,
 };
 
 /** Modest multipart framing overhead (boundaries, part headers, and small
@@ -50,7 +57,7 @@ export function maxIngestBodyBytes(limits: IngestLimits): number {
     limits.audioBytes +
     limits.eventsBytes +
     limits.crashBytes +
-    (limits.jsonBytes ?? DEFAULT_INGEST_LIMITS.jsonBytes) +
+    (limits.jsonBytes ?? DEFAULT_JSON_BYTES) +
     MULTIPART_OVERHEAD_BYTES
   );
 }
@@ -163,7 +170,7 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   // --- structured json part ---
   const jsonRaw = form.get("json");
   if (typeof jsonRaw !== "string") return reject(400, "Missing json part");
-  const jsonLimit = limits.jsonBytes ?? DEFAULT_INGEST_LIMITS.jsonBytes;
+  const jsonLimit = limits.jsonBytes ?? DEFAULT_JSON_BYTES;
   if (exceedsUtf8Bytes(jsonRaw, jsonLimit)) return reject(413, "json too large");
   let parsed: unknown;
   try {

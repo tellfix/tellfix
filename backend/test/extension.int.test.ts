@@ -190,7 +190,7 @@ describe("POST /api/extension/reports", () => {
     expect(await chunkedRes.json()).toEqual({ error: "Body too large" });
   });
 
-  it("rejects oversized json parts (413) and oversized metadata fields (400)", async () => {
+  it("rejects oversized json parts (413) and cuts oversized metadata fields", async () => {
     const user = await makeUser();
     const project = await makeProject(user.id);
     const { headers } = await makeToken(user.id);
@@ -201,14 +201,12 @@ describe("POST /api/extension/reports", () => {
     expect(overJson.status).toBe(413);
     expect(await overJson.json()).toEqual({ error: "json too large" });
 
-    const overErrors = await send(
-      report(project.key, { consoleErrors: Array.from({ length: 101 }, () => "err") }),
+    // Long page metadata is cut, not a reason to lose the report.
+    const longMeta = await send(
+      report(project.key, { consoleErrors: Array.from({ length: 101 }, () => "err"), title: "T".repeat(1_001) }),
       headers,
     );
-    expect(overErrors.status).toBe(400);
-
-    const overTitle = await send(report(project.key, { title: "T".repeat(1_001) }), headers);
-    expect(overTitle.status).toBe(400);
+    expect(longMeta.status).toBe(201);
   });
 });
 
