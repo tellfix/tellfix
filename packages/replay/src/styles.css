@@ -4,7 +4,8 @@
    control's own, no motion, red only for an error. */
 @import "@rrweb/replay/dist/style.css";
 
-.bb-replay {
+.bb-replay,
+.bb-replay__error {
   --bb-replay-bg: #0a0a0a;
   --bb-replay-frame-bg: #000;
   --bb-replay-fg: #e5e5e5;
@@ -15,7 +16,9 @@
   --bb-replay-error-bg: rgba(239, 68, 68, 0.1);
   --bb-replay-error-fg: #f87171;
   --bb-replay-radius: 12px;
+}
 
+.bb-replay {
   overflow: hidden;
   border-radius: var(--bb-replay-radius);
   background: var(--bb-replay-bg);
@@ -117,10 +120,38 @@
 }
 
 .bb-replay__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 0;
   padding: 12px;
   border-radius: 8px;
   background: var(--bb-replay-error-bg);
   color: var(--bb-replay-error-fg);
   font-size: 12px;
+}
+
+.bb-replay__error-text {
+  margin: 0;
+}
+
+.bb-replay__retry {
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 12px;
+  background: var(--bb-replay-bg);
+  color: var(--bb-replay-fg);
+  font-size: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .bb-replay__retry:hover {
+    background: var(--bb-replay-frame-bg);
+  }
 }
