@@ -5,6 +5,7 @@ import { generateProjectKey } from "../src/lib/projectKey.ts";
 import type {
   AsanaDestinationConfig,
   AzureDevopsDestinationConfig,
+  BasecampDestinationConfig,
   ClickupDestinationConfig,
   TrelloDestinationConfig,
   MondayDestinationConfig,
@@ -23,6 +24,7 @@ import { sealWebhookSecret } from "../src/integrations/clickup.ts";
 import { gitlabExternalId, gitlabLabel, sealGitlabCredentials } from "../src/integrations/gitlab.ts";
 import { sealLinearTokens } from "../src/integrations/linear.ts";
 import { sealShortcut, type ShortcutCredentials } from "../src/integrations/shortcut.ts";
+import { webhookKeyHash } from "../src/integrations/basecamp.ts";
 import { sealStoredTokens } from "../src/integrations/oauth-tokens.ts";
 import { sealToken } from "../src/integrations/tokens.ts";
 import { getStore, type NewIssue } from "../src/store/index.ts";
@@ -716,6 +718,49 @@ export async function makeMondayDestination(
     connectionId: conn.id,
     provider: "monday",
     config: { ...MONDAY_CONFIG, ...over.config },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** A Basecamp connection for the Team `userId` owns, its tokens sealed as
+ *  the callback seals them. The defaults are the fake's identity and the
+ *  tokens it accepts (test/basecamp-fake.ts), good for two weeks. */
+export async function makeBasecampConnection(
+  userId: string,
+  tokens: { accessToken?: string; refreshToken?: string; expiresAt?: number } = {},
+  externalId = "1100",
+) {
+  const identity = { teamId: await teamOf(userId), provider: "basecamp" as const, externalId };
+  return getStore().integrations.saveConnection({
+    ...identity,
+    label: "Ada Lovelace",
+    auth: "oauth",
+    credentials: await sealStoredTokens(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, identity, {
+      accessToken: tokens.accessToken ?? "bc-access-1",
+      refreshToken: tokens.refreshToken ?? "bc-refresh-1",
+      expiresAt: tokens.expiresAt ?? Date.now() + 1_209_600_000,
+    }),
+  });
+}
+
+/** The fake's Website project in the Fabrikam account, new to-dos in Bugs. */
+export const BASECAMP_CONFIG: BasecampDestinationConfig = {
+  account: { id: "999", name: "Fabrikam" },
+  project: { id: "2001", name: "Website" },
+  todolist: { id: "2101", name: "Bugs" },
+};
+
+export function makeBasecampDestination(
+  projectId: string,
+  conn: { id: string },
+  over: { config?: Partial<BasecampDestinationConfig>; enabled?: boolean; webhook?: { id: string; key: string } } = {},
+) {
+  const webhook = over.webhook && { id: over.webhook.id, keyHash: webhookKeyHash(over.webhook.key) };
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "basecamp",
+    config: { ...BASECAMP_CONFIG, ...over.config, ...(webhook && { webhook }) },
     enabled: over.enabled ?? true,
   });
 }

@@ -384,6 +384,21 @@ export const env = {
   // the API (under /v2) and the item pages from one address.
   MONDAY_URL: process.env.MONDAY_URL ? trimTrailingSlashes(process.env.MONDAY_URL) : "",
 
+  // Basecamp (Basecamp 4) app, registered on 37signals Launchpad
+  // (https://launchpad.37signals.com/integrations). Optional: without the
+  // client id and client secret (and INTEGRATIONS_ENCRYPTION_KEY, which
+  // seals each connection's tokens) the Basecamp section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/basecamp/callback; status sync needs
+  // Basecamp to reach <PUBLIC_API_URL>/webhooks/basecamp/... over HTTPS.
+  BASECAMP_CLIENT_ID: process.env.BASECAMP_CLIENT_ID ?? "",
+  BASECAMP_CLIENT_SECRET: process.env.BASECAMP_CLIENT_SECRET ?? "",
+  // Basecamp itself unless set, e.g. to the local fake (`pnpm fake:basecamp`,
+  // http://localhost:8805), which serves Launchpad (the sign-in page, the
+  // token endpoint and /authorization.json), the API (under /api) and the
+  // to-do pages from one address.
+  BASECAMP_URL: process.env.BASECAMP_URL ? trimTrailingSlashes(process.env.BASECAMP_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

@@ -14,6 +14,7 @@ export {
   renderTicketAsana,
   renderTicketNotion,
   renderTicketMonday,
+  renderTicketBasecamp,
   kindLabel,
   importanceLabel,
   renderTicketHtml,
@@ -272,6 +273,28 @@ export { monday, statusLabels as mondayStatusLabels, type MondayCatalog, type Mo
 export { mondayApp, MONDAY_AUTHORIZE_URL, MONDAY_SCOPES, MONDAY_TOKEN_URL, type MondayAppOptions } from "./monday/oauth.ts";
 export { mondayChallenge, mondayStatusEvent, verifyMondayJwt, type MondayJwtClaims, type MondayStatusEvent } from "./monday/webhook.ts";
 export { MondayApiError, MONDAY_API_URL, MONDAY_API_VERSION } from "./monday/client.ts";
+
+export {
+  basecampTodos,
+  basecampTodoUrl,
+  getBasecampTodo,
+  parseBasecampTodoUrl,
+  setBasecampTodoCompleted,
+  type BasecampResult,
+  type BasecampTodoRef,
+  type BasecampTodosOptions,
+} from "./basecamp/todos.ts";
+export { basecamp, type BasecampCatalog, type BasecampCatalogOptions, type BasecampProject, type BasecampWebhookInfo } from "./basecamp/catalog.ts";
+export {
+  basecampApp,
+  basecampAuthorization,
+  BASECAMP_LAUNCHPAD_URL,
+  type BasecampAccount,
+  type BasecampAppOptions,
+  type BasecampAuthorization,
+} from "./basecamp/oauth.ts";
+export { BASECAMP_WEBHOOK_TYPES, basecampTodoEvent } from "./basecamp/webhook.ts";
+export { BasecampApiError, BASECAMP_API_URL, BASECAMP_APP_URL, BASECAMP_USER_AGENT } from "./basecamp/client.ts";
 
 export {
   oauth2Client,

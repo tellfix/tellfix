@@ -8,6 +8,9 @@ import {
   TRELLO_INSTALL_NOTICE,
   ASANA_INSTALL_NOTICE,
   MONDAY_INSTALL_NOTICE,
+  BASECAMP_INSTALL_NOTICE,
+  basecampFeatureTodolist,
+  basecampInstallResult,
   NOTION_INSTALL_NOTICE,
   notionInstallResult,
   notionSuggestedMapping,
@@ -733,6 +736,29 @@ describe("Monday.com setup", () => {
     expect(mondaySuggestedStatus(column([{ id: 1, name: "Done" }, { id: 4, name: "To do" }]))).toEqual({ doneId: 1, openId: 4 });
     expect(mondaySuggestedStatus(column([{ id: 3, name: "Waiting" }]))).toEqual({ doneId: null, openId: 3 });
     expect(mondaySuggestedStatus(undefined)).toEqual({ doneId: null, openId: null });
+  });
+});
+
+describe("Basecamp setup", () => {
+  it("says a report was sent to Basecamp, linking the to-do", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "basecamp", externalId: "3001", url: "https://3.basecamp.com/999/buckets/20/todos/3001" }),
+    ).toEqual({ text: "Sent to Basecamp", tone: "ok", href: "https://3.basecamp.com/999/buckets/20/todos/3001" });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(basecampInstallResult(new URLSearchParams("basecamp=connected"))).toBe("connected");
+    expect(basecampInstallResult(new URLSearchParams("basecamp=no_account"))).toBe("no_account");
+    expect(basecampInstallResult(new URLSearchParams("basecamp=other"))).toBeNull();
+    expect(basecampInstallResult(new URLSearchParams("monday=connected"))).toBeNull();
+    expect(BASECAMP_INSTALL_NOTICE.no_account.text).toContain("Basecamp 4");
+    expect(BASECAMP_INSTALL_NOTICE.error.error).toBe(true);
+    expect(BASECAMP_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a to-do list for feature requests by its name", () => {
+    expect(basecampFeatureTodolist([{ id: "1", name: "Bugs" }, { id: "2", name: "Feature ideas" }])?.id).toBe("2");
+    expect(basecampFeatureTodolist([{ id: "1", name: "Bugs" }])).toBeUndefined();
   });
 });
 

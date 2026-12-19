@@ -4,7 +4,7 @@ import { isRecord } from "./github/client.ts";
 
 // The OAuth 2.0 authorization code grant with PKCE and refresh tokens, as
 // tools with short-lived access tokens use it (Trello through Atlassian,
-// Asana, Notion and monday.com). Each tool gives its endpoints, scopes and
+// Asana, Notion, monday.com and Basecamp). Each tool gives its endpoints, scopes and
 // whether its token endpoint takes JSON or a form; the rest is the same.
 
 const TIMEOUT_MS = 15_000;
@@ -35,6 +35,9 @@ export interface OAuth2ClientOptions {
   keepDetails?: boolean;
   /** What a token's lifetime is when the endpoint doesn't say (`expires_in`), in seconds. An hour unless set. */
   defaultExpiresIn?: number;
+  /** Whether a refusal means the grant itself is dead, for a tool whose token
+   *  endpoint doesn't say `invalid_grant` (`OAuth2Error.rejected`). */
+  rejects?: (refusal: { status: number; code: string }) => boolean;
   /** The tool's name, for messages. */
   name: string;
   fetch?: FetchLike;
@@ -64,14 +67,17 @@ export interface OAuth2Tokens {
 export class OAuth2Error extends Error {
   readonly status: number;
   readonly code: string;
-  constructor(status: number, code: string, message: string) {
+  readonly #rejected: boolean | undefined;
+  /** `rejected` overrides the reading of `code`, for a tool that words a dead grant its own way. */
+  constructor(status: number, code: string, message: string, rejected?: boolean) {
     super(message);
     this.name = "OAuth2Error";
     this.status = status;
     this.code = code;
+    this.#rejected = rejected;
   }
   get rejected(): boolean {
-    return this.code === "invalid_grant";
+    return this.#rejected ?? this.code === "invalid_grant";
   }
 }
 
@@ -119,7 +125,8 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
     if (!res.ok || !access) {
       const code = str(b.error) ?? "";
       const description = str(b.error_description) ?? str(b.message);
-      throw new OAuth2Error(res.status, code, description || code || `${options.name} sign-in answered HTTP ${res.status}`);
+      const rejected = options.rejects?.({ status: res.status, code });
+      throw new OAuth2Error(res.status, code, description || code || `${options.name} sign-in answered HTTP ${res.status}`, rejected);
     }
     const refresh = str(b.refresh_token) ?? previous;
     if (!refresh) throw new OAuth2Error(res.status, "no_refresh_token", `${options.name} returned no refresh token`);

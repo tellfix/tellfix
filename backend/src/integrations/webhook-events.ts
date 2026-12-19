@@ -44,7 +44,8 @@ export type ChangeActor =
   | { type: "trello" }
   | { type: "asana" }
   | { type: "notion" }
-  | { type: "monday" };
+  | { type: "monday" }
+  | { type: "basecamp" };
 
 /** A report's status as it was, and the report after the change. */
 export interface IssueStatusMove {
@@ -249,6 +250,7 @@ async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActo
   if (actor.type === "asana") return { type: "asana", id: null, name: "Asana" };
   if (actor.type === "notion") return { type: "notion", id: null, name: "Notion" };
   if (actor.type === "monday") return { type: "monday", id: null, name: "Monday.com" };
+  if (actor.type === "basecamp") return { type: "basecamp", id: null, name: "Basecamp" };
   if (!actor.id) return { type: "user", id: null, name: null };
   try {
     const user = await deps.store.auth?.adapter().getUser?.(actor.id);

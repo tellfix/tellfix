@@ -162,4 +162,8 @@ export const testEnv: Record<string, string> = {
   MONDAY_CLIENT_ID: "monday-test-client",
   MONDAY_CLIENT_SECRET: "monday-client-secret-test",
   MONDAY_SIGNING_SECRET: "monday-signing-secret-test",
+
+  // A Basecamp (Launchpad) app, against a stubbed fetch (test/basecamp-fake.ts).
+  BASECAMP_CLIENT_ID: "basecamp-test-client",
+  BASECAMP_CLIENT_SECRET: "basecamp-client-secret-test",
 };

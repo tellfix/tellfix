@@ -24,7 +24,7 @@ const STATUSES: readonly IssueStatus[] = ["new", "open", "in_progress", "resolve
 const KINDS: readonly IssueKind[] = ["bug", "feature"];
 const PRIORITIES: readonly IssuePriority[] = ["none", "low", "medium", "high", "urgent"];
 const CLOSE_REASONS: readonly IssueCloseReason[] = ["wont_fix", "duplicate", "not_reproducible", "spam"];
-const PROVIDERS = ["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "monday"] as const;
+const PROVIDERS = ["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "monday", "basecamp"] as const;
 /** The API's limit on one bulk edit. */
 const MAX_BULK = 100;
 const DEFAULT_LIMIT = 30;

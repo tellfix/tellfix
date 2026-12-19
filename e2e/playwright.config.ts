@@ -10,6 +10,9 @@ import {
   FAKE_TRELLO_PORT,
   FAKE_TRELLO_URL,
   FAKE_ASANA_APP,
+  FAKE_BASECAMP_APP,
+  FAKE_BASECAMP_PORT,
+  FAKE_BASECAMP_URL,
   FAKE_ASANA_PORT,
   FAKE_ASANA_URL,
   FAKE_NOTION_APP,
@@ -141,6 +144,20 @@ export default defineConfig({
         FAKE_ASANA_CLIENT_SECRET: FAKE_ASANA_APP.clientSecret,
         // Under a minute: every call the backend makes refreshes the token first.
         FAKE_ASANA_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-basecamp.ts",
+      cwd: "../backend",
+      url: `${FAKE_BASECAMP_URL}/apps`,
+      env: {
+        FAKE_BASECAMP_PORT: String(FAKE_BASECAMP_PORT),
+        FAKE_BASECAMP_CLIENT_ID: FAKE_BASECAMP_APP.clientId,
+        FAKE_BASECAMP_CLIENT_SECRET: FAKE_BASECAMP_APP.clientSecret,
+        // Under a minute: every call the backend makes refreshes the token first.
+        FAKE_BASECAMP_TOKEN_TTL: "30",
       },
       reuseExistingServer: false,
       timeout: 60_000,

@@ -65,6 +65,7 @@ accounts let past the paywall without a subscription).
 | Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
 | Monday.com destinations | `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET`, `MONDAY_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Basecamp destinations | `BASECAMP_CLIENT_ID`, `BASECAMP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -431,6 +432,67 @@ monday retries a failed event every minute for 30 minutes.
 `MONDAY_SIGNING_SECRET=fake-monday-signing-secret`. Its board pages change an
 item's status (and send the signed event), its "Revoke access" page is at
 `http://localhost:8804/apps`, and `FAKE_MONDAY_TOKEN_TTL=30` makes every call
+refresh the token first.
+
+## Basecamp
+
+A Team connects Basecamp by approving your Launchpad app (Settings →
+Destinations → Connect Basecamp), and each project then files every new report
+as a to-do in the Basecamp 4 account, project and to-do list it picks, with
+feature requests in another list if you like. Only Basecamp 4 accounts
+(Launchpad's product `bc3`) are offered: Basecamp 2 and Basecamp Classic
+aren't supported. The to-do's title is the report's, and its description is
+the report in Basecamp's rich text (`div`, `br`, `strong`, links, lists,
+`blockquote` and `pre`). The screenshot (or the highlighted crop) is uploaded
+to the account first (`POST /attachments.json`) and placed in the description
+with `<bc-attachment sgid="…">`; if it won't upload, or Basecamp won't take the
+to-do with it, the description links the screenshot instead.
+
+Launchpad's OAuth 2.0 has no scopes and no PKCE. Tellfix keeps the access and
+refresh tokens sealed together with `INTEGRATIONS_ENCRYPTION_KEY` (above).
+Access tokens last two weeks and are refreshed when they run out
+(`grant_type=refresh_token`; Launchpad still takes the older `type=refresh` but
+no longer recommends it). Refresh tokens can lapse or be revoked: when
+Launchpad refuses one, or Basecamp rejects the token, deliveries stop and the
+dashboard asks to connect again; reconnecting keeps what was picked. Every
+request sends `User-Agent: Tellfix (https://tellfix.app/support)`, as Basecamp
+requires, and a 429 with a short `Retry-After` is waited out and retried.
+Without both `BASECAMP_CLIENT_ID` and `BASECAMP_CLIENT_SECRET` the dashboard
+says Basecamp isn't set up.
+
+To set it up:
+
+1. Register an integration at <https://launchpad.37signals.com/integrations>
+   with the redirect URI `<PUBLIC_API_URL>/api/integrations/basecamp/callback`.
+2. Copy its client id and client secret into `BASECAMP_CLIENT_ID` and
+   `BASECAMP_CLIENT_SECRET` on the backend, and deploy.
+
+Status syncs both ways while "Mark to-dos and reports done, and not done, on
+both sides" is on: resolving or closing a report completes its to-do, and
+reopening it uncompletes the to-do. For the way back, saving the destination
+adds one webhook to the Basecamp project, for to-dos (`types: ["Todo"]`), and
+`todo_completed` and `todo_uncompleted` events move the report. Basecamp signs
+nothing, so the webhook's address,
+`<PUBLIC_API_URL>/webhooks/basecamp/<connection id>/<project id>/<key>`, ends
+in 32 random bytes made for it, of which Tellfix keeps only the SHA-256; any
+other address is answered 404. Tellfix also reads the to-do back from
+Basecamp before it changes a report, so a forged, late or repeated event
+changes nothing, and a change Tellfix made isn't bounced back. Basecamp only
+delivers to HTTPS addresses and follows no redirects, so `PUBLIC_API_URL` must
+be reachable from Basecamp over HTTPS; without that the destination still
+saves, without the webhook. Basecamp retries a failed delivery up to ten
+times, then turns the webhook off; saving the destination again makes a new
+one. Changing the project, turning sync off, removing the destination,
+deleting the project or disconnecting Basecamp deletes the webhook.
+
+`BASECAMP_URL` points the backend at another Basecamp (default: Launchpad at
+`https://launchpad.37signals.com`, the API at `https://3.basecampapi.com` and
+to-dos at `https://3.basecamp.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:basecamp`, then
+`BASECAMP_URL=http://localhost:8805`, `BASECAMP_CLIENT_ID=fake-basecamp-client`
+and `BASECAMP_CLIENT_SECRET=fake-basecamp-secret`. Its to-do pages complete
+and uncomplete a to-do (and send the event), its "Revoke access" page is at
+`http://localhost:8805/apps`, and `FAKE_BASECAMP_TOKEN_TTL=30` makes every call
 refresh the token first.
 
 ## Slack

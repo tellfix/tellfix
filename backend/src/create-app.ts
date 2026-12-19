@@ -35,6 +35,7 @@ import { cliRoute, tokensRoute } from "./routes/tokens.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
   asanaWebhook,
+  basecampWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
@@ -107,6 +108,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", asanaWebhook);
     app.route("/webhooks", notionWebhook);
     app.route("/webhooks", mondayWebhook);
+    app.route("/webhooks", basecampWebhook);
   }
 
   const { auth } = deps;

@@ -7,7 +7,7 @@ import { useDestinationData } from "./use-destination-data";
 import { usePageRestore } from "./use-page-restore";
 
 /** The tools connected by leaving for their own screen and coming back. */
-type InstallProvider = "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday";
+type InstallProvider = "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday" | "basecamp";
 
 interface InstallCard<P extends InstallProvider, N> {
   /** The install round-trip's outcome, until something is done about it. */

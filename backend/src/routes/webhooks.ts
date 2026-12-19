@@ -10,6 +10,8 @@ import {
   mondayItemUrl,
   mondayStatusEvent,
   verifyMondayJwt,
+  basecampTodoEvent,
+  basecampTodoUrl,
   clickupTaskEvent,
   clickupTaskUrl,
   shortcutStoriesMoved,
@@ -39,6 +41,8 @@ import { appUrlOf as notionAppUrlOf } from "../integrations/notion.ts";
 import { pullStatusFromNotion } from "../integrations/notion-sync.ts";
 import { appUrlOf as mondayAppUrlOf } from "../integrations/monday.ts";
 import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
+import { appUrlOf as basecampAppUrlOf, webhookKeyMatches } from "../integrations/basecamp.ts";
+import { pullStatusFromBasecamp } from "../integrations/basecamp-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -728,6 +732,59 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
       console.error(`[webhooks] failed to sync asana task ${taskId}'s status:`, err);
       return c.json({ error: "Processing failed" }, 500);
     }
+  }
+  return c.json({ received: true });
+});
+
+// A Basecamp destination's webhook, on its project: the path names the
+// connection, the project, and the webhook's key. Basecamp signs nothing, so
+// the key is what proves the event came through that webhook: 32 random
+// bytes made for it, of which the destination keeps only the SHA-256. A key
+// the project's Basecamp destination doesn't keep (a replaced webhook, a
+// destination changed or gone, a guess) is answered 404; Basecamp retries a
+// few times, then turns that webhook off. An event only says which to-do to
+// look at: a to-do Tellfix filed being completed or uncompleted moves its
+// report to the side the to-do is on now, read back from Basecamp
+// (integrations/basecamp-sync.ts). Other events, and events for another
+// project, are answered 200 and change nothing. Nothing is recorded: a
+// change is applied as the to-do is when it is read, so one handled twice
+// changes nothing.
+export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/:projectId/:key", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.basecamp;
+  if (!settings) {
+    console.error("[webhooks] Basecamp isn't set up (BASECAMP_CLIENT_ID, BASECAMP_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const { connectionId, projectId, key } = c.req.param();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "basecamp",
+  );
+  const config = target?.destination.provider === "basecamp" ? target.destination.config : null;
+  if (!target || !config || target.connection.id !== connectionId || !webhookKeyMatches(key, config.webhook?.keyHash)) {
+    return c.json({ error: "Unknown webhook" }, 404);
+  }
+  let payload: unknown;
+  try {
+    payload = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const event = basecampTodoEvent(payload);
+  if (!event || event.projectId !== config.project.id) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromBasecamp(deps, {
+      connectionId,
+      todoUrl: basecampTodoUrl(config.account.id, event.projectId, event.todoId, basecampAppUrlOf(settings)),
+    });
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "basecamp"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "basecamp" }));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync Basecamp to-do ${event.todoId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
   }
   return c.json({ received: true });
 });

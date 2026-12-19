@@ -217,6 +217,10 @@ export function toDestination(row: DestinationRow): ProjectDestination {
   if (out.provider === "asana" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
   }
+  // A Basecamp webhook's key hash stays in the backend too.
+  if (out.provider === "basecamp" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
   return out;
 }
 
