@@ -58,7 +58,7 @@ test("a dashboard over a backend without triage, features or trackers shows only
 
   await test.step("no API tokens: the account menu has none, and the CLI's link goes home", async () => {
     await page.getByRole("button", { name: "Account menu" }).click();
-    await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Log out" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "API tokens" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await page.goto("/cli?code=WDJB-MJHT");

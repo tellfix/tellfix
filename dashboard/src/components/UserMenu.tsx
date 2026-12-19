@@ -90,7 +90,7 @@ export function UserMenu() {
         )}
         <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
           <LogOut />
-          Sign out
+          Log out
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

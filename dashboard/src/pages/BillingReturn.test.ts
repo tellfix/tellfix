@@ -60,8 +60,8 @@ async function renderReturn(initialEntry = "/billing/return") {
   return host;
 }
 
-function findSignOutButton(host: HTMLElement): HTMLButtonElement | undefined {
-  return Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Sign out");
+function findLogOutButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Log out");
 }
 
 function hasProjectsLink(host: HTMLElement): boolean {
@@ -71,7 +71,7 @@ function hasProjectsLink(host: HTMLElement): boolean {
 }
 
 describe("BillingReturn page", () => {
-  it("renders waiting phase inside BillingShell with role=status, email, and Sign out", async () => {
+  it("renders waiting phase inside BillingShell with role=status, email, and Log out", async () => {
     getBillingStateMock.mockImplementation(() => new Promise(() => {}));
     const host = await renderReturn();
 
@@ -81,16 +81,16 @@ describe("BillingReturn page", () => {
     expect(status?.textContent).toContain("Confirming your payment");
     expect(status?.textContent).toContain("This usually takes a couple of seconds.");
 
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 
-  it("renders active phase inside BillingShell with Projects link, email, and Sign out", async () => {
+  it("renders active phase inside BillingShell with Projects link, email, and Log out", async () => {
     getBillingStateMock.mockResolvedValue({
       subscription: null,
       exempt: false,
@@ -101,11 +101,11 @@ describe("BillingReturn page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(true);
-    expect(findSignOutButton(host)).toBeDefined();
+    expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("You’re in. Taking you to your projects…");
   });
 
-  it("renders slow phase inside BillingShell with Check again, email, and Sign out", async () => {
+  it("renders slow phase inside BillingShell with Check again, email, and Log out", async () => {
     let now = 1_000;
     vi.spyOn(Date, "now").mockImplementation(() => {
       const current = now;
@@ -134,10 +134,10 @@ describe("BillingReturn page", () => {
     // /billing would offer a second checkout for a payment that went through.
     expect(host.querySelector('main a[href="/billing"]')).toBeNull();
 
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
@@ -151,7 +151,7 @@ describe("BillingReturn page", () => {
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Confirming your payment");
   });
 
-  it("renders failed phase inside BillingShell with email and Sign out without Projects link", async () => {
+  it("renders failed phase inside BillingShell with email and Log out without Projects link", async () => {
     const host = await renderReturn("/billing/return?status=failed");
 
     expect(host.textContent).toContain("dev@tellfix.io");
@@ -159,10 +159,10 @@ describe("BillingReturn page", () => {
     expect(host.textContent).toContain("Payment didn’t go through");
     expect(getBillingStateMock).not.toHaveBeenCalled();
 
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);

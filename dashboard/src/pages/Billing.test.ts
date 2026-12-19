@@ -67,8 +67,8 @@ async function renderBilling(initialEntry = "/billing") {
   return host;
 }
 
-function findSignOutButton(host: HTMLElement): HTMLButtonElement | undefined {
-  return Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Sign out");
+function findLogOutButton(host: HTMLElement): HTMLButtonElement | undefined {
+  return Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Log out");
 }
 
 function hasProjectsLink(host: HTMLElement): boolean {
@@ -89,8 +89,8 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(false);
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     expect(host.textContent).toContain("Choose a plan");
     expect(host.textContent).toContain("Unlimited projects, seats and pageviews included.");
     expect(host.textContent).toContain("We never drop your users");
@@ -100,45 +100,45 @@ describe("Billing page", () => {
     expect(host.textContent).not.toContain("Update payment method");
 
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 
-  it("shows account header with email and Sign out while loading without Projects link", async () => {
+  it("shows account header with email and Log out while loading without Projects link", async () => {
     getBillingStateMock.mockImplementation(() => new Promise(() => {}));
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Loading");
     expect(hasProjectsLink(host)).toBe(false);
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 
-  it("shows account header with email and Sign out when loading billing state fails", async () => {
+  it("shows account header with email and Log out when loading billing state fails", async () => {
     getBillingStateMock.mockRejectedValue(new Error("Network down"));
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Network down");
     expect(hasProjectsLink(host)).toBe(false);
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 
-  it("shows account header with email and Sign out during auto-checkout without Projects link", async () => {
+  it("shows account header with email and Log out during auto-checkout without Projects link", async () => {
     getBillingStateMock.mockResolvedValue({
       subscription: null,
       exempt: false,
@@ -151,7 +151,7 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Taking you to checkout for Pro");
     expect(hasProjectsLink(host)).toBe(false);
-    expect(findSignOutButton(host)).toBeDefined();
+    expect(findLogOutButton(host)).toBeDefined();
   });
 
   it("shows plain-language payment-failed copy and portal action for on_hold subscriptions", async () => {
@@ -175,8 +175,8 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(false);
-    const signOutBtn = findSignOutButton(host);
-    expect(signOutBtn).toBeDefined();
+    const logOutBtn = findLogOutButton(host);
+    expect(logOutBtn).toBeDefined();
     expect(host.textContent).toContain("Your payment didn't go through");
     expect(host.textContent).toContain("Your last payment did not go through.");
     expect(host.textContent).toContain("Update your payment method");
@@ -197,13 +197,13 @@ describe("Billing page", () => {
     expect(openBillingPortalMock).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      signOutBtn?.click();
+      logOutBtn?.click();
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
   });
 
-  it("shows account header with email and Sign out for cancelled lapsed subscriptions without Projects link", async () => {
+  it("shows account header with email and Log out for cancelled lapsed subscriptions without Projects link", async () => {
     getBillingStateMock.mockResolvedValue({
       subscription: {
         plan: "pro",
@@ -223,7 +223,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(false);
-    expect(findSignOutButton(host)).toBeDefined();
+    expect(findLogOutButton(host)).toBeDefined();
   });
 
   it("shows Complimentary access without comped jargon for exempt accounts", async () => {
@@ -232,7 +232,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(true);
-    expect(findSignOutButton(host)).toBeDefined();
+    expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Complimentary access");
     expect(host.textContent?.toLowerCase()).not.toContain("comped");
   });
@@ -258,8 +258,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(true);
-    expect(host.textContent).toContain("Sign out");
-    expect(host.textContent).not.toContain("Log out");
+    expect(host.textContent).toContain("Log out");
     expect(host.textContent).toContain("Pro · Monthly");
     expect(host.textContent).toContain("$19 / month · Current period ends Jan 15, 2027 · Active");
     expect(host.textContent).toContain("1,140 / 1,000 tickets");
@@ -320,7 +319,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(hasProjectsLink(host)).toBe(true);
-    expect(findSignOutButton(host)).toBeDefined();
+    expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Covered by your team");
     expect(host.textContent).toContain("Back to your projects");
     expect(host.textContent).not.toContain("Choose a plan");
