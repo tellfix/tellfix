@@ -16,7 +16,7 @@ export const OPEN_STATUSES: readonly IssueStatus[] = ["new", "open", "in_progres
 export const CANDIDATE_LIMIT = 200;
 
 /** The score at which two reports count as similar. */
-export const SIMILAR_THRESHOLD = 0.5;
+const SIMILAR_THRESHOLD = 0.5;
 
 // What each signal adds to the score. No one alone reaches the threshold:
 // two reports on the same page, or with the same words on different pages,
@@ -29,7 +29,7 @@ type Comparable = Pick<
 >;
 
 /** What a report is compared by, worked out once per report. */
-export interface Fingerprint {
+interface Fingerprint {
   id: string;
   kind: IssueRecord["kind"];
   page: string | null;
@@ -41,13 +41,13 @@ export interface Fingerprint {
   embedding: readonly number[] | null;
 }
 
-export interface Similarity {
+interface Similarity {
   score: number;
   reasons: SimilarityReason[];
 }
 
 /** What a report says, typed or spoken. */
-export function saidOf(row: Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript">): string {
+function saidOf(row: Pick<IssueRecord, "text" | "audioTranscript" | "videoTranscript">): string {
   return [row.text, row.audioTranscript, row.videoTranscript]
     .map((part) => part?.trim())
     .filter(Boolean)
@@ -198,7 +198,7 @@ export function compare(a: Fingerprint, b: Fingerprint): Similarity {
   return { score: Math.round(Math.min(1, score) * 100) / 100, reasons };
 }
 
-export interface SimilarMatch<R> extends Similarity {
+interface SimilarMatch<R> extends Similarity {
   row: R;
 }
 

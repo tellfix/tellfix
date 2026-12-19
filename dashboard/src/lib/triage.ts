@@ -142,6 +142,66 @@ export function undoPatch(
   return undo;
 }
 
+/** Max issues accepted by a single PATCH /api/issues call. */
+export const TRIAGE_BATCH_LIMIT = 100;
+
+export type TriageSnapshot = Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">;
+
+/** Splits `ids` into chunks of at most `size` (defaults to `TRIAGE_BATCH_LIMIT`). */
+export function chunkIds(ids: readonly string[], size = TRIAGE_BATCH_LIMIT): string[][] {
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) {
+    chunks.push(ids.slice(i, i + size));
+  }
+  return chunks;
+}
+
+/**
+ * Computes `undoPatch(before, patch)` for each issue, groups IDs that share an
+ * identical inverse patch, and splits each group into chunks of up to `batchSize`.
+ */
+export function groupUndoPatches(
+  snapshots: ReadonlyArray<{ id: string; before: TriageSnapshot }>,
+  patch: IssueTriagePatch,
+  batchSize = TRIAGE_BATCH_LIMIT,
+): Array<{ ids: string[]; patch: IssueTriagePatch }> {
+  const byKey = new Map<string, { ids: string[]; patch: IssueTriagePatch }>();
+  for (const { id, before } of snapshots) {
+    const inverse = undoPatch(before, patch);
+    const key = JSON.stringify([
+      inverse.status ?? null,
+      inverse.priority ?? null,
+      inverse.closeReason ?? null,
+      inverse.duplicateOf === undefined ? "__undef__" : inverse.duplicateOf,
+    ]);
+    const existing = byKey.get(key);
+    if (existing) existing.ids.push(id);
+    else byKey.set(key, { ids: [id], patch: inverse });
+  }
+  const batches: Array<{ ids: string[]; patch: IssueTriagePatch }> = [];
+  for (const group of byKey.values()) {
+    for (const ids of chunkIds(group.ids, batchSize)) {
+      batches.push({ ids, patch: group.patch });
+    }
+  }
+  return batches;
+}
+
+/** Concise confirmation copy for a bulk triage toast. */
+export function describeBulkPatch(count: number, patch: IssueTriagePatch): string {
+  const target = count === 1 ? "1 report" : `${count} reports`;
+  if (patch.status !== undefined) {
+    if (patch.status === "closed" && patch.closeReason) {
+      return `Closed ${target} as ${closeReasonLabel(patch.closeReason)}`;
+    }
+    return `Marked ${target} as ${statusLabel(patch.status)}`;
+  }
+  if (patch.priority !== undefined) {
+    return `Set priority to ${priorityLabel(patch.priority)} for ${target}`;
+  }
+  return `Updated ${target}`;
+}
+
 /** One activity line, e.g. "Ada changed status from New to Resolved" or
  *  "Ada set the close reason to Duplicate". */
 export function describeEvent(event: IssueEvent): string {
