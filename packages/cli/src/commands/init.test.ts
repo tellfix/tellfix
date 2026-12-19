@@ -20,6 +20,10 @@ function project(id: string, name: string, key: Project["key"]): Project {
     team: { id: "t1", name: "Acme", role: "owner" },
     createdAt: "2026-11-01T09:00:00.000Z",
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    teamAlertEmails: [],
   };
 }
 

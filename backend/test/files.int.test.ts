@@ -22,8 +22,24 @@ describe("GET /api/files/*", () => {
     });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("accept-ranges")).toBe("bytes");
+    expect(res.headers.get("content-length")).toBe(String(PNG.byteLength));
     const bytes = new Uint8Array(await res.arrayBuffer());
     expect(Array.from(bytes.subarray(0, 4))).toEqual([0x89, 0x50, 0x4e, 0x47]);
+
+    const partial = await app.request(`/api/files/${key}`, {
+      headers: { cookie: await authCookie(me.id), range: "bytes=1-3" },
+    });
+    expect(partial.status).toBe(206);
+    expect(partial.headers.get("content-range")).toBe(`bytes 1-3/${PNG.byteLength}`);
+    expect(partial.headers.get("content-length")).toBe("3");
+    expect(Array.from(new Uint8Array(await partial.arrayBuffer()))).toEqual([0x50, 0x4e, 0x47]);
+
+    const oob = await app.request(`/api/files/${key}`, {
+      headers: { cookie: await authCookie(me.id), range: "bytes=99-" },
+    });
+    expect(oob.status).toBe(416);
+    expect(oob.headers.get("content-range")).toBe(`bytes */${PNG.byteLength}`);
   });
 
   it("404s a file under another user's project", async () => {
