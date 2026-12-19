@@ -1,9 +1,10 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CapturedMetadata } from "@tellfix/shared";
-import { afterEach, describe, expect, it } from "vitest";
+import { toast } from "sonner";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { IssueTrail } from "./IssueTrail";
+import { IssueTrail, type IssueTrailProps } from "./IssueTrail";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -11,11 +12,12 @@ const roots: Root[] = [];
 afterEach(() => {
   act(() => roots.splice(0).forEach((r) => r.unmount()));
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
 });
 
 const T0 = 1_765_000_000_000;
 
-function render(over: Partial<CapturedMetadata>) {
+function render(over: Partial<CapturedMetadata>, props: Omit<IssueTrailProps, "metadata"> = {}) {
   const metadata: CapturedMetadata = {
     url: "https://shop.test/checkout",
     title: "Checkout",
@@ -30,7 +32,7 @@ function render(over: Partial<CapturedMetadata>) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(IssueTrail, { metadata })));
+  act(() => root.render(createElement(IssueTrail, { metadata, ...props })));
   return host;
 }
 
@@ -40,23 +42,161 @@ describe("IssueTrail", () => {
       consoleErrors: ["TypeError: total is undefined"],
       console: [
         { at: T0, level: "warn", text: "Stock is low", repeats: 3 },
-        { at: T0 + 1, level: "error", text: "TypeError: total is undefined" },
+        { at: T0 + 2_000, level: "error", text: "TypeError: total is undefined" },
       ],
       requests: [
-        { at: T0, method: "GET", url: "https://shop.test/api/cart", status: 200, ms: 40 },
-        { at: T0 + 1, method: "POST", url: "https://shop.test/api/pay", status: 500, ms: 1200 },
+        { at: T0 + 1_000, method: "GET", url: "https://shop.test/api/cart", status: 200, ms: 40 },
+        { at: T0 + 3_000, method: "POST", url: "https://shop.test/api/pay", status: 500, ms: 1200 },
       ],
     });
     const text = host.textContent ?? "";
-    expect(text).toContain("Console errors · 1");
-    expect(text).toContain("Console warnings · 1");
+    expect(text).toContain("Trail");
+    expect(text).toContain("Errors · 1");
+    expect(text).toContain("Failed · 1");
     expect(text).toContain("Stock is low ×3");
-    expect(text).toContain("Requests · 2 · 1 failed");
 
     const rows = [...host.querySelectorAll("li[title]")];
-    expect(rows.map((row) => row.textContent)).toEqual(["GET/api/cart200 · 40 ms", "POST/api/pay500 · 1.2 s"]);
-    // only the failed request's outcome is red
-    expect(rows.map((row) => row.querySelector(".text-error")?.textContent ?? null)).toEqual([null, "500 · 1.2 s"]);
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "GET /api/cart200 · 40 ms",
+      "POST /api/pay500 · 1.2 s",
+    ]);
+    // only the failed request is red
+    expect(rows.map((row) => row.querySelectorAll(".text-error").length > 0)).toEqual([false, true]);
+  });
+
+  it("shows relative clocks (including negative pre-record clocks), highlights active row, and seeks on click", () => {
+    const sought: number[] = [];
+    const host = render(
+      {
+        console: [{ at: T0 + 14_000, level: "error", text: "TypeError: undefined" }],
+        requests: [
+          { at: T0 - 3_000, method: "GET", url: "https://shop.test/api/boot", status: 200, ms: 20 },
+          { at: T0 + 14_000, method: "POST", url: "https://shop.test/api/checkout", status: 500, ms: 1200 },
+        ],
+      },
+      { replayStart: T0, replayTime: 14_000, onSeek: (at) => sought.push(at) },
+    );
+
+    expect(host.textContent).toContain("-0:03");
+    expect(host.textContent).toContain("0:14");
+
+    // Latest row at or before replayStart + 14_000 is highlighted
+    const activeItems = host.querySelectorAll('li[data-active="true"]');
+    expect(activeItems).toHaveLength(1);
+    expect(activeItems[0]?.textContent).toContain("POST /api/checkout");
+
+    // Clicking pre-record row passes its epoch `at` to onSeek
+    const buttons = [...host.querySelectorAll("li button")];
+    act(() => (buttons[0] as HTMLButtonElement).click());
+    expect(sought[0]).toBe(T0 - 3_000);
+  });
+
+  it("filters by keyword search and Errors/Failed tabs", () => {
+    const host = render({
+      console: [
+        { at: T0 + 1_000, level: "warn", text: "Stock low" },
+        { at: T0 + 2_000, level: "error", text: "Promo failed" },
+      ],
+      requests: [
+        { at: T0 + 3_000, method: "GET", url: "https://shop.test/api/cart", status: 200, ms: 40 },
+        { at: T0 + 4_000, method: "POST", url: "https://shop.test/api/checkout", status: 500, ms: 1200 },
+      ],
+    });
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    act(() => tabs.find((t) => t.textContent?.startsWith("Failed"))?.click());
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).toContain("POST /api/checkout");
+
+    act(() => tabs.find((t) => t.textContent?.startsWith("Errors"))?.click());
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).toContain("Promo failed");
+
+    act(() => tabs.find((t) => t.textContent === "All")?.click());
+    expect(host.querySelectorAll("li")).toHaveLength(4);
+
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+    expect(search).not.toBeNull();
+    act(() => {
+      if (!search) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "cart");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.textContent).toContain("/api/cart");
+  });
+
+  it("expands request inline details (Headers, Request, Response) and copies redacted cURL", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    const host = render({
+      requests: [
+        {
+          at: T0 + 14_000,
+          method: "POST",
+          url: "https://shop.test/api/checkout?token=redacted",
+          status: 500,
+          ms: 1200,
+          requestHeaders: { authorization: "redacted", "content-type": "application/json" },
+          responseHeaders: { "content-type": "application/json", "x-request-id": "req_9f82a1c4" },
+          requestBody: '{"promoCode":"SAVE20"}',
+          responseBody: '{"error":"Promo validation failed","code":"PROMO_EXPIRED","token":"redacted"}',
+        },
+      ],
+    });
+
+    const rowBtn = host.querySelector<HTMLButtonElement>("li[title] > button");
+    act(() => rowBtn?.click());
+
+    // Default tab is Response when responseBody is present
+    expect(host.textContent).toContain("Promo validation failed");
+    expect(host.textContent).toContain("PROMO_EXPIRED");
+    expect(host.textContent).toContain('"token": "redacted"');
+
+    // Switch to Request tab
+    const detailTabs = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Request details"] [role="tab"]')];
+    act(() => detailTabs.find((t) => t.textContent === "Request")?.click());
+    expect(host.textContent).toContain('"promoCode": "SAVE20"');
+
+    // Switch to Headers tab
+    act(() => detailTabs.find((t) => t.textContent === "Headers")?.click());
+    expect(host.textContent).toContain('"authorization": "redacted"');
+    expect(host.textContent).toContain('"x-request-id": "req_9f82a1c4"');
+
+    // Copy as cURL
+    const copyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent === "Copy as cURL",
+    );
+    expect(copyBtn).toBeDefined();
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith(
+      `curl -X POST 'https://shop.test/api/checkout?token=redacted' -H 'authorization: redacted' -H 'content-type: application/json' --data-raw '{"promoCode":"SAVE20"}'`,
+    );
+    expect(copyBtn?.textContent).toBe("Copied");
+  });
+
+  it("says so when the clipboard refuses the cURL", async () => {
+    const writeText = vi.fn(() => Promise.reject(new DOMException("denied", "NotAllowedError")));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const error = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const host = render({
+      requests: [
+        { at: T0, method: "POST", url: "https://shop.test/api/pay", status: 500, requestBody: "{}", responseBody: "{}" },
+      ],
+    });
+    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
+    const copyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Copy as cURL");
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(error).toHaveBeenCalledWith("Couldn't copy to the clipboard");
+    expect(copyBtn?.textContent).toBe("Copy as cURL");
   });
 
   it("shows an older report's console errors as before, and nothing else", () => {

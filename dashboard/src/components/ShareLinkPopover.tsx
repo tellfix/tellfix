@@ -53,9 +53,10 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Load current share state when the popover opens.
+  // Load the share's state each time the popover opens: a teammate may have
+  // revoked or replaced the link, or it may have expired, since last time.
   useEffect(() => {
-    if (!open || loaded) return;
+    if (!open) return;
     let cancelled = false;
     api
       .getIssueShare(issueId)
@@ -82,7 +83,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [open, loaded, issueId]);
+  }, [open, issueId]);
 
   // Close on Escape or click outside (ignoring Radix Select portal clicks).
   useEffect(() => {
@@ -254,7 +255,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs text-emphasis">Include reporter details</p>
-                <p className="text-xs text-muted">Hidden by default for privacy.</p>
+                <p className="text-xs text-muted">Their identity, custom fields, and request headers and bodies. Hidden by default.</p>
               </div>
               <button
                 type="button"

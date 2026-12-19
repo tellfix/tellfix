@@ -7,7 +7,7 @@ export const ALL_MODULES: readonly BackendModule[] = ["teams", "triage", "featur
 
 // Parts that came after `/api/me` began listing them: a backend that doesn't
 // say can't have these, so they are known but not assumed.
-const LATER_MODULES: readonly BackendModule[] = ["tokens", "reviewLinks", "shares"];
+const LATER_MODULES: readonly BackendModule[] = ["tokens", "reviewLinks", "collaboration", "shares"];
 
 /** Every part this dashboard knows, those that came later included. */
 export const EVERY_MODULE: readonly BackendModule[] = [...ALL_MODULES, ...LATER_MODULES];

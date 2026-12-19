@@ -3,10 +3,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { hashToken } from "../src/auth/tokens.ts";
+import { createApp } from "../src/create-app.ts";
+import { fromEnv } from "../src/from-env.ts";
+import { newShareToken } from "../src/lib/shares.ts";
+import { SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { getStore } from "../src/store/index.ts";
 import { requireModule } from "../src/store/modules.ts";
-import { authCookie, makeProject, makeUser, REPORT_METADATA } from "./helpers.ts";
+import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, subscribeUser } from "./helpers.ts";
 
 const DAY = 24 * 60 * 60_000;
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -66,11 +70,41 @@ async function seedReport() {
       ],
       reviewLink: { id: "rl_1", name: "Dana Client" },
       consoleErrors: ["TypeError: Cannot read properties of undefined (reading 'applyDiscount')"],
+      requests: [
+        {
+          at: 1,
+          method: "POST",
+          url: "https://app.acme.com/api/cart",
+          status: 500,
+          ms: 120,
+          requestHeaders: { "x-user": "maya@acme.com" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"email":"maya@acme.com"}',
+          responseBody: '{"error":"boom"}',
+        },
+      ],
     },
+  });
+  await requireModule(getStore(), "collaboration").createComment({
+    issueId,
+    authorId: me.id,
+    parentCommentId: null,
+    body: "Internal: this customer is on the churn list",
+    mentionedUserIds: [],
   });
   await getStore().issues.setTranscript(issueId, "audio", { status: "done", text: "The checkout button froze." });
 
   return { me, project, cookie, issueId };
+}
+
+async function createShare(cookie: string, issueId: string, body: object = {}): Promise<CreatedIssueShare> {
+  const res = await app.request(`/api/issues/${issueId}/share`, {
+    method: "POST",
+    headers: { cookie, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { share: CreatedIssueShare }).share;
 }
 
 describe("guest report share links", () => {
@@ -151,21 +185,18 @@ describe("guest report share links", () => {
     expect((await app.request(`/api/shared/${created.token}`)).status).toBe(404);
   });
 
-  it("serves read-only guest report without auth, rewrites media to /f/:token, and redacts reporter PII by default", async () => {
+  it("serves read-only guest report without auth, through share-scoped file URLs, redacting reporter details by default", async () => {
     const { cookie, issueId, project } = await seedReport();
-
-    const createdRes = await app.request(`/api/issues/${issueId}/share`, {
-      method: "POST",
-      headers: { cookie, "content-type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const { share } = (await createdRes.json()) as { share: CreatedIssueShare };
+    const share = await createShare(cookie, issueId);
 
     // Unauthenticated guest request: no cookies, no auth header.
     const guestRes = await app.request(`/api/shared/${share.token}`);
     expect(guestRes.status).toBe(200);
     expect(guestRes.headers.get("cache-control")).toBe("no-store");
-    const guest = (await guestRes.json()) as SharedIssue & { projectId?: string; deliveries?: unknown };
+    expect(guestRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(guestRes.headers.get("referrer-policy")).toBe("no-referrer");
+    const raw = await guestRes.text();
+    const guest = JSON.parse(raw) as SharedIssue & Record<string, unknown>;
 
     expect(guest.id).toBe(issueId);
     expect(guest.projectName).toBe(project.name);
@@ -175,31 +206,42 @@ describe("guest report share links", () => {
       "TypeError: Cannot read properties of undefined (reading 'applyDiscount')",
     ]);
 
-    // Internal fields omitted.
-    expect(guest.projectId).toBeUndefined();
-    expect(guest.deliveries).toBeUndefined();
+    // Internal fields omitted: no project id (not even inside a storage key),
+    // no deliveries, assignee, tags or the Team's discussion.
+    for (const field of ["projectId", "deliveries", "assigneeId", "assignee", "tags", "unresolvedThreadCount"]) {
+      expect(guest[field]).toBeUndefined();
+    }
+    expect(raw).not.toContain(project.id);
+    expect(raw).not.toContain("churn list");
 
-    // Reporter PII redacted when includeReporter is false.
+    // Reporter details redacted when includeReporter is false, request
+    // payloads with them; the request itself stays.
+    expect(raw).not.toContain("maya@acme.com");
     expect(guest.metadata.identity).toBeUndefined();
     expect(guest.metadata.fields).toBeUndefined();
     expect(guest.metadata.reviewLink).toBeUndefined();
+    expect(guest.metadata.requests).toEqual([
+      { at: 1, method: "POST", url: "https://app.acme.com/api/cart", status: 500, ms: 120 },
+    ]);
 
-    // All media URLs rewritten to cookieless `/f/:token` links that load without auth.
-    for (const url of [
-      guest.screenshot?.url,
-      guest.crop?.url,
-      guest.video?.url,
-      guest.session?.url,
-      guest.audio?.url,
-    ]) {
-      expect(url).toMatch(/\/f\/[^/]+$/);
-      const path = new URL(url!).pathname;
+    // Every file loads, without auth, from behind the share's own token.
+    const files = { screenshot: guest.screenshot, crop: guest.crop, video: guest.video, session: guest.session, audio: guest.audio };
+    for (const [kind, file] of Object.entries(files)) {
+      expect(file?.key).toBe(kind);
+      const path = new URL(file?.url ?? "missing:").pathname;
+      expect(path).toBe(`/api/shared/${share.token}/files/${kind}`);
       const fileRes = await app.request(path);
       expect(fileRes.status).toBe(200);
-      expect(fileRes.headers.get("access-control-allow-origin")).toBe("*");
+      expect(fileRes.headers.get("cache-control")).toBe("no-store");
+      expect(fileRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
     }
+    const shot = await app.request(`/api/shared/${share.token}/files/screenshot`);
+    expect(new Uint8Array(await shot.arrayBuffer())).toEqual(PNG);
+    // A kind the report has no file for, or no such kind.
+    expect((await app.request(`/api/shared/${share.token}/files/events`)).status).toBe(404);
+    expect((await app.request(`/api/shared/${share.token}/files/..%2Fsecret`)).status).toBe(404);
 
-    // Enabling includeReporter reveals identity, fields, and reviewLink.
+    // Enabling includeReporter reveals identity, fields, reviewLink and payloads.
     await app.request(`/api/issues/${issueId}/share`, {
       method: "PATCH",
       headers: { cookie, "content-type": "application/json" },
@@ -217,6 +259,80 @@ describe("guest report share links", () => {
       { label: "Plan", value: "Enterprise" },
     ]);
     expect(withReporter.metadata.reviewLink).toEqual({ id: "rl_1", name: "Dana Client" });
+    expect(withReporter.metadata.requests?.[0]?.requestBody).toBe('{"email":"maya@acme.com"}');
+  });
+
+  it("stops the files the moment the link is revoked, replaced, or expires", async () => {
+    const { cookie, issueId } = await seedReport();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = new Date("2026-12-17T12:00:00Z");
+    vi.setSystemTime(start);
+
+    const first = await createShare(cookie, issueId, { expiresInDays: 7 });
+    const fileUrl = (token: string) => `/api/shared/${token}/files/screenshot`;
+    expect((await app.request(fileUrl(first.token))).status).toBe(200);
+
+    // A new link replaces the old one: the old token's files stop.
+    const second = await createShare(cookie, issueId, { expiresInDays: 7 });
+    expect((await app.request(fileUrl(first.token))).status).toBe(404);
+    expect((await app.request(fileUrl(second.token))).status).toBe(200);
+
+    // Expired.
+    vi.setSystemTime(new Date(start.getTime() + 7 * DAY + 1000));
+    expect((await app.request(fileUrl(second.token))).status).toBe(404);
+    vi.setSystemTime(start);
+    expect((await app.request(fileUrl(second.token))).status).toBe(200);
+
+    // Revoked.
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await app.request(fileUrl(second.token))).status).toBe(404);
+    expect((await app.request(`/api/shared/${second.token}`)).status).toBe(404);
+  });
+
+  it("keeps at most one live link when two are made at once", async () => {
+    const { cookie, issueId } = await seedReport();
+    const [a, b] = await Promise.all([createShare(cookie, issueId), createShare(cookie, issueId)]);
+    const shares = requireModule(getStore(), "shares");
+    const rows = await Promise.all([a, b].map(async (s) => shares.findByTokenHash(await hashToken(s.token))));
+    expect(rows.filter((row) => row?.revokedAt === null)).toHaveLength(1);
+    const live = [a, b].find((_, i) => rows[i]?.revokedAt === null);
+    expect((await app.request(`/api/shared/${live?.token}`)).status).toBe(200);
+  });
+
+  it("stops serving a report whose Team's plan has lapsed", async () => {
+    const owner = await makeUser(undefined, { subscribed: false });
+    const project = await makeProject(owner.id);
+    const issue = await makeIssue(project.id);
+    const token = newShareToken();
+    await requireModule(getStore(), "shares").create(
+      { issueId: issue.id, tokenHash: await hashToken(token), includeReporter: false, createdBy: owner.id, expiresAt: null },
+      new Date(),
+    );
+
+    expect((await app.request(`/api/shared/${token}`)).status).toBe(404);
+    await subscribeUser(owner.id);
+    expect((await app.request(`/api/shared/${token}`)).status).toBe(200);
+  });
+
+  it("rate limits guests per IP", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId);
+    const deps = fromEnv();
+    const behindCloudflare = createApp({ ...deps, options: { ...deps.options, proxyTrust: { mode: "cloudflare" } } });
+    const ip = `guest-${crypto.randomUUID()}`;
+    const headers = { "cf-connecting-ip": ip };
+
+    for (let i = 0; i < SHARED_RATE_LIMIT.report.max; i++) {
+      expect((await behindCloudflare.request(`/api/shared/${share.token}`, { headers })).status).toBe(200);
+    }
+    const limited = await behindCloudflare.request(`/api/shared/${share.token}`, { headers });
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    // Another client is not held up.
+    expect(
+      (await behindCloudflare.request(`/api/shared/${share.token}`, { headers: { "cf-connecting-ip": `${ip}-other` } }))
+        .status,
+    ).toBe(200);
   });
 
   it("returns 404 for invalid, expired, and revoked tokens without leaking existence", async () => {

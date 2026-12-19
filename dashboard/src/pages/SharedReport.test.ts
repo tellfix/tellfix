@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router";
 import type { SharedIssue } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -64,11 +64,11 @@ describe("SharedReport", () => {
       priority: "high",
       kind: "bug",
       text: "Checkout button freezes after applying promo code",
-      session: { key: "p/iss_1/session.json.gz", url: "http://localhost:8787/f/signed-session" },
-      screenshot: { key: "p/iss_1/screenshot.png", url: "http://localhost:8787/f/signed-shot" },
+      session: { key: "session", url: "http://localhost:8787/api/shared/tfs_valid/files/session" },
+      screenshot: { key: "screenshot", url: "http://localhost:8787/api/shared/tfs_valid/files/screenshot" },
       audio: {
-        key: "p/iss_1/audio.webm",
-        url: "http://localhost:8787/f/signed-audio",
+        key: "audio",
+        url: "http://localhost:8787/api/shared/tfs_valid/files/audio",
         mime: "audio/webm",
         transcript: "The checkout button froze after I entered SAVE20.",
         transcriptStatus: "done",
@@ -109,5 +109,17 @@ describe("SharedReport", () => {
 
     expect(host.textContent).toContain("Report unavailable");
     expect(host.textContent).toContain("invalid, expired, or has been revoked");
+  });
+
+  it("keeps the page out of search engines and the token out of the Referer", async () => {
+    getSharedIssueMock.mockRejectedValue(new Error("HTTP 404"));
+
+    renderAt("/share/tfs_any");
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe("noindex, nofollow");
+    expect(document.head.querySelector('meta[name="referrer"]')?.getAttribute("content")).toBe("no-referrer");
   });
 });

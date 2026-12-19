@@ -229,8 +229,22 @@
     {
       "idx": 32,
       "version": "7",
-      "when": 1797520999000,
-      "tag": "0032_issue_shares",
+      "when": 1797698554781,
+      "tag": "0032_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797707208013,
+      "tag": "0033_project_install_signal",
+      "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1797709234174,
+      "tag": "0034_issue_shares",
       "breakpoints": true
     }
   ]

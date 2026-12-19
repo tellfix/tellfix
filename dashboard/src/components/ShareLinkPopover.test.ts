@@ -124,4 +124,29 @@ describe("ShareLinkPopover", () => {
     expect(host.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
     expect(host.textContent).toContain("Create link");
   });
+
+  it("reloads the link's state each time it opens, so a link revoked elsewhere shows as gone", async () => {
+    getIssueShareMock.mockResolvedValueOnce({
+      share: { id: "sh_2", issueId: "iss_2", includeReporter: false, createdAt: "2026-12-17T10:00:00Z" },
+    });
+    getIssueShareMock.mockResolvedValueOnce({ share: null });
+
+    const host = render("iss_2");
+    const shareBtn = host.querySelector("button")!;
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(host.textContent).toContain("Revoke link");
+
+    // Close, then a teammate revokes it; opening again asks the server.
+    await act(async () => {
+      shareBtn.click();
+    });
+    await act(async () => {
+      shareBtn.click();
+    });
+    expect(getIssueShareMock).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Create link");
+    expect(host.textContent).not.toContain("Revoke link");
+  });
 });

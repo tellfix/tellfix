@@ -308,12 +308,6 @@ export function issuesOptions(config: GitlabDestinationConfig, access: GitlabAcc
   };
 }
 
-/** Whether issues a destination filed follow their report's status, and the
- *  other way round. Absent means on. */
-export function syncsGitlabStatus(config: Pick<GitlabDestinationConfig, "syncStatus">): boolean {
-  return config.syncStatus !== false;
-}
-
 /** Where a connection's project webhooks post. The connection in the path
  *  says whose secret to check the event's token against. */
 export function gitlabHookUrl(publicUrl: string, connectionId: string): string {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams } from "react-router";
 import { ExternalLink, Lightbulb, ZoomIn } from "lucide-react";
 import type { SharedIssue } from "@tellfix/shared";
 import { SessionReplay } from "@tellfix/replay";
@@ -80,11 +80,23 @@ function GuestBrand({ projectName }: { projectName?: string }) {
   );
 }
 
+/** Keeps search engines out and the token-bearing URL out of any Referer.
+ *  React hoists these into <head> while the page is shown. */
+function GuestHead() {
+  return (
+    <>
+      <meta name="robots" content="noindex, nofollow" />
+      <meta name="referrer" content="no-referrer" />
+    </>
+  );
+}
+
 /**
  * Public read-only report page mounted at `/share/:token` outside
  * `ProtectedRoute`. Loads from `GET /api/shared/:token` with `redirects: false`
  * and `credentials: "omit"` so unauthenticated guests never redirect to
- * `/login` or `/billing`, and signed `/f/:token` media loads without cookies.
+ * `/login` or `/billing`. Its files load from `/api/shared/:token/files/*`,
+ * which stop working the moment the link is revoked or expires.
  */
 export function SharedReport() {
   const { token } = useParams<{ token: string }>();
@@ -116,6 +128,7 @@ export function SharedReport() {
   if (unavailable) {
     return (
       <main className="min-h-screen bg-background px-4 py-12 sm:px-6">
+        <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
           <GuestBrand />
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Report unavailable</h1>
@@ -130,6 +143,7 @@ export function SharedReport() {
   if (!issue) {
     return (
       <main className="min-h-screen bg-background px-4 py-6 sm:px-6">
+        <GuestHead />
         <div className="mx-auto max-w-6xl">
           <GuestBrand />
           <Loading />
@@ -163,6 +177,7 @@ export function SharedReport() {
 
   return (
     <main className="min-h-screen bg-background">
+      <GuestHead />
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
           <GuestBrand projectName={issue.projectName} />

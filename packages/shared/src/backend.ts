@@ -10,6 +10,7 @@ export type BackendModule =
   | "billing"
   | "tokens"
   | "reviewLinks"
+  | "collaboration"
   | "shares";
 
 /** GET /api/me: the signed-in Account (Auth.js's session fields, not typed

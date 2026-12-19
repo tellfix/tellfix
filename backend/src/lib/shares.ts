@@ -21,3 +21,18 @@ export function shareWorks(share: Pick<IssueShareRecord, "revokedAt" | "expiresA
 export function shareUrl(dashboardOrigin: string, token: string): string {
   return `${dashboardOrigin.replace(/\/$/, "")}/share/${token}`;
 }
+
+/** The files a guest may load from a shared report, one URL each. */
+export const SHARED_FILE_KINDS = ["screenshot", "crop", "video", "audio", "session", "events", "crash"] as const;
+export type SharedFileKind = (typeof SHARED_FILE_KINDS)[number];
+
+export function isSharedFileKind(value: string): value is SharedFileKind {
+  return (SHARED_FILE_KINDS as readonly string[]).includes(value);
+}
+
+/** Where a guest loads one of a shared report's files: behind the share's own
+ *  token, so it stops working the moment the share does (unlike `/f/` links,
+ *  which never expire). */
+export function sharedFileUrl(publicUrl: string, token: string, kind: SharedFileKind): string {
+  return `${publicUrl.replace(/\/$/, "")}/api/shared/${encodeURIComponent(token)}/files/${kind}`;
+}

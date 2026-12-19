@@ -31,7 +31,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
@@ -159,6 +159,10 @@ export function Tokens() {
           <SettingsListCard
             loading={!tokens}
             error={error}
+            onRetry={() => {
+              setError(null);
+              setReload((n) => n + 1);
+            }}
             empty={tokens?.length === 0}
             emptyText="No tokens yet."
             actionError={actionError}

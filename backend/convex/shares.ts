@@ -38,7 +38,7 @@ export const create = serverMutation({
     const record = {
       ...input,
       id: crypto.randomUUID(),
-      createdAt: Date.now(),
+      createdAt: now,
       revokedAt: null,
     };
     await ctx.db.insert("issueShares", record);

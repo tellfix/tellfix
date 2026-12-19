@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { boolean, index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type {
   CapturedMetadata,
@@ -45,6 +46,8 @@ export const issues = pgTable(
   // The issue this one was merged into, set only with close_reason
   // "duplicate". Deleting that issue leaves this one closed, pointing nowhere.
   duplicateOf: text("duplicate_of").references((): AnyPgColumn => issues.id, { onDelete: "set null" }),
+  // Teammate assigned to triage or resolve this issue.
+  assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
   // What the report says as a vector, when its project has an AI key of its
   // own: compared to find duplicates. Null otherwise.
   embedding: jsonb("embedding").$type<number[]>(),
@@ -93,6 +96,7 @@ export const issues = pgTable(
     index("issues_feature_id_idx").on(t.featureId),
     // the issues merged into one, and the cascade when it is deleted
     index("issues_duplicate_of_idx").on(t.duplicateOf),
+    index("issues_assignee_id_idx").on(t.assigneeId),
     // A project's issues, newest first (the id settles a tie): the list
     // reads a page of them
     index("issues_project_created_idx").on(t.projectId, t.createdAt, t.id),
@@ -162,5 +166,9 @@ export const issueShares = pgTable(
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
     revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
   },
-  (t) => [index("issue_shares_issue_id_idx").on(t.issueId)],
+  (t) => [
+    index("issue_shares_issue_id_idx").on(t.issueId),
+    // At most one active link per report.
+    uniqueIndex("issue_shares_active_issue_idx").on(t.issueId).where(sql`${t.revokedAt} IS NULL`),
+  ],
 );

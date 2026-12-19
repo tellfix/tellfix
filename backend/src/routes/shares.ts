@@ -2,18 +2,33 @@ import type { CreatedIssueShare, IssueShare, IssueShareState, SharedIssue } from
 import { Hono } from "hono";
 import { z } from "zod";
 
+import type { Context } from "hono";
+
 import { hashToken } from "../auth/tokens.ts";
-import { issueAccess } from "../lib/access.ts";
+import { cachedTeamHasAccess, issueAccess } from "../lib/access.ts";
+import { fileResponse } from "../lib/file-response.ts";
+import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
 import { toIssueShare, toSharedIssue } from "../lib/serialize.ts";
-import { newShareToken, shareUrl, shareWorks } from "../lib/shares.ts";
+import {
+  isSharedFileKind,
+  newShareToken,
+  sharedFileUrl,
+  type SharedFileKind,
+  shareUrl,
+  shareWorks,
+} from "../lib/shares.ts";
+import { mimeForKey } from "../storage/mime.ts";
+import { isValidStorageKey, type Storage } from "../storage/types.ts";
 import { requireModule } from "../store/modules.ts";
+import type { IssueRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Per-report guest share links:
 // - `issueShareRoute` (mounted at `/api/issues`, gated by `issueAccess`):
 //   team members create, inspect, update, and revoke a report's guest link.
 // - `sharedRoute` (mounted at `/api/shared`, BEFORE `apiAuth()`):
-//   unauthenticated guests read a single report by its share token.
+//   unauthenticated guests read a single report, and its files, by its share
+//   token.
 
 const DAY_MS = 24 * 60 * 60_000;
 
@@ -103,24 +118,110 @@ export const issueShareRoute = new Hono<AppEnv>()
     return c.json({ revoked: true });
   });
 
-// Public guest report read endpoint. Mounted before apiAuth().
+// The guest's side, mounted before apiAuth(): one report by its share token,
+// and that report's files through the same token. Every request looks the
+// share up again, so revoking or expiring a link, or the Team's plan lapsing,
+// stops the report and its files at once; nothing here may be cached.
 // Never leaks whether an unshared, expired, or revoked report exists: always 404.
-export const sharedRoute = new Hono<AppEnv>().get("/:token", async (c) => {
-  c.header("Cache-Control", "no-store");
-  const token = c.req.param("token");
-  if (!token) return c.json({ error: "Not found" }, 404);
 
-  const { store, options } = c.get("deps");
-  const shares = requireModule(store, "shares");
-  const share = await shares.findByTokenHash(await hashToken(token));
-  if (!share || !shareWorks(share, new Date())) {
-    return c.json({ error: "Not found" }, 404);
-  }
+/** Per client IP, for the report and for its files (a video seeks in many
+ *  range requests). Tokens are 256 random bits, so this guards load, not
+ *  guessing. Requests with no known IP skip it, as ingest's do. */
+export const SHARED_RATE_LIMIT: Record<"report" | "files", RateRule> = {
+  report: { max: 60, windowMs: 60_000 },
+  files: { max: 600, windowMs: 60_000 },
+};
 
+const GUEST_HEADERS = {
+  "Cache-Control": "no-store",
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+} as const;
+
+/** The share for `token` with its report and project, while it works and the
+ *  report's Team may use the product; otherwise null. */
+async function liveShare(c: Context<AppEnv>, token: string) {
+  const { store } = c.get("deps");
+  const share = await requireModule(store, "shares").findByTokenHash(await hashToken(token));
+  if (!share || !shareWorks(share, new Date())) return null;
   const issue = await store.issues.get(share.issueId);
-  if (!issue) return c.json({ error: "Not found" }, 404);
+  if (!issue) return null;
   const project = await store.projects.get(issue.projectId);
-  if (!project) return c.json({ error: "Not found" }, 404);
+  if (!project) return null;
+  // A lapsed plan locks the report for the Team, and so for its guests.
+  if (!(await cachedTeamHasAccess(c, project.teamId))) return null;
+  return { share, issue, project };
+}
 
-  return c.json<SharedIssue>(toSharedIssue(issue, project, options, share.includeReporter));
-});
+async function limited(c: Context<AppEnv>, kind: keyof typeof SHARED_RATE_LIMIT): Promise<Response | null> {
+  const ip = clientIp(c);
+  if (ip === "unknown") return null;
+  const check = await checkRateLimit(c.get("deps").hitCounter, `shared:${kind}:${ip}`, SHARED_RATE_LIMIT[kind], new Date());
+  if (!check.limited) return null;
+  c.header("Retry-After", String(check.retryAfterSeconds));
+  return c.json({ error: "Too many requests" }, 429);
+}
+
+/** The storage key of a report's file of this kind, if it has one. */
+function sharedFileKey(issue: IssueRecord, kind: string): string | null {
+  if (!isSharedFileKind(kind)) return null;
+  const keys: Record<SharedFileKind, string | null> = {
+    screenshot: issue.screenshotKey,
+    crop: issue.cropKey,
+    video: issue.videoKey,
+    audio: issue.audioKey,
+    session: issue.sessionKey,
+    events: issue.eventsKey,
+    crash: issue.crash ? issue.crashKey : null,
+  };
+  return keys[kind];
+}
+
+/** A stored file's bytes, streamed through this API whatever the driver, so
+ *  the guest never holds a storage URL that outlives the share. */
+async function guestFile(storage: Storage, key: string, rangeHeader: string | undefined): Promise<Response> {
+  if (storage.readStream || storage.read) {
+    return fileResponse(storage, key, { rangeHeader, headers: GUEST_HEADERS });
+  }
+  const upstream = await fetch(await storage.presignGet(key), {
+    headers: rangeHeader ? { range: rangeHeader } : {},
+  });
+  if (!upstream.ok) {
+    await upstream.body?.cancel().catch(() => undefined);
+    if (upstream.status === 416) return new Response(null, { status: 416, headers: { "Accept-Ranges": "bytes" } });
+    return new Response(JSON.stringify({ error: "Not found" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json", ...GUEST_HEADERS },
+    });
+  }
+  const headers = new Headers({ ...GUEST_HEADERS, "Accept-Ranges": "bytes", "X-Content-Type-Options": "nosniff" });
+  headers.set("Content-Type", mimeForKey(key));
+  for (const name of ["content-length", "content-range"]) {
+    const value = upstream.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  return new Response(upstream.body, { status: upstream.status, headers });
+}
+
+export const sharedRoute = new Hono<AppEnv>()
+  .use("*", async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(GUEST_HEADERS)) c.res.headers.set(name, value);
+  })
+  .get("/:token", async (c) => {
+    const tooMany = await limited(c, "report");
+    if (tooMany) return tooMany;
+    const live = await liveShare(c, c.req.param("token"));
+    if (!live) return c.json({ error: "Not found" }, 404);
+    const { options } = c.get("deps");
+    const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, c.req.param("token"), kind);
+    return c.json<SharedIssue>(toSharedIssue(live.issue, live.project, fileUrl, live.share.includeReporter));
+  })
+  .get("/:token/files/:kind", async (c) => {
+    const tooMany = await limited(c, "files");
+    if (tooMany) return tooMany;
+    const live = await liveShare(c, c.req.param("token"));
+    const key = live && sharedFileKey(live.issue, c.req.param("kind"));
+    if (!key || !isValidStorageKey(key)) return c.json({ error: "Not found" }, 404);
+    return guestFile(c.get("deps").storage, key, c.req.header("range"));
+  });

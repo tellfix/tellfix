@@ -9,8 +9,9 @@ import type { Issue } from "./issue.ts";
 export interface IssueShare {
   id: string;
   issueId: string;
-  /** Whether reporter identity, custom fields, and review link metadata are
-   *  included in the guest report payload. False by default. */
+  /** Whether reporter identity, custom fields, review link metadata, and
+   *  captured request headers and bodies are included in the guest report
+   *  payload. False by default. */
   includeReporter: boolean;
   createdAt: string;
   /** Absent on a link that never expires. */
@@ -38,9 +39,25 @@ export interface IssueSharePatch {
   expiresInDays?: number | null;
 }
 
-/** GET /api/shared/:token: read-only guest report payload. Omits internal
- *  deliveries, triage activity, projectId, and (unless `includeReporter` is
- *  true) reporter identity, custom fields, and review link attribution. */
-export type SharedIssue = Omit<Issue, "projectId" | "deliveries" | "duplicateOf" | "featureId" | "similarCount"> & {
+/** GET /api/shared/:token: read-only guest report payload. Leaves out what
+ *  only the Team sees: its project id, deliveries, merges, feature, assignee,
+ *  tags and discussion. Unless `includeReporter` is true, it also leaves out the
+ *  reporter's identity, custom fields and review link, and the headers and
+ *  bodies of captured requests. File URLs go through the share's own token,
+ *  and each file's `key` is its kind, not a storage key. */
+export type SharedIssue = Omit<
+  Issue,
+  | "projectId"
+  | "deliveries"
+  | "duplicateOf"
+  | "duplicateTarget"
+  | "mergedCount"
+  | "featureId"
+  | "similarCount"
+  | "assigneeId"
+  | "assignee"
+  | "tags"
+  | "unresolvedThreadCount"
+> & {
   projectName: string;
 };

@@ -1,0 +1,206 @@
+import { useEffect, useState } from "react";
+import { Check, Pencil, Plus, Tag, Trash2, X } from "lucide-react";
+import type { ProjectTag } from "@tellfix/shared";
+
+import { api, isAuthRedirect } from "../lib/api";
+import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+
+/** Project-level governed tags catalog editor for Settings. Only team owners
+ *  and admins may change it (the backend refuses anyone else); members see
+ *  the list. */
+export function ProjectTagsSettings({ projectId, canManage }: { projectId: string; canManage: boolean }) {
+  const [tags, setTags] = useState<ProjectTag[] | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .listProjectTags(projectId)
+      .then((list) => {
+        if (!cancelled) setTags(list);
+      })
+      .catch((e: Error) => {
+        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  async function addTag(e: React.FormEvent) {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const created = await api.createProjectTag(projectId, {
+        name: trimmed,
+        description: description.trim() || null,
+      });
+      setTags((prev) => [...(prev ?? []), created].sort((a, b) => a.name.localeCompare(b.name)));
+      setName("");
+      setDescription("");
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveEdit(tagId: string) {
+    const trimmed = editName.trim();
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateProjectTag(projectId, tagId, {
+        name: trimmed,
+        description: editDescription.trim() || null,
+      });
+      setTags((prev) =>
+        (prev ?? []).map((t) => (t.id === updated.id ? updated : t)).sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      setEditingId(null);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteTag(tagId: string) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.deleteProjectTag(projectId, tagId);
+      setTags((prev) => (prev ?? []).filter((t) => t.id !== tagId));
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="rounded-xl bg-elevated p-4 space-y-4">
+      {canManage && (
+        <form onSubmit={(e) => void addTag(e)} className="flex flex-wrap items-center gap-2">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Tag name (e.g. Checkout, iOS)"
+            aria-label="New tag name"
+            disabled={busy}
+            className="min-w-44 flex-1"
+          />
+          <Input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Optional description"
+            aria-label="New tag description"
+            disabled={busy}
+            className="min-w-44 flex-1"
+          />
+          <Button type="submit" size="sm" disabled={busy || !name.trim()}>
+            <Plus className="size-3.5" /> Add tag
+          </Button>
+        </form>
+      )}
+
+      {error && <p className="text-xs text-error">{error}</p>}
+
+      {tags === null ? (
+        <p className="text-xs text-muted">Loading tags…</p>
+      ) : tags.length === 0 ? (
+        <p className="text-xs text-muted">
+          {canManage
+            ? "No project tags yet. Add one above to label reports consistently."
+            : "No project tags yet. A team admin can add them."}
+        </p>
+      ) : (
+        <ul className="space-y-2">
+          {tags.map((tag) => (
+            <li key={tag.id} className="rounded-lg bg-background px-3 py-2.5">
+              {editingId === tag.id ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Input
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    aria-label="Edit tag name"
+                    disabled={busy}
+                    className="min-w-36 flex-1"
+                  />
+                  <Input
+                    value={editDescription}
+                    onChange={(e) => setEditDescription(e.target.value)}
+                    placeholder="Description"
+                    aria-label="Edit tag description"
+                    disabled={busy}
+                    className="min-w-36 flex-1"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy || !editName.trim()}
+                    onClick={() => void saveEdit(tag.id)}
+                  >
+                    <Check className="size-3.5" /> Save
+                  </Button>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setEditingId(null)}>
+                    <X className="size-3.5" />
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Tag className="size-3.5 shrink-0 text-muted" aria-hidden />
+                      <span className="truncate text-sm text-emphasis">{tag.name}</span>
+                      <code className="text-xs text-muted">{tag.slug}</code>
+                    </div>
+                    {tag.description && <p className="mt-0.5 truncate text-xs text-muted">{tag.description}</p>}
+                  </div>
+                  {canManage && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setEditingId(tag.id);
+                          setEditName(tag.name);
+                          setEditDescription(tag.description ?? "");
+                        }}
+                        aria-label={`Rename tag ${tag.name}`}
+                        className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-emphasis disabled:opacity-50"
+                      >
+                        <Pencil className="size-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void deleteTag(tag.id)}
+                        aria-label={`Delete tag ${tag.name}`}
+                        className="rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-error disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

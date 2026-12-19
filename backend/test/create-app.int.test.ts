@@ -96,6 +96,7 @@ describe("optional modules", () => {
     expect(body.modules).toEqual([
       "teams",
       "triage",
+      "collaboration",
       "features",
       "integrations",
       "billing",
@@ -175,6 +176,7 @@ function projectsInMemory(): Store["projects"] {
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
     update: async () => null,
+    recordInstallSignal: async () => {},
     delete: async () => {},
   };
 }
