@@ -368,6 +368,8 @@ describe("the exported screens", () => {
       x2: startX + 64,
       y2: startY,
     });
+    // Numbered within its kind: the first arrow, though the second mark.
+    expect(status?.textContent).toContain("Arrow 1 created");
 
     // Keyboard reticle places a Text mark
     act(() => button("Text")?.click());
@@ -389,6 +391,8 @@ describe("the exported screens", () => {
     expect(shown).toHaveLength(3);
     expect(shown[2]).toMatchObject({ kind: "text", text: "Check API" });
     expect(status?.textContent).toContain("Text note: Check API added");
+    // The text box took focus with it; focus is back on the canvas, not the page.
+    expect(document.activeElement).toBe(container.querySelector('[role="application"]'));
   });
 });
 

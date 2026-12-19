@@ -16,6 +16,7 @@ import { lockScroll } from "../lib/scroll-lock.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
+import { useStatus } from "../lib/use-status.ts";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 import { MarkupToolbar } from "./MarkupToolbar.tsx";
@@ -93,10 +94,12 @@ export function MarkupOverlay({
   const [past, setPast] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useStatus();
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  /** Whether the open text box was placed from the keyboard reticle. */
+  const typedByKeyboard = useRef(false);
   const imgRef = useRef<HTMLImageElement>(null);
   const blurCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -131,9 +134,14 @@ export function MarkupOverlay({
     setPast(past.slice(0, -1));
     setMarks(prev);
     setSelected(null);
-    setFocusedMarkId(null);
+    // The mark whose button had focus may be the one undone: its button goes,
+    // so focus goes back to the canvas rather than falling to the page.
+    if (focusedMarkId && !prev.some((m) => m.id === focusedMarkId)) {
+      setFocusedMarkId(null);
+      surfaceRef.current?.focus();
+    }
     setStatusMessage("Last mark undone.");
-  }, [past]);
+  }, [focusedMarkId, past, setStatusMessage]);
 
   const removeSelected = useCallback(() => {
     if (!selected) return;
@@ -144,7 +152,7 @@ export function MarkupOverlay({
     setFocusedMarkId(null);
     setStatusMessage(removed ? `${removed.label} deleted.` : "Mark deleted.");
     if (wasFocused) surfaceRef.current?.focus();
-  }, [commit, focusedMarkId, labeledMarks, marks, selected]);
+  }, [commit, focusedMarkId, labeledMarks, marks, selected, setStatusMessage]);
 
   /** The note still open in the text box, as a mark - null if there's nothing
    *  in it worth keeping. */
@@ -168,7 +176,7 @@ export function MarkupOverlay({
       commit([...marks, mark]);
       setStatusMessage(`${describeMark(mark, 1)} added.`);
     }
-  }, [commit, marks, typedMark]);
+  }, [commit, marks, setStatusMessage, typedMark]);
 
   // Committed marks accumulate here (unlike the recording overlay, where they
   // fade into the replay), so the hook hands each finished shape to the undo
@@ -179,12 +187,15 @@ export function MarkupOverlay({
       commit([...marks, m]);
       setStatusMessage(`${describeMark(m, sameKindCount)} created.`);
     },
-    [commit, marks],
+    [commit, marks, setStatusMessage],
   );
 
-  const onAnchor = useCallback((_point: { x: number; y: number }, t: TwoPointTool) => {
-    setStatusMessage(anchorStatusMessage(t));
-  }, []);
+  const onAnchor = useCallback(
+    (_point: { x: number; y: number }, t: TwoPointTool) => {
+      setStatusMessage(anchorStatusMessage(t));
+    },
+    [setStatusMessage],
+  );
 
   const {
     draft,
@@ -200,7 +211,7 @@ export function MarkupOverlay({
   const cancelAnchor = useCallback(() => {
     cancelDrawing();
     setStatusMessage("Placement cancelled.");
-  }, [cancelDrawing]);
+  }, [cancelDrawing, setStatusMessage]);
 
   const selectTool = useCallback(
     (next: Tool) => {
@@ -218,6 +229,7 @@ export function MarkupOverlay({
     (point: { x: number; y: number }) => {
       if (typing) return;
       if (tool === "text") {
+        typedByKeyboard.current = true;
         setTyping({ x: point.x, y: point.y, value: "" });
         setStatusMessage("Text input opened.");
         return;
@@ -227,7 +239,7 @@ export function MarkupOverlay({
         placePoint(tool, point);
       }
     },
-    [placePoint, tool, typing],
+    [placePoint, setStatusMessage, tool, typing],
   );
 
   const reticle = useKeyboardReticle({
@@ -235,6 +247,16 @@ export function MarkupOverlay({
     onMove: previewTo,
     onActivate: handleReticleActivate,
   });
+
+  /** The text box unmounts with focus in it: hand focus back to the canvas,
+   *  showing the reticle again only if the box came from the keyboard. */
+  const { markPointerInteraction, clearPointerInteraction } = reticle;
+  const refocusSurface = useCallback(() => {
+    if (!typedByKeyboard.current) markPointerInteraction();
+    typedByKeyboard.current = false;
+    surfaceRef.current?.focus();
+    clearPointerInteraction();
+  }, [clearPointerInteraction, markPointerInteraction]);
 
   // The page under the frozen shot must not move while the user draws on it.
   useEffect(() => lockScroll(), []);
@@ -288,6 +310,7 @@ export function MarkupOverlay({
       return;
     }
     if (tool === "text") {
+      typedByKeyboard.current = false;
       setTyping({ x: e.clientX, y: e.clientY, value: "" });
       setStatusMessage("Text input opened.");
       return;
@@ -398,7 +421,8 @@ export function MarkupOverlay({
         />
       )}
 
-      <svg className="pointer-events-none absolute inset-0 h-full w-full">
+      {/* Hidden from assistive tech: the mark buttons below name each mark. */}
+      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
         {/* Held apart from the draft on purpose: the committed layer keeps the
             same element identities across a stroke, so React skips it entirely
             and only the one shape being drawn re-renders per frame. */}
@@ -487,8 +511,14 @@ export function MarkupOverlay({
           at={typing}
           color={color}
           onChange={(value) => setTyping({ ...typing, value })}
-          onCommit={commitTyping}
-          onCancel={() => setTyping(null)}
+          onCommit={() => {
+            commitTyping();
+            refocusSurface();
+          }}
+          onCancel={() => {
+            setTyping(null);
+            refocusSurface();
+          }}
         />
       )}
 
@@ -500,36 +530,29 @@ export function MarkupOverlay({
           into two rows (see MarkupToolbar), so the label climbs by one row and its gap: 8.875rem.
           Squared off, not a pill, and at body size: it is the one sentence on
           this screen. */}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]"
-      >
+      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
         {capturePending ? (
           // Static words, not a spinner: nothing in the widget moves.
-          <>
-            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
-              Freezing the page…
-            </span>
-            {statusMessage && <span className="sr-only">{statusMessage}</span>}
-          </>
+          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
+            Freezing the page…
+          </span>
         ) : captureFailed ? (
-          <>
-            <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
-              <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note
-              still sends
-            </span>
-            {statusMessage && <span className="sr-only">{statusMessage}</span>}
-          </>
+          <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
+            <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note
+            still sends
+          </span>
         ) : (
           // Say plainly that this is a picture: people otherwise try to click
           // the page, which Record is for.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            {statusMessage ?? hint}
-          </span>
+          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
         )}
       </div>
+
+      {/* What just happened, for screen readers. The hint above stays as it is
+          for everyone else: the anchor square and the marks show it. */}
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {statusMessage}
+      </span>
 
       <MarkupToolbar
         tool={tool}

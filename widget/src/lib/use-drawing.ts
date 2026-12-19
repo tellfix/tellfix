@@ -90,7 +90,8 @@ function updateTwoPointDraft(draft: Mark, from: Point, to: Point): void {
  * For two-point tools (`box`, `arrow`, `blur`), releasing a click without
  * dragging past the minimum threshold keeps the start point anchored so the
  * user can move the pointer without holding a button and click a second time
- * to commit the shape.
+ * to commit the shape. A drag while a point is anchored still draws on its
+ * own and drops the anchor, so a stray click can't hijack the next stroke.
  */
 export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawing {
   const [draft, setDraft] = useState<Mark | null>(null);
@@ -101,6 +102,9 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
   const dragging = useRef(false);
   /** True while a two-point tool is waiting for its second endpoint. */
   const anchored = useRef(false);
+  /** The anchor and its preview while the press that may finish it is down:
+   *  a click there finishes the shape, a drag replaces it. */
+  const pending = useRef<{ from: Point; mark: Mark } | null>(null);
   /** The pointer drawing the stroke in progress, and its type. */
   const pointer = useRef<number | null>(null);
   const pointerType = useRef("");
@@ -110,7 +114,11 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
-      setDraft(live.current ? { ...live.current } : null);
+      // Until the press that may finish an anchored shape becomes a drag, the
+      // anchored preview stays on screen rather than a dot at the press.
+      const p = pending.current;
+      const d = p && (!live.current || isDegenerate(live.current)) ? p.mark : live.current;
+      setDraft(d ? { ...d } : null);
     });
   }, []);
 
@@ -122,6 +130,7 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
     pointer.current = null;
     origin.current = null;
     live.current = null;
+    pending.current = null;
     dragging.current = false;
     anchored.current = false;
     setAnchor(null);
@@ -132,16 +141,13 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
     (tool: DragTool, e: React.PointerEvent) => {
       const p = { x: e.clientX, y: e.clientY };
 
-      // Second click of a two-point placement: commit if non-degenerate.
+      // A press while a point is anchored: held as pending until it's known
+      // whether this is the click that finishes the shape or a new drag.
+      let prior: { from: Point; mark: Mark } | null = null;
       if (anchored.current && origin.current && live.current) {
         if (isTwoPointTool(tool) && live.current.kind === tool) {
-          updateTwoPointDraft(live.current, origin.current, p);
-          if (!isDegenerate(live.current)) {
-            const committed = { ...live.current };
-            clear();
-            onCommit(committed);
-          }
-          return;
+          prior = { from: origin.current, mark: live.current };
+          updateTwoPointDraft(prior.mark, prior.from, p);
         }
         clear();
       }
@@ -163,7 +169,11 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       pointerType.current = e.pointerType;
       dragging.current = true;
       anchored.current = false;
-      setAnchor(null);
+      pending.current = prior;
+      if (prior) {
+        setAnchor(prior.from);
+        setDraft({ ...prior.mark });
+      }
       // Keeps a drag alive if the pointer leaves the window mid-stroke. Not
       // every pointer can be captured (synthetic events, some pens) and a
       // refusal only costs us the off-screen tail, so it must not throw.
@@ -176,7 +186,7 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       live.current = createDraft(tool, color, p);
       schedule();
     },
-    [clear, color, onCommit, schedule],
+    [clear, color, schedule],
   );
 
   const extend = useCallback(
@@ -205,6 +215,16 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       } else {
         updateTwoPointDraft(d, from, { x: e.clientX, y: e.clientY });
       }
+      const p = pending.current;
+      if (p) {
+        if (isDegenerate(d)) {
+          updateTwoPointDraft(p.mark, p.from, { x: e.clientX, y: e.clientY });
+        } else {
+          // It's a drag: it draws on its own, and the anchor goes.
+          pending.current = null;
+          setAnchor(null);
+        }
+      }
       schedule();
     },
     [schedule],
@@ -218,6 +238,8 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       const d = live.current;
       const from = origin.current;
       const cancelled = e?.type === "pointercancel";
+      const prior = pending.current;
+      pending.current = null;
 
       if (e) {
         try {
@@ -232,14 +254,32 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       cancelAnimationFrame(frame.current);
       frame.current = 0;
 
-      // Single click on a two-point tool: keep the start point anchored for
-      // hover preview and second-click commit instead of discarding it.
-      if (!cancelled && e && d && from && isTwoPointTool(d.kind) && isDegenerate(d)) {
-        anchored.current = true;
-        setAnchor(from);
-        setDraft({ ...d });
-        onAnchor?.(from, d.kind);
-        return;
+      if (d && isDegenerate(d)) {
+        // A click with a point already anchored finishes the shape there. Too
+        // close to the anchor (or cancelled), the anchor just stays.
+        if (prior) {
+          if (!cancelled && from) updateTwoPointDraft(prior.mark, prior.from, from);
+          if (!cancelled && !isDegenerate(prior.mark)) {
+            clear();
+            onCommit(prior.mark);
+            return;
+          }
+          origin.current = prior.from;
+          live.current = prior.mark;
+          anchored.current = true;
+          setAnchor(prior.from);
+          setDraft({ ...prior.mark });
+          return;
+        }
+        // Single click on a two-point tool: keep the start point anchored for
+        // hover preview and second-click commit instead of discarding it.
+        if (!cancelled && e && from && isTwoPointTool(d.kind)) {
+          anchored.current = true;
+          setAnchor(from);
+          setDraft({ ...d });
+          onAnchor?.(from, d.kind);
+          return;
+        }
       }
 
       origin.current = null;
@@ -247,9 +287,10 @@ export function useDrawing({ color, onCommit, onAnchor }: DrawingOptions): Drawi
       anchored.current = false;
       setAnchor(null);
       setDraft(null);
-      if (!cancelled && d && !isDegenerate(d)) onCommit(d);
+      // A cancelled pointer still keeps what it drew, as it always has.
+      if (d && !isDegenerate(d)) onCommit(d);
     },
-    [onAnchor, onCommit],
+    [clear, onAnchor, onCommit],
   );
 
   const placePoint = useCallback(

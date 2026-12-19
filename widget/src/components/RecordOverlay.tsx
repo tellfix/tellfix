@@ -22,6 +22,7 @@ import {
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
+import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
@@ -85,7 +86,13 @@ export function RecordOverlay({
   const [tool, setTool] = useState<RecordTool>(null);
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
-  const [statusMessage, setStatusMessage] = useState("");
+  const [statusMessage, setStatusMessage] = useStatus();
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  /** Marks drawn so far this recording, per kind, so the second box drawn is
+   *  "Box 2" whatever came before it. */
+  const drawn = useRef<Record<Mark["kind"], number>>({ box: 0, arrow: 0, pen: 0, text: 0, blur: 0 });
+  /** Whether the open text box was placed from the keyboard reticle. */
+  const typedByKeyboard = useRef(false);
   const [micOn, setMicOn] = useState(false);
   const [muted, setMuted] = useState(false);
   /** Marks left on the page. They persist now, so the user needs a way back.
@@ -130,21 +137,22 @@ export function RecordOverlay({
     (m: Mark) => {
       annotations.show(m);
       sync();
-      setStatusMessage(`${describeMark(m, annotations.count())} created.`);
+      drawn.current[m.kind] += 1;
+      setStatusMessage(`${describeMark(m, drawn.current[m.kind])} created.`);
     },
-    [annotations, sync],
+    [annotations, setStatusMessage, sync],
   );
 
   const undo = useCallback(() => {
     if (annotations.undo()) setStatusMessage("Last mark undone.");
     sync();
-  }, [annotations, sync]);
+  }, [annotations, setStatusMessage, sync]);
 
   const clearAll = useCallback(() => {
     annotations.clear();
     sync();
     setStatusMessage("All marks cleared.");
-  }, [annotations, sync]);
+  }, [annotations, setStatusMessage, sync]);
 
   // One mark at a time: the user moved on to another screen and that box now
   // points at nothing, but the others still matter.
@@ -156,7 +164,7 @@ export function RecordOverlay({
       if (removeMark?.(id)) setStatusMessage("Mark deleted.");
       sync();
     },
-    [removeMark, sync],
+    [removeMark, setStatusMessage, sync],
   );
 
   useEffect(() => {
@@ -174,9 +182,12 @@ export function RecordOverlay({
     };
   }, [sync]);
 
-  const onAnchor = useCallback((_point: { x: number; y: number }, t: TwoPointTool) => {
-    setStatusMessage(recordAnchorStatus(t));
-  }, []);
+  const onAnchor = useCallback(
+    (_point: { x: number; y: number }, t: TwoPointTool) => {
+      setStatusMessage(recordAnchorStatus(t));
+    },
+    [setStatusMessage],
+  );
 
   const {
     draft,
@@ -206,7 +217,7 @@ export function RecordOverlay({
       sync();
       setStatusMessage(`${describeMark(mark, 1)} added.`);
     }
-  }, [annotations, color, sync, typing]);
+  }, [annotations, color, setStatusMessage, sync, typing]);
 
   const reticleActive = !typing && (tool === "box" || tool === "arrow" || tool === "text");
 
@@ -214,6 +225,7 @@ export function RecordOverlay({
     (point: { x: number; y: number }) => {
       if (typing || !tool) return;
       if (tool === "text") {
+        typedByKeyboard.current = true;
         setTyping({ x: point.x, y: point.y, value: "" });
         setStatusMessage("Text input opened.");
         return;
@@ -222,7 +234,7 @@ export function RecordOverlay({
         placePoint(tool, point);
       }
     },
-    [placePoint, tool, typing],
+    [placePoint, setStatusMessage, tool, typing],
   );
 
   const reticle = useKeyboardReticle({
@@ -230,6 +242,16 @@ export function RecordOverlay({
     onMove: previewTo,
     onActivate: handleReticleActivate,
   });
+
+  /** The text box unmounts with focus in it: hand focus back to the canvas,
+   *  showing the reticle again only if the box came from the keyboard. */
+  const { markPointerInteraction, clearPointerInteraction } = reticle;
+  const refocusSurface = useCallback(() => {
+    if (!typedByKeyboard.current) markPointerInteraction();
+    typedByKeyboard.current = false;
+    surfaceRef.current?.focus();
+    clearPointerInteraction();
+  }, [clearPointerInteraction, markPointerInteraction]);
 
   // Esc backs out of drawing rather than stopping the recording - stopping is a
   // deliberate act and shouldn't share a key with "put the pen down".
@@ -240,6 +262,7 @@ export function RecordOverlay({
       e.preventDefault();
       if (typing) {
         setTyping(null);
+        refocusSurface();
       } else if (anchor) {
         cancelDrawing();
         setStatusMessage("Placement cancelled.");
@@ -249,12 +272,13 @@ export function RecordOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [anchor, cancelDrawing, tool, typing]);
+  }, [anchor, cancelDrawing, refocusSurface, setStatusMessage, tool, typing]);
 
   return (
     <>
       {tool && (
         <div
+          ref={surfaceRef}
           role="application"
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
           tabIndex={0}
@@ -272,6 +296,7 @@ export function RecordOverlay({
               return;
             }
             if (tool === "text") {
+              typedByKeyboard.current = false;
               setTyping({ x: e.clientX, y: e.clientY, value: "" });
               setStatusMessage("Text input opened.");
               return;
@@ -306,8 +331,14 @@ export function RecordOverlay({
               at={typing}
               color={color}
               onChange={(value) => setTyping({ ...typing, value })}
-              onCommit={commitTyping}
-              onCancel={() => setTyping(null)}
+              onCommit={() => {
+                commitTyping();
+                refocusSurface();
+              }}
+              onCancel={() => {
+                setTyping(null);
+                refocusSurface();
+              }}
             />
           )}
         </div>

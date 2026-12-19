@@ -322,9 +322,9 @@ describe("MarkupOverlay over a plain image", () => {
     const onDone = vi.fn<(marks: Mark[]) => void>();
     render(<MarkupOverlay screenshotUrl="blob:design" onDone={onDone} onCancel={() => {}} />);
 
-    // Committed marks SVG is not aria-hidden
+    // The marks SVG stays out of the accessibility tree: the buttons name them
     const overlaySvg = container.querySelector('[role="application"] > svg');
-    expect(overlaySvg?.getAttribute("aria-hidden")).toBeNull();
+    expect(overlaySvg?.getAttribute("aria-hidden")).toBe("true");
 
     // Draw a box and a text note
     drawBox(container, [20, 30], [140, 90]);
@@ -376,6 +376,107 @@ describe("MarkupOverlay over a plain image", () => {
 
     act(() => findButton(container, "Next")?.click());
     expect(onDone).toHaveBeenCalledWith([]);
+  });
+});
+
+describe("MarkupOverlay two-point placement next to dragging", () => {
+  const surfaceOf = () => container.querySelector('[role="application"]') as HTMLElement;
+  const fire = (type: string, x: number, y: number) =>
+    act(() => {
+      surfaceOf().dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+    });
+  const nextMarks = (onDone: ReturnType<typeof vi.fn<(marks: Mark[]) => void>>) => {
+    act(() => findButton(container, "Next")?.click());
+    return onDone.mock.calls[0]?.[0];
+  };
+
+  it("draws a drag on its own after a stray click, dropping the anchor", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    render(<MarkupOverlay screenshotUrl="blob:design" onDone={onDone} onCancel={() => {}} />);
+
+    fire("pointerdown", 40, 50);
+    fire("pointerup", 40, 50);
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    // Pressing elsewhere commits nothing yet: it may still become a drag.
+    fire("pointerdown", 300, 300);
+    expect(onDone).not.toHaveBeenCalled();
+    fire("pointermove", 400, 380);
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    fire("pointerup", 400, 380);
+
+    expect(nextMarks(onDone)).toEqual([
+      expect.objectContaining({ kind: "box", x: 300, y: 300, width: 100, height: 80 }),
+    ]);
+  });
+
+  it("keeps the anchor when the second click lands on it", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    render(<MarkupOverlay screenshotUrl="blob:design" onDone={onDone} onCancel={() => {}} />);
+
+    fire("pointerdown", 40, 50);
+    fire("pointerup", 40, 50);
+    fire("pointerdown", 42, 51);
+    fire("pointerup", 42, 51);
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+
+    fire("pointerdown", 140, 110);
+    fire("pointerup", 140, 110);
+    expect(nextMarks(onDone)).toEqual([
+      expect.objectContaining({ kind: "box", x: 40, y: 50, width: 100, height: 60 }),
+    ]);
+  });
+
+  it("keeps a stroke the browser cancels, as it always has", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    render(<MarkupOverlay screenshotUrl="blob:design" onDone={onDone} onCancel={() => {}} />);
+
+    fire("pointerdown", 20, 30);
+    fire("pointermove", 140, 90);
+    fire("pointercancel", 140, 90);
+    expect(container.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+    expect(nextMarks(onDone)).toEqual([
+      expect.objectContaining({ kind: "box", x: 20, y: 30, width: 120, height: 60 }),
+    ]);
+  });
+
+  it("leaves the visible hint alone and speaks a repeated status again", () => {
+    render(<MarkupOverlay screenshotUrl="blob:design" onDone={() => {}} onCancel={() => {}} />);
+    const hint = "This is a snapshot of the page. Mark what's wrong, or hit Next";
+    const status = () => container.querySelector('[role="status"]');
+
+    drawBox(container, [20, 30], [140, 90]);
+    expect(container.textContent).toContain(hint);
+    expect(status()?.textContent).toContain("Box 1 created");
+    expect(status()?.classList.contains("sr-only")).toBe(true);
+
+    // Open a text box, close it empty, open another: the same words twice.
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "t" }));
+    });
+    fire("pointerdown", 200, 200);
+    const first = status()?.textContent;
+    expect(first).toContain("Text input opened");
+    fire("pointerdown", 220, 220);
+    expect(container.querySelector("input")).toBeNull();
+    fire("pointerdown", 240, 240);
+    const second = status()?.textContent;
+    expect(second?.trim()).toBe(first?.trim());
+    expect(second).not.toBe(first);
+  });
+
+  it("hands focus back to the canvas when undo takes the focused mark away", () => {
+    render(<MarkupOverlay screenshotUrl="blob:design" onDone={() => {}} onCancel={() => {}} />);
+    drawBox(container, [20, 30], [140, 90]);
+    const boxBtn = findButton(container, "Box 1");
+    act(() => boxBtn?.focus());
+    expect(document.activeElement).toBe(boxBtn);
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    expect(findButton(container, "Box 1")).toBeUndefined();
+    expect(document.activeElement).toBe(surfaceOf());
   });
 });
 
