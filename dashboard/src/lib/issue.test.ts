@@ -431,6 +431,21 @@ describe("a report from a native app", () => {
     expect(openableUrl({ url: "https://acme.test/x" })).toBe("https://acme.test/x");
   });
 
+  it("enforces http(s) scheme parsing and rejects script, data, custom, and malformed URLs", () => {
+    expect(openableUrl({ url: "  https://example.com/checkout?step=2  " })).toBe(
+      "https://example.com/checkout?step=2",
+    );
+    expect(openableUrl({ url: "http://example.com/path" })).toBe("http://example.com/path");
+    expect(openableUrl({ url: "HTTPS://EXAMPLE.COM/Case" })).toBe("https://example.com/Case");
+    expect(openableUrl({ url: "javascript:void(0)" })).toBeNull();
+    expect(openableUrl({ url: "  JAVASCRIPT:alert(1)" })).toBeNull();
+    expect(openableUrl({ url: "data:text/html,<script>alert(1)</script>" })).toBeNull();
+    expect(openableUrl({ url: "custom-proto:inert-marker" })).toBeNull();
+    expect(openableUrl({ url: "https://" })).toBeNull();
+    expect(openableUrl({ url: "not a url" })).toBeNull();
+    expect(openableUrl({ url: "   " })).toBeNull();
+  });
+
   it("puts no empty path under a row, and names the screen when the title is the note", () => {
     expect(placeLine({ text: "Pay does nothing", metadata: app })).toBe("CheckoutViewController");
     expect(placeLine({ metadata: app })).toBe("");

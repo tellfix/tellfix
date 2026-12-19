@@ -169,10 +169,17 @@ export function placeLine(issue: Pick<Issue, "text" | "metadata">): string {
   return isAppReport(metadata) ? metadata.title.trim() : pagePath(metadata.url);
 }
 
-/** The address to open from the report's header: a web page's, never an
- *  app's deep link, which a browser can't open. */
+/** The address to open from the report's header: only http(s) URLs become
+ *  clickable links, never deep links, script URLs, or arbitrary schemes. */
 export function openableUrl(metadata: Pick<CapturedMetadata, "url">): string | null {
-  return /^https?:\/\//i.test(metadata.url) ? metadata.url : null;
+  const trimmed = metadata.url.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The report's Environment rows in the side panel: where it was sent from
