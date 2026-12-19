@@ -64,7 +64,7 @@ export const SHOPIFY_PATH = "/shopify";
 
 /** What the admin page's login is called on the dashboard, which words its
  *  approval for a store when it sees this (dashboard/src/lib/cli-login.ts). */
-export const shopifyClientName = (shop: string) => `Shopify: ${shop}`;
+const shopifyClientName = (shop: string) => `Shopify: ${shop}`;
 
 const STATE_COOKIE = "tellfix_shopify_state";
 const STATE_LIFETIME_MS = 10 * 60_000;

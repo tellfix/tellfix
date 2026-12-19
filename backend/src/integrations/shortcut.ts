@@ -120,7 +120,7 @@ export function storiesOptions(
   };
 }
 
-export type PreparedShortcutDestination = PreparedDestination<ShortcutDestinationConfig>;
+type PreparedShortcutDestination = PreparedDestination<ShortcutDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: each one

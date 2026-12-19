@@ -48,7 +48,7 @@ const LINEAR_API = "https://api.linear.app";
 
 /** Where Linear sends the browser back after someone approves the app. One
  *  of the Linear app's callback URLs has to be this. */
-export function linearRedirectUri(publicUrl: string): string {
+function linearRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/linear/callback`;
 }
 
@@ -175,13 +175,7 @@ export function issuesOptions(
   };
 }
 
-/** Whether issues a destination filed follow their report's status, and
- *  the other way round. A destination saved without saying does. */
-export function syncsLinearStatus(config: Pick<LinearDestinationConfig, "syncStatus">): boolean {
-  return config.syncStatus !== false;
-}
-
-export type PreparedLinearDestination = PreparedDestination<LinearDestinationConfig>;
+type PreparedLinearDestination = PreparedDestination<LinearDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: the team looked

@@ -4,7 +4,6 @@ import type { CapturedMetadata } from "@tellfix/shared";
 import type { Issue } from "@tellfix/shared";
 
 import {
-  activeFilter,
   environmentMeta,
   indexIssue,
   openableUrl,
@@ -15,13 +14,11 @@ import {
   pageLabel,
   importanceLabel,
   importSourceName,
-  isBugReport,
   pagePath,
   shownFilters,
-  visibleReports,
 } from "./issue";
 
-describe("visibleReports", () => {
+describe("shownFilters", () => {
   const issue = (overrides: Partial<Issue> & { id: string; projectId: string }): Issue => ({
     createdAt: "2026-07-24T10:00:00.000Z",
     status: "new",
@@ -35,17 +32,6 @@ describe("visibleReports", () => {
     issue({ id: "2", projectId: "p2", video: { key: "v", mime: "video/webm" } }),
     issue({ id: "3", projectId: "p2", metadata: meta({ consoleErrors: ["boom"] }) }),
   ];
-  const ids = (result: Issue[]) => result.map((i) => i.id);
-
-  it("passes everything through with the default filter and no query", () => {
-    expect(ids(visibleReports(issues, { filter: "all", query: "" }))).toEqual(["1", "2", "3"]);
-  });
-
-  it("filters by what each report carries", () => {
-    expect(ids(visibleReports(issues, { filter: "replay", query: "" }))).toEqual(["1"]);
-    expect(ids(visibleReports(issues, { filter: "video", query: "" }))).toEqual(["2"]);
-    expect(ids(visibleReports(issues, { filter: "errors", query: "" }))).toEqual(["3"]);
-  });
 
   it("shows All, and the other pills only when they match something", () => {
     const keys = (list: Issue[]) => shownFilters(list).map((f) => f.key);
@@ -57,35 +43,6 @@ describe("visibleReports", () => {
     const crash = { kind: "crash" as const, at: 1, reason: "r", appVersion: "1", build: "2", stackHead: "", stackLines: 0, key: "k" };
     const withCrash = [...issues, issue({ id: "5", projectId: "p1", crash })];
     expect(shownFilters(withCrash).map((f) => f.key)).toContain("crash");
-    expect(ids(visibleReports(withCrash, { filter: "crash", query: "" }))).toEqual(["5"]);
-  });
-
-  it("drops back to All when the picked filter's pill isn't shown for this list", () => {
-    const plain = [issue({ id: "4", projectId: "p3" })];
-    expect(activeFilter("video", issues)).toBe("video");
-    expect(activeFilter("video", plain)).toBe("all");
-    // still loading: keep the pick until there is a list to judge it by
-    expect(activeFilter("video", null)).toBe("video");
-  });
-
-  it("tells a bug report from a feature request", () => {
-    expect(isBugReport({ kind: "bug" })).toBe(true);
-    expect(isBugReport({ kind: "feature" })).toBe(false);
-  });
-
-  it("drops unticked projects in the all view", () => {
-    expect(
-      ids(visibleReports(issues, { filter: "all", query: "", hiddenProjects: new Set(["p2"]) })),
-    ).toEqual(["1"]);
-  });
-
-  it("composes the project untick with type filter and search", () => {
-    expect(
-      ids(visibleReports(issues, { filter: "all", query: "save", hiddenProjects: new Set() })),
-    ).toEqual(["1"]);
-    expect(
-      ids(visibleReports(issues, { filter: "replay", query: "", hiddenProjects: new Set(["p1"]) })),
-    ).toEqual([]);
   });
 });
 
