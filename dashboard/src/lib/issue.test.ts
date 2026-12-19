@@ -87,6 +87,34 @@ describe("visibleReports", () => {
       ids(visibleReports(issues, { filter: "replay", query: "", hiddenProjects: new Set(["p1"]) })),
     ).toEqual([]);
   });
+
+  it("filters by one or more priority levels and composes with other filters", () => {
+    const prioritized = [
+      issue({ id: "u", projectId: "p1", priority: "urgent", text: "checkout fails", metadata: meta({ consoleErrors: ["500"] }) }),
+      issue({ id: "h", projectId: "p1", priority: "high", text: "checkout slow" }),
+      issue({ id: "m", projectId: "p2", priority: "medium", text: "checkout typo", metadata: meta({ consoleErrors: ["warn"] }) }),
+      issue({ id: "n", projectId: "p1", priority: "none", text: "other" }),
+    ];
+    expect(ids(visibleReports(prioritized, { filter: "all", query: "", priorities: new Set() }))).toEqual([
+      "u",
+      "h",
+      "m",
+      "n",
+    ]);
+    expect(ids(visibleReports(prioritized, { filter: "all", query: "", priorities: new Set(["urgent"]) }))).toEqual(["u"]);
+    expect(
+      ids(visibleReports(prioritized, { filter: "all", query: "", priorities: new Set(["urgent", "high"]) })),
+    ).toEqual(["u", "h"]);
+    expect(
+      ids(
+        visibleReports(prioritized, {
+          filter: "errors",
+          query: "checkout",
+          priorities: new Set(["urgent", "high"]),
+        }),
+      ),
+    ).toEqual(["u"]);
+  });
 });
 
 describe("newestFirst", () => {
