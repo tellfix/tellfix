@@ -13,11 +13,13 @@ export interface EmailLayoutOptions {
    * Inner HTML for the card:
    * - `"padded"` (default): placed inside a single `<tr><td>` in a `padding:32px` card.
    * - `"rows"`: `<tr>...</tr>` rows placed directly inside an `overflow:hidden` card.
+   * Inserted as-is: it must be trusted HTML, with every user-controlled value
+   * already passed through `escapeHtml`.
    */
   body: string;
   /** Card layout variant: `"padded"` (default, `padding:32px`) or `"rows"` (`overflow:hidden`). */
   cardVariant?: "padded" | "rows";
-  /** Optional muted footer HTML rendered below the card. */
+  /** Optional muted footer HTML rendered below the card. Inserted as-is, like `body`: escape any user value first. */
   footer?: string;
 }
 

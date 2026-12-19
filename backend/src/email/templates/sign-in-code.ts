@@ -2,7 +2,7 @@
 // as the other templates: a subject + html + text triple the caller hands to
 // the active emailer. Inline styles only (email clients strip <style>).
 
-import { renderEmailLayout } from "./layout.ts";
+import { escapeHtml, renderEmailLayout } from "./layout.ts";
 import type { RenderedEmail } from "./layout.ts";
 
 /**
@@ -29,7 +29,7 @@ export function signInCodeEmail(code: string, url: string | null, expiresMinutes
 
   const link = url
     ? `<p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#a3a3a3;">
-                  Or <a href="${url}" style="color:#fafafa;">sign in with a link</a> instead.
+                  Or <a href="${escapeHtml(url)}" style="color:#fafafa;">sign in with a link</a> instead.
                 </p>`
     : "";
 
