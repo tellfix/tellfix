@@ -1,5 +1,11 @@
 #!/bin/sh
+# Checks the working tree as it is on disk, staged or not. Skip once with
+# `git commit --no-verify`.
 set -eu
 
+if ! command -v pnpm >/dev/null 2>&1; then
+  echo "pre-commit: pnpm is not on PATH, skipping lint and repo rules" >&2
+  exit 0
+fi
 pnpm lint
 pnpm test:repo
