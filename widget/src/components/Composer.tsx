@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
@@ -26,6 +27,8 @@ export interface ComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Called when the form's unsaved-input state changes. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function Composer({
@@ -38,13 +41,15 @@ export function Composer({
   onCancel,
   onSubmit,
   caption,
+  onDirtyChange,
 }: ComposerProps) {
-  const [text, setText] = useState("");
+  const [initialText] = useState(() => loadStoredDraft("bug")?.text ?? "");
+  const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
-  const [typing, setTyping] = useState(voiceDone);
+  const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -55,6 +60,16 @@ export function Composer({
   const voiceBusy = voicePhase === "recording" || voicePhase === "stopping";
   const dropMicRequest = () => {
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
+  };
+
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  const handleTextChange = (next: string) => {
+    setText(next);
+    saveStoredDraft({ kind: "bug", text: next });
   };
 
   const canSend =
@@ -137,7 +152,7 @@ export function Composer({
               maxLength={10000}
               autoFocus
               data-autofocus=""
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
             />

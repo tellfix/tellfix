@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import { Camera, ImageOff, Send, X } from "./icons.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 const IMPORTANCE: Array<{ value: Importance; label: string }> = [
@@ -32,6 +33,8 @@ export interface FeatureComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Called when the form's unsaved-input state changes. */
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -46,10 +49,12 @@ export function FeatureComposer({
   onCancel,
   onSubmit,
   caption,
+  onDirtyChange,
 }: FeatureComposerProps) {
-  const [text, setText] = useState("");
+  const [restored] = useState(() => loadStoredDraft("feature"));
+  const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
-  const [importance, setImportance] = useState<Importance | undefined>();
+  const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -60,6 +65,22 @@ export function FeatureComposer({
   const voiceBusy = voicePhase === "recording" || voicePhase === "stopping";
   const dropMicRequest = () => {
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
+  };
+
+  const dirty = text.trim().length > 0 || audio !== null || importance !== undefined || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  const handleTextChange = (next: string) => {
+    setText(next);
+    saveStoredDraft({ kind: "feature", text: next, importance });
+  };
+
+  const toggleImportance = (value: Importance) => {
+    const next = importance === value ? undefined : value;
+    setImportance(next);
+    saveStoredDraft({ kind: "feature", text, importance: next });
   };
 
   const canSend = !voiceBusy && (!!text.trim() || !!audio);
@@ -87,7 +108,7 @@ export function FeatureComposer({
           maxLength={10000}
           autoFocus
           data-autofocus=""
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => handleTextChange(e.target.value)}
           placeholder="What are you trying to do, and what's in the way?"
           aria-label="Your idea"
           className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
@@ -107,7 +128,7 @@ export function FeatureComposer({
             key={option.value}
             type="button"
             aria-pressed={importance === option.value}
-            onClick={() => setImportance((v) => (v === option.value ? undefined : option.value))}
+            onClick={() => toggleImportance(option.value)}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
             className={`flex-1 rounded-lg border px-2 py-1.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${

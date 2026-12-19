@@ -149,4 +149,103 @@ describe("tellfixTransport", () => {
     stubFetch(new Response("{}", { status: 201 }));
     await expect(transport.send(report)).rejects.toThrow("Malformed response");
   });
+
+  it("retries HTTP 5xx responses up to 2 times with exponential backoff and succeeds on retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }))
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "recovered" }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(299);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(599);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      await expect(pending).resolves.toEqual({ id: "recovered" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying after 2 retries on persistent HTTP 5xx responses", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => new Response("server error", { status: 500 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const err = await pending;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain("500");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries network errors up to 2 times with exponential backoff", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "after-net" }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report);
+      await vi.advanceTimersByTimeAsync(300);
+
+      await expect(pending).resolves.toEqual({ id: "after-net" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying after 2 retries on persistent network errors", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => {
+        throw new TypeError("Network down");
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const err = await pending;
+      expect(err).toBeInstanceOf(TypeError);
+      expect((err as Error).message).toBe("Network down");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails fast without retrying on HTTP 429 and other 4xx responses", async () => {
+    const rateLimitedFetch = vi.fn(async () => new Response(JSON.stringify({ retryAfter: 60 }), { status: 429 }));
+    vi.stubGlobal("fetch", rateLimitedFetch);
+    await expect(transport.send(report)).rejects.toBeInstanceOf(RateLimitedError);
+    expect(rateLimitedFetch).toHaveBeenCalledTimes(1);
+
+    const clientErrorFetch = vi.fn(async () => new Response(JSON.stringify({ error: "Bad request" }), { status: 400 }));
+    vi.stubGlobal("fetch", clientErrorFetch);
+    await expect(transport.send(report)).rejects.toThrow("Bad request");
+    expect(clientErrorFetch).toHaveBeenCalledTimes(1);
+  });
 });

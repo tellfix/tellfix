@@ -55,6 +55,12 @@ export const SHOW_WIDGET: WidgetAccess = { show: true, review: "none" };
 /** How long the widget waits on the access check before showing anyway. */
 export const ACCESS_TIMEOUT_MS = 4000;
 
+/** Bounded retry policy for transient upload failures (network errors and 5xx). */
+const MAX_UPLOAD_RETRIES = 2;
+const INITIAL_RETRY_DELAY_MS = 300;
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** A value, or a function that produces it at send time: tokens expire and
  *  the current clinic changes, so a static object would go stale. */
 type Lazy<T> = T | (() => T);
@@ -109,33 +115,52 @@ export function tellfixTransport({
         metadata: report.metadata,
         ...(reviewToken && { reviewToken }),
       };
-      const fd = new FormData();
-      fd.append("json", JSON.stringify(payload));
-      if (context) fd.append("context", JSON.stringify(resolve(context)));
-      if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
-      if (report.session) {
-        const name = report.session.type.includes("gzip") ? "session.json.gz" : "session.json";
-        fd.append("session", report.session, name);
-      }
-      if (report.audio) fd.append("audio", report.audio, "voice.webm");
+      const resolvedContext = context ? JSON.stringify(resolve(context)) : undefined;
+      const buildInit = (): RequestInit => {
+        const fd = new FormData();
+        fd.append("json", JSON.stringify(payload));
+        if (resolvedContext !== undefined) fd.append("context", resolvedContext);
+        if (report.screenshot) fd.append("screenshot", report.screenshot, "screenshot.png");
+        if (report.session) {
+          const name = report.session.type.includes("gzip") ? "session.json.gz" : "session.json";
+          fd.append("session", report.session, name);
+        }
+        if (report.audio) fd.append("audio", report.audio, "voice.webm");
 
-      const init: RequestInit = {
-        method: "POST",
-        body: fd,
-        mode: "cors",
-        credentials,
-        headers: headers ? resolve(headers) : undefined,
+        return {
+          method: "POST",
+          body: fd,
+          mode: "cors",
+          credentials,
+          headers: headers ? resolve(headers) : undefined,
+        };
       };
-      // The upload itself isn't part of the page's story: keep it off the
-      // trail, or the next report would list this one going out.
-      const res = await untracked(() => fetch(endpoint, init));
-      if (res.status === 429) throw new RateLimitedError(await retryAfterSeconds(res));
-      if (!res.ok) {
-        throw new Error(await errorMessage(res));
+
+      for (let attempt = 0; ; attempt += 1) {
+        let res: Response;
+        try {
+          // The upload itself isn't part of the page's story: keep it off the
+          // trail, or the next report would list this one going out.
+          res = await untracked(() => fetch(endpoint, buildInit()));
+        } catch (err) {
+          if (attempt < MAX_UPLOAD_RETRIES) {
+            await sleep(INITIAL_RETRY_DELAY_MS * 2 ** attempt);
+            continue;
+          }
+          throw err;
+        }
+        if (res.status === 429) throw new RateLimitedError(await retryAfterSeconds(res));
+        if (res.status >= 500 && res.status < 600 && attempt < MAX_UPLOAD_RETRIES) {
+          await sleep(INITIAL_RETRY_DELAY_MS * 2 ** attempt);
+          continue;
+        }
+        if (!res.ok) {
+          throw new Error(await errorMessage(res));
+        }
+        const data: { id?: string } = await res.json();
+        if (!data.id) throw new Error("Malformed response");
+        return { id: data.id };
       }
-      const data: { id?: string } = await res.json();
-      if (!data.id) throw new Error("Malformed response");
-      return { id: data.id };
     },
     holdForAccess() {
       return hold;
