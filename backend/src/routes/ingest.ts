@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
-import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
+import type { CapturedMetadata, ProjectKey, Region, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -12,6 +12,7 @@ import { isOriginAllowed } from "../lib/origins.ts";
 import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
+import type { Storage } from "../storage/types.ts";
 import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type ProjectRecord, type Store } from "../store/types.ts";
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
@@ -215,75 +216,69 @@ export async function acceptReport(
   // --- store + persist ---
   const issueId = crypto.randomUUID();
 
-  let screenshotKey: string | null = null;
-  let cropKey: string | null = null;
-  if (screenshot) {
-    const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
-    screenshotKey = `${project.id}/${issueId}/screenshot.png`;
-    await storage.put(screenshotKey, screenshotBytes, screenshot.type);
+  // Read all uploaded file buffers concurrently before starting storage writes.
+  const [screenshotBytes, videoBytes, sessionBytes, audioBytes] = await Promise.all([
+    screenshot ? screenshot.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
+    video ? video.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
+    session ? session.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
+    audio ? audio.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
+  ]);
 
-    // Auto-crop the highlighted region into a second image (best-effort).
-    if (feedback.region) {
-      try {
-        const cropBytes = await cropRegion(
+  const screenshotKey = screenshot ? `${project.id}/${issueId}/screenshot.png` : null;
+  const videoKey = video ? `${project.id}/${issueId}/recording.${VIDEO_EXT[video.type] ?? "webm"}` : null;
+  const videoMime = video ? video.type : null;
+  const sessionKey = session
+    ? `${project.id}/${issueId}/session.json${session.type.includes("gzip") ? ".gz" : ""}`
+    : null;
+  // A native app's steps, as sent; and its crash, whole, with a short copy
+  // on the issue for the readers that show it without the file.
+  const eventsKey = parsed.events ? `${project.id}/${issueId}/events.json` : null;
+  const crashKey = crash ? `${project.id}/${issueId}/crash.json` : null;
+  const audioKey = audio ? `${project.id}/${issueId}/audio.${AUDIO_EXT[audio.type] ?? "bin"}` : null;
+  const audioMime = audio ? audio.type : null;
+
+  // Start every required upload before running synchronous PNG cropping so all
+  // network/disk writes are already in flight during the crop.
+  const requiredUploads: Promise<void>[] = [];
+  if (screenshot && screenshotKey && screenshotBytes) {
+    requiredUploads.push(storage.put(screenshotKey, screenshotBytes, screenshot.type));
+  }
+  if (video && videoKey && videoBytes) {
+    requiredUploads.push(storage.put(videoKey, videoBytes, video.type));
+  }
+  if (session && sessionKey && sessionBytes) {
+    requiredUploads.push(storage.put(sessionKey, sessionBytes, session.type));
+  }
+  if (parsed.events && eventsKey) {
+    // The checked log, not the raw part: an input event's typed text, if an
+    // SDK sent one, is gone from it.
+    requiredUploads.push(
+      storage.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json"),
+    );
+  }
+  if (crash && crashKey) {
+    requiredUploads.push(
+      storage.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json"),
+    );
+  }
+  if (audio && audioKey && audioBytes) {
+    requiredUploads.push(storage.put(audioKey, audioBytes, audio.type));
+  }
+
+  // Auto-crop the highlighted region into a second image (best-effort),
+  // concurrently with the required uploads.
+  const cropPromise =
+    screenshotBytes && feedback.region
+      ? cropAndUpload(
+          storage,
+          `${project.id}/${issueId}/crop.png`,
           screenshotBytes,
           feedback.region,
           feedback.metadata.viewport.width,
-        );
-        if (cropBytes) {
-          cropKey = `${project.id}/${issueId}/crop.png`;
-          await storage.put(cropKey, cropBytes, "image/png");
-        }
-      } catch (err) {
-        console.error("[ingest] region crop failed:", err);
-      }
-    }
-  }
+        )
+      : Promise.resolve(null);
 
-  let videoKey: string | null = null;
-  let videoMime: string | null = null;
-  let videoBytes: Uint8Array | null = null;
-  if (video) {
-    const ext = VIDEO_EXT[video.type] ?? "webm";
-    videoKey = `${project.id}/${issueId}/recording.${ext}`;
-    videoMime = video.type;
-    videoBytes = new Uint8Array(await video.arrayBuffer());
-    await storage.put(videoKey, videoBytes, video.type);
-  }
-
-  let sessionKey: string | null = null;
-  if (session) {
-    const gz = session.type.includes("gzip");
-    sessionKey = `${project.id}/${issueId}/session.json${gz ? ".gz" : ""}`;
-    await storage.put(sessionKey, new Uint8Array(await session.arrayBuffer()), session.type);
-  }
-
-  // A native app's steps, as sent; and its crash, whole, with a short copy
-  // on the issue for the readers that show it without the file.
-  let eventsKey: string | null = null;
-  if (parsed.events) {
-    // The checked log, not the raw part: an input event's typed text, if an
-    // SDK sent one, is gone from it.
-    eventsKey = `${project.id}/${issueId}/events.json`;
-    await storage.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json");
-  }
-
-  let crashKey: string | null = null;
-  if (crash) {
-    crashKey = `${project.id}/${issueId}/crash.json`;
-    await storage.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json");
-  }
-
-  let audioKey: string | null = null;
-  let audioMime: string | null = null;
-  let audioBytes: Uint8Array | null = null;
-  if (audio) {
-    const ext = AUDIO_EXT[audio.type] ?? "bin";
-    audioKey = `${project.id}/${issueId}/audio.${ext}`;
-    audioMime = audio.type;
-    audioBytes = new Uint8Array(await audio.arrayBuffer());
-    await storage.put(audioKey, audioBytes, audio.type);
-  }
+  const [cropKey] = await Promise.all([cropPromise, Promise.all(requiredUploads)]);
 
   const willTranscribeAudio = audioBytes !== null && transcriber !== null;
   // The video's mic audio track; whisper takes the webm/mp4 container as-is.
@@ -345,6 +340,26 @@ export async function acceptReport(
   }
 
   return { id: issueId, created: true };
+}
+
+/** Best-effort region crop and upload. Returns the stored key only after
+ *  `storage.put` succeeds so a failed crop upload never persists a dangling key. */
+async function cropAndUpload(
+  storage: Storage,
+  key: string,
+  screenshotBytes: Uint8Array,
+  region: Region,
+  viewportWidth: number,
+): Promise<string | null> {
+  try {
+    const cropBytes = await cropRegion(screenshotBytes, region, viewportWidth);
+    if (!cropBytes) return null;
+    await storage.put(key, cropBytes, "image/png");
+    return key;
+  } catch (err) {
+    console.error("[ingest] region crop failed:", err);
+    return null;
+  }
 }
 
 /** 429, with when to try again in `Retry-After` and in the body. */
