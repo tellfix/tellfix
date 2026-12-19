@@ -136,6 +136,8 @@ export const issueEventKind = v.union(
   v.literal("priority"),
   v.literal("close_reason"),
   v.literal("duplicate_of"),
+  v.literal("assignee"),
+  v.literal("tags"),
 );
 
 export const issueKind = v.union(v.literal("bug"), v.literal("feature"));
@@ -327,6 +329,7 @@ export const issueFields = {
   // the issue merged into (only on one closed as a duplicate), and what the
   // report says as a vector when its project has an AI key of its own.
   duplicateOf: v.optional(nullable(v.string())),
+  assigneeId: v.optional(nullable(v.string())),
   embedding: v.optional(nullable(v.array(v.float64()))),
   // Optional because issues stored before feature requests have neither; the
   // backend's Convex store reads a missing kind as "bug".

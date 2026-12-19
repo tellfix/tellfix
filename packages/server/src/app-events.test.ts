@@ -24,7 +24,7 @@ const payload = {
 
 const json = (value: unknown, type = "application/json") =>
   new File([typeof value === "string" ? value : JSON.stringify(value)], "x.json", { type });
-const png = () => new File([new Uint8Array(4)], "s.png", { type: "image/png" });
+const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "s.png", { type: "image/png" });
 
 function upload(files: Record<string, File>, body: unknown = payload) {
   const fd = new FormData();
