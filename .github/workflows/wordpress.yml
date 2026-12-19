@@ -31,7 +31,30 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        php: ["7.4", "8.4"]
+    defaults:
+      run:
+        working-directory: integrations/wordpress
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          filter: blob:none
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
+        with:
+          php-version: ${{ matrix.php }}
+          tools: composer:v2
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - run: find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l
+      - run: vendor/bin/phpunit
+
   release:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -62,19 +85,6 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # 2.40.0
-        with:
-          php-version: "8.4"
-          tools: composer:v2
-          coverage: none
-      - name: Test
-        working-directory: ${{ env.PLUGIN_DIR }}
-        run: |
-          composer install --no-interaction --no-progress
-          vendor/bin/phpunit
-          # what ships must not need composer
-          rm -rf vendor
-
       - name: Check the credentials exist
         id: ready
         env:
@@ -93,6 +103,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
+          sudo apt-get update -q
           sudo apt-get install -y -q subversion rsync
           svn checkout --depth immediates "https://plugins.svn.wordpress.org/$SLUG" "$RUNNER_TEMP/svn"
           cd "$RUNNER_TEMP/svn"
@@ -135,6 +146,6 @@ jobs:
           SVN_PASSWORD: ${{ secrets.SVN_PASSWORD }}
         working-directory: ${{ runner.temp }}/svn
         run: |
-          svn commit -m "Release $VERSION" \
-            --username "$SVN_USERNAME" --password "$SVN_PASSWORD" \
+          printf '%s' "$SVN_PASSWORD" | svn commit -m "Release $VERSION" \
+            --username "$SVN_USERNAME" --password-from-stdin \
             --non-interactive --no-auth-cache
