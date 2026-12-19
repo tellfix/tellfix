@@ -121,7 +121,14 @@ export interface ClientIpContext {
 }
 
 function normalizeIp(ip: string): string {
-  const trimmed = ip.trim();
+  let trimmed = ip.trim();
+  // Some proxies (Azure's front end among them) send `ip:port`. The port
+  // changes with every connection, so keep only the address: `a.b.c.d:port`
+  // and `[v6]:port`. A bare IPv6 address keeps its colons.
+  const v4Port = /^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/.exec(trimmed);
+  if (v4Port?.[1]) return v4Port[1];
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(trimmed);
+  if (bracketed?.[1]) trimmed = bracketed[1];
   if (trimmed.startsWith("::ffff:")) {
     const v4 = trimmed.slice(7);
     if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(v4)) return v4;
@@ -147,11 +154,23 @@ function socketRemoteAddress(env: unknown): string | undefined {
   return normalized || undefined;
 }
 
+let warnedUntrustedHeaders = false;
+
 /** Who is asking, honoring only the configured proxy trust boundary and
  *  falling back to the socket peer address when available. */
 export function clientIp(c: ClientIpContext, proxyTrust?: ProxyTrust): string {
   const trust = proxyTrust ?? c.get?.("deps")?.options.proxyTrust ?? { mode: "none" };
-  if (trust.mode === "cloudflare") {
+  if (trust.mode === "none") {
+    // Upgrading from a version that read these headers unconditionally: say
+    // once that they are ignored, so a deployment behind a proxy (where every
+    // client now looks like the proxy) finds TRUSTED_PROXY.
+    if (!warnedUntrustedHeaders && (c.req.header("x-forwarded-for") || c.req.header("cf-connecting-ip"))) {
+      warnedUntrustedHeaders = true;
+      console.warn(
+        "[rate-limit] TRUSTED_PROXY is none, so X-Forwarded-For / CF-Connecting-IP are ignored and the socket peer is the client IP; behind a proxy, set TRUSTED_PROXY (docs/self-hosting.md)",
+      );
+    }
+  } else if (trust.mode === "cloudflare") {
     const cf = c.req.header("cf-connecting-ip");
     if (cf) {
       const normalized = normalizeIp(cf);

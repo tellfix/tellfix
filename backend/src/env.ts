@@ -55,6 +55,9 @@ function wholeDays(name: string, unset = 0): number {
  *  appending to X-Forwarded-For (e.g. "1" behind Caddy). */
 function parseTrustedProxy(name: string): ProxyTrust {
   const value = (process.env[name] ?? "").trim().toLowerCase();
+  // Azure Functions has no socket to read, but always runs behind Azure's
+  // front end, which adds the caller to X-Forwarded-For: trust that one hop.
+  if (!value && process.env.FUNCTIONS_WORKER_RUNTIME) return { mode: "forwarded", hops: 1 };
   if (!value || value === "none" || value === "0") return { mode: "none" };
   if (value === "cloudflare") return { mode: "cloudflare" };
   if (/^\d+$/.test(value)) {
@@ -219,6 +222,7 @@ export const env = {
   // "none" (default) ignores proxy headers and uses the socket peer address;
   // "cloudflare" trusts CF-Connecting-IP; a positive whole number (e.g. "1"
   // behind Caddy) reads that many hops from the right of X-Forwarded-For.
+  // Unset on Azure Functions means 1; Workers always use "cloudflare".
   TRUSTED_PROXY: parseTrustedProxy("TRUSTED_PROXY"),
 
   // Reports POST /ingest takes per window before it answers 429: from one

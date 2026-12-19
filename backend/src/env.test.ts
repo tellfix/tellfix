@@ -144,6 +144,17 @@ describe("TRUSTED_PROXY", () => {
     expect((await loadEnv({ TRUSTED_PROXY: "0" })).TRUSTED_PROXY).toEqual({ mode: "none" });
   });
 
+  it("defaults to one forwarded hop on Azure Functions, unless set", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "", FUNCTIONS_WORKER_RUNTIME: "node" })).TRUSTED_PROXY).toEqual({
+      mode: "forwarded",
+      hops: 1,
+    });
+    vi.unstubAllEnvs();
+    expect((await loadEnv({ TRUSTED_PROXY: "none", FUNCTIONS_WORKER_RUNTIME: "node" })).TRUSTED_PROXY).toEqual({
+      mode: "none",
+    });
+  });
+
   it("accepts cloudflare and positive hop counts", async () => {
     expect((await loadEnv({ TRUSTED_PROXY: "cloudflare" })).TRUSTED_PROXY).toEqual({ mode: "cloudflare" });
     expect((await loadEnv({ TRUSTED_PROXY: "1" })).TRUSTED_PROXY).toEqual({ mode: "forwarded", hops: 1 });

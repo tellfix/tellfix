@@ -8,12 +8,12 @@ import { createIntegrations, type Integrations, type IntegrationsOptions } from 
 import { billingConfigured, type DodoSettings } from "./lib/dodo.ts";
 import { openAiEmbedder, type Embedder } from "./lib/embeddings.ts";
 import { memoryHitCounter, type HitCounter, type ProxyTrust, type RateRule } from "./lib/rate-limit.ts";
-
-export type { ProxyTrust };
 import type { ShopifyOptions } from "./lib/shopify.ts";
 import type { Storage } from "./storage/types.ts";
 import type { AuthStore, BillingStore, Store } from "./store/types.ts";
 import type { Transcriber } from "./transcription/index.ts";
+
+export type { ProxyTrust };
 
 /** Settings every deployment has. */
 export interface AppOptions {

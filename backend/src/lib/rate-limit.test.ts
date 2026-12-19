@@ -149,6 +149,31 @@ describe("clientIp", () => {
     );
     expect(clientIp(shortChain)).toBe("10.0.0.6");
   });
+
+  it("drops the port some proxies add, so one client keeps one key", () => {
+    const oneHop: ProxyTrust = { mode: "forwarded", hops: 1 };
+    const ip = (xff: string) => clientIp(reqContext({ "x-forwarded-for": xff }, { proxyTrust: oneHop }));
+    expect(ip("198.51.100.7:51234")).toBe("198.51.100.7");
+    expect(ip("spoofed, 198.51.100.7:40000")).toBe("198.51.100.7");
+    expect(ip("[2001:db8::1]:51234")).toBe("2001:db8::1");
+    // A bare IPv6 address is not mistaken for one with a port.
+    expect(ip("2001:db8::1")).toBe("2001:db8::1");
+    expect(ip("::ffff:198.51.100.7")).toBe("198.51.100.7");
+  });
+
+  it("warns once when proxy headers arrive in none mode", async () => {
+    vi.resetModules();
+    const fresh = await import("./rate-limit.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const none: ProxyTrust = { mode: "none" };
+    fresh.clientIp(reqContext({}, { proxyTrust: none }));
+    expect(warn).not.toHaveBeenCalled();
+    fresh.clientIp(reqContext({ "x-forwarded-for": "203.0.113.9" }, { proxyTrust: none }));
+    fresh.clientIp(reqContext({ "cf-connecting-ip": "203.0.113.9" }, { proxyTrust: none }));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("TRUSTED_PROXY");
+    warn.mockRestore();
+  });
 });
 
 describe("checkRateLimit", () => {
