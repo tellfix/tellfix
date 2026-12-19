@@ -118,6 +118,18 @@ export const requestEntrySchema = z.object({
   responseBody: z.string().max(TRAIL_LIMITS.body).optional(),
 });
 
+/** Caps on the slow interactions. The widget keeps 10 (a host can ask for up
+ *  to 20) and cuts an element's path at 500 characters. Like the page's
+ *  metadata, more is cut to fit, never a reason to refuse the report. */
+export const SLOW_INTERACTION_LIMITS = { entries: 20, target: 1_000 } as const;
+
+export const slowInteractionSchema = z.object({
+  at: z.number(),
+  type: z.enum(["click", "keypress"]),
+  target: clipped(SLOW_INTERACTION_LIMITS.target).optional(),
+  ms: z.number().min(0),
+});
+
 /** Caps on what a native SDK says about the app, device and SDK. */
 export const APP_LIMITS = { id: 255, name: 100, version: 50, model: 100, osName: 30, sdkName: 50 } as const;
 
@@ -185,6 +197,11 @@ export const metadataSchema = z.object({
     .transform((errors) => errors.slice(-TRAIL_LIMITS.entries)),
   console: z.array(consoleEntrySchema).max(TRAIL_LIMITS.entries).optional(),
   requests: z.array(requestEntrySchema).max(TRAIL_LIMITS.entries).optional(),
+  // The newest are kept, as with the console errors.
+  slowInteractions: z
+    .array(slowInteractionSchema)
+    .transform((slow) => slow.slice(-SLOW_INTERACTION_LIMITS.entries))
+    .optional(),
   identity: z
     .object({
       id: clippedTrim(METADATA_LIMITS.identityId).optional(),

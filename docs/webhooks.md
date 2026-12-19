@@ -140,6 +140,10 @@ break. The fields:
   (`{at, level, text, repeats?}`) and requests
   (`{at, method, url, status?, ms?, failed?}`), `at` in epoch milliseconds.
   Empty from a widget older than them, or with them turned off.
+- `slowInteractions`: the clicks and key presses the page took 200 ms or
+  more to answer, `{at, type, target?, ms}` (`type` is `click` or
+  `keypress`, `target` the element's CSS path), oldest first. Empty from a
+  widget older than it, from Safari, or with it turned off.
 - `steps`: what the user did before the report, from a native app:
   `{at, text}`, oldest first, `at` in milliseconds from the first step,
   `text` worded as `tellfix issue view` words it (`tapped the "Pay now"

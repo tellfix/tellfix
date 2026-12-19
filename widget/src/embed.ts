@@ -2,6 +2,7 @@ import {
   captureErrors,
   captureTrail,
   optInChoice,
+  takeOptInLink,
   tellfixTransport,
   type ErrorLog,
   type OptInChoice,
@@ -10,28 +11,55 @@ import {
   type ReportField,
   type SentrySource,
   type Trail,
+  type Transport,
 } from "@tellfix/core";
-import { readConfig, SCRIPT_SELECTOR, triggerAction } from "./lib/config.ts";
+import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from "./lib/config.ts";
+import { keepOnPage } from "./lib/keep-on-page.ts";
+import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
-import { isTellfixEvent } from "./lib/shadow-host.ts";
+import {
+  createShadowHost,
+  isTellfixEvent,
+  TELLFIX_HOST_ID,
+  type ShadowHost,
+} from "./lib/shadow-host.ts";
+import { applyTheme } from "./lib/theme.ts";
+import { createVanillaLauncher, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
 import type { StartMode } from "./lib/widget-store.ts";
-import { mount, type WidgetHandle } from "./mount.tsx";
+import type { WidgetHandle } from "./mount.tsx";
 
-// The script-tag bundle (`widget.js`). The one file in this package that runs
-// on load: it reads the <script> tag, mounts the widget, and publishes the
-// `window.Tellfix` API that pasted snippets rely on.
+// The script-tag bundle (`widget.js`). A thin vanilla-DOM loader: it reads the
+// <script> tag, starts background console-error and trail capture, renders the
+// floating launcher inside the Shadow DOM, and publishes `window.Tellfix`.
+// React 19, all seven screens, and the full stylesheet live in the sibling
+// `widget-app.js` bundle and load only on first user interaction.
 
 // Captured at eval time - for a classic <script src> this is the embedding tag.
 // Module scripts (dev harness) leave it null, so we fall back to a query below.
 const currentScript = document.currentScript as HTMLScriptElement | null;
 
-/** Set once the DOM is ready. Calls that beat it are no-ops, not crashes,
- *  except who is reporting and the app's fields: a snippet sets those right
- *  away, so they are kept and applied when the widget mounts. */
+type PendingAction = { type: "open" } | { type: "start"; mode: StartMode };
+
 let widget: WidgetHandle | null = null;
+let appLoading: Promise<void> | null = null;
+let pendingAction: PendingAction | null = null;
 let earlyIdentity: Identity | undefined;
 let earlyFields: ReportField[] | undefined;
 let earlySentry: SentrySource | undefined;
+
+interface BootState {
+  config: WidgetConfig;
+  transport: Transport;
+  host: ShadowHost;
+  optIn: OptInChoice;
+  launcher: VanillaLauncherHandle | null;
+  /** Whether this page view gets the widget, as the access check says. */
+  shown: boolean;
+  releaseHost: () => void;
+  stopTheme: () => void;
+  stopOptIn: () => void;
+}
+let booted: BootState | null = null;
 
 /** The user's remembered opt-in for this tag's project. Works before boot as
  *  well, from the tag's attributes, so a host toggle that renders first reads
@@ -42,6 +70,72 @@ function choice(): OptInChoice | null {
   return projectKey ? optInChoice(projectKey) : null;
 }
 let projectKey: string | undefined;
+
+function ensureApp(): void {
+  if (widget || !booted || appLoading) return;
+  // A page view the access check hides the widget from (a project for review
+  // links only) gets nothing to open, so nothing to fetch either. The action
+  // waits in case the check, still out, says to show it after all.
+  if (!booted.shown) return;
+
+  const state = booted;
+  appLoading = loadApp()
+    .then(({ mount }) => {
+      if (widget) return;
+      const { config, transport, host, optIn, launcher } = state;
+      // Mounted first and only then is our own launcher taken down, so a
+      // mount that throws leaves the page as it was, launcher and all, for
+      // the next click to try again.
+      widget = mount(
+        {
+          transport,
+          trigger: config.trigger,
+          position: config.position,
+          theme: config.theme,
+          featureRequests: config.featureRequests,
+          commentsForAgent: config.commentsForAgent,
+          optIn: config.optIn,
+          optInLink: config.optInLink,
+          optInScope: config.projectKey,
+          draggable: config.draggable,
+          emailCapture: config.emailCapture,
+          consoleErrors: listening?.errors ?? true,
+          trail: listening?.trail ?? { network: config.network, console: config.console },
+          // The built widget-app.js fetches modern-screenshot and rrweb as
+          // independent sibling scripts. The dev server has no such files;
+          // core's default `import()`s work there instead.
+          loader: import.meta.env.DEV ? undefined : siblingScriptLoader,
+          identity: earlyIdentity,
+          fields: earlyFields,
+          // A call to setSentry() before the widget mounted wins over the tag.
+          sentry: earlySentry ?? config.sentry,
+          onSubmitted: ({ id }) =>
+            window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
+        },
+        // widget-app.js has its own copy of core and of our modules: the
+        // host, the opt-in choice (held in memory where storage is blocked)
+        // and a dragged launcher's corner are handed over, not looked up again.
+        { host, optIn, corner: launcher?.corner() ?? null },
+      );
+
+      // The UI owns the host from here.
+      launcher?.destroy();
+      state.stopOptIn();
+      state.stopTheme();
+      state.releaseHost();
+
+      const action = pendingAction;
+      pendingAction = null;
+      if (action?.type === "open") widget.open();
+      else if (action?.type === "start") widget.start(action.mode);
+    })
+    .catch((err: unknown) => {
+      // Forget the failed attempt so the next click or API call retries cleanly.
+      appLoading = null;
+      pendingAction = null;
+      console.error("[tellfix] couldn't load widget UI", err);
+    });
+}
 
 // Public API for host pages. "tellfix:submitted" ({ detail: { id } }) fires
 // on window after a successful submit, "tellfix:enabled-change" when the
@@ -66,29 +160,45 @@ const api = {
     else earlySentry = source;
   },
   open() {
-    widget?.open();
+    if (widget) {
+      widget.open();
+      return;
+    }
+    pendingAction = { type: "open" };
+    ensureApp();
   },
   /** "screenshot", "record", "feature" or "comment": skips the chooser. */
   start(mode: StartMode) {
-    widget?.start(mode);
+    if (widget) {
+      widget.start(mode);
+      return;
+    }
+    pendingAction = { type: "start", mode };
+    ensureApp();
   },
   close() {
-    widget?.close();
+    if (widget) {
+      widget.close();
+      return;
+    }
+    pendingAction = null;
   },
   /** Opt this user in: with `data-opt-in="on"`, our button shows. Remembered
    *  on this site. */
   enable() {
-    choice()?.enable();
+    if (widget) widget.enable();
+    else choice()?.enable();
   },
   /** Opt this user out: with `data-opt-in="on"`, our button hides and an open
    *  widget closes. Remembered on this site. */
   disable() {
-    choice()?.disable();
+    if (widget) widget.disable();
+    else choice()?.disable();
   },
   /** Whether this user has opted in. "tellfix:enabled-change"
    *  ({ detail: { enabled } }) fires on window when it changes. */
   isEnabled(): boolean {
-    return choice()?.isEnabled() ?? false;
+    return widget ? widget.isEnabled() : (choice()?.isEnabled() ?? false);
   },
   /** True for an event from inside the widget, for a host's focus trap to let
    *  through: outside its shadow root the target is only the host element. */
@@ -100,6 +210,7 @@ declare global {
     Tellfix: typeof api;
   }
 }
+
 // Turbo Drive, Livewire's wire:navigate and htmx run the scripts in each new
 // <body> they swap in, so a tag before </body> runs again on every navigation.
 // The first run owns the page; the widget it mounted is kept on the new body
@@ -120,7 +231,7 @@ function findScript(): HTMLScriptElement | null {
  *  than from DOMContentLoaded: a page's own deferred and module scripts run
  *  in between, and an app that fails while it starts is the one with a bug
  *  to report. Read now, the tag's attributes say what to keep; the widget
- *  takes both over when it mounts and stops them with it. */
+ *  takes both over when `widget-app.js` mounts and stops them with it. */
 let listening: { errors: ErrorLog; trail: Trail } | null = null;
 if (firstRun) {
   const config = readConfig(findScript());
@@ -142,34 +253,85 @@ function boot() {
     return;
   }
 
-  widget = mount({
-    transport: tellfixTransport({
-      endpoint: config.endpoint,
-      projectKey: config.projectKey as ProjectKey,
-    }),
-    trigger: config.trigger,
-    position: config.position,
-    theme: config.theme,
-    featureRequests: config.featureRequests,
-    commentsForAgent: config.commentsForAgent,
-    optIn: config.optIn,
-    optInLink: config.optInLink,
-    optInScope: config.projectKey,
-    draggable: config.draggable,
-    emailCapture: config.emailCapture,
-    consoleErrors: listening?.errors ?? true,
-    trail: listening?.trail ?? { network: config.network, console: config.console },
-    // The built widget.js fetches rrweb and modern-screenshot as the sibling
-    // widget-capture.js. The dev server has no such file; core's default
-    // `import()`s work there instead.
-    loader: import.meta.env.DEV ? undefined : siblingScriptLoader,
-    identity: earlyIdentity,
-    fields: earlyFields,
-    // A call to setSentry() before the widget mounted wins over the tag.
-    sentry: earlySentry ?? config.sentry,
-    onSubmitted: ({ id }) =>
-      window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
+  projectKey ??= config.projectKey;
+  if (!listening) {
+    listening = {
+      errors: captureErrors(),
+      trail: captureTrail({ network: config.network, console: config.console }),
+    };
+  }
+
+  const transport = tellfixTransport({
+    endpoint: config.endpoint,
+    projectKey: config.projectKey as ProjectKey,
   });
+
+  const host = createShadowHost({ id: TELLFIX_HOST_ID });
+  document.body.appendChild(host.element);
+  const releaseHost = keepOnPage(host.element);
+  const stopTheme = applyTheme(host.container, config.theme);
+
+  const optIn = optInChoice(config.projectKey);
+  if (config.optIn && config.optInLink) takeOptInLink(optIn);
+
+  const launcher =
+    config.trigger === "floating"
+      ? createVanillaLauncher({
+          container: host.container,
+          position: config.position,
+          draggable: config.draggable,
+          onClick: () => api.open(),
+        })
+      : null;
+
+  const syncLauncher = () => {
+    if (!launcher || widget || !booted) return;
+    const enabled = !config.optIn || optIn.isEnabled();
+    if (booted.shown && enabled) launcher.show();
+    else launcher.hide();
+  };
+
+  let wasEnabled = optIn.isEnabled();
+  const stopOptIn = optIn.subscribe(() => {
+    const nowEnabled = optIn.isEnabled();
+    if (config.optIn && wasEnabled && !nowEnabled) {
+      pendingAction = null;
+    }
+    wasEnabled = nowEnabled;
+    syncLauncher();
+  });
+
+  const state: BootState = {
+    config,
+    transport,
+    host,
+    optIn,
+    launcher,
+    // Until the access check answers, shown unless the transport says to hold
+    // it back (a project that hid it last time), as TellfixWidget does.
+    shown: !(transport.holdForAccess?.() ?? false),
+    releaseHost,
+    stopTheme,
+    stopOptIn,
+  };
+  booted = state;
+  syncLauncher();
+
+  const answered = (show: boolean) => {
+    state.shown = show;
+    syncLauncher();
+    // an open() or start() that waited on the answer
+    if (show && pendingAction) ensureApp();
+  };
+  void Promise.resolve()
+    .then(() => transport.access?.())
+    .then((access) => {
+      if (access) answered(access.show);
+    })
+    .catch(() => answered(true));
+
+  // If `open()` or `start()` was called before DOMContentLoaded, load the UI now.
+  if (pendingAction) ensureApp();
 
   // "mount" mode: the host opens feedback from its own element. Delegated,
   // like data-tellfix below, so an element rendered later or a <body> a

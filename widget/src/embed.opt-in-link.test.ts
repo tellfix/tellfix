@@ -10,6 +10,7 @@ const labels = () =>
   );
 const uiReady = () =>
   act(async () => {
+    await import("./mount.tsx");
     await import("./widget-ui.tsx");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
