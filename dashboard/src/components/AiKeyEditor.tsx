@@ -48,7 +48,7 @@ export function AiKeyEditor({
             type="button"
             disabled={saving}
             onClick={() => void save(null)}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-error disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-error focus-ring disabled:opacity-50"
           >
             Remove
           </button>
@@ -72,12 +72,12 @@ export function AiKeyEditor({
             }}
             placeholder="sk-…"
             disabled={saving}
-            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 sm:w-72 sm:flex-none"
+            className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50 sm:w-72 sm:flex-none"
           />
           <button
             type="submit"
             disabled={saving || !input.trim()}
-            className="flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            className="flex h-8 items-center rounded-md border border-interactive px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis focus-ring disabled:opacity-50"
           >
             Save
           </button>

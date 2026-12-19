@@ -8,7 +8,7 @@ import { Select } from "./ui/select";
 // Shared destination card primitives (GitHub, Azure DevOps, Linear, Shortcut, Slack, Webhook).
 
 export const DESTINATION_SELECT_CLASS =
-  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 export function DestinationStatusBadge({ errorLabel, active, enabled = true }: { errorLabel?: string | null; active: boolean; enabled?: boolean }) {
   if (errorLabel) return <span className="text-xs text-error">{errorLabel}</span>;

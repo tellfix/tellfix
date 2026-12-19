@@ -15,7 +15,7 @@ import { useProject } from "../lib/useProject";
 import { timeAgo } from "../lib/utils";
 
 const selectClass =
-  "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 /** One end-user's request, as evidence: who asked, how much it matters, and
  *  what they said. Private to the dashboard. */
@@ -185,7 +185,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
               }}
               maxLength={200}
               aria-label="Title"
-              className="w-full rounded-md bg-transparent text-lg font-bold tracking-tight text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+              className="w-full rounded-md bg-transparent text-lg font-bold tracking-tight text-emphasis focus-ring"
             />
             <p className="mt-1 text-xs text-muted">
               Started {timeAgo(feature.createdAt)} · updated {timeAgo(feature.updatedAt)}
@@ -217,7 +217,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
             onChange={(e) => setDescription(e.target.value)}
             maxLength={5000}
             placeholder="What it does and why, in your words. One day your users will read this."
-            className="h-28 w-full resize-y rounded-lg border border-default bg-elevated p-3 text-sm text-default outline-none placeholder:text-muted focus:border-interactive"
+            className="h-28 w-full resize-y rounded-lg border border-interactive bg-elevated p-3 text-sm text-default placeholder:text-muted focus-ring"
           />
           {descriptionDirty && (
             <div className="mt-2 flex gap-2">

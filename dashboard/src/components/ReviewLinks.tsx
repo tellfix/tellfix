@@ -21,7 +21,7 @@ import {
 import { expiresInDays } from "../lib/tokens";
 
 const SELECT_CLASS =
-  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36";
+  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36";
 
 /** The link just made, with its secret: shown this once, on the page the
  *  admin picks. */

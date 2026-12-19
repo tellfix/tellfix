@@ -123,7 +123,7 @@ function fillsHalfRow(tiles: ReportField[], index: number): boolean {
 }
 
 const ACTION =
-  "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-default text-xs text-default hover:bg-interactive-hover hover:text-emphasis";
+  "flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-interactive text-xs text-default hover:bg-interactive-hover hover:text-emphasis focus-ring";
 
 function ActionLink({
   href,

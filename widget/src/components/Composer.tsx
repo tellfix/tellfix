@@ -69,7 +69,7 @@ export function Composer({
         <button
           onClick={onCancel}
           aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="rounded-md text-muted hover:text-emphasis focus-ring"
         >
           <X className="h-4 w-4" />
         </button>
@@ -121,7 +121,7 @@ export function Composer({
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
         {!voiceDone && (
           <VoiceNote
             key={voiceKey}
@@ -139,7 +139,7 @@ export function Composer({
               data-autofocus=""
               onChange={(e) => setText(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-hidden placeholder:text-muted"
             />
           </div>
         )}
@@ -148,7 +148,7 @@ export function Composer({
       {!typing && (
         <button
           onClick={() => setTyping(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default hover:text-emphasis focus-ring"
         >
           <Pencil className="h-3 w-3" /> Prefer to type?
         </button>
@@ -160,7 +160,7 @@ export function Composer({
           onSubmit(text, audio);
         }}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover focus-ring disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send
       </button>

@@ -49,7 +49,7 @@ export function UserMenu() {
     <DropdownMenu>
       <DropdownMenuTrigger
         aria-label="Account menu"
-        className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+        className="flex w-full items-center gap-2.5 rounded-lg p-2 text-left hover:bg-interactive-hover focus-ring data-[state=open]:bg-interactive-hover"
       >
         <Avatar image={user?.image} initial={initial} className="size-8" />
         <span className="min-w-0 flex-1">

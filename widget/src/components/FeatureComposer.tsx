@@ -74,14 +74,14 @@ export function FeatureComposer({
         <button
           onClick={onCancel}
           aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="rounded-md text-muted hover:text-emphasis focus-ring"
         >
           <X className="h-4 w-4" />
         </button>
       </div>
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
-      <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+      <div className="overflow-hidden rounded-xl border border-interactive bg-background focus-ring-within">
         <textarea
           value={text}
           maxLength={10000}
@@ -90,7 +90,7 @@ export function FeatureComposer({
           onChange={(e) => setText(e.target.value)}
           placeholder="What are you trying to do, and what's in the way?"
           aria-label="Your idea"
-          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-hidden placeholder:text-muted"
         />
         <VoiceNote
           key={voiceKey}
@@ -110,10 +110,10 @@ export function FeatureComposer({
             onClick={() => setImportance((v) => (v === option.value ? undefined : option.value))}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
-            className={`flex-1 rounded-lg border px-2 py-1.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${
+            className={`flex-1 rounded-lg px-2 py-1.5 text-xs focus-ring ${
               importance === option.value
-                ? "border-interactive bg-interactive-hover text-emphasis"
-                : "border-default text-default hover:text-emphasis"
+                ? "border-2 border-interactive bg-brand font-bold text-on-brand"
+                : "border border-interactive text-default hover:text-emphasis"
             }`}
           >
             {option.label}
@@ -147,7 +147,7 @@ export function FeatureComposer({
           <span className="flex-1 text-xs text-default">Screenshot attached</span>
           <button
             onClick={onRemoveScreenshot}
-            className="rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="rounded-md text-xs text-muted hover:text-emphasis focus-ring"
           >
             Remove
           </button>
@@ -155,7 +155,7 @@ export function FeatureComposer({
       ) : (
         <button
           onClick={onScreenshot}
-          className="mt-3 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="mt-3 flex items-center gap-1.5 rounded-md text-xs text-default hover:text-emphasis focus-ring"
         >
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
         </button>
@@ -167,7 +167,7 @@ export function FeatureComposer({
           onSubmit(text, audio, importance);
         }}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover focus-ring disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send idea
       </button>

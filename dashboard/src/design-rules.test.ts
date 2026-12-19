@@ -69,6 +69,11 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   { rule: "no press scale", pattern: /@utility press|\bpress-scale|\bscale-\d|\bactive:scale|\bscale:/g },
   // only what styles/tokens.css defines
   { rule: "no retired tokens", pattern: /\bborder-(?:subtle|error-subtle)\b/g },
+  // never strip focus outlines without a forced-colors-safe outline utility
+  {
+    rule: "no bare outline-none without a forced-colors-safe outline utility",
+    pattern: /^(?!.*\b(?:focus-ring(?:-within)?|forced-colors:outline-)).*\boutline-none\b/g,
+  },
 ];
 
 describe("design rules", () => {

@@ -24,12 +24,12 @@
   /* text */
   --text-emphasis: var(--gray-12);
   --text-default: var(--gray-11);
-  --text-muted: var(--gray-10);
+  --text-muted: var(--gray-11);
   --text-on-brand: #ffffff;
 
   /* borders, for controls that need an edge */
   --border-default: var(--gray-3);
-  --border-interactive: var(--gray-a3);
+  --border-interactive: var(--gray-a9);
   --ring-focus: var(--gray-a9);
 
   /* brand (primary button) */
@@ -47,6 +47,7 @@
 
 .dark {
   --bg-background: #000000;
+  --text-muted: #949494;
   --text-on-brand: #000000;
   --bg-brand: #ffffff;
   --bg-brand-hover: var(--gray-12);
@@ -68,6 +69,30 @@
 @utility border-default { border-color: var(--border-default); }
 @utility border-interactive { border-color: var(--border-interactive); }
 @utility ring-focus { --tw-ring-color: var(--ring-focus); }
+@utility focus-ring {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  &:focus-visible {
+    outline-color: var(--ring-focus);
+  }
+  @media (forced-colors: active) {
+    &:focus-visible {
+      outline-color: Highlight;
+    }
+  }
+}
+@utility focus-ring-within {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  &:focus-within {
+    outline-color: var(--ring-focus);
+  }
+  @media (forced-colors: active) {
+    &:focus-within {
+      outline-color: Highlight;
+    }
+  }
+}
 
 /* ---- brand ---- */
 @utility bg-brand { background-color: var(--bg-brand); }
