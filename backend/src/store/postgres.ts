@@ -242,6 +242,15 @@ export function createPostgresStore(db: DB): FullStore {
           .orderBy(asc(teamMembers.createdAt));
         return rows.map((r) => ({ ...r.member, email: r.email, name: r.name, image: r.image }));
       },
+      async ownersForTeams(teamIds) {
+        const unique = [...new Set(teamIds)];
+        if (unique.length === 0) return [];
+        return db
+          .select({ teamId: teamMembers.teamId, userId: teamMembers.userId, email: users.email })
+          .from(teamMembers)
+          .innerJoin(users, eq(users.id, teamMembers.userId))
+          .where(and(inArray(teamMembers.teamId, unique), eq(teamMembers.role, "owner")));
+      },
       async setRole(teamId, userId, role, actorId) {
         return db.transaction(async (tx): Promise<MembershipChange> => {
           const { member, actor, owners } = await lockMembership(tx, teamId, userId, actorId);
@@ -401,6 +410,20 @@ export function createPostgresStore(db: DB): FullStore {
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
         return row?.n ?? 0;
+      },
+      async mergedCounts(projectId, ids) {
+        const counts = new Map<string, number>();
+        if (ids.length === 0) return counts;
+        const unique = [...new Set(ids)];
+        const rows = await db
+          .select({ parentId: issues.duplicateOf, n: count() })
+          .from(issues)
+          .where(and(eq(issues.projectId, projectId), inArray(issues.duplicateOf, unique)))
+          .groupBy(issues.duplicateOf);
+        for (const row of rows) {
+          if (row.parentId && row.n > 0) counts.set(row.parentId, row.n);
+        }
+        return counts;
       },
       async get(id) {
         const [row] = await db.select().from(issues).where(eq(issues.id, id)).limit(1);
@@ -1275,6 +1298,11 @@ export function createPostgresStore(db: DB): FullStore {
           .where(eq(subscriptions.userId, userId))
           .limit(1);
         return row ?? null;
+      },
+      async subscriptionsForUsers(userIds) {
+        const unique = [...new Set(userIds)];
+        if (unique.length === 0) return [];
+        return db.select().from(subscriptions).where(inArray(subscriptions.userId, unique));
       },
       async countUsageForUser(userId, since, until) {
         const conditions = [

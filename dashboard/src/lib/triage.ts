@@ -92,9 +92,19 @@ export function applyTriage(issue: Issue, patch: IssueTriagePatch): Issue {
       : patch.duplicateOf !== undefined
         ? (patch.duplicateOf ?? undefined)
         : issue.duplicateOf;
+  const duplicateTarget = duplicateOf === issue.duplicateOf ? issue.duplicateTarget : undefined;
   const assigneeId = patch.assigneeId !== undefined ? (patch.assigneeId ?? undefined) : issue.assigneeId;
   const assignee = patch.assigneeId === null ? undefined : issue.assignee;
-  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf, assigneeId, assignee };
+  return {
+    ...issue,
+    status,
+    priority: patch.priority ?? issue.priority,
+    closeReason,
+    duplicateOf,
+    duplicateTarget,
+    assigneeId,
+    assignee,
+  };
 }
 
 /** Whether `patch` can change the status: a merge closes. */
@@ -114,7 +124,10 @@ function touchesClosing(patch: IssueTriagePatch): boolean {
  *  may have changed while the request was out and is kept. */
 export function revertTriage(
   current: Issue,
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId" | "assignee">,
+  before: Pick<
+    Issue,
+    "status" | "priority" | "closeReason" | "duplicateOf" | "duplicateTarget" | "assigneeId" | "assignee"
+  >,
   patch: IssueTriagePatch,
 ): Issue {
   const next = { ...current };
@@ -123,6 +136,7 @@ export function revertTriage(
   if (touchesClosing(patch)) {
     next.closeReason = before.closeReason;
     next.duplicateOf = before.duplicateOf;
+    next.duplicateTarget = before.duplicateTarget;
   }
   if (patch.assigneeId !== undefined) {
     next.assigneeId = before.assigneeId;
@@ -245,7 +259,7 @@ export function describeEvent(event: IssueEvent): string {
   const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
-    return `${who} merged it into another report`;
+    return `${who} merged it into ${event.targetTitle ?? "another report"}`;
   }
   if (event.kind === "assignee") {
     if (event.to === null) return `${who} unassigned it`;

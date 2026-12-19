@@ -13,6 +13,7 @@ import {
   consumeMe,
   defaultIssueKind,
   defaultIssueStatuses,
+  forgetIssueLists,
   forgetProjects,
   loadProjects,
   prefetchBootIssue,
@@ -243,6 +244,38 @@ describe("boot-cache", () => {
     forgetIssue("i1");
     await consumeBootIssue("i1", 1);
     expect(getIssue).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgetIssueLists makes the next list read fresh, even while a prefetch is still out", async () => {
+    let answer: (issues: Issue[]) => void = () => undefined;
+    const listIssues = vi
+      .spyOn(api, "listIssues")
+      .mockImplementationOnce(
+        () =>
+          new Promise<Issue[]>((resolve) => {
+            answer = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([sampleIssue("restored")]);
+
+    prefetchIssues("p1", "bug", 0);
+    forgetIssueLists();
+    answer([sampleIssue("merged")]);
+    expect(await consumeIssues("p1", { kind: "bug" }, 1)).toEqual([sampleIssue("restored")]);
+    expect(listIssues).toHaveBeenCalledTimes(2);
+
+    const listIssuesPage = vi
+      .spyOn(api, "listIssuesPage")
+      .mockResolvedValueOnce({ issues: [sampleIssue("merged")], next: null, total: 1 })
+      .mockResolvedValueOnce({ issues: [sampleIssue("restored")], next: null, total: 1 });
+    prefetchIssuesPage("p1", { kind: "bug", status: ["new"] }, 0);
+    forgetIssueLists();
+    expect(await consumeIssuesPage("p1", { kind: "bug", status: ["new"] }, 1)).toEqual({
+      issues: [sampleIssue("restored")],
+      next: null,
+      total: 1,
+    });
+    expect(listIssuesPage).toHaveBeenCalledTimes(2);
   });
 
   it("forgetProjects makes the next reader fetch the list again", async () => {

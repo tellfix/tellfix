@@ -448,6 +448,21 @@ describe("Reports", () => {
     expect(indexSpy.mock.calls.length).toBe(ISSUE_PAGE_SIZE * 2);
   });
 
+  it("renders merged duplicate count chip alongside similar count chip on parent rows", async () => {
+    const issues = [
+      makeIssue(0, { status: "open", mergedCount: 3, similarCount: 2 }),
+      makeIssue(1, { status: "open", mergedCount: 0, similarCount: 0 }),
+    ];
+
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=open");
+    const rows = host.querySelectorAll("li[data-issue]");
+    expect(rows.length).toBe(2);
+    expect(rows[0]?.textContent).toContain("3 merged");
+    expect(rows[0]?.textContent).toContain("2 similar");
+    expect(rows[1]?.textContent).not.toContain("merged");
+    expect(rows[1]?.textContent).not.toContain("similar");
+  });
+
   it("guards hover-only checkbox hiding with @media (hover: hover) and reserves mobile bulk bar padding", async () => {
     const { host } = await mountReports([makeIssue(0)]);
     const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]');

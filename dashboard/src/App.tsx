@@ -1,13 +1,14 @@
 import {
   createBrowserRouter,
   Navigate,
+  Outlet,
   type RouteObject,
   type ShouldRevalidateFunction,
 } from "react-router";
 
 import { RouteErrorFallback } from "./components/ErrorBoundary";
 import { ProjectLayout } from "./components/ProjectLayout";
-import { GuestOnly, ProtectedRoute } from "./components/ProtectedRoute";
+import { GuestOnly, PageLoading, ProtectedRoute } from "./components/ProtectedRoute";
 import { RequireModule } from "./components/RequireModule";
 import {
   defaultIssueKind,
@@ -20,21 +21,37 @@ import {
 } from "./lib/boot-cache";
 import { parseReportsParams } from "./lib/reports-params";
 import { ALL_PROJECTS } from "./lib/useProject";
-import { Billing } from "./pages/Billing";
-import { BillingReturn } from "./pages/BillingReturn";
-import { CliLogin } from "./pages/CliLogin";
-import { Connect } from "./pages/Connect";
-import { FeaturePage } from "./pages/Feature";
-import { Features } from "./pages/Features";
-import { Home } from "./pages/Home";
-import { Invite } from "./pages/Invite";
-import { LegacyIssue } from "./pages/LegacyIssue";
-import { Login } from "./pages/Login";
-import { Report } from "./pages/Report";
-import { Reports } from "./pages/Reports";
-import { Settings } from "./pages/Settings";
-import { StandaloneTeam, Team } from "./pages/Team";
-import { Tokens } from "./pages/Tokens";
+
+/** Each page is its own chunk, fetched when a route first needs it. Only the
+ *  page component is lazy: the loaders below stay on the routes themselves,
+ *  so the router starts their requests at the same moment it starts fetching
+ *  the page's code, not after. (The function form of `lazy`, not the object
+ *  form: the router clears an object's entries once loaded, and those objects
+ *  are shared by every router made from these routes.) */
+const pages = {
+  Billing: () => import("./pages/Billing"),
+  BillingReturn: () => import("./pages/BillingReturn"),
+  CliLogin: () => import("./pages/CliLogin"),
+  Connect: () => import("./pages/Connect"),
+  Feature: () => import("./pages/Feature"),
+  Features: () => import("./pages/Features"),
+  Home: () => import("./pages/Home"),
+  Invite: () => import("./pages/Invite"),
+  LegacyIssue: () => import("./pages/LegacyIssue"),
+  Login: () => import("./pages/Login"),
+  Report: () => import("./pages/Report"),
+  Reports: () => import("./pages/Reports"),
+  Settings: () => import("./pages/Settings"),
+  Team: () => import("./pages/Team"),
+  Tokens: () => import("./pages/Tokens"),
+};
+
+/** Fetches every page's code ahead of need, so moving between pages later
+ *  doesn't wait on the network. A failure here is left for the route that
+ *  needs the page to report. */
+export async function preloadPages(): Promise<void> {
+  await Promise.all(Object.values(pages).map((load) => load().catch(() => {})));
+}
 
 /** Only re-run a boot prefetch loader when the pathname changes so same-path
  *  state replacements (like Reports noting the opened row before Link clicks)
@@ -47,17 +64,19 @@ export const appRoutes: RouteObject[] = [
     path: "/login",
     element: (
       <GuestOnly>
-        <Login />
+        <Outlet />
       </GuestOnly>
     ),
     errorElement: <RouteErrorFallback />,
+    HydrateFallback: PageLoading,
+    children: [{ index: true, lazy: () => pages.Login().then((m) => ({ Component: m.Login })) }],
   },
   {
     element: <ProtectedRoute />,
     errorElement: <RouteErrorFallback />,
-    // The loaders below only start requests and answer at once, so the first
-    // render waits a tick at most: nothing to show for it.
-    HydrateFallback: () => null,
+    // Shown until the first page's code has arrived. The loaders below only
+    // start requests and answer at once, so they don't hold it up.
+    HydrateFallback: PageLoading,
     loader: () => {
       prefetchMe();
       return null;
@@ -69,16 +88,19 @@ export const appRoutes: RouteObject[] = [
       {
         element: <RequireModule module="billing" />,
         children: [
-          { path: "/billing", element: <Billing /> },
-          { path: "/billing/return", element: <BillingReturn /> },
+          { path: "/billing", lazy: () => pages.Billing().then((m) => ({ Component: m.Billing })) },
+          {
+            path: "/billing/return",
+            lazy: () => pages.BillingReturn().then((m) => ({ Component: m.BillingReturn })),
+          },
         ],
       },
       // Joining a Team never needs a plan of one's own.
       {
         element: <RequireModule module="teams" />,
         children: [
-          { path: "/invite/:inviteId", element: <Invite /> },
-          { path: "/teams/:teamId", element: <StandaloneTeam /> },
+          { path: "/invite/:inviteId", lazy: () => pages.Invite().then((m) => ({ Component: m.Invite })) },
+          { path: "/teams/:teamId", lazy: () => pages.Team().then((m) => ({ Component: m.StandaloneTeam })) },
         ],
       },
       // Logging the CLI in, or connecting an MCP client, is how someone gets
@@ -87,16 +109,16 @@ export const appRoutes: RouteObject[] = [
       {
         element: <RequireModule module="tokens" />,
         children: [
-          { path: "/cli", element: <CliLogin /> },
+          { path: "/cli", lazy: () => pages.CliLogin().then((m) => ({ Component: m.CliLogin })) },
           // An MCP client asking for access, sent here by /api/oauth/authorize.
-          { path: "/connect", element: <Connect /> },
-          { path: "/account/tokens", element: <Tokens /> },
+          { path: "/connect", lazy: () => pages.Connect().then((m) => ({ Component: m.Connect })) },
+          { path: "/account/tokens", lazy: () => pages.Tokens().then((m) => ({ Component: m.Tokens })) },
         ],
       },
 
       {
         path: "/",
-        element: <Home />,
+        lazy: () => pages.Home().then((m) => ({ Component: m.Home })),
         loader: () => {
           prefetchInvites();
           return null;
@@ -117,11 +139,13 @@ export const appRoutes: RouteObject[] = [
         shouldRevalidate: () => false,
         children: [
           {
+            // also where a page whose code failed to load says so, inside
+            // the project's navigation
             errorElement: <RouteErrorFallback variant="section" />,
             children: [
               {
                 index: true,
-                element: <Reports />,
+                lazy: () => pages.Reports().then((m) => ({ Component: m.Reports })),
                 loader: ({ params, request }) => {
                   if (params.projectId && params.projectId !== ALL_PROJECTS) {
                     const parsed = parseReportsParams(new URL(request.url).searchParams);
@@ -137,7 +161,7 @@ export const appRoutes: RouteObject[] = [
               },
               {
                 path: "issues/:issueId",
-                element: <Report />,
+                lazy: () => pages.Report().then((m) => ({ Component: m.Report })),
                 loader: ({ params }) => {
                   if (params.issueId && params.projectId !== ALL_PROJECTS) {
                     prefetchBootIssue(params.issueId);
@@ -149,21 +173,24 @@ export const appRoutes: RouteObject[] = [
               {
                 element: <RequireModule module="features" />,
                 children: [
-                  { path: "features", element: <Features /> },
-                  { path: "features/:featureId", element: <FeaturePage /> },
+                  { path: "features", lazy: () => pages.Features().then((m) => ({ Component: m.Features })) },
+                  {
+                    path: "features/:featureId",
+                    lazy: () => pages.Feature().then((m) => ({ Component: m.FeaturePage })),
+                  },
                 ],
               },
-              { path: "settings", element: <Settings /> },
+              { path: "settings", lazy: () => pages.Settings().then((m) => ({ Component: m.Settings })) },
               {
                 element: <RequireModule module="teams" />,
-                children: [{ path: "team", element: <Team /> }],
+                children: [{ path: "team", lazy: () => pages.Team().then((m) => ({ Component: m.Team })) }],
               },
             ],
           },
         ],
       },
       // old deep links from before the inbox routes
-      { path: "/issues/:id", element: <LegacyIssue /> },
+      { path: "/issues/:id", lazy: () => pages.LegacyIssue().then((m) => ({ Component: m.LegacyIssue })) },
     ],
   },
   { path: "*", element: <Navigate to="/" replace /> },

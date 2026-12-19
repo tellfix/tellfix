@@ -3,8 +3,15 @@ import { Hono, type Context } from "hono";
 import { z } from "zod";
 
 import { projectWebhookRemover } from "../integrations/clickup.ts";
-import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
-import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
+import {
+  cachedTeamsWithAccess,
+  EVERYONE_TEAM,
+  projectAccess,
+  teamAccess,
+  teamsOf,
+  type TeamAccess,
+} from "../lib/access.ts";
+import { userHasAccess } from "../lib/billing.ts";
 import { enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
@@ -75,6 +82,10 @@ const updateSchema = z
  *  X-Next-Cursor, when more follow, is the `cursor` that reads the next page.
  *  A page read with a cursor leaves out X-Total-Count: the first page said it,
  *  and counting again on every page would read the whole history after all. */
+/** Ids per `mergedCounts` read: well under Convex's array-argument and
+ *  Postgres's bind-parameter caps. */
+const MERGED_COUNT_CHUNK = 200;
+
 const issueQuerySchema = z.object({
   status: z
     .string()
@@ -122,10 +133,12 @@ const issueQuerySchema = z.object({
  *  what the Shopify app lists (routes/shopify.ts). */
 export async function listProjects(c: Context<AppEnv>, uid: string) {
   const deps = c.get("deps");
-  const teams = [];
-  for (const team of await teamsOf(c, uid)) {
-    if (await teamHasAccess(deps, team.id)) teams.push(team);
-  }
+  const userTeams = await teamsOf(c, uid);
+  const accessible = await cachedTeamsWithAccess(
+    c,
+    userTeams.map((t) => t.id),
+  );
+  const teams = userTeams.filter((team) => accessible.has(team.id));
   const byId = new Map(teams.map((t) => [t.id, t]));
   const rows = await deps.store.projects.listForTeams(teams.map((t) => t.id));
   return rows.flatMap((r) => {
@@ -154,7 +167,7 @@ export async function createProject(
   const { store } = deps;
   const teamId =
     input.teamId ??
-    (store.teams ? (await store.teams.listForUser(uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
+    (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
   let team: ProjectTeam;
   if (teamId || !store.teams) {
     const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");
@@ -286,11 +299,21 @@ export const projectsRoute = new Hono<AppEnv>()
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
+    // How many reports are merged into each one listed. A list without a
+    // limit can hold every report in the project, so ask in bounded chunks.
+    const merged = new Map<string, number>();
+    if (!filter.duplicateOf) {
+      for (let i = 0; i < rows.length; i += MERGED_COUNT_CHUNK) {
+        const ids = rows.slice(i, i + MERGED_COUNT_CHUNK).map((r) => r.id);
+        for (const [id, n] of await store.issues.mergedCounts(projectId, ids)) merged.set(id, n);
+      }
+    }
     const org = access.project.sentryOrg;
     return c.json(
       await enrichIssues(c.get("deps"), rows, {
         sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
         similarByIssue: similar,
+        mergedByIssue: merged,
         teamIds: [access.project.teamId],
       }),
     );

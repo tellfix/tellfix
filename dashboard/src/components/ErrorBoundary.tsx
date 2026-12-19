@@ -1,8 +1,10 @@
-import { PureComponent, useState, type ReactNode } from "react";
+import { PureComponent, useEffect, useState, type ReactNode } from "react";
 import { isRouteErrorResponse, useLocation, useNavigate, useRouteError } from "react-router";
 
+import { isChunkLoadError, noteChunkReload, shouldReloadForChunk } from "../lib/chunk-reload";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
+import { Loading } from "./ui/loading";
 
 export interface ErrorBoundaryProps {
   children: ReactNode;
@@ -88,14 +90,51 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
   const navigate = useNavigate();
   const location = useLocation();
   const error = toError(routeError);
+  // The page's code is gone (a deploy since this tab loaded). Navigating again
+  // can't help: the router and the browser both keep the failed import. A
+  // reload fetches the new build, so do that once by ourselves.
+  const chunkError = isChunkLoadError(routeError);
+  const [reloading] = useState(() => chunkError && shouldReloadForChunk());
+
+  useEffect(() => {
+    if (!reloading) return;
+    noteChunkReload();
+    window.location.reload();
+  }, [reloading]);
+
+  const frame = cn(
+    "grid place-items-center bg-background px-6",
+    variant === "page" ? "min-h-dvh" : "min-h-0 flex-1 py-16",
+  );
+
+  if (reloading) {
+    return (
+      <div className={frame}>
+        <Loading />
+      </div>
+    );
+  }
+
+  if (chunkError) {
+    return (
+      <div className={frame}>
+        <div role="alert" className="w-full max-w-md text-center">
+          <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
+          <p className="mt-2 text-sm text-error">
+            This page couldn't be loaded. A new version of Tellfix may be available.
+          </p>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <Button type="button" variant="secondary" onClick={() => window.location.reload()}>
+              Reload page
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div
-      className={cn(
-        "grid place-items-center bg-background px-6",
-        variant === "page" ? "min-h-dvh" : "min-h-0 flex-1 py-16",
-      )}
-    >
+    <div className={frame}>
       <div role="alert" className="w-full max-w-md text-center">
         <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
         <p className="mt-2 text-sm text-error">{error.message}</p>

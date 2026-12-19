@@ -10,7 +10,8 @@ import { EVERY_MODULE, ModulesContext, modulesFrom } from "../lib/modules";
 import { signedInLoginTarget } from "../lib/sign-in";
 import { Loading as LoadingText } from "./ui/loading";
 
-function Loading() {
+/** The whole screen, waiting: the session, the modules, or the page's code. */
+export function PageLoading() {
   return (
     <div className="grid min-h-dvh place-items-center bg-background">
       <LoadingText />
@@ -22,7 +23,7 @@ export function ProtectedRoute() {
   const { status } = useSession();
   const location = useLocation();
 
-  if (status === "loading") return <Loading />;
+  if (status === "loading") return <PageLoading />;
   if (status === "unauthenticated") {
     // Carry where they were headed. Login turns this into the OAuth
     // callbackUrl, so a deep link survives the sign-in round trip instead of
@@ -38,7 +39,7 @@ export function ProtectedRoute() {
 export function GuestOnly({ children }: { children: React.ReactNode }) {
   const { status } = useSession();
   const location = useLocation();
-  if (status === "loading") return <Loading />;
+  if (status === "loading") return <PageLoading />;
   if (status === "authenticated") {
     const from = (location.state as { from?: { pathname: string; search: string } } | null)?.from;
     const to = signedInLoginTarget(location.search, from);
@@ -74,7 +75,7 @@ function WithModules() {
     };
   }, []);
 
-  if (!modules) return <Loading />;
+  if (!modules) return <PageLoading />;
   return (
     <ModulesContext.Provider value={modules}>
       <Outlet />

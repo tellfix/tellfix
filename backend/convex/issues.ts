@@ -134,6 +134,24 @@ export const countForProject = serverQuery({
   },
 });
 
+export const mergedCounts = serverQuery({
+  args: { projectId: v.string(), ids: v.array(v.string()) },
+  handler: async (ctx, { projectId, ids }) => {
+    const unique = [...new Set(ids)];
+    const entries = await Promise.all(
+      unique.map(async (id) => {
+        const rows = await ctx.db
+          .query("issues")
+          .withIndex("by_duplicate_of", (q) => q.eq("duplicateOf", id))
+          .collect();
+        const n = rows.filter((row) => row.projectId === projectId).length;
+        return [id, n] as const;
+      }),
+    );
+    return Object.fromEntries(entries.filter(([, n]) => n > 0));
+  },
+});
+
 export const get = serverQuery({
   args: { id: v.string() },
   handler: async (ctx, { id }) => {
