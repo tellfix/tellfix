@@ -3,7 +3,7 @@ import type { CapturedMetadata, Region } from "@tellfix/shared";
 
 import type { ConnectionRecord, IssueRecord, ProjectRecord } from "../store/types.ts";
 import type { Storage } from "../storage/types.ts";
-import { issueTitle, toConnection, toDuplicateTarget, toIssue, toIssueEvent, toProject } from "./serialize.ts";
+import { issueTitle, toConnection, toDuplicateTarget, toIssue, toIssueEvent, toProject, toTicket } from "./serialize.ts";
 
 const region: Region = { x: 0, y: 0, width: 10, height: 10 };
 const metadata: CapturedMetadata = {
@@ -60,6 +60,7 @@ describe("toIssue", () => {
     closeReason: null,
     statusChangedAt: null,
     duplicateOf: null,
+    assigneeId: null,
     embedding: null,
     kind: "bug",
     importance: null,
@@ -232,6 +233,22 @@ describe("toIssue", () => {
     expect(issue.duplicateTarget).toEqual({ id: "parent-1", title: "Checkout freezes", status: "open" });
     expect(issueTitle({ text: null, metadata: { ...metadata, title: "" }, crash: null })).toBe("host/app");
     expect(issueTitle({ text: null, metadata: { ...metadata, title: "", url: "" }, crash: null })).toBe("Untitled report");
+  });
+
+  it("gives a tracker each screenshot as the type it was stored as, not always PNG", () => {
+    const links = {
+      dashboardOrigin: "https://app",
+      fileUrl: (key: string) => `https://files/${key}`,
+      loadFile: async () => new Uint8Array(),
+    };
+    for (const [key, type] of [
+      ["p1/i1/screenshot.png", "image/png"],
+      ["p1/i1/screenshot.jpg", "image/jpeg"],
+      ["p1/i1/screenshot.webp", "image/webp"],
+    ] as const) {
+      const shot = toTicket({ ...base, screenshotKey: key }, links).files?.screenshot;
+      expect(shot).toMatchObject({ name: key.split("/").pop(), contentType: type });
+    }
   });
 });
 

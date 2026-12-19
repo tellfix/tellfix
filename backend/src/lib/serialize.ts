@@ -18,7 +18,7 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
-import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
+import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
@@ -41,21 +41,9 @@ import type {
 } from "../store/types.ts";
 import { inviteUrl } from "./teams.ts";
 
-function pageLabel(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return url;
-  }
-}
-
-/** One-line label for a report, matching `issueTitle` in the dashboard. */
+/** One-line label for a report, as the dashboard titles it. */
 export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
-  const text = row.text?.trim();
-  if (text) return text;
-  if (row.crash) return `${crashKindLabel(row.crash.kind).split(" ")[0]}: ${crashHeadline(row.crash)}`;
-  return row.metadata.title || pageLabel(row.metadata.url) || row.metadata.app?.name || "Untitled report";
+  return sharedIssueTitle(row);
 }
 
 export function toDuplicateTarget(
@@ -118,6 +106,7 @@ export async function toIssue(
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
     ...(duplicateTarget && { duplicateTarget }),
+    assigneeId: row.assigneeId ?? undefined,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
@@ -278,7 +267,7 @@ interface TicketLinkOptions {
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const { loadFile } = links;
-  // Named as stored: screenshot.png, crop.png, recording.webm, audio.webm.
+  // Named as stored: screenshot.png (or .jpg, .webp), crop.png, recording.webm, audio.webm.
   const file = (key: string | null, contentType: string | null): TicketFile | undefined =>
     key && loadFile
       ? { name: key.split("/").pop() ?? key, contentType: contentType ?? mimeForKey(key), load: () => loadFile(key) }
@@ -303,7 +292,8 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
       video: row.videoKey ? links.fileUrl(row.videoKey) : undefined,
     },
     files: {
-      screenshot: file(row.screenshotKey, "image/png"),
+      // png, jpg or webp, as ingest read it from the bytes: the key says which.
+      screenshot: file(row.screenshotKey, null),
       crop: file(row.cropKey, "image/png"),
       audio: file(row.audioKey, row.audioMime),
       video: file(row.videoKey, row.videoMime),

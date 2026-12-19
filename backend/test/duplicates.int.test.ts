@@ -111,7 +111,10 @@ describe("merging duplicate reports", () => {
       status: "open",
     });
 
-    await send("PATCH", `/api/issues/${dupeB.id}`, cookie, { duplicateOf: kept.id });
+    const bulk = (await (
+      await send("PATCH", "/api/issues", cookie, { ids: [dupeB.id], patch: { duplicateOf: kept.id } })
+    ).json()) as Issue[];
+    expect(bulk[0]?.duplicateTarget).toMatchObject({ id: kept.id, title: "Checkout form freezes on invalid coupon" });
 
     const fetched = (await (await send("GET", `/api/issues/${dupeA.id}`, cookie)).json()) as Issue;
     expect(fetched.duplicateTarget).toEqual({
@@ -139,6 +142,21 @@ describe("merging duplicate reports", () => {
     const afterEvent = afterDelete.find((e) => e.kind === "duplicate_of");
     expect(afterEvent).toMatchObject({ from: null, to: kept.id });
     expect(afterEvent?.targetTitle).toBeUndefined();
+  });
+
+  it("counts merged reports in bounded reads on a list with no limit", async () => {
+    const { project, cookie } = await signedIn();
+    const kept = await makeIssue(project.id);
+    const many = await Promise.all(Array.from({ length: 205 }, () => makeIssue(project.id)));
+    await send("PATCH", `/api/issues/${many[0]?.id}`, cookie, { duplicateOf: kept.id });
+    const counts = vi.spyOn(getStore().issues, "mergedCounts");
+
+    const listed = (await (await send("GET", `/api/projects/${project.id}/issues`, cookie)).json()) as Issue[];
+    expect(listed).toHaveLength(206);
+    expect(listed.find((i) => i.id === kept.id)?.mergedCount).toBe(1);
+    expect(counts.mock.calls.length).toBeGreaterThan(1);
+    for (const [, ids] of counts.mock.calls) expect(ids.length).toBeLessThanOrEqual(200);
+    counts.mockRestore();
   });
 });
 

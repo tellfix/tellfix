@@ -5,11 +5,12 @@ import { z } from "zod";
 import { projectWebhookRemover } from "../integrations/clickup.ts";
 import { EVERYONE_TEAM, projectAccess, teamAccess, teamsOf, type TeamAccess } from "../lib/access.ts";
 import { teamHasAccess, userHasAccess } from "../lib/billing.ts";
+import { enrichIssues } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidAllowedOrigin } from "../lib/origins.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
-import { toIssue, toProject } from "../lib/serialize.ts";
+import { toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
 import type { IssueCursor } from "../store/types.ts";
@@ -31,7 +32,7 @@ const appId = z
   .max(255)
   .regex(/^[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+$/i, "must be a bundle ID or package name like com.acme.app");
 
-export const createSchema = z.object({
+const createSchema = z.object({
   name: z.string().min(1).max(100),
   teamId: z.string().min(1).optional(),
   allowedOrigins: z.array(origin).max(20).optional(),
@@ -74,6 +75,10 @@ const updateSchema = z
  *  X-Next-Cursor, when more follow, is the `cursor` that reads the next page.
  *  A page read with a cursor leaves out X-Total-Count: the first page said it,
  *  and counting again on every page would read the whole history after all. */
+/** Ids per `mergedCounts` read: well under Convex's array-argument and
+ *  Postgres's bind-parameter caps. */
+const MERGED_COUNT_CHUNK = 200;
+
 const issueQuerySchema = z.object({
   status: z
     .string()
@@ -91,6 +96,19 @@ const issueQuerySchema = z.object({
   q: z.string().max(500).optional(),
   /** Only the reports merged into this one. */
   duplicateOf: z.string().min(1).optional(),
+  /** Assigned team member's user ID, or "unassigned" for unassigned reports. */
+  assigneeId: z
+    .string()
+    .min(1)
+    .transform((v) => (v === "unassigned" ? null : v))
+    .optional(),
+  /** Filter by a governed project tag ID. */
+  tagId: z.string().min(1).optional(),
+  /** `unresolved=true`: only reports with at least one unresolved discussion thread. */
+  unresolved: z
+    .enum(["true", "false"])
+    .transform((v) => v === "true")
+    .optional(),
   /** Opaque: a page's X-Next-Cursor, given back as it came. */
   cursor: z
     .string()
@@ -240,7 +258,7 @@ export const projectsRoute = new Hono<AppEnv>()
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
     const { limit, cursor, ...filter } = query.data;
-    const { store, storage } = c.get("deps");
+    const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
     // more than the page says whether another follows.
@@ -272,27 +290,23 @@ export const projectsRoute = new Hono<AppEnv>()
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
-    const merged =
-      rows.length > 0 && !filter.duplicateOf
-        ? await store.issues.mergedCounts(
-            projectId,
-            rows.map((r) => r.id),
-          )
-        : new Map<string, number>();
+    // How many reports are merged into each one listed. A list without a
+    // limit can hold every report in the project, so ask in bounded chunks.
+    const merged = new Map<string, number>();
+    if (!filter.duplicateOf) {
+      for (let i = 0; i < rows.length; i += MERGED_COUNT_CHUNK) {
+        const ids = rows.slice(i, i + MERGED_COUNT_CHUNK).map((r) => r.id);
+        for (const [id, n] of await store.issues.mergedCounts(projectId, ids)) merged.set(id, n);
+      }
+    }
     const org = access.project.sentryOrg;
     return c.json(
-      await Promise.all(
-        rows.map(async (r) => {
-          const issue = await toIssue(r, storage, undefined, org);
-          const n = similar.get(r.id);
-          const m = merged.get(r.id);
-          return {
-            ...issue,
-            ...(n !== undefined && { similarCount: n }),
-            ...(m !== undefined && m > 0 && { mergedCount: m }),
-          };
-        }),
-      ),
+      await enrichIssues(c.get("deps"), rows, {
+        sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
+        similarByIssue: similar,
+        mergedByIssue: merged,
+        teamIds: [access.project.teamId],
+      }),
     );
   });
 

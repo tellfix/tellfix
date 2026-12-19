@@ -1,6 +1,8 @@
 # Full production stack: `docker compose up -d --build` from the repo root.
 # App config comes from backend/.env (see backend/.env.example); DATABASE_URL
-# and PORT are overridden here to point at the db and Caddy's proxy target.
+# and PORT are overridden here to point at the db and Caddy's proxy target,
+# and TRUSTED_PROXY (default 1: Caddy is the one proxy in front of the api;
+# set it in the root .env to change it).
 # Set APP_HOST / POSTGRES_PASSWORD in a root .env or the shell.
 # POSTGRES_PASSWORD goes into a URL unescaped, so keep it URL-safe
 # (`openssl rand -hex 24`), or set DATABASE_URL yourself with it percent-encoded.
@@ -27,6 +29,7 @@ x-app-env: &app-env
   environment:
     DATABASE_URL: ${DATABASE_URL:-postgres://tellfix:${POSTGRES_PASSWORD:-tellfix}@db:5432/tellfix}
     PORT: "8787"
+    TRUSTED_PROXY: ${TRUSTED_PROXY:-1}
 
 services:
   db:

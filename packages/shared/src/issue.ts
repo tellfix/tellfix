@@ -1,4 +1,5 @@
 import type { CrashSummary } from "./app-events.ts";
+import type { IssueAssignee, ProjectTag } from "./collaboration.ts";
 import type { Importance, IssueKind } from "./feedback.ts";
 import type { Delivery } from "./integrations.ts";
 import type { CapturedMetadata } from "./metadata.ts";
@@ -35,6 +36,14 @@ export interface IssueTriagePatch {
    *  pointing there. Null removes the pointer and leaves it closed. Leaving
    *  `closed`, or closing for another reason, removes it too. */
   duplicateOf?: string | null;
+  /** Teammate assigned to this report; null unassigns. */
+  assigneeId?: string | null;
+  /** Replace the report's governed tags with this exact set of project tag ids. */
+  tagIds?: string[];
+  /** Attach these project tag ids (for single or bulk updates). */
+  addTagIds?: string[];
+  /** Detach these project tag ids (for single or bulk updates). */
+  removeTagIds?: string[];
 }
 
 /** Why two reports look like the same problem (`SimilarIssue.reasons`). */
@@ -63,8 +72,9 @@ export interface DuplicateTarget {
 export interface IssueEvent {
   id: string;
   issueId: string;
-  /** `duplicate_of`'s `from`/`to` are report ids. */
-  kind: "status" | "priority" | "close_reason" | "duplicate_of";
+  /** `duplicate_of`'s `from`/`to` are report ids. `assignee`'s are user ids or
+   *  display names; `tags`'s are comma-separated tag names or ids. */
+  kind: "status" | "priority" | "close_reason" | "duplicate_of" | "assignee" | "tags";
   from: string | null;
   to: string | null;
   /** Display title of `to` on a `duplicate_of` event, when the target still exists. */
@@ -96,6 +106,14 @@ export interface Issue {
   duplicateOf?: string;
   /** Summary of `duplicateOf` (its title and status), when it still exists. */
   duplicateTarget?: DuplicateTarget;
+  /** Teammate assigned to this report, when one is set. */
+  assigneeId?: string;
+  /** Resolved assignee profile for display. */
+  assignee?: IssueAssignee;
+  /** Normalized project tags attached to this report. */
+  tags?: ProjectTag[];
+  /** Number of unresolved root discussion threads on this report. */
+  unresolvedThreadCount?: number;
   /** How many open reports look like the same problem (`SimilarIssue`), when
    *  any do. On the project's issue list, for its newest 200 open reports. */
   similarCount?: number;

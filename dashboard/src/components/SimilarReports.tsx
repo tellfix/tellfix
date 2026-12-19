@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { Copy } from "lucide-react";
 import { toast } from "sonner";
 import type { Issue, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { issueTitle } from "../lib/issue";
+import { forgetIssueLists } from "../lib/boot-cache";
 import { forgetIssue } from "../lib/issue-cache";
 import { reasonsLabel } from "../lib/similar";
 import { undoPatch } from "../lib/triage";
@@ -14,19 +15,31 @@ import { Button } from "./ui/button";
 
 const path = (issue: Pick<Issue, "id" | "projectId">) => `/projects/${issue.projectId}/issues/${issue.id}`;
 
+/** Drops what is cached of two reports a merge (or its undo) changed, and of
+ *  the lists they are on, so the next screen to show them reads them again. */
+function forgetMerge(id: string, targetId: string): void {
+  forgetIssue(id);
+  forgetIssue(targetId);
+  forgetIssueLists();
+}
+
 /**
  * Open reports that look like the same problem (a suggestion, never acted on
  * by itself) and reports already merged into this one. Lives in the right
- * sidebar so loading never shifts the media pane.
+ * sidebar so loading never shifts the media pane. With `suggest` off only the
+ * merged ones show.
  */
 export function SimilarReports({
   issue,
+  suggest = true,
   canMerge,
   busy,
   onMergeInto,
   onActivityChange,
 }: {
   issue: Issue;
+  /** Look for open reports like this one; off, only the merged ones show. */
+  suggest?: boolean;
   canMerge: boolean;
   busy: boolean;
   /** Merge this report into `target`: the pane's own triage change. */
@@ -49,7 +62,8 @@ export function SimilarReports({
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.allSettled([api.getSimilarIssues(id), api.listMergedIssues(projectId, id)]).then(
+    const similarRead = suggest ? api.getSimilarIssues(id) : Promise.resolve([]);
+    void Promise.allSettled([similarRead, api.listMergedIssues(projectId, id)]).then(
       ([similarRes, mergedRes]) => {
         if (cancelled) return;
         let err: string | null = null;
@@ -69,7 +83,7 @@ export function SimilarReports({
     return () => {
       cancelled = true;
     };
-  }, [id, projectId, reloadTick]);
+  }, [id, projectId, suggest, reloadTick]);
 
   async function mergeHere(item: SimilarIssue) {
     const other = item.issue;
@@ -85,18 +99,19 @@ export function SimilarReports({
     setActionError(null);
     try {
       const saved = await api.triageIssue(other.id, patch);
-      forgetIssue(other.id);
+      forgetMerge(other.id, id);
       setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
-      setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
+      // the server merges into the end of a chain: list it here only if it is here
+      if (saved.duplicateOf === id) setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
       onActivityChange?.();
-      toast("Merged into this report", {
+      toast(saved.duplicateOf === id ? "Merged into this report" : "Merged", {
         description: title,
         action: {
           label: "Undo",
           onClick: () => {
             void api.triageIssue(other.id, undoPatch(before, patch)).then(
               () => {
-                forgetIssue(other.id);
+                forgetMerge(other.id, id);
                 setMerged((list) => list.filter((m) => m.id !== other.id));
                 setSimilar((list) => (list.some((s) => s.issue.id === other.id) ? list : [item, ...list]));
                 onActivityChange?.();
@@ -128,12 +143,14 @@ export function SimilarReports({
     setActionError(null);
     try {
       await api.triageIssue(other.id, patch);
-      forgetIssue(other.id);
+      forgetMerge(other.id, id);
       setMerged((list) => list.filter((m) => m.id !== other.id));
-      void api
-        .getSimilarIssues(id)
-        .then(setSimilar)
-        .catch(() => undefined);
+      if (suggest) {
+        void api
+          .getSimilarIssues(id)
+          .then(setSimilar)
+          .catch(() => undefined);
+      }
       onActivityChange?.();
       toast("Unmerged report", {
         description: title,
@@ -142,7 +159,7 @@ export function SimilarReports({
           onClick: () => {
             void api.triageIssue(other.id, undoPatch(before, patch)).then(
               (saved) => {
-                forgetIssue(other.id);
+                forgetMerge(other.id, id);
                 setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
                 setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
                 onActivityChange?.();
@@ -182,16 +199,16 @@ export function SimilarReports({
                   <p className="mt-0.5 text-xs text-muted" title={`${Math.round(score * 100)}% alike`}>
                     {reasonsLabel(reasons)}
                   </p>
-                  {canMerge && (
+                  {/* a merged report collects no duplicates of its own: the server would
+                      put them on the report it was merged into */}
+                  {canMerge && !issue.duplicateOf && (
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void mergeHere(item)}>
                         Merge here
                       </Button>
-                      {!issue.duplicateOf && (
-                        <Button size="sm" variant="outline" disabled={disabled} onClick={() => onMergeInto(other)}>
-                          Merge into it
-                        </Button>
-                      )}
+                      <Button size="sm" variant="outline" disabled={disabled} onClick={() => onMergeInto(other)}>
+                        Merge into it
+                      </Button>
                     </div>
                   )}
                 </li>

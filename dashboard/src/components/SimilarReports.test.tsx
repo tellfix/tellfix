@@ -1,11 +1,14 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BackendModule, Issue, SimilarIssue } from "@tellfix/shared";
+import type { BackendModule, Issue, Project, SimilarIssue } from "@tellfix/shared";
 
 import { api } from "../lib/api";
+import { forgetIssueLists } from "../lib/boot-cache";
 import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import type { ProjectOutletContext } from "../lib/useProject";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
 import { SimilarReports } from "./SimilarReports";
@@ -14,6 +17,48 @@ const DEFAULT_MODULES: ReadonlySet<BackendModule> = new Set(ALL_MODULES);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+vi.mock("@hono/auth-js/react", () => ({
+  authConfigManager: { setConfig: () => {} },
+  useSession: () => ({ data: { user: { id: "u1", name: "Ada" } }, status: "authenticated" }),
+}));
+vi.mock("@tellfix/replay", () => ({ SessionReplay: () => null }));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }));
+vi.mock("../lib/boot-cache", async (load) => ({
+  ...(await load<typeof import("../lib/boot-cache")>()),
+  forgetIssueLists: vi.fn(),
+}));
+
+/** Presses Undo on the newest toast that has one. */
+async function pressUndo() {
+  const calls = vi.mocked(toast).mock.calls;
+  const options = calls.at(-1)?.[1] as { action?: { label: string; onClick: () => void } } | undefined;
+  expect(options?.action?.label).toBe("Undo");
+  await act(async () => {
+    options?.action?.onClick();
+    await Promise.resolve();
+  });
+  await flush();
+}
+
+const PROJECT: Project = {
+  id: "p1",
+  name: "Acme App",
+  key: "pk_p1",
+  allowedOrigins: [],
+  allowedApps: [],
+  aiKey: false,
+  team: { id: "t1", name: "Team", role: "owner" },
+  createdAt: "2026-07-01T00:00:00.000Z",
+};
+
+const OUTLET: ProjectOutletContext = {
+  project: PROJECT,
+  projects: [PROJECT],
+  setProject: () => {},
+  removeProject: () => {},
+  setTeamName: () => {},
+};
+
 const roots: Root[] = [];
 
 afterEach(() => {
@@ -21,6 +66,8 @@ afterEach(() => {
     for (const r of roots.splice(0)) r.unmount();
   });
   vi.restoreAllMocks();
+  vi.mocked(toast).mockClear();
+  vi.mocked(forgetIssueLists).mockClear();
   document.body.innerHTML = "";
 });
 
@@ -117,6 +164,100 @@ describe("SimilarReports", () => {
     expect(host.textContent).toContain("1 similar report");
   });
 
+  function mount(node: React.ReactNode) {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(<MemoryRouter>{node}</MemoryRouter>);
+    });
+    return host;
+  }
+  const button = (host: HTMLElement, label: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+
+  it("undoes Merge here back to the look-alike's own state and drops cached lists", async () => {
+    const parent = makeIssue({ id: "parent" });
+    const lookalike = makeIssue({ id: "sim-1", status: "new", text: "Coupon apply button stops responding" });
+    const mergedSaved: Issue = { ...lookalike, status: "closed", closeReason: "duplicate", duplicateOf: parent.id };
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: lookalike, score: 0.9, reasons: ["same_page"] }]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValueOnce(mergedSaved).mockResolvedValueOnce(lookalike);
+
+    const host = mount(<SimilarReports issue={parent} canMerge busy={false} onMergeInto={vi.fn()} />);
+    await flush();
+    await act(async () => {
+      button(host, "Merge here")?.click();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(host.textContent).toContain("Merged here · 1");
+    vi.mocked(forgetIssueLists).mockClear();
+
+    await pressUndo();
+    expect(triageSpy).toHaveBeenLastCalledWith("sim-1", { status: "new", closeReason: undefined, duplicateOf: null });
+    expect(forgetIssueLists).toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Merged here");
+    expect(host.textContent).toContain("1 similar report");
+  });
+
+  it("offers no Merge here on a report that is itself merged", async () => {
+    const merged = makeIssue({ id: "a", status: "closed", closeReason: "duplicate", duplicateOf: "b" });
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: makeIssue({ id: "c" }), score: 0.9, reasons: ["same_page"] }]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+
+    const host = mount(<SimilarReports issue={merged} canMerge busy={false} onMergeInto={vi.fn()} />);
+    await flush();
+    expect(host.textContent).toContain("1 similar report");
+    expect(button(host, "Merge here")).toBeUndefined();
+    expect(button(host, "Merge into it")).toBeUndefined();
+  });
+
+  it("lists a look-alike under Merged here only when the server merged it into this report", async () => {
+    const parent = makeIssue({ id: "parent" });
+    const lookalike = makeIssue({ id: "sim-1" });
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([{ issue: lookalike, score: 0.9, reasons: ["same_page"] }]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    // merged meanwhile elsewhere, the server follows the chain to its end
+    vi.spyOn(api, "triageIssue").mockResolvedValue({
+      ...lookalike,
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "elsewhere",
+    });
+
+    const host = mount(<SimilarReports issue={parent} canMerge busy={false} onMergeInto={vi.fn()} />);
+    await flush();
+    await act(async () => {
+      button(host, "Merge here")?.click();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(host.textContent).not.toContain("Merged here");
+    expect(vi.mocked(toast).mock.calls.at(-1)?.[0]).toBe("Merged");
+  });
+
+  it("with suggest off, reads no look-alikes but still lists and unmerges what was merged here", async () => {
+    const parent = makeIssue({ id: "parent", kind: "feature" });
+    const child = makeIssue({ id: "child", kind: "feature", status: "closed", closeReason: "duplicate", duplicateOf: "parent" });
+    const similar = vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([child]);
+    const triageSpy = vi.spyOn(api, "triageIssue").mockResolvedValue({ ...child, status: "open", duplicateOf: undefined });
+
+    const host = mount(<SimilarReports issue={parent} suggest={false} canMerge busy={false} onMergeInto={vi.fn()} />);
+    await flush();
+    expect(similar).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("Merged here · 1");
+    await act(async () => {
+      button(host, "Unmerge")?.click();
+      await Promise.resolve();
+    });
+    await flush();
+    expect(triageSpy).toHaveBeenCalledWith("child", { status: "open" });
+    expect(similar).not.toHaveBeenCalled();
+    expect(host.textContent).not.toContain("Merged here");
+  });
+
   it("shows inline error state with Retry when fetching similar or merged reports fails", async () => {
     const parent = makeIssue({ id: "parent" });
     const simSpy = vi
@@ -155,7 +296,10 @@ describe("SimilarReports", () => {
 });
 
 describe("IssueDetailPane duplicate grouping", () => {
-  async function mountPane(issue: Issue, opts: { modules?: ReadonlySet<BackendModule>; similar?: SimilarIssue[] } = {}) {
+  async function mountPane(
+    issue: Issue,
+    opts: { modules?: ReadonlySet<BackendModule>; similar?: SimilarIssue[]; merged?: Issue[] } = {},
+  ) {
     vi.spyOn(api, "getIssue").mockResolvedValue(issue);
     vi.spyOn(api, "getIssueActivity").mockResolvedValue([
       {
@@ -170,8 +314,11 @@ describe("IssueDetailPane duplicate grouping", () => {
       },
     ]);
     vi.spyOn(api, "getSimilarIssues").mockResolvedValue(opts.similar ?? []);
-    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue(opts.merged ?? []);
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
 
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
@@ -184,10 +331,12 @@ describe("IssueDetailPane duplicate grouping", () => {
           <TooltipProvider>
             <MemoryRouter initialEntries={[`/projects/${issue.projectId}/issues/${issue.id}`]}>
               <Routes>
-                <Route
-                  path="/projects/:projectId/issues/:issueId"
-                  element={<IssueDetailPane issueId={issue.id} projectId={issue.projectId} />}
-                />
+                <Route element={<Outlet context={OUTLET} />}>
+                  <Route
+                    path="/projects/:projectId/issues/:issueId"
+                    element={<IssueDetailPane issueId={issue.id} projectId={issue.projectId} />}
+                  />
+                </Route>
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
@@ -257,6 +406,65 @@ describe("IssueDetailPane duplicate grouping", () => {
     const hostMerged = await mountPane(mergedFeature, { similar });
     expect(hostMerged.querySelector('[aria-label="Merged report"]')).not.toBeNull();
     expect(hostMerged.querySelector('[aria-label="Similar reports"]')).not.toBeNull();
+  });
+
+  it("still lists what was merged into a feature request, without look-alikes", async () => {
+    const featureReq = makeIssue({ id: "feat-p", kind: "feature", text: "Add dark mode" });
+    const child = makeIssue({
+      id: "feat-c",
+      kind: "feature",
+      text: "Dark theme please",
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "feat-p",
+    });
+    const host = await mountPane(featureReq, {
+      similar: [{ issue: makeIssue({ id: "feat-x", kind: "feature" }), score: 0.9, reasons: ["similar_text"] }],
+      merged: [child],
+    });
+    const section = host.querySelector('[aria-label="Similar reports"]');
+    expect(api.getSimilarIssues).not.toHaveBeenCalled();
+    expect(section?.textContent).toContain("Merged here · 1");
+    expect(section?.textContent).toContain("Dark theme please");
+    expect([...(section?.querySelectorAll("button") ?? [])].some((b) => b.textContent === "Unmerge")).toBe(true);
+  });
+
+  it("undoes an in-place merge from the report as it is then, keeping the merge when the undo fails", async () => {
+    const current = makeIssue({ id: "iss-cur", text: "Checkout button disabled after promo error" });
+    const target = makeIssue({ id: "iss-target", text: "Checkout form freezes on invalid coupon" });
+    const saved: Issue = {
+      ...current,
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: target.id,
+      duplicateTarget: { id: target.id, title: "Checkout form freezes on invalid coupon", status: "open" },
+    };
+    const triageSpy = vi
+      .spyOn(api, "triageIssue")
+      .mockResolvedValueOnce(saved)
+      .mockRejectedValueOnce(new Error("Network down"))
+      .mockResolvedValueOnce(current);
+
+    const host = await mountPane(current, { similar: [{ issue: target, score: 0.9, reasons: ["same_page"] }] });
+    await act(async () => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Merge into it")?.click();
+      await Promise.resolve();
+    });
+    await flush();
+    const header = () => host.querySelector("header");
+    expect(header()?.querySelector('[aria-label="Merged report"]')).not.toBeNull();
+
+    // the server still has it merged, so the screen must too
+    await pressUndo();
+    expect(triageSpy).toHaveBeenLastCalledWith("iss-cur", { status: "open", closeReason: undefined, duplicateOf: null });
+    expect(header()?.querySelector('[aria-label="Merged report"]')).not.toBeNull();
+    expect(header()?.textContent).toContain("Network down");
+
+    vi.mocked(forgetIssueLists).mockClear();
+    await pressUndo();
+    expect(header()?.querySelector('[aria-label="Merged report"]')).toBeNull();
+    expect(header()?.textContent).not.toContain("Network down");
+    expect(forgetIssueLists).toHaveBeenCalled();
   });
 
   it("merges current report into a similar report via Merge into it and updates the header banner", async () => {

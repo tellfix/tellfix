@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { asSealedCredentials } from "../store/credentials.ts";
 import { DELIVERY_LEASE_MS } from "../store/delivery-rules.ts";
+import { TagConflictError } from "../store/tag-conflict.ts";
 import type { NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
 
 // What every Store must do, checked against the store itself rather than
@@ -62,6 +63,9 @@ export function describeStoreConformance(name: string, options: ConformanceOptio
     );
     describe.skipIf(!has("retention"))("retention", () =>
       retentionTests(options.store as () => StoreWith<"retention">),
+    );
+    describe.skipIf(!has("collaboration"))("collaboration", () =>
+      collaborationTests(options.store as () => StoreWith<"collaboration">),
     );
   });
 }
@@ -1180,6 +1184,73 @@ function featureTests(get: () => StoreWith<"features">) {
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
   });
+
+  it("attaches and detaches many requests in one call, skipping an empty list", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Batch attach", description: null });
+    const a = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const b = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const untouched = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+
+    await store.features.attachMany([], feature.id);
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
+
+    await store.features.attachMany([a.id, b.id, a.id, crypto.randomUUID()], feature.id);
+    expect((await store.issues.get(a.id))?.featureId).toBe(feature.id);
+    expect((await store.issues.get(b.id))?.featureId).toBe(feature.id);
+    expect((await store.issues.get(untouched.id))?.featureId).toBeNull();
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(2);
+
+    await store.features.attachMany([a.id, b.id], null);
+    expect((await store.issues.get(a.id))?.featureId).toBeNull();
+    expect((await store.issues.get(b.id))?.featureId).toBeNull();
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
+
+    await store.features.attachMany([], null);
+  });
+
+  it("counts a feature's requests by featureId as its listing does", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const busy = await store.features.create({ projectId: project.id, title: "Busy", description: null });
+    const quiet = await store.features.create({ projectId: project.id, title: "Quiet", description: null });
+    const empty = await store.features.create({ projectId: project.id, title: "Empty", description: null });
+    const busyRequests = await Promise.all(
+      [0, 1, 2].map(() => newIssue(store, project.id, { kind: "feature", screenshotKey: null })),
+    );
+    const quietRequest = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id);
+    await store.features.attachMany(
+      busyRequests.map((r) => r.id),
+      busy.id,
+    );
+    await store.features.attach(quietRequest.id, quiet.id);
+
+    const listed = await store.features.listForProject(project.id);
+    expect(Object.fromEntries(listed.map((f) => [f.id, f.requestCount]))).toEqual({
+      [busy.id]: 3,
+      [quiet.id]: 1,
+      [empty.id]: 0,
+    });
+    for (const feature of listed) {
+      expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(feature.requestCount);
+    }
+  });
+
+  it("refuses to attach many requests to a feature that is gone", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Gone", description: null });
+    const a = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const b = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.delete(feature.id);
+
+    await expect(store.features.attachMany([a.id, b.id], feature.id)).rejects.toThrow();
+    expect((await store.issues.get(a.id))?.featureId).toBeNull();
+    expect((await store.issues.get(b.id))?.featureId).toBeNull();
+  });
 }
 
 function integrationTests(get: () => StoreWith<"integrations">) {
@@ -2292,5 +2363,207 @@ function retentionTests(get: () => StoreWith<"retention">) {
     while ((await store.retention.deleteWebhookEvents(inAnHour, 100)) === 100);
     expect(await store.retention.countWebhookEvents(inAnHour)).toBe(0);
     expect(await integrations.applyConnectionEvent(event)).toBe("applied");
+  });
+}
+
+function collaborationTests(get: () => StoreWith<"collaboration">) {
+  it("manages governed project tags, enforces slug uniqueness, and cascades tag deletes", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+
+    const t1 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Checkout Flow",
+      slug: "checkout-flow",
+      description: "Cart and payments",
+    });
+    expect(t1.name).toBe("Checkout Flow");
+    expect(t1.slug).toBe("checkout-flow");
+    expect(t1.description).toBe("Cart and payments");
+
+    // Duplicate slug within the same project fails
+    await expect(
+      store.collaboration.createTag({
+        projectId: project.id,
+        name: "Checkout Flow 2",
+        slug: "checkout-flow",
+        description: null,
+      }),
+    ).rejects.toBeInstanceOf(TagConflictError);
+    // and so does renaming another tag onto it (the route answers 409 for both)
+    const other = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Other",
+      slug: "other",
+      description: null,
+    });
+    await expect(
+      store.collaboration.updateTag(project.id, other.id, { name: "Checkout flow", slug: "checkout-flow" }),
+    ).rejects.toBeInstanceOf(TagConflictError);
+    await store.collaboration.deleteTag(project.id, other.id);
+    // the same slug in another project is fine
+    const elsewhere = await newProject(store);
+    await store.collaboration.createTag({
+      projectId: elsewhere.id,
+      name: "Checkout Flow",
+      slug: "checkout-flow",
+      description: null,
+    });
+
+    // Attach tag to issue and verify batched read
+    await store.collaboration.setIssueTags(issue.id, [t1.id], null);
+    const map1 = await store.collaboration.tagsForIssues([issue.id]);
+    expect(map1.get(issue.id)?.map((t) => t.name)).toEqual(["Checkout Flow"]);
+
+    // Rename propagates immediately via normalized FK
+    const renamed = must(
+      await store.collaboration.updateTag(project.id, t1.id, {
+        name: "Payments",
+        slug: "payments",
+        description: "Updated",
+      }),
+    );
+    expect(renamed.name).toBe("Payments");
+    const map2 = await store.collaboration.tagsForIssues([issue.id]);
+    expect(map2.get(issue.id)?.map((t) => t.name)).toEqual(["Payments"]);
+
+    // Filtering issues by tagId
+    const byTag = await store.issues.listForProject(project.id, { tagId: t1.id });
+    expect(byTag.map((i) => i.id)).toEqual([issue.id]);
+    expect(await store.issues.countForProject(project.id, { tagId: t1.id })).toBe(1);
+
+    // Deleting tag cascades issue_tags links
+    await store.collaboration.deleteTag(project.id, t1.id);
+    expect(await store.collaboration.listTags(project.id)).toEqual([]);
+    const map3 = await store.collaboration.tagsForIssues([issue.id]);
+    expect(map3.get(issue.id) ?? []).toEqual([]);
+  });
+
+  it("supports bulk attach/detach of tags and filters issues by assigneeId and unresolved threads", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const i1 = await newIssue(store, project.id);
+    const i2 = await newIssue(store, project.id);
+    const t1 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "iOS",
+      slug: "ios",
+      description: null,
+    });
+    const t2 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Auth",
+      slug: "auth",
+      description: null,
+    });
+
+    await store.collaboration.bulkUpdateIssueTags([i1.id, i2.id], { addTagIds: [t1.id, t2.id] }, null);
+    let tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+    expect(tags.get(i2.id)?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+
+    await store.collaboration.bulkUpdateIssueTags([i1.id], { removeTagIds: [t1.id] }, null);
+    tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.id)).toEqual([t2.id]);
+    expect(tags.get(i2.id)?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+
+    // Unresolved thread counts & filtering
+    const root = await store.collaboration.createComment({
+      issueId: i1.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Can reproduce on Safari",
+      mentionedUserIds: [],
+    });
+    const reply = await store.collaboration.createComment({
+      issueId: i1.id,
+      authorId: null,
+      parentCommentId: root.id,
+      body: "Same here",
+      mentionedUserIds: [],
+    });
+    expect(reply.parentCommentId).toBe(root.id);
+
+    // Second-level reply is rejected
+    await expect(
+      store.collaboration.createComment({
+        issueId: i1.id,
+        authorId: null,
+        parentCommentId: reply.id,
+        body: "Too deep",
+        mentionedUserIds: [],
+      }),
+    ).rejects.toThrow();
+
+    const countsBefore = await store.collaboration.unresolvedThreadCounts([i1.id, i2.id]);
+    expect(countsBefore.get(i1.id)).toBe(1);
+    expect(countsBefore.get(i2.id) ?? 0).toBe(0);
+
+    // an open thread in another project doesn't count here
+    const otherProject = await newProject(store);
+    const otherIssue = await newIssue(store, otherProject.id);
+    const otherRoot = await store.collaboration.createComment({
+      issueId: otherIssue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Elsewhere",
+      mentionedUserIds: [],
+    });
+    expect(Object.keys(otherRoot).sort()).toEqual(
+      [
+        "authorId",
+        "body",
+        "createdAt",
+        "id",
+        "issueId",
+        "mentionedUserIds",
+        "parentCommentId",
+        "resolvedAt",
+        "resolvedBy",
+        "updatedAt",
+      ].sort(),
+    );
+
+    const unresolvedOnly = await store.issues.listForProject(project.id, { unresolved: true });
+    expect(unresolvedOnly.map((i) => i.id)).toEqual([i1.id]);
+    expect(await store.issues.countForProject(project.id, { unresolved: true })).toBe(1);
+
+    // Resolve thread
+    const resolved = must(await store.collaboration.setCommentResolved(root.id, true, null));
+    expect(resolved.resolvedAt).not.toBeNull();
+    const countsAfter = await store.collaboration.unresolvedThreadCounts([i1.id, i2.id]);
+    expect(countsAfter.get(i1.id) ?? 0).toBe(0);
+    expect(await store.issues.listForProject(project.id, { unresolved: true })).toEqual([]);
+
+    // Reopen & delete root cascades reply
+    const reopened = must(await store.collaboration.setCommentResolved(root.id, false, null));
+    expect(reopened.resolvedAt).toBeNull();
+    await store.collaboration.deleteComment(root.id);
+    expect(await store.collaboration.listComments(i1.id)).toEqual([]);
+  });
+
+  it("cascades project tags and comments when deleting a project", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const tag = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Legacy",
+      slug: "legacy",
+      description: null,
+    });
+    await store.collaboration.setIssueTags(issue.id, [tag.id], null);
+    await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Will be deleted with project",
+      mentionedUserIds: [],
+    });
+
+    await store.projects.delete(project.id);
+    expect(await store.collaboration.listTags(project.id)).toEqual([]);
+    expect(await store.collaboration.listComments(issue.id)).toEqual([]);
   });
 }

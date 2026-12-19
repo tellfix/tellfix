@@ -130,6 +130,13 @@ export const Play = (props: IconProps) => (
   </Svg>
 );
 
+export const Redo2 = (props: IconProps) => (
+  <Svg {...props}>
+    <path d="m15 14 5-5-5-5" />
+    <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13" />
+  </Svg>
+);
+
 export const Send = (props: IconProps) => (
   <Svg {...props}>
     <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" />
