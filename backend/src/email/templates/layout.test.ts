@@ -26,6 +26,13 @@ describe("renderCtaButton", () => {
     expect(html).toContain('href="https://app.tellfix.app/invite?a=1&amp;b=2"');
     expect(html).toContain("Join &lt;Acme&gt; &amp; &quot;Co&quot;&#39;s team");
     expect(html).not.toContain("&amp;amp;");
+    expect(html).toContain("padding:12px 24px;font-size:15px;");
+  });
+
+  it("renders the smaller compact button when asked", () => {
+    const html = renderCtaButton("https://app.tellfix.app/x", "View", { size: "compact" });
+    expect(html).toContain("padding:10px 20px;font-size:14px;");
+    expect(html).not.toContain("padding:12px 24px;");
   });
 });
 

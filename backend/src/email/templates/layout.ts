@@ -32,11 +32,18 @@ export function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export function renderCtaButton(href: string, label: string): string {
+export interface CtaButtonOptions {
+  /** `"compact"` is the smaller button notification emails use (`padding:10px 20px;font-size:14px`). */
+  size?: "default" | "compact";
+}
+
+/** The white call-to-action button. `href` and `label` are plain text: both are escaped here. */
+export function renderCtaButton(href: string, label: string, options: CtaButtonOptions = {}): string {
+  const sizeStyle = options.size === "compact" ? "padding:10px 20px;font-size:14px;" : "padding:12px 24px;font-size:15px;";
   return `<table role="presentation" cellpadding="0" cellspacing="0">
                   <tr>
                     <td style="border-radius:10px;background:#fafafa;">
-                      <a href="${escapeHtml(href)}" style="display:inline-block;padding:12px 24px;font-size:15px;font-weight:600;color:#0a0a0a;text-decoration:none;border-radius:10px;">
+                      <a href="${escapeHtml(href)}" style="display:inline-block;${sizeStyle}font-weight:600;color:#0a0a0a;text-decoration:none;border-radius:10px;">
                         ${escapeHtml(label)}
                       </a>
                     </td>
