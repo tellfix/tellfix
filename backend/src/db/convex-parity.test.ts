@@ -132,6 +132,8 @@ interface ZodDef {
   element?: z.ZodType;
   entries?: Record<string, string>;
   options?: z.ZodType[];
+  in?: z.ZodType;
+  out?: z.ZodType;
 }
 
 function zodDef(schema: z.ZodType): ZodDef {
@@ -165,6 +167,10 @@ function fromZod(schema: z.ZodType): Shape {
       };
     case "union":
       return { type: "union", of: def.options!.map(fromZod) };
+    // A value cut to fit (`z.string().transform(...)`): stored as what goes
+    // in, unless the pipe ends in a schema of its own.
+    case "pipe":
+      return fromZod(zodDef(def.out!).type === "transform" ? def.in! : def.out!);
     default:
       throw new Error(`no Shape for a zod ${def.type}`);
   }

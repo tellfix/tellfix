@@ -7,6 +7,7 @@ import {
   KeyboardOff,
   MousePointer2,
   Pencil,
+  Redo2,
   Square,
   Trash2,
   Type,
@@ -36,21 +37,25 @@ const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] =
   { tool: "blur", label: "Blur", key: "b", Icon: Grid3x3 },
 ];
 
-/** The markup step's tools, colour, undo and Next. Controlled: it holds only
- *  whether its popovers are open. Sits at the bottom of a positioned drawing
+/** The markup step's tools, colour, undo, redo and Next. Controlled: it holds
+ *  only whether its popovers are open. Sits at the bottom of a positioned drawing
  *  surface and keeps its own presses off it. */
 export interface MarkupToolbarProps {
   tool: Tool;
   color: string;
   canUndo: boolean;
+  canRedo?: boolean;
   /** A mark is selected. */
   canDelete: boolean;
   /** Active keyboard shortcut mode (defaults to the persisted origin preference). */
   shortcutMode?: ShortcutMode;
   onShortcutMode?: (mode: ShortcutMode) => void;
+  /** Disable drawing, colour, and history controls (e.g. when capture failed). */
+  disabled?: boolean;
   onTool: (t: Tool) => void;
   onColor: (c: string) => void;
   onUndo: () => void;
+  onRedo?: () => void;
   onDelete: () => void;
   onCancel: () => void;
   /** Next: the marks are done. */
@@ -61,12 +66,15 @@ export function MarkupToolbar({
   tool,
   color,
   canUndo,
+  canRedo = false,
   canDelete,
   shortcutMode: controlledShortcutMode,
   onShortcutMode: controlledOnShortcutMode,
+  disabled = false,
   onTool,
   onColor,
   onUndo,
+  onRedo,
   onDelete,
   onCancel,
   onDone,
@@ -81,6 +89,7 @@ export function MarkupToolbar({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const shortcutsRef = useRef<HTMLDivElement>(null);
   const shortcutsToggleRef = useRef<HTMLButtonElement>(null);
+  const showPicker = pickerOpen && !disabled;
 
   const dismissPicker = useCallback(() => {
     setPickerOpen(false);
@@ -92,22 +101,22 @@ export function MarkupToolbar({
     shortcutsToggleRef.current?.focus();
   }, []);
 
-  useDismissLayer(pickerOpen, dismissPicker, 20);
+  useDismissLayer(showPicker, dismissPicker, 20);
   useDismissLayer(shortcutsOpen, dismissShortcuts, 20);
 
   // Popovers are transient - anything else the user reaches for closes them.
   useEffect(() => {
-    if (!pickerOpen && !shortcutsOpen) return;
+    if (!showPicker && !shortcutsOpen) return;
     const close = (e: Event) => {
       const path = typeof e.composedPath === "function" ? e.composedPath() : [];
       const isInside = (el: HTMLDivElement | null) =>
         el ? (path.length > 0 ? path.includes(el) : el.contains(e.target as Node)) : false;
-      if (pickerOpen && !isInside(picker.current)) setPickerOpen(false);
+      if (showPicker && !isInside(picker.current)) setPickerOpen(false);
       if (shortcutsOpen && !isInside(shortcutsRef.current)) setShortcutsOpen(false);
     };
     window.addEventListener("pointerdown", close, true);
     return () => window.removeEventListener("pointerdown", close, true);
-  }, [pickerOpen, shortcutsOpen]);
+  }, [showPicker, shortcutsOpen]);
 
   const colorHint = formatShortcutHint("c", shortcutMode);
   const shortcutsLabel = `Keyboard shortcuts: ${SHORTCUT_MODE_LABELS[shortcutMode]}`;
@@ -150,10 +159,11 @@ export function MarkupToolbar({
               title={hint ? `${label} (${hint})` : label}
               aria-label={label}
               aria-keyshortcuts={formatAriaKeyShortcuts(key, shortcutMode)}
-              aria-pressed={t === tool}
+              aria-pressed={!disabled && t === tool}
+              disabled={disabled}
               onClick={() => onTool(t)}
-              className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-                t === tool
+              className={`flex h-9 w-9 items-center justify-center rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
+                !disabled && t === tool
                   ? "bg-brand text-on-brand"
                   : "text-default hover:bg-interactive-hover hover:text-emphasis"
               }`}
@@ -174,12 +184,13 @@ export function MarkupToolbar({
             title={colorHint ? `Colour (${colorHint})` : "Colour"}
             aria-label="Colour"
             aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
-            aria-expanded={pickerOpen}
+            aria-expanded={showPicker}
+            disabled={disabled}
             onClick={() => {
               setShortcutsOpen(false);
               setPickerOpen((o) => !o);
             }}
-            className="flex h-9 w-9 items-center justify-center rounded-xl hover:bg-interactive-hover"
+            className="flex h-9 w-9 items-center justify-center rounded-xl outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <span
               className="h-5 w-5 rounded-full border border-default"
@@ -187,7 +198,7 @@ export function MarkupToolbar({
             />
           </button>
 
-          {pickerOpen && (
+          {showPicker && (
             // Above the swatch that opened it, right-aligned.
             <div className="absolute bottom-11 right-0 flex items-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl">
               {MARK_COLORS.map((c) => (
@@ -201,7 +212,7 @@ export function MarkupToolbar({
                     onColor(c);
                     setPickerOpen(false);
                   }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg hover:bg-interactive-hover ${
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus ${
                     c === color ? "bg-interactive-hover" : ""
                   }`}
                 >
@@ -218,10 +229,17 @@ export function MarkupToolbar({
         {/* The row break under 32rem: a full-width, zero-height flex item. */}
         <span aria-hidden="true" className="hidden basis-full max-[32rem]:block" />
 
-        <IconButton label="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
+        <IconButton label="Undo (⌘Z)" disabled={disabled || !canUndo} onClick={onUndo}>
           <Undo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton label="Delete (⌫)" disabled={!canDelete} onClick={onDelete}>
+        <IconButton
+          label="Redo (⇧⌘Z)"
+          disabled={disabled || !canRedo || !onRedo}
+          onClick={() => onRedo?.()}
+        >
+          <Redo2 className="h-4 w-4" />
+        </IconButton>
+        <IconButton label="Delete (⌫)" disabled={disabled || !canDelete} onClick={onDelete}>
           <Trash2 className="h-4 w-4" />
         </IconButton>
 
@@ -237,7 +255,7 @@ export function MarkupToolbar({
               setPickerOpen(false);
               setShortcutsOpen((o) => !o);
             }}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl hover:bg-interactive-hover hover:text-emphasis ${
+            className={`flex h-9 w-9 items-center justify-center rounded-xl outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus ${
               shortcutsOpen
                 ? "bg-interactive-hover text-emphasis"
                 : shortcutMode === "off"
@@ -269,7 +287,7 @@ export function MarkupToolbar({
                     setShortcutsOpen(false);
                     shortcutsToggleRef.current?.focus();
                   }}
-                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-interactive-hover ${
+                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus ${
                     m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
                   }`}
                 >
@@ -291,7 +309,7 @@ export function MarkupToolbar({
         <button
           type="button"
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           Next
         </button>
@@ -324,7 +342,7 @@ function IconButton({
       disabled={disabled}
       data-autofocus={autoFocusTarget ? "" : undefined}
       onClick={onClick}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>

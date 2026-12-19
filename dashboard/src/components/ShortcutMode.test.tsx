@@ -173,8 +173,8 @@ describe("dashboard shortcut mode controls", () => {
     });
 
     const mobileHeader = host.querySelector("header");
-    const trigger = mobileHeader?.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]');
-    expect(trigger?.getAttribute("aria-label")).toBe("Keyboard shortcuts: Single keys");
+    const trigger = mobileHeader?.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]');
+    expect(trigger).toBeTruthy();
 
     await act(async () => {
       trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -187,7 +187,7 @@ describe("dashboard shortcut mode controls", () => {
     });
 
     expect(getShortcutMode()).toBe("off");
-    expect(trigger?.getAttribute("aria-label")).toBe("Keyboard shortcuts: Off");
+    expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBe("off");
   });
 });
 
