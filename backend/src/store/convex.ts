@@ -54,6 +54,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         const rows = await convex.query(api.teams.members, { teamId });
         return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) }));
       },
+      async ownersForTeams(teamIds) {
+        if (teamIds.length === 0) return [];
+        return convex.query(api.teams.ownersForTeams, { teamIds: [...teamIds] });
+      },
       async setRole(teamId, userId, role, actorId) {
         return convex.mutation(api.teams.setRole, { teamId, userId, role, ...(actorId !== undefined && { actorId }) });
       },
@@ -419,6 +423,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     billing: {
       async subscriptionFor(userId) {
         return maybe(await convex.query(api.billing.subscriptionFor, { userId }), toSubscription);
+      },
+      async subscriptionsForUsers(userIds) {
+        if (userIds.length === 0) return [];
+        return (await convex.query(api.billing.subscriptionsForUsers, { userIds: [...userIds] })).map(toSubscription);
       },
       async countUsageForUser(userId, since, until) {
         return convex.query(api.billing.countUsageForUser, {

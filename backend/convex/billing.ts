@@ -15,6 +15,23 @@ export const subscriptionFor = serverQuery({
   },
 });
 
+export const subscriptionsForUsers = serverQuery({
+  args: { userIds: v.array(v.string()) },
+  handler: async (ctx, { userIds }) => {
+    const uniqueUserIds = [...new Set(userIds)];
+    if (uniqueUserIds.length === 0) return [];
+    const rows = await Promise.all(
+      uniqueUserIds.map((userId) =>
+        ctx.db
+          .query("subscriptions")
+          .withIndex("by_user", (q) => q.eq("userId", userId))
+          .unique(),
+      ),
+    );
+    return rows.filter((row): row is NonNullable<typeof row> => row !== null).map(strip);
+  },
+});
+
 export const countUsageForUser = serverQuery({
   args: { userId: v.string(), since: v.number(), until: v.optional(v.number()) },
   handler: async (ctx, { userId, since, until }) => {
