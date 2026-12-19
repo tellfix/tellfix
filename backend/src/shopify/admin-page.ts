@@ -13,7 +13,7 @@
 // Every value from the server reaches the page through `textContent` or an
 // attribute set in script, never through HTML parsing.
 
-export const APP_BRIDGE_SRC = "https://cdn.shopify.com/shopifycloud/app-bridge.js";
+const APP_BRIDGE_SRC = "https://cdn.shopify.com/shopifycloud/app-bridge.js";
 
 function jsonForScript(value: unknown): string {
   // In a <script>, `</script>` or `<!--` inside a string would end it early.
@@ -311,7 +311,7 @@ const SCRIPT = `
 })();
 `;
 
-export interface AdminPageInput {
+interface AdminPageInput {
   apiKey: string;
   shop: string;
   /** Where this API is, for the page's calls (`options.publicUrl`). */
