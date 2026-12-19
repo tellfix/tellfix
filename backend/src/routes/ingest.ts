@@ -284,7 +284,7 @@ export async function acceptReport(
   let videoMime: string | null = null;
   let videoBytes: Uint8Array | null = null;
   if (video) {
-    const ext = VIDEO_EXT[video.type] ?? "webm";
+    const ext = VIDEO_EXT[normalizeMime(video.type)] ?? "webm";
     videoKey = `${project.id}/${issueId}/recording.${ext}`;
     videoMime = video.type;
     videoBytes = new Uint8Array(await video.arrayBuffer());

@@ -399,14 +399,18 @@ describe("POST /ingest", () => {
     expect((await post(fd)).status).toBe(400);
   });
 
-  it("rejects a 0-byte audio file (400)", async () => {
+  it("keeps a report whose audio file is 0 bytes, without the audio", async () => {
     const user = await makeUser();
     const project = await makeProject(user.id);
     const fd = form(payload(project.key));
     fd.append("audio", new File([], "voice.m4a", { type: "audio/mp4" }));
     const res = await post(fd);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "audio file is empty" });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.screenshotKey).toBeTruthy();
+    expect(row?.audioKey).toBeNull();
+    expect(row?.audioMime).toBeNull();
   });
 
   it("strips codec parameters from audio MIME type and stores under .m4a", async () => {
@@ -442,6 +446,18 @@ describe("POST /ingest", () => {
     const served = await app.request(`/api/files/${row?.audioKey}`, { headers: { cookie } });
     expect(served.status).toBe(200);
     expect(served.headers.get("content-type")).toBe("audio/mp4");
+  });
+
+  it("names a codec-qualified video by its container", async () => {
+    const user = await makeUser();
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key), null);
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.mp4", { type: "video/mp4;codecs=avc1" }));
+    const res = await post(fd);
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    const row = (await stored.issues(id))[0];
+    expect(row?.videoKey).toBe(`${project.id}/${id}/recording.mp4`);
   });
 
   it("sniffs WebM, Ogg, and WAV container magic bytes over mislabeled client MIME", async () => {

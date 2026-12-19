@@ -130,4 +130,18 @@ describe("startAudioRecording", () => {
     const clip = await rec.stop();
     expect(clip.type).toBe("audio/mp4");
   });
+
+  it("never labels a clip with a type that isn't audio", async () => {
+    stubMedia();
+    // a recorder that calls its audio-only output video
+    FakeRecorder.isTypeSupported = (mime) => mime === "audio/mp4";
+    FakeRecorder.nextMimeType = "video/mp4";
+    expect((await (await startAudioRecording()).stop()).type).toBe("audio/mp4");
+
+    // nothing says what it is: the server reads the container from the bytes
+    FakeRecorder.isTypeSupported = () => false;
+    FakeRecorder.nextMimeType = "";
+    FakeRecorder.nextChunkType = "";
+    expect((await (await startAudioRecording()).stop()).type).toBe("audio/webm");
+  });
 });
