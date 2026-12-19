@@ -562,6 +562,7 @@ describe("TellfixWidget flow", () => {
 
     // A bug report's screenshot alone is the flow's, not the user's: close() throws it out.
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     expect(findButton("Send")).toBeDefined();
@@ -1122,6 +1123,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Record")?.click());
 
     // RecordOverlay is active with elapsed/cap clock and Cancel button
@@ -1160,6 +1162,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
 
     // Clean FeatureComposer closes in one action on Close
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")?.click());
     expect(shadow()?.querySelector("textarea")).not.toBeNull();
     act(() => findButton("Close")?.click());
@@ -1183,6 +1186,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     expect(findButton("Close")).toBeDefined();
@@ -1209,6 +1213,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")?.click());
     act(() => typeInto(shadow()!.querySelector("textarea")!, "Offline mode"));
     act(() => findButton("Close")?.click());
@@ -1230,6 +1235,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")?.click());
     const textarea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
     act(() => typeInto(textarea, "Offline mode"));
@@ -1266,6 +1272,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     act(() => findButton("Prefer to type?")?.click());
@@ -1331,6 +1338,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")?.click());
     act(() => typeInto(shadow()!.querySelector("textarea")!, "CSV export"));
     act(() => findButton("Blocking me")?.click());
@@ -1396,6 +1404,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
       await uiReady();
 
       act(() => findButton("Send feedback")?.click());
+      await uiReady();
       act(() => findButton("Suggest a feature")?.click());
       act(() => typeInto(shadow()!.querySelector("textarea")!, "In-memory draft"));
       expect(shadow()?.querySelector("textarea")?.value).toBe("In-memory draft");
