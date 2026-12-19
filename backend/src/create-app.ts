@@ -10,6 +10,7 @@ import { apiAuth } from "./middleware/apiAuth.ts";
 import { requireSubscription } from "./middleware/requireSubscription.ts";
 import { authError, AUTH_ERROR_PATH } from "./routes/auth-error.ts";
 import { billing } from "./routes/billing.ts";
+import { issueCommentsRoute, projectTagsRoute } from "./routes/collaboration.ts";
 import { dashboardRoute } from "./routes/dashboard.ts";
 import { destinationsRoute } from "./routes/destinations.ts";
 import { createExtensionRoute } from "./routes/extension.ts";
@@ -177,6 +178,10 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/api/issues", issuesRoute);
     app.route("/api/files", filesRoute);
     if (store.triage) app.route("/api/issues", triageRoute);
+    if (store.collaboration) {
+      app.route("/api/projects", projectTagsRoute);
+      app.route("/api/issues", issueCommentsRoute);
+    }
     if (store.features) {
       // /api/projects/:projectId/features and /api/features/:id
       app.route("/api", featuresRoute);

@@ -298,13 +298,98 @@ describe("steps that can't be taken back", () => {
     expect(job.slice(migrate)).toMatch(/^\s*run: .*\n\s*env:\n(?:\s*#.*\n)*\s*DATABASE_URL: \$\{\{ secrets\.DATABASE_URL \}\}/);
   });
 
+  type LintConfig = {
+    categories?: Record<string, unknown>;
+    rules: Record<string, unknown>;
+    overrides?: { rules?: Record<string, unknown> }[];
+  };
+  // oxlint takes "error"/"deny"/2 for error and "warn"/1 for warn; compare one spelling.
+  const severity = (v: unknown) => {
+    const s = Array.isArray(v) ? v[0] : v;
+    if (s === 2 || s === "deny") return "error";
+    if (s === 1) return "warn";
+    return s;
+  };
+
   it("never switches a lint rule off: the rule count only goes up", () => {
-    const config = JSON.parse(read(".oxlintrc.json")) as { rules: Record<string, unknown> };
-    const on = Object.values(config.rules).filter((v) => v === "error" || (Array.isArray(v) && v[0] === "error"));
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const on = Object.values(config.rules).filter((v) => severity(v) === "error");
     // Raise this when a rule comes on; never lower it.
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
   });
+
+  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+    const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
+    const all = [
+      ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
+      ...Object.entries(config.rules),
+      ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
+    ];
+    expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
+  });
 });
+
+type WorkflowJob = {
+  id: string;
+  hasRunsOn: boolean;
+  timeoutMinutes: string | undefined;
+};
+
+function parseWorkflowJobs(source: string): WorkflowJob[] {
+  const jobs: WorkflowJob[] = [];
+  let inJobs = false;
+  let jobIndent: number | undefined;
+  let propIndent: number | undefined;
+  let blockIndent: number | undefined;
+  let current: WorkflowJob | undefined;
+
+  for (const rawLine of source.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+
+    const indent = rawLine.length - rawLine.trimStart().length;
+    if (blockIndent !== undefined) {
+      if (indent > blockIndent) continue;
+      blockIndent = undefined;
+    }
+
+    if (!inJobs) {
+      if (indent === 0 && /^jobs:\s*(?:#.*)?$/.test(trimmed)) inJobs = true;
+      continue;
+    }
+
+    if (indent === 0) break;
+
+    if (jobIndent === undefined) jobIndent = indent;
+    if (indent === jobIndent) {
+      const match = /^(["']?)([A-Za-z0-9_-]+)\1:\s*(?:#.*)?$/.exec(trimmed);
+      // A key this parser can't read must fail loudly: skipping it would
+      // credit that job's runs-on and timeout to the job before it.
+      if (!match) throw new Error(`unrecognised workflow job key: ${trimmed}`);
+      current = { id: match[2] ?? "", hasRunsOn: false, timeoutMinutes: undefined };
+      jobs.push(current);
+      propIndent = undefined;
+      continue;
+    }
+
+    if (!current || indent < jobIndent) continue;
+    if (propIndent === undefined) propIndent = indent;
+
+    if (indent === propIndent) {
+      if (/^runs-on:(?:\s|$)/.test(trimmed)) current.hasRunsOn = true;
+      const timeout = /^timeout-minutes:\s*(.*)$/.exec(trimmed);
+      if (timeout) {
+        current.timeoutMinutes = (timeout[1] ?? "").replace(/\s+#.*$/, "").trim();
+      }
+    }
+
+    if (/:\s*[|>][+-]?\d*(?:\s+#.*)?$/.test(trimmed)) {
+      blockIndent = indent;
+    }
+  }
+
+  return jobs;
+}
 
 describe("GitHub Actions", () => {
   it("pins every external action to a 40-character commit SHA", () => {
@@ -330,6 +415,89 @@ describe("GitHub Actions", () => {
     );
     expect(external).toBeGreaterThan(0);
     expect(offences).toEqual([]);
+  });
+
+  it("sets a positive integer timeout-minutes on every runnable workflow job", () => {
+    const files = execFileSync("git", ["ls-files", ".github/workflows/*.yml", ".github/workflows/*.yaml"], {
+      cwd: fileURLToPath(ROOT),
+      encoding: "utf8",
+    })
+      .split("\n")
+      .filter((file) => file !== "");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+    const checked: string[] = [];
+    const offences = files.flatMap((file) =>
+      parseWorkflowJobs(read(file)).flatMap((job) => {
+        if (!job.hasRunsOn) return [];
+        checked.push(`${file}: jobs.${job.id}`);
+        return job.timeoutMinutes !== undefined && /^[1-9]\d*$/.test(job.timeoutMinutes)
+          ? []
+          : [`${file}: jobs.${job.id} (timeout-minutes: ${job.timeoutMinutes ?? "missing"})`];
+      }),
+    );
+    // Named jobs, not a count: proves the parser reads each workflow without
+    // breaking whenever a job is added or removed.
+    expect(checked).toEqual(
+      expect.arrayContaining([
+        ".github/workflows/ci.yml: jobs.scope",
+        ".github/workflows/ci.yml: jobs.changes",
+        ".github/workflows/ci.yml: jobs.release-cli",
+        ".github/workflows/cli-install.yml: jobs.install",
+        ".github/workflows/wordpress.yml: jobs.release",
+      ]),
+    );
+    expect(offences).toEqual([]);
+  });
+
+  it("ignores reusable workflow callers, step-level timeouts, and block scalars when parsing workflow jobs", () => {
+    const jobs = parseWorkflowJobs(`
+name: Example
+jobs:
+  step-only-timeout:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run
+        timeout-minutes: 5
+        run: |
+          echo "timeout-minutes: 10"
+  reusable-caller:
+    uses: ./.github/workflows/other.yml
+  valid-job:
+    if: >-
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5 # inline comment
+`);
+    expect(jobs).toEqual([
+      { id: "step-only-timeout", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "reusable-caller", hasRunsOn: false, timeoutMinutes: undefined },
+      { id: "valid-job", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+  });
+
+  it("reads quoted job keys and refuses job keys it can't read", () => {
+    expect(
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  "b":
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+`),
+    ).toEqual([
+      { id: "a", hasRunsOn: true, timeoutMinutes: undefined },
+      { id: "b", hasRunsOn: true, timeoutMinutes: "5" },
+    ]);
+    expect(() =>
+      parseWorkflowJobs(`
+jobs:
+  a:
+    runs-on: ubuntu-latest
+  ? b
+  : runs-on: ubuntu-latest
+`),
+    ).toThrow("unrecognised workflow job key");
   });
 });
 

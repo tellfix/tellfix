@@ -249,6 +249,9 @@ const CONVEX_ONLY: Record<string, string[]> = {
   // The counts: Convex keeps them up to date rather than counting issues.
   projects: ["ownerId", "issueCount", "featureRequestCount"],
   connections: ["ownerId"],
+  // The issue's project, for an index of a project's open threads (the
+  // unresolved filter in convex/issues.ts); Postgres joins issues instead.
+  issueComments: ["projectId"],
 };
 
 /** Convex fields kept as one object where Postgres keeps several columns:

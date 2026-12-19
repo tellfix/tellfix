@@ -126,6 +126,8 @@ export interface IssueRecord {
   /** The issue this one was merged into. Only on an issue closed as a
    *  duplicate (`planTriageWrite` keeps it so). */
   duplicateOf: string | null;
+  /** Teammate assigned to this issue; null when unassigned. */
+  assigneeId: string | null;
   /** What the report says as a vector, when the project has an AI key
    *  (`triage.setEmbedding`). Compared for duplicate detection only. */
   embedding: number[] | null;
@@ -180,6 +182,7 @@ export type NewIssue = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
   | "embedding"
   | "importSource"
   | "importId"
@@ -438,6 +441,12 @@ export interface IssueFilter {
   duplicateOf?: string;
   /** Only the requests attached to this feature. */
   featureId?: string;
+  /** Only issues assigned to this user id, or null for unassigned. */
+  assigneeId?: string | null;
+  /** Only issues carrying this normalized project tag id. */
+  tagId?: string;
+  /** When true, only issues with at least one unresolved root discussion thread. */
+  unresolved?: boolean;
 }
 
 /** Where a page of a project's issues starts and how long it is. */
@@ -580,6 +589,12 @@ export interface FeatureStore {
    *  waiting. The caller checks both belong to the same project. Throws when
    *  the Feature doesn't exist (deleted since the caller looked). */
   attach(issueId: string, featureId: string | null): Promise<void>;
+  /** Attach many feature requests to a Feature in one call, or with null send
+   *  them back to waiting. Does nothing when `issueIds` is empty and skips ids
+   *  with no request. Throws when the Feature doesn't exist; Postgres only
+   *  notices when at least one of the requests does, so the caller checks the
+   *  requests first, as for `attach`. */
+  attachMany(issueIds: readonly string[], featureId: string | null): Promise<void>;
 }
 
 export interface ConnectionProjectRef {
@@ -954,12 +969,95 @@ export interface CoreStore {
   readonly issues: IssueStore;
 }
 
+/** A normalized project-level tag governed by team admins. */
+export interface ProjectTagRecord {
+  id: string;
+  projectId: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  createdAt: Date;
+}
+
+/** One internal discussion comment on an issue (root or 1-level reply). */
+export interface IssueCommentRecord {
+  id: string;
+  issueId: string;
+  authorId: string | null;
+  parentCommentId: string | null;
+  body: string;
+  mentionedUserIds: string[];
+  resolvedAt: Date | null;
+  resolvedBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Normalized project tags, issue tag links, and one-level threaded comments
+ *  with @mentions. */
+export interface CollaborationStore {
+  /** Alphabetical by name. */
+  listTags(projectId: string): Promise<ProjectTagRecord[]>;
+  getTag(id: string): Promise<ProjectTagRecord | null>;
+  /** Throws when (projectId, slug) already exists. */
+  createTag(input: {
+    projectId: string;
+    name: string;
+    slug: string;
+    description: string | null;
+  }): Promise<ProjectTagRecord>;
+  /** Null when the project has no tag with this id. Throws on slug conflict. */
+  updateTag(
+    projectId: string,
+    tagId: string,
+    patch: { name?: string; slug?: string; description?: string | null },
+  ): Promise<ProjectTagRecord | null>;
+  /** Deletes the tag and its issue_tags links. */
+  deleteTag(projectId: string, tagId: string): Promise<boolean>;
+  /** Batch-fetch tags for a list of issues (no N+1). */
+  tagsForIssues(issueIds: readonly string[]): Promise<Map<string, ProjectTagRecord[]>>;
+  /** Atomically replaces an issue's tags and logs a `tags` activity event if changed. */
+  setIssueTags(issueId: string, tagIds: readonly string[], actorId: string | null): Promise<ProjectTagRecord[]>;
+  /** Atomically adds/removes tags across issues and logs `tags` events for each issue that changed. */
+  bulkUpdateIssueTags(
+    issueIds: readonly string[],
+    change: { addTagIds?: readonly string[]; removeTagIds?: readonly string[] },
+    actorId: string | null,
+  ): Promise<void>;
+
+  /** Oldest first, with each comment's mentionedUserIds. */
+  listComments(issueId: string): Promise<IssueCommentRecord[]>;
+  getComment(id: string): Promise<IssueCommentRecord | null>;
+  /** Creates a root comment or 1-level reply. Throws if `parentCommentId` does
+   *  not reference a root comment on the same issue. */
+  createComment(input: {
+    issueId: string;
+    authorId: string | null;
+    parentCommentId: string | null;
+    body: string;
+    mentionedUserIds: readonly string[];
+  }): Promise<IssueCommentRecord>;
+  /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
+  updateComment(
+    id: string,
+    body: string,
+    mentionedUserIds: readonly string[],
+  ): Promise<IssueCommentRecord | null>;
+  /** Deletes a comment, its replies (if root), and their mentions. */
+  deleteComment(id: string): Promise<boolean>;
+  /** Sets or clears resolvedAt/resolvedBy on a root comment. Throws on a reply. Null when missing. */
+  setCommentResolved(id: string, resolved: boolean, actorId: string | null): Promise<IssueCommentRecord | null>;
+  /** Batch-fetch count of unresolved root threads for a list of issues. */
+  unresolvedThreadCounts(issueIds: readonly string[]): Promise<Map<string, number>>;
+}
+
 /** The parts a store may leave out. Each is all or nothing, and the backend
  *  serves only what the store has: no `features`, no feature routes. */
 export interface StoreModules {
   readonly auth: AuthStore;
   readonly teams: TeamStore;
   readonly triage: TriageStore;
+  readonly collaboration: CollaborationStore;
   readonly features: FeatureStore;
   readonly integrations: IntegrationStore;
   readonly billing: BillingStore;
