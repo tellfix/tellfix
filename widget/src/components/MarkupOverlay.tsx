@@ -64,6 +64,8 @@ export interface MarkupOverlayProps {
   capturePending?: boolean;
   /** The screenshot could not be taken. */
   captureFailed?: boolean;
+  /** Retry capturing the page when `captureFailed` is true. */
+  onRetryCapture?: () => void;
   /** What the line above the toolbar says once the screenshot is up. */
   hint?: string;
   /** Next: every mark drawn, including a note still being typed. */
@@ -84,6 +86,7 @@ export function MarkupOverlay({
   screenshotUrl,
   capturePending = false,
   captureFailed = false,
+  onRetryCapture,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
   onDone,
   onCancel,
@@ -92,6 +95,7 @@ export function MarkupOverlay({
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [marks, setMarks] = useState<Mark[]>([]);
   const [past, setPast] = useState<Mark[][]>([]);
+  const [future, setFuture] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useStatus();
@@ -117,31 +121,50 @@ export function MarkupOverlay({
     });
   }, [marks]);
 
-  // Both updaters stay pure - React may call one more than once, and pushing
+  // Updaters stay pure - React may call one more than once, and pushing
   // history from inside `setMarks` would then record the same step twice and
   // cost the user a second press of undo to get back.
   const commit = useCallback(
     (next: Mark[]) => {
       setPast((p) => [...p, marks]);
+      setFuture([]);
       setMarks(next);
     },
     [marks],
+  );
+
+  /** Undo and redo both swap the marks for a step off one stack. The mark
+   *  whose button had focus may be gone in that step: its button goes, so
+   *  focus goes back to the canvas rather than falling to the page. */
+  const restore = useCallback(
+    (next: Mark[]) => {
+      setMarks(next);
+      setSelected(null);
+      if (focusedMarkId && !next.some((m) => m.id === focusedMarkId)) {
+        setFocusedMarkId(null);
+        surfaceRef.current?.focus();
+      }
+    },
+    [focusedMarkId],
   );
 
   const undo = useCallback(() => {
     const prev = past[past.length - 1];
     if (!prev) return;
     setPast(past.slice(0, -1));
-    setMarks(prev);
-    setSelected(null);
-    // The mark whose button had focus may be the one undone: its button goes,
-    // so focus goes back to the canvas rather than falling to the page.
-    if (focusedMarkId && !prev.some((m) => m.id === focusedMarkId)) {
-      setFocusedMarkId(null);
-      surfaceRef.current?.focus();
-    }
+    setFuture((f) => [...f, marks]);
+    restore(prev);
     setStatusMessage("Last mark undone.");
-  }, [focusedMarkId, past, setStatusMessage]);
+  }, [marks, past, restore, setStatusMessage]);
+
+  const redo = useCallback(() => {
+    const next = future[future.length - 1];
+    if (!next) return;
+    setFuture(future.slice(0, -1));
+    setPast((p) => [...p, marks]);
+    restore(next);
+    setStatusMessage("Mark redone.");
+  }, [future, marks, restore, setStatusMessage]);
 
   const removeSelected = useCallback(() => {
     if (!selected) return;
@@ -222,8 +245,12 @@ export function MarkupOverlay({
     [cancelDrawing],
   );
 
+  // No new marks once the screenshot has failed: there's nothing to draw on.
+  // A stroke or note already under way still finishes.
   const reticleActive =
-    !typing && (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur");
+    !typing &&
+    !captureFailed &&
+    (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur");
 
   const handleReticleActivate = useCallback(
     (point: { x: number; y: number }) => {
@@ -261,13 +288,26 @@ export function MarkupOverlay({
   // The page under the frozen shot must not move while the user draws on it.
   useEffect(() => lockScroll(), []);
 
+  // A first point placed while the capture was pending would otherwise wait
+  // for a second click the surface no longer takes.
+  useEffect(() => {
+    if (captureFailed && anchor) cancelDrawing();
+  }, [anchor, captureFailed, cancelDrawing]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // While the text box is open every key belongs to it.
-      if (typing) return;
+      // While the text box is open every key belongs to it; once the capture
+      // has failed, the drawing and history keys are off with their buttons.
+      if (typing || captureFailed) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
-        undo();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
         return;
       }
       if (e.key === "Backspace" || e.key === "Delete") {
@@ -289,7 +329,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [removeSelected, selectTool, typing, undo]);
+  }, [captureFailed, redo, removeSelected, selectTool, typing, undo]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     reticle.markPointerInteraction();
@@ -298,6 +338,7 @@ export function MarkupOverlay({
       commitTyping();
       return;
     }
+    if (captureFailed) return;
     if (tool === "select") {
       const hit = hitTest(marks, { x: e.clientX, y: e.clientY });
       setSelected(hit);
@@ -336,8 +377,10 @@ export function MarkupOverlay({
     setImgLoaded(Boolean(screenshotUrl && img?.complete && img.naturalWidth > 0));
   }, [screenshotUrl]);
 
-  useEffect(() => {
-    if (!imgLoaded || !hasBlur) return;
+  /** Pixelates every blur mark onto the canvas, sized to the shot as it is
+   *  laid out now. Read through a ref by the resize listeners, so they are
+   *  set up once per canvas rather than on every frame of a drag. */
+  const drawBlur = useCallback(() => {
     const img = imgRef.current;
     const canvas = blurCanvasRef.current;
     if (!img || !canvas) return;
@@ -355,7 +398,29 @@ export function MarkupOverlay({
       if (m.kind === "blur") pixelateRegion(ctx, img, m, viewport);
     }
     if (draft?.kind === "blur") pixelateRegion(ctx, img, draft, viewport);
-  }, [imgLoaded, marks, draft, hasBlur]);
+  }, [marks, draft]);
+  const drawBlurRef = useRef(drawBlur);
+
+  useEffect(() => {
+    drawBlurRef.current = drawBlur;
+    if (imgLoaded && hasBlur) drawBlur();
+  }, [drawBlur, imgLoaded, hasBlur]);
+
+  // The canvas is sized in CSS pixels at draw time; a resize or zoom changes
+  // that without a new mark, so redraw then too.
+  useEffect(() => {
+    if (!imgLoaded || !hasBlur) return;
+    const img = imgRef.current;
+    if (!img) return;
+    const redraw = () => drawBlurRef.current();
+    window.addEventListener("resize", redraw);
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(redraw) : null;
+    observer?.observe(img);
+    return () => {
+      window.removeEventListener("resize", redraw);
+      observer?.disconnect();
+    };
+  }, [imgLoaded, hasBlur]);
 
   const selectedBounds = useMemo(() => {
     const m = marks.find((x) => x.id === selected);
@@ -367,8 +432,22 @@ export function MarkupOverlay({
     return m ? boundsOf(m) : null;
   }, [marks, focusedMarkId]);
 
+  // The toolbar swallows its own pointerdowns, so pressing Next never reaches
+  // the surface handler that closes the text box - the note still being typed
+  // has to be folded in here or it's silently dropped. The marks go on even
+  // without a screenshot: they are still the report's region.
+  const done = () => {
+    const mark = typedMark();
+    setTyping(null);
+    onDone(mark ? [...marks, mark] : marks);
+  };
+
   const cursor =
-    tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
+    captureFailed || tool === "select"
+      ? "cursor-default"
+      : tool === "text"
+        ? "cursor-text"
+        : "cursor-crosshair";
 
   return (
     <EnsureDismissLayerProvider>
@@ -457,16 +536,29 @@ export function MarkupOverlay({
           </g>
         )}
         {selectedBounds && (
-          <rect
-            x={selectedBounds.x - 4}
-            y={selectedBounds.y - 4}
-            width={selectedBounds.width + 8}
-            height={selectedBounds.height + 8}
-            fill="none"
-            stroke="#ffffff"
-            strokeWidth={1}
-            strokeDasharray="4 3"
-          />
+          // A dark band under the white dashes, so the outline reads on a
+          // light screenshot as well as a dark one.
+          <g data-selection-outline="true">
+            <rect
+              x={selectedBounds.x - 4}
+              y={selectedBounds.y - 4}
+              width={selectedBounds.width + 8}
+              height={selectedBounds.height + 8}
+              fill="none"
+              stroke="rgba(0, 0, 0, 0.75)"
+              strokeWidth={3}
+            />
+            <rect
+              x={selectedBounds.x - 4}
+              y={selectedBounds.y - 4}
+              width={selectedBounds.width + 8}
+              height={selectedBounds.height + 8}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={1.5}
+              strokeDasharray="4 3"
+            />
+          </g>
         )}
       </svg>
 
@@ -537,10 +629,30 @@ export function MarkupOverlay({
             Freezing the page…
           </span>
         ) : captureFailed ? (
-          <span className="flex items-center gap-2 rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            <ImageOff className="h-3.5 w-3.5" /> Couldn&apos;t grab the screenshot - your note
-            still sends
-          </span>
+          <div
+            role="alert"
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
+          >
+            <ImageOff className="h-4 w-4 shrink-0 text-muted" />
+            <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
+            {onRetryCapture && (
+              <button
+                type="button"
+                onClick={onRetryCapture}
+                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-brand-hover focus-ring"
+              >
+                Retry capture
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={done}
+              className="rounded-md border border-interactive bg-interactive px-3 py-1.5 text-xs text-default hover:bg-interactive-hover hover:text-emphasis focus-ring"
+            >
+              Continue without screenshot
+            </button>
+          </div>
         ) : (
           // Say plainly that this is a picture: people otherwise try to click
           // the page, which Record is for.
@@ -558,23 +670,19 @@ export function MarkupOverlay({
         tool={tool}
         color={color}
         canUndo={past.length > 0}
+        canRedo={future.length > 0}
         canDelete={!!selected}
+        disabled={captureFailed}
         onTool={(t) => {
           commitTyping();
           selectTool(t);
         }}
         onColor={setColor}
         onUndo={undo}
+        onRedo={redo}
         onDelete={removeSelected}
         onCancel={onCancel}
-        // The toolbar swallows its own pointerdowns, so pressing Next never
-        // reaches the surface handler that closes the text box - the note
-        // still being typed has to be folded in here or it's silently dropped.
-        onDone={() => {
-          const mark = typedMark();
-          setTyping(null);
-          onDone(mark ? [...marks, mark] : marks);
-        }}
+        onDone={done}
       />
       </div>
     </EnsureDismissLayerProvider>

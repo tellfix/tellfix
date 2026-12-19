@@ -11,7 +11,7 @@ import type { DestinationInputs, SlackDestinationConfig } from "@tellfix/shared"
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Slack: our Slack app's settings, a connection's bot
 // token (sealed at rest, like an Azure DevOps token), and a stored
@@ -70,11 +70,6 @@ export function messagesOptions(
   };
 }
 
-type PreparedSlackDestination =
-  | { ok: true; config: SlackDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };
-
 /**
  * The channels the dashboard picked, by id, as a destination to save: each
  * one looked up in Slack for its name and to prove a report can post there.
@@ -85,14 +80,13 @@ export async function prepareSlackDestination(
   settings: SlackSettings,
   conn: ConnectionRecord,
   input: DestinationInputs["slack"],
-): Promise<PreparedSlackDestination> {
+): Promise<PreparedDestination<SlackDestinationConfig>> {
   let token: string;
   try {
     token = await openToken(settings.encryptionKey, conn);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
+    return unreadableDestination(conn, err);
   }
   const catalog = slackCatalogFor(settings, token);
   // The same channel for both is the same as naming none for feature requests.

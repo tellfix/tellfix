@@ -1,10 +1,11 @@
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import {
   crashSummary,
   detectRasterImageMime,
+  maxIngestBodyBytes,
   parseIngest,
   type IngestResult,
   type RasterImageMime,
@@ -153,7 +154,47 @@ ingest.post(
   },
 );
 
-ingest.post("/", async (c) => {
+/**
+ * Caps the whole multipart upload to the deployment's configured limits
+ * (`maxIngestBodyBytes`) with a 413. A declared Content-Length over the cap
+ * is refused before anything is read or the store is asked. A body without
+ * one (chunked) is counted as `request.formData()` reads it and cut off at
+ * the cap: never copied into memory first, which on a Worker (128 MB) would
+ * hold the body twice.
+ */
+export const ingestBodyLimit: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const max = maxIngestBodyBytes(c.get("deps").options.limits);
+  const tooLarge = () => c.json({ error: "Body too large" }, 413);
+  const body = c.req.raw.body;
+  if (!body) return next();
+
+  const declared = c.req.header("content-length");
+  if (declared !== undefined && !c.req.raw.headers.has("transfer-encoding")) {
+    return Number(declared) > max ? tooLarge() : next();
+  }
+
+  let seen = 0;
+  let over = false;
+  const counted = body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        seen += chunk.byteLength;
+        if (seen > max) {
+          over = true;
+          controller.error(new Error("Body too large"));
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+    }),
+  );
+  c.req.raw = new Request(c.req.raw, { body: counted, duplex: "half" } as RequestInit);
+  await next();
+  // The handler saw a body it couldn't read (parseIngest's 400): say why.
+  if (over) c.res = tooLarge();
+};
+
+ingest.post("/", ingestBodyLimit, async (c) => {
   // The wire format itself (parts, schema, types, sizes) is @tellfix/server's
   // job; from here on it is ours: which project, where files go, what we store.
   const deps = c.get("deps");

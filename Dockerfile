@@ -4,7 +4,7 @@
 #   web     - Caddy serving dashboard + widget.js, proxying the API
 # Built and wired together by compose.yaml at the repo root.
 
-FROM node:22-slim AS base
+FROM node:24-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 RUN corepack enable
@@ -34,7 +34,7 @@ FROM build AS migrate
 WORKDIR /app/backend
 CMD ["pnpm", "db:migrate"]
 
-FROM node:22-slim AS api
+FROM node:24-slim AS api
 ENV NODE_ENV=production
 ENV PORT=8787
 WORKDIR /app/backend
