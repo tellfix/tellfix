@@ -143,7 +143,6 @@ jobs:
               - backend/**
               - dashboard/**
               - widget/**
-              - marketing/**
               - packages/**
       - id: pick
         env:
@@ -256,8 +255,14 @@ jobs:
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
 
-  # Self-hosted Docker images: validate Compose configs, build migrate/api/web
-  # with BuildKit GHA caching, and verify Node 24, web assets, and Caddyfile.
+  # Self-hosted Docker images (production runs on Cloudflare; these are for
+  # self-hosters): validate the Compose configs, build migrate/api/web, and
+  # check the api runs on Node 24 and answers /health through Caddy, which
+  # serves the dashboard and widget.js. bake-action, not a `run:` step, so the
+  # GitHub cache gets its runtime token; one cache scope per target so they
+  # don't overwrite each other. Pull requests (forks too, no secrets) read
+  # main's cache and only main writes it, so PR runs don't fill the repo's
+  # cache quota that every job's node_modules shares.
   docker:
     needs: scope
     if: needs.scope.outputs.docker == 'true'
@@ -267,23 +272,33 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           filter: blob:none
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Validate Compose configuration
         run: |
           cp backend/.env.example backend/.env
           docker compose config --quiet
           EDGE_NETWORK=edge docker compose -f compose.yaml -f compose.behind-proxy.yaml config --quiet
       - name: Build migrate, api, and web images
-        run: |
-          docker buildx bake -f compose.yaml \
-            --set '*.cache-from=type=gha' \
-            --set '*.cache-to=type=gha,mode=max' \
-            --set 'migrate.output=type=cacheonly' \
-            --set 'api.tags=tellfix-ci-api:test' \
-            --set 'api.output=type=docker' \
-            --set 'web.tags=tellfix-ci-web:test' \
-            --set 'web.output=type=docker' \
-            migrate api web
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
+        with:
+          source: .
+          files: compose.yaml
+          provenance: false
+          targets: migrate,api,web
+          set: |
+            migrate.cache-from=type=gha,scope=docker-migrate
+            api.cache-from=type=gha,scope=docker-api
+            web.cache-from=type=gha,scope=docker-web
+            ${{ github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate' || '' }}
+            ${{ github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=max,scope=docker-api' || '' }}
+            ${{ github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=max,scope=docker-web' || '' }}
+            migrate.output=type=cacheonly
+            api.tags=tellfix-ci-api:test
+            api.output=type=docker
+            web.tags=tellfix-ci-web:test
+            web.output=type=docker
       - name: Verify built images
         run: |
           node_version="$(docker run --rm --entrypoint node tellfix-ci-api:test -v)"
@@ -297,11 +312,40 @@ jobs:
           esac
           docker run --rm --entrypoint sh tellfix-ci-web:test -c '
             set -eu
-            for f in /srv/app/widget.js /srv/app/widget-capture.js /srv/app/index.html /srv/www/index.html; do
+            for f in /srv/app/widget.js /srv/app/widget-capture.js /srv/app/index.html; do
               test -s "$f" || { echo "Missing or empty asset: $f" >&2; exit 1; }
             done
           '
           docker run --rm --entrypoint caddy tellfix-ci-web:test validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      # /health needs no database, so the api starts on a throwaway secret and
+      # an unreachable DATABASE_URL; the image's own HEALTHCHECK says when it's up.
+      - name: Start api and web, and probe them
+        run: |
+          docker network create tellfix-ci
+          docker run -d --name api --network tellfix-ci \
+            -e AUTH_SECRET=ci-smoke -e DATABASE_URL=postgres://tellfix:tellfix@db.invalid:5432/tellfix \
+            tellfix-ci-api:test
+          for _ in $(seq 30); do
+            status="$(docker inspect -f '{{.State.Health.Status}}' api)"
+            [ "$status" = starting ] || break
+            sleep 2
+          done
+          if [ "$status" != healthy ]; then
+            echo "::error::api container is $status"
+            docker logs api
+            exit 1
+          fi
+          docker run -d --name web --network tellfix-ci -e APP_HOST=:80 -p 127.0.0.1:8080:80 tellfix-ci-web:test
+          for _ in $(seq 15); do
+            curl -fsS http://127.0.0.1:8080/health && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health | grep -q '"ok":true'
+          curl -fsS -o /dev/null http://127.0.0.1:8080/widget.js
+          curl -fsS http://127.0.0.1:8080/some/dashboard/route | grep -qi '<!doctype html'
+      - name: Container logs
+        if: failure()
+        run: for c in api web; do docker logs "$c" || :; done
 
   # The WordPress plugin (integrations/wordpress) is PHP, outside pnpm: its
   # unit tests run under PHPUnit with Brain Monkey standing in for WordPress,
