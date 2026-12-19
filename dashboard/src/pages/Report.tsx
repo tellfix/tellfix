@@ -1,4 +1,4 @@
-import { Navigate, useParams } from "react-router-dom";
+import { Navigate, useParams } from "react-router";
 
 import { IssueDetailPane } from "../components/IssueDetailPane";
 import { useProject } from "../lib/useProject";

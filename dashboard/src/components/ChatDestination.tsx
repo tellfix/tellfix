@@ -6,6 +6,7 @@ import { SendTest, SendToggle } from "./DestinationControls";
 import { DiscordMark, TeamsMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
 // Settings → Destinations → Microsoft Teams and Discord: paste the URL a
@@ -114,11 +115,15 @@ function ChatDestination({ provider, projectId, teamId }: { provider: ChatProvid
   }, [provider, projectId, teamId, reload]);
 
   const changed = () => setReload((n) => n + 1);
+  const retry = () => {
+    setError(null);
+    setReload((n) => n + 1);
+  };
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !loaded.available ? (
@@ -159,7 +164,7 @@ function AddChat({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function add(e: React.FormEvent) {
+  async function add(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);

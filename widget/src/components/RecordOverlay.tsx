@@ -19,13 +19,42 @@ import {
   type Mark,
   type Tool,
 } from "@tellfix/core";
-import { isDragTool, nextMarkId, useDrawing } from "../lib/use-drawing.ts";
+import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
+import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
+import { describeMark } from "../lib/mark-label.ts";
+import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
+import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 
 /** `null` means "hands off - the user is driving their own app". Everything
  *  else arms the drawing surface. */
 type RecordTool = Tool | null;
+
+function recordCanvasAriaLabel(tool: Exclude<RecordTool, null>): string {
+  switch (tool) {
+    case "box":
+      return "Recording annotation canvas, Box tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
+    case "arrow":
+      return "Recording annotation canvas, Arrow tool. Use arrow keys to move reticle, Enter or Space to place endpoints, Escape to cancel.";
+    case "text":
+      return "Recording annotation canvas, Text tool. Use arrow keys to move reticle, Enter or Space to place text note.";
+    case "blur":
+      return "Recording annotation canvas, Blur tool. Use arrow keys to move reticle, Enter or Space to place corners, Escape to cancel.";
+    case "pen":
+      return "Recording annotation canvas, Draw tool.";
+    case "select":
+      return "Recording annotation canvas, Select tool.";
+  }
+}
+
+function recordAnchorStatus(tool: TwoPointTool): string {
+  if (tool === "arrow") {
+    return "Arrow start point set. Move to endpoint and click or press Enter to finish, or Escape to cancel.";
+  }
+  const name = tool === "blur" ? "Blur" : "Box";
+  return `${name} start point set. Move to opposite corner and click or press Enter to finish, or Escape to cancel.`;
+}
 
 const TOOLS: { tool: Exclude<RecordTool, null | "select">; label: string; Icon: typeof Square }[] = [
   { tool: "box", label: "Box", Icon: Square },
@@ -43,7 +72,10 @@ export interface RecordOverlayProps {
   onStop: () => void;
   /** Discard the recording immediately without entering the composer. */
   onCancel?: () => void;
-  /** Maximum recording duration in milliseconds (default 60,000 ms). */
+  /** The recording's duration cap in milliseconds, the `maxMs` given to
+   *  `startRecording`. With it the clock reads elapsed / cap and warns in the
+   *  last ten seconds; without it the clock only counts up, since a guessed
+   *  cap would be wrong for a recording started with a different one. */
   maxMs?: number;
   /** Whether the mic came up. Polled, since the permission prompt can be
    *  answered seconds in. */
@@ -55,17 +87,24 @@ export function RecordOverlay({
   annotations,
   onStop,
   onCancel,
-  maxMs = 60_000,
+  maxMs,
   micActive,
   onMuteChange,
 }: RecordOverlayProps) {
   const [secs, setSecs] = useState(0);
-  const maxSecs = Math.max(1, Math.round(maxMs / 1000));
-  const elapsedSecs = Math.min(secs, maxSecs);
-  const endingSoon = maxSecs - elapsedSecs <= 10;
+  const maxSecs = maxMs === undefined ? null : Math.max(1, Math.round(maxMs / 1000));
+  const elapsedSecs = maxSecs === null ? secs : Math.min(secs, maxSecs);
+  const endingSoon = maxSecs !== null && maxSecs - elapsedSecs <= 10;
   const [tool, setTool] = useState<RecordTool>(null);
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
+  const [statusMessage, setStatusMessage] = useStatus();
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  /** Marks drawn so far this recording, per kind, so the second box drawn is
+   *  "Box 2" whatever came before it. */
+  const drawn = useRef<Record<Mark["kind"], number>>({ box: 0, arrow: 0, pen: 0, text: 0, blur: 0 });
+  /** Whether the open text box was placed from the keyboard reticle. */
+  const typedByKeyboard = useRef(false);
   const [micOn, setMicOn] = useState(false);
   const [muted, setMuted] = useState(false);
   /** Marks left on the page. They persist now, so the user needs a way back.
@@ -103,6 +142,11 @@ export function RecordOverlay({
     muteRef.current(muted);
   }, [muted]);
 
+  // Said once, as the clock crosses into the last ten seconds.
+  useEffect(() => {
+    if (endingSoon) setStatusMessage("Recording ending soon.");
+  }, [endingSoon, setStatusMessage]);
+
   // A finished mark goes straight to the host page, where rrweb records it as
   // ordinary mutations. It stays there until the user takes it away, so the
   // count below is only here to know whether undo/clear have anything to do.
@@ -110,19 +154,22 @@ export function RecordOverlay({
     (m: Mark) => {
       annotations.show(m);
       sync();
+      drawn.current[m.kind] += 1;
+      setStatusMessage(`${describeMark(m, drawn.current[m.kind])} created.`);
     },
-    [annotations, sync],
+    [annotations, setStatusMessage, sync],
   );
 
   const undo = useCallback(() => {
-    annotations.undo();
+    if (annotations.undo()) setStatusMessage("Last mark undone.");
     sync();
-  }, [annotations, sync]);
+  }, [annotations, setStatusMessage, sync]);
 
   const clearAll = useCallback(() => {
     annotations.clear();
     sync();
-  }, [annotations, sync]);
+    setStatusMessage("All marks cleared.");
+  }, [annotations, setStatusMessage, sync]);
 
   // One mark at a time: the user moved on to another screen and that box now
   // points at nothing, but the others still matter.
@@ -131,10 +178,10 @@ export function RecordOverlay({
   const removeMark = annotations.remove?.bind(annotations);
   const remove = useCallback(
     (id: string) => {
-      removeMark?.(id);
+      if (removeMark?.(id)) setStatusMessage("Mark deleted.");
       sync();
     },
-    [removeMark, sync],
+    [removeMark, setStatusMessage, sync],
   );
 
   useEffect(() => {
@@ -152,17 +199,76 @@ export function RecordOverlay({
     };
   }, [sync]);
 
-  const { draft, begin, extend, finish } = useDrawing({ color, onCommit: commit });
+  const onAnchor = useCallback(
+    (_point: { x: number; y: number }, t: TwoPointTool) => {
+      setStatusMessage(recordAnchorStatus(t));
+    },
+    [setStatusMessage],
+  );
+
+  const {
+    draft,
+    anchor,
+    begin,
+    extend,
+    finish,
+    placePoint,
+    previewTo,
+    cancel: cancelDrawing,
+  } = useDrawing({ color, onCommit: commit, onAnchor });
 
   const commitTyping = useCallback(() => {
     if (!typing) return;
     const text = typing.value.trim();
     setTyping(null);
     if (text) {
-      annotations.show({ kind: "text", id: nextMarkId(), color, x: typing.x, y: typing.y, text });
+      const mark: Mark = {
+        kind: "text",
+        id: nextMarkId(),
+        color,
+        x: typing.x,
+        y: typing.y,
+        text,
+      };
+      annotations.show(mark);
       sync();
+      setStatusMessage(`${describeMark(mark, 1)} added.`);
     }
-  }, [annotations, color, sync, typing]);
+  }, [annotations, color, setStatusMessage, sync, typing]);
+
+  const reticleActive = !typing && (tool === "box" || tool === "arrow" || tool === "text");
+
+  const handleReticleActivate = useCallback(
+    (point: { x: number; y: number }) => {
+      if (typing || !tool) return;
+      if (tool === "text") {
+        typedByKeyboard.current = true;
+        setTyping({ x: point.x, y: point.y, value: "" });
+        setStatusMessage("Text input opened.");
+        return;
+      }
+      if (isTwoPointTool(tool)) {
+        placePoint(tool, point);
+      }
+    },
+    [placePoint, setStatusMessage, tool, typing],
+  );
+
+  const reticle = useKeyboardReticle({
+    active: reticleActive,
+    onMove: previewTo,
+    onActivate: handleReticleActivate,
+  });
+
+  /** The text box unmounts with focus in it: hand focus back to the canvas,
+   *  showing the reticle again only if the box came from the keyboard. */
+  const { markPointerInteraction, clearPointerInteraction } = reticle;
+  const refocusSurface = useCallback(() => {
+    if (!typedByKeyboard.current) markPointerInteraction();
+    typedByKeyboard.current = false;
+    surfaceRef.current?.focus();
+    clearPointerInteraction();
+  }, [clearPointerInteraction, markPointerInteraction]);
 
   // Esc backs out of drawing rather than stopping the recording - stopping is a
   // deliberate act and shouldn't share a key with "put the pen down".
@@ -171,40 +277,70 @@ export function RecordOverlay({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
-      if (typing) setTyping(null);
-      else setTool(null);
+      if (typing) {
+        setTyping(null);
+        refocusSurface();
+      } else if (anchor) {
+        cancelDrawing();
+        setStatusMessage("Placement cancelled.");
+      } else {
+        setTool(null);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tool, typing]);
+  }, [anchor, cancelDrawing, refocusSurface, setStatusMessage, tool, typing]);
 
   return (
     <>
       {tool && (
         <div
-          className={`fixed inset-0 z-[2147483646] touch-none select-none ${
+          ref={surfaceRef}
+          role="application"
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
+          tabIndex={0}
+          aria-label={recordCanvasAriaLabel(tool)}
+          className={`fixed inset-0 z-[2147483646] touch-none select-none focus:outline-none ${
             tool === "text" ? "cursor-text" : "cursor-crosshair"
           }`}
+          onFocus={reticle.onFocus}
+          onBlur={reticle.onBlur}
+          onKeyDown={reticle.onKeyDown}
           onPointerDown={(e) => {
+            reticle.markPointerInteraction();
             if (typing) {
               commitTyping();
               return;
             }
             if (tool === "text") {
+              typedByKeyboard.current = false;
               setTyping({ x: e.clientX, y: e.clientY, value: "" });
+              setStatusMessage("Text input opened.");
               return;
             }
             if (isDragTool(tool)) begin(tool, e);
           }}
           onPointerMove={extend}
-          onPointerUp={finish}
-          onPointerCancel={finish}
+          onPointerUp={(e) => {
+            reticle.clearPointerInteraction();
+            finish(e);
+          }}
+          onPointerCancel={(e) => {
+            reticle.clearPointerInteraction();
+            finish(e);
+          }}
         >
           {/* Only the stroke in progress renders here. Once it's committed it
               belongs to the host page, so it appears in the replay - drawing it
               twice would double it up on screen. */}
           <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
             {draft && <MarkShape mark={draft} />}
+            <KeyboardReticle
+              position={reticle.position}
+              visible={reticle.visible}
+              anchor={anchor}
+              color={color}
+            />
           </svg>
 
           {typing && (
@@ -212,12 +348,22 @@ export function RecordOverlay({
               at={typing}
               color={color}
               onChange={(value) => setTyping({ ...typing, value })}
-              onCommit={commitTyping}
-              onCancel={() => setTyping(null)}
+              onCommit={() => {
+                commitTyping();
+                refocusSurface();
+              }}
+              onCancel={() => {
+                setTyping(null);
+                refocusSurface();
+              }}
             />
           )}
         </div>
       )}
+
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {statusMessage}
+      </div>
 
       {/* A remove button just outside each mark's top-right corner, so it
           doesn't sit on the thing the mark points at. They live here, in the
@@ -257,7 +403,10 @@ export function RecordOverlay({
           and Stop off the edges. Squared off, not a pill, since it holds words;
           no border, its shadow sets it off the page. */}
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex justify-center">
-        <div className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center"
+        >
         {onCancel && (
           <button
             type="button"
@@ -284,13 +433,12 @@ export function RecordOverlay({
         >
           <span className="h-2.5 w-2.5 rounded-full bg-red-9" />
           <span className="tabular-nums">
-            {fmtDuration(elapsedSecs)} / {fmtDuration(maxSecs)}
+            {fmtDuration(elapsedSecs)}
+            {maxSecs !== null && ` / ${fmtDuration(maxSecs)}`}
           </span>
-          {endingSoon && (
-            <span role="status" aria-live="polite" className="text-xs font-bold text-error">
-              Ending soon
-            </span>
-          )}
+          {/* Read out through the overlay's status region (a live region
+              mounted with its text already in it is often not spoken). */}
+          {endingSoon && <span className="text-xs font-bold text-error">Ending soon</span>}
         </span>
 
         {/* Voice is on by default, so this has to *say* so rather than being an
@@ -328,6 +476,7 @@ export function RecordOverlay({
           active={tool === null}
           onClick={() => {
             commitTyping();
+            cancelDrawing();
             setTool(null);
           }}
         >
@@ -341,6 +490,7 @@ export function RecordOverlay({
             active={tool === t}
             onClick={() => {
               commitTyping();
+              cancelDrawing();
               setTool(t);
             }}
           >

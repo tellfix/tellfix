@@ -348,13 +348,128 @@ describe("MarkupOverlay", () => {
     expect(onDone).toHaveBeenCalledWith([]);
   });
 
+  it("keeps the marks drawn while the page froze when the screenshot then fails", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const render = (captureFailed: boolean) =>
+      act(() => {
+        root.render(
+          <MarkupOverlay
+            capturePending={!captureFailed}
+            captureFailed={captureFailed}
+            onRetryCapture={() => {}}
+            onDone={onDone}
+            onCancel={() => {}}
+          />,
+        );
+      });
+    render(false);
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    pointerAs(surface, "pointerup", mouse, 120, 90);
+
+    render(true);
+    const continueBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Continue without screenshot",
+    );
+    // The box is still the report's region without a picture to bake it on.
+    act(() => continueBtn?.click());
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledTimes(2);
+    for (const [marks] of onDone.mock.calls) {
+      expect(marks).toEqual([
+        expect.objectContaining({ kind: "box", x: 20, y: 20, width: 100, height: 70 }),
+      ]);
+    }
+  });
+
+  it("finishes a stroke under way when the capture fails, and drops a lone first point", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const render = (captureFailed: boolean) =>
+      act(() => {
+        root.render(
+          <MarkupOverlay
+            capturePending={!captureFailed}
+            captureFailed={captureFailed}
+            onDone={onDone}
+            onCancel={() => {}}
+          />,
+        );
+      });
+    render(false);
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+
+    // A click places a box's first point; the capture fails before the second.
+    pointerAs(surface, "pointerdown", mouse, 300, 300);
+    pointerAs(surface, "pointerup", mouse, 300, 300);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    render(true);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+
+    // A drag under way when the capture fails still ends on release, rather
+    // than leaving a half-drawn shape stuck on screen.
+    render(false);
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    render(true);
+    pointerAs(surface, "pointermove", mouse, 140, 100);
+    pointerAs(surface, "pointerup", mouse, 140, 100);
+
+    // And nothing new starts once it has failed.
+    pointerAs(surface, "pointerdown", mouse, 400, 400);
+    pointerAs(surface, "pointermove", mouse, 500, 500);
+    pointerAs(surface, "pointerup", mouse, 500, 500);
+
+    act(() => next()?.click());
+    expect(onDone.mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({ kind: "box", x: 20, y: 20, width: 120, height: 80 }),
+    ]);
+  });
+
+  it("returns focus to the canvas when redo takes away the focused mark", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    pointerAs(surface, "pointerup", mouse, 120, 90);
+
+    const markButton = () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Committed marks"] button');
+    const press = (init: KeyboardEventInit) =>
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", init));
+      });
+
+    // Select and delete the box from its button, then undo the delete.
+    act(() => markButton()?.focus());
+    act(() => markButton()?.click());
+    press({ key: "Delete" });
+    expect(markButton()).toBeNull();
+    press({ key: "z", metaKey: true });
+    expect(markButton()).not.toBeNull();
+
+    // Redo deletes it again while its button has focus.
+    act(() => markButton()?.focus());
+    press({ key: "z", metaKey: true, shiftKey: true });
+    expect(markButton()).toBeNull();
+    expect(document.activeElement).toBe(surface);
+    expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe("Mark redone.");
+  });
+
   it("redraws the blur canvas on ResizeObserver and window resize", () => {
     let roCallback: ResizeObserverCallback | null = null;
+    let observers = 0;
     const observe = vi.fn();
     const disconnect = vi.fn();
     class FakeResizeObserver {
       constructor(cb: ResizeObserverCallback) {
         roCallback = cb;
+        observers += 1;
       }
       observe = observe;
       unobserve = vi.fn();
@@ -425,8 +540,11 @@ describe("MarkupOverlay", () => {
       if (!surface) throw new Error("surface missing");
       const mouse = { id: 1, primary: true, kind: "mouse" };
       pointerAs(surface, "pointerdown", mouse, 20, 30);
+      pointerAs(surface, "pointermove", mouse, 80, 60);
       pointerAs(surface, "pointermove", mouse, 140, 90);
       pointerAs(surface, "pointerup", mouse, 140, 90);
+      // Set up once for the canvas, not again on every frame of the drag.
+      expect(observers).toBe(1);
 
       const canvas = container.querySelector("canvas");
       expect(canvas?.width).toBe(800);

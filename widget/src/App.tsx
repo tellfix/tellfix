@@ -37,6 +37,10 @@ import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
 
+/** The longest a recording runs. Given to `startRecording` and to the
+ *  recording bar, so the clock's cap is the one that actually stops it. */
+const RECORDING_MAX_MS = 60_000;
+
 const reason = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
 export function App({
@@ -221,7 +225,10 @@ export function App({
     if (!canStart(flowRef.current)) return;
     let rec: Recording;
     try {
-      rec = draft.startRecording({ onAutoStop: () => void finishRecording(rec) });
+      rec = draft.startRecording({
+        maxMs: RECORDING_MAX_MS,
+        onAutoStop: () => void finishRecording(rec),
+      });
     } catch {
       dispatch({ type: "open" });
       return;
@@ -377,7 +384,7 @@ export function App({
           annotations={step.recording.annotations}
           onStop={() => void finishRecording(step.recording)}
           onCancel={reset}
-          maxMs={60_000}
+          maxMs={RECORDING_MAX_MS}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
         />

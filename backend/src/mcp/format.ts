@@ -52,7 +52,7 @@ export function issueSummary(issue: Issue) {
 }
 
 /** How a similar report is listed: its id, how alike, why, and what it says. */
-export function similarLine({ issue, score, reasons }: SimilarIssue): string {
+function similarLine({ issue, score, reasons }: SimilarIssue): string {
   const why = reasons.map((reason) => reason.replaceAll("_", " ")).join(", ");
   return `${issue.id}  ${Math.round(score * 100)}% (${why})  ${oneLine(saidIn(issue) || issue.metadata.url, 80)}`;
 }

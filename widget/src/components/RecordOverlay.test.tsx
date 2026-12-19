@@ -47,19 +47,21 @@ afterEach(() => {
 });
 
 describe("RecordOverlay", () => {
-  it("shows elapsed and cap time (0:00 / 1:00) and switches to static text-error Ending soon in the final 10s", () => {
+  it("shows elapsed and cap time (0:00 / 1:00), turns red in the final 10s and says so once", () => {
     act(() => {
       root.render(
         <RecordOverlay
           annotations={makeAnnotations()}
           onStop={() => {}}
           onCancel={() => {}}
+          maxMs={60_000}
           micActive={() => true}
           onMuteChange={() => {}}
         />,
       );
     });
 
+    const status = () => container.querySelector('[role="status"]')?.textContent ?? "";
     expect(container.textContent).toContain("0:00 / 1:00");
     expect(container.textContent).not.toContain("Ending soon");
 
@@ -69,17 +71,50 @@ describe("RecordOverlay", () => {
     });
     expect(container.textContent).toContain("0:49 / 1:00");
     expect(container.textContent).not.toContain("Ending soon");
+    expect(status()).not.toContain("ending soon");
 
     // Advance 1 more second -> 50s elapsed, 10s remaining -> static Ending soon + text-error
     act(() => {
       vi.advanceTimersByTime(1_000);
     });
     expect(container.textContent).toContain("0:50 / 1:00");
-    expect(container.textContent).toContain("Ending soon");
-    const status = container.querySelector('[role="status"]');
-    expect(status?.textContent).toBe("Ending soon");
-    expect(status?.className).toContain("text-error");
-    expect(status?.parentElement?.className).toContain("text-error");
+    const warning = Array.from(container.querySelectorAll("span")).find(
+      (el) => el.textContent === "Ending soon",
+    );
+    expect(warning?.className).toContain("text-error");
+    expect(warning?.parentElement?.className).toContain("text-error");
+    // Spoken through the overlay's always-mounted status region, which a
+    // screen reader reads on change, not from a region mounted with its text.
+    expect(warning?.closest('[role="status"]')).toBeNull();
+    expect(status().trim()).toBe("Recording ending soon.");
+
+    // The clock holds at the cap rather than running past it.
+    act(() => {
+      vi.advanceTimersByTime(20_000);
+    });
+    expect(container.textContent).toContain("1:00 / 1:00");
+  });
+
+  it("only counts up when it isn't told the recording's cap", () => {
+    act(() => {
+      root.render(
+        <RecordOverlay
+          annotations={makeAnnotations()}
+          onStop={() => {}}
+          micActive={() => true}
+          onMuteChange={() => {}}
+        />,
+      );
+    });
+
+    // A recording started with a longer cap than a guessed default must not
+    // read "1:00 / 1:00" and "Ending soon" while it is still running.
+    act(() => {
+      vi.advanceTimersByTime(75_000);
+    });
+    expect(container.textContent).toContain("1:15");
+    expect(container.textContent).not.toContain(" / ");
+    expect(container.textContent).not.toContain("Ending soon");
   });
 
   it("renders a Cancel button on the left of the bar and calls onCancel immediately", () => {

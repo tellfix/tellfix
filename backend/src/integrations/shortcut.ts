@@ -120,7 +120,7 @@ export function storiesOptions(
   };
 }
 
-export type PreparedShortcutDestination =
+type PreparedShortcutDestination =
   | { ok: true; config: ShortcutDestinationConfig }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
   | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };

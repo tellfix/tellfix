@@ -38,7 +38,7 @@ export const RETRY_JITTER = 0.1;
 
 /** A `Retry-After` longer than this is not waited out: the delivery fails for
  *  good and waits for a person instead. */
-export const RETRY_AFTER_MAX_MS = 24 * 3_600_000;
+const RETRY_AFTER_MAX_MS = 24 * 3_600_000;
 
 /**
  * Whether a failure with this HTTP status could go away on its own. Most 4xx
