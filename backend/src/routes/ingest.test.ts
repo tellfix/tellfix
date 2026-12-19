@@ -15,31 +15,54 @@ const VALID_PNG = encode({
 interface StubStorageOptions {
   delayMs?: number | ((key: string) => number);
   failOn?: (key: string) => Error | null;
+  /** Hold every put until this many have started (or a second has passed):
+   *  puts that run one at a time never all get in flight. */
+  barrier?: number;
 }
 
 function createStubStorage(opts: StubStorageOptions = {}) {
   let inFlight = 0;
   let maxInFlight = 0;
   const startedKeys: string[] = [];
+  const deletedKeys: string[] = [];
+  const writing = new Set<string>();
   const stored = new Map<string, { body: Uint8Array; contentType: string }>();
+  const waiting: (() => void)[] = [];
 
   const storage: Storage = {
     async put(key, body, contentType) {
       startedKeys.push(key);
+      writing.add(key);
       inFlight += 1;
       maxInFlight = Math.max(maxInFlight, inFlight);
       try {
+        if (opts.barrier) {
+          if (startedKeys.length >= opts.barrier) for (const release of waiting.splice(0)) release();
+          else await new Promise<void>((resolve) => {
+            waiting.push(resolve);
+            setTimeout(resolve, 1000);
+          });
+        }
         const delay = typeof opts.delayMs === "function" ? opts.delayMs(key) : (opts.delayMs ?? 0);
         if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
         const err = opts.failOn?.(key);
         if (err) throw err;
         stored.set(key, { body: new Uint8Array(body), contentType });
       } finally {
+        writing.delete(key);
         inFlight -= 1;
       }
     },
     async presignGet(key) {
       return `http://localhost:8787/files/${key}`;
+    },
+    async delete(keys) {
+      // A delete while a put is still running would miss what it writes.
+      expect(keys.filter((key) => writing.has(key))).toEqual([]);
+      for (const key of keys) {
+        deletedKeys.push(key);
+        stored.delete(key);
+      }
     },
   };
 
@@ -47,6 +70,7 @@ function createStubStorage(opts: StubStorageOptions = {}) {
     storage,
     stored,
     startedKeys,
+    deletedKeys,
     get maxInFlight() {
       return maxInFlight;
     },
@@ -130,28 +154,26 @@ afterEach(() => {
 
 describe("POST /ingest parallel uploads and region crop", () => {
   it("overlaps attachment uploads and region crop in parallel", async () => {
-    const delayMs = 45;
-    const { app, store, project, stub } = await makeHarness({ delayMs });
+    const { app, store, project, stub } = await makeHarness({ barrier: 7 });
 
-    const start = performance.now();
     const res = await app.request("/ingest", {
       method: "POST",
       body: makeFullForm(project.key),
     });
-    const elapsedMs = performance.now() - start;
 
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
 
-    // All 6 required uploads + 1 crop upload must be stored.
+    // All 6 required uploads + 1 crop upload are stored.
     expect(stub.stored.size).toBe(7);
-    // Required uploads must start before the crop upload.
-    const cropStartIndex = stub.startedKeys.findIndex((k) => k.endsWith("/crop.png"));
-    expect(cropStartIndex).toBe(6);
-    // Uploads must overlap concurrently rather than running one at a time.
-    expect(stub.maxInFlight).toBeGreaterThanOrEqual(6);
-    // Sequential would take >= 7 * 45ms = 315ms; parallel should finish well under half of that.
-    expect(elapsedMs).toBeLessThan(delayMs * 3.5);
+    // The crop is cut from the screenshot, before the larger parts are read.
+    expect(stub.startedKeys.slice(0, 2)).toEqual([
+      `${project.id}/${id}/screenshot.png`,
+      `${project.id}/${id}/crop.png`,
+    ]);
+    // Every upload is in flight at once rather than one at a time.
+    expect(stub.maxInFlight).toBe(7);
+    expect(stub.deletedKeys).toEqual([]);
 
     const [issue] = await store.issues.listForProject(project.id);
     expect(issue).toMatchObject({
@@ -223,7 +245,7 @@ describe("POST /ingest parallel uploads and region crop", () => {
     expect(stub.stored.size).toBe(6);
   });
 
-  it("fails fast on required upload error without creating the issue or leaking unhandled rejections", async () => {
+  it("on a failed upload, waits for the others and removes every file, storing no issue", async () => {
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => {
       unhandled.push(reason);
@@ -231,38 +253,62 @@ describe("POST /ingest parallel uploads and region crop", () => {
     process.on("unhandledRejection", onUnhandled);
 
     try {
-      const { app, store, project } = await makeHarness({
-        delayMs: (key) => {
-          if (key.endsWith("/recording.mp4")) return 5;
-          if (key.endsWith("/audio.m4a")) return 20;
-          return 80;
-        },
-        failOn: (key) => {
-          if (key.endsWith("/recording.mp4")) return new Error("video upload failed");
-          if (key.endsWith("/audio.m4a")) return new Error("audio upload failed");
-          return null;
-        },
+      const { app, store, project, stub } = await makeHarness({
+        delayMs: (key) => (key.endsWith("/recording.mp4") ? 1 : 30),
+        failOn: (key) => (key.endsWith("/recording.mp4") ? new Error("video upload failed") : null),
       });
       const createSpy = vi.spyOn(store.issues, "create");
 
-      const start = performance.now();
       const res = await app.request("/ingest", {
         method: "POST",
+        headers: { "Idempotency-Key": "retry-me" },
         body: makeFullForm(project.key),
       });
-      const elapsedMs = performance.now() - start;
 
       expect(res.status).toBe(500);
       expect(createSpy).not.toHaveBeenCalled();
       expect(await store.issues.listForProject(project.id)).toHaveLength(0);
-      // Fails fast when recording.mp4 rejects instead of waiting for the 80ms siblings.
-      expect(elapsedMs).toBeLessThan(65);
-
-      // Let slower sibling uploads settle to confirm no unhandled rejections occur.
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // The slower siblings finished writing, then all of them (and the crop) went.
+      expect(stub.deletedKeys).toHaveLength(7);
+      expect(new Set(stub.deletedKeys)).toEqual(new Set(stub.startedKeys));
+      expect(stub.stored.size).toBe(0);
       expect(unhandled).toEqual([]);
+
+      // A retry with the same key is a new upload, kept once it succeeds.
+      const ok = await makeHarness({ delayMs: 1 });
+      const retry = await ok.app.request("/ingest", {
+        method: "POST",
+        headers: { "Idempotency-Key": "retry-me" },
+        body: makeFullForm(ok.project.key),
+      });
+      expect(retry.status).toBe(201);
+      expect(ok.stub.stored.size).toBe(7);
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("an upload that loses the Idempotency-Key race removes its files", async () => {
+    // Both requests' puts are in flight together, so both passed the early
+    // check before either was stored.
+    const { app, store, project, stub } = await makeHarness({ barrier: 14 });
+    const send = () =>
+      app.request("/ingest", {
+        method: "POST",
+        headers: { "Idempotency-Key": "same-report" },
+        body: makeFullForm(project.key),
+      });
+
+    const [a, b] = await Promise.all([send(), send()]);
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    const { id } = (await a.json()) as { id: string };
+    expect(((await b.json()) as { id: string }).id).toBe(id);
+
+    const issues = await store.issues.listForProject(project.id);
+    expect(issues.map((i) => i.id)).toEqual([id]);
+    // Only the kept report's files are left.
+    expect([...stub.stored.keys()].every((key) => key.startsWith(`${project.id}/${id}/`))).toBe(true);
+    expect(stub.stored.size).toBe(7);
+    expect(stub.deletedKeys).toHaveLength(7);
   });
 });

@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { crashSummary, parseIngest, type IngestResult } from "@tellfix/server";
-import type { CapturedMetadata, ProjectKey, Region, WidgetAccess } from "@tellfix/shared";
+import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -197,7 +197,7 @@ type Accepted = Extract<IngestResult, { ok: true }>;
  * routes/extension.ts), so they are stored, counted and delivered alike.
  * `metadata` is what to store (default: the report's own); with `once`, an
  * upload with the same Idempotency-Key that got there first wins, and this
- * one's files stay orphaned. Returns the issue's id, and whether this call
+ * one's files are removed. Returns the issue's id, and whether this call
  * stored it.
  */
 export async function acceptReport(
@@ -216,69 +216,95 @@ export async function acceptReport(
   // --- store + persist ---
   const issueId = crypto.randomUUID();
 
-  // Read all uploaded file buffers concurrently before starting storage writes.
-  const [screenshotBytes, videoBytes, sessionBytes, audioBytes] = await Promise.all([
-    screenshot ? screenshot.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
-    video ? video.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
-    session ? session.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
-    audio ? audio.arrayBuffer().then((buf) => new Uint8Array(buf)) : Promise.resolve(null),
-  ]);
+  // Each file goes to storage as soon as it is read, side by side with the
+  // rest. A report that isn't kept (a put failed, or an upload with the same
+  // Idempotency-Key got there first) takes its files back out.
+  const files = uploadSet(storage);
+  const base = `${project.id}/${issueId}`;
 
-  const screenshotKey = screenshot ? `${project.id}/${issueId}/screenshot.png` : null;
-  const videoKey = video ? `${project.id}/${issueId}/recording.${VIDEO_EXT[video.type] ?? "webm"}` : null;
-  const videoMime = video ? video.type : null;
-  const sessionKey = session
-    ? `${project.id}/${issueId}/session.json${session.type.includes("gzip") ? ".gz" : ""}`
-    : null;
-  // A native app's steps, as sent; and its crash, whole, with a short copy
-  // on the issue for the readers that show it without the file.
-  const eventsKey = parsed.events ? `${project.id}/${issueId}/events.json` : null;
-  const crashKey = crash ? `${project.id}/${issueId}/crash.json` : null;
-  const audioKey = audio ? `${project.id}/${issueId}/audio.${AUDIO_EXT[audio.type] ?? "bin"}` : null;
-  const audioMime = audio ? audio.type : null;
+  let screenshotKey: string | null = null;
+  let cropKey: string | null;
+  let videoKey: string | null = null;
+  let videoMime: string | null = null;
+  let videoBytes: Uint8Array | null = null;
+  let sessionKey: string | null = null;
+  let eventsKey: string | null = null;
+  let crashKey: string | null = null;
+  let audioKey: string | null = null;
+  let audioMime: string | null = null;
+  let audioBytes: Uint8Array | null = null;
+  try {
+    let cropUpload: Promise<string | null> | null = null;
+    if (screenshot) {
+      const screenshotBytes = new Uint8Array(await screenshot.arrayBuffer());
+      screenshotKey = `${base}/screenshot.png`;
+      files.put(screenshotKey, screenshotBytes, screenshot.type);
 
-  // Start every required upload before running synchronous PNG cropping so all
-  // network/disk writes are already in flight during the crop.
-  const requiredUploads: Promise<void>[] = [];
-  if (screenshot && screenshotKey && screenshotBytes) {
-    requiredUploads.push(storage.put(screenshotKey, screenshotBytes, screenshot.type));
-  }
-  if (video && videoKey && videoBytes) {
-    requiredUploads.push(storage.put(videoKey, videoBytes, video.type));
-  }
-  if (session && sessionKey && sessionBytes) {
-    requiredUploads.push(storage.put(sessionKey, sessionBytes, session.type));
-  }
-  if (parsed.events && eventsKey) {
-    // The checked log, not the raw part: an input event's typed text, if an
-    // SDK sent one, is gone from it.
-    requiredUploads.push(
-      storage.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json"),
-    );
-  }
-  if (crash && crashKey) {
-    requiredUploads.push(
-      storage.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json"),
-    );
-  }
-  if (audio && audioKey && audioBytes) {
-    requiredUploads.push(storage.put(audioKey, audioBytes, audio.type));
-  }
+      // Auto-crop the highlighted region into a second image (best-effort).
+      // Decoded before the larger parts are read, so the decoded image and
+      // their copies are never in memory at once.
+      if (feedback.region) {
+        const cropBytes = await cropRegion(screenshotBytes, feedback.region, feedback.metadata.viewport.width).catch(
+          (err: unknown) => {
+            console.error("[ingest] region crop failed:", err);
+            return null;
+          },
+        );
+        if (cropBytes) {
+          const key = `${base}/crop.png`;
+          cropUpload = files.put(key, cropBytes, "image/png", { optional: true }).then(
+            () => key,
+            (err: unknown) => {
+              console.error("[ingest] region crop failed:", err);
+              return null;
+            },
+          );
+        }
+      }
+    }
 
-  // Auto-crop the highlighted region into a second image (best-effort),
-  // concurrently with the required uploads.
-  const cropPromise =
-    screenshotBytes && feedback.region
-      ? cropAndUpload(
-          storage,
-          `${project.id}/${issueId}/crop.png`,
-          screenshotBytes,
-          feedback.region,
-          feedback.metadata.viewport.width,
-        )
-      : Promise.resolve(null);
+    if (video) {
+      const ext = VIDEO_EXT[video.type] ?? "webm";
+      videoKey = `${base}/recording.${ext}`;
+      videoMime = video.type;
+      videoBytes = new Uint8Array(await video.arrayBuffer());
+      files.put(videoKey, videoBytes, video.type);
+    }
 
-  const [cropKey] = await Promise.all([cropPromise, Promise.all(requiredUploads)]);
+    if (session) {
+      const gz = session.type.includes("gzip");
+      sessionKey = `${base}/session.json${gz ? ".gz" : ""}`;
+      files.put(sessionKey, new Uint8Array(await session.arrayBuffer()), session.type);
+    }
+
+    // A native app's steps, as sent; and its crash, whole, with a short copy
+    // on the issue for the readers that show it without the file.
+    if (parsed.events) {
+      // The checked log, not the raw part: an input event's typed text, if an
+      // SDK sent one, is gone from it.
+      eventsKey = `${base}/events.json`;
+      files.put(eventsKey, new TextEncoder().encode(JSON.stringify(parsed.events)), "application/json");
+    }
+
+    if (crash) {
+      crashKey = `${base}/crash.json`;
+      files.put(crashKey, new TextEncoder().encode(JSON.stringify(crash)), "application/json");
+    }
+
+    if (audio) {
+      const ext = AUDIO_EXT[audio.type] ?? "bin";
+      audioKey = `${base}/audio.${ext}`;
+      audioMime = audio.type;
+      audioBytes = new Uint8Array(await audio.arrayBuffer());
+      files.put(audioKey, audioBytes, audio.type);
+    }
+
+    await files.settled();
+    cropKey = cropUpload ? await cropUpload : null;
+  } catch (err) {
+    await files.discard();
+    throw err;
+  }
 
   const willTranscribeAudio = audioBytes !== null && transcriber !== null;
   // The video's mic audio track; whisper takes the webm/mp4 container as-is.
@@ -305,10 +331,14 @@ export async function acceptReport(
     region: feedback.region ?? null,
     metadata,
   };
+  // A write that fails here may still have landed, so its files stay.
   const storedId = await store.issues.create(record, once);
   // Another upload with the same key got there first, between the check
-  // in /ingest and now: its report stands.
-  if (storedId !== issueId) return { id: storedId, created: false };
+  // in /ingest and now: its report stands, and this one's files go.
+  if (storedId !== issueId) {
+    await files.discard();
+    return { id: storedId, created: false };
+  }
 
   // In the background: transcription must never delay or fail the submission.
   // Delivery waits for it so the ticket carries the transcript.
@@ -342,24 +372,39 @@ export async function acceptReport(
   return { id: issueId, created: true };
 }
 
-/** Best-effort region crop and upload. Returns the stored key only after
- *  `storage.put` succeeds so a failed crop upload never persists a dangling key. */
-async function cropAndUpload(
-  storage: Storage,
-  key: string,
-  screenshotBytes: Uint8Array,
-  region: Region,
-  viewportWidth: number,
-): Promise<string | null> {
-  try {
-    const cropBytes = await cropRegion(screenshotBytes, region, viewportWidth);
-    if (!cropBytes) return null;
-    await storage.put(key, cropBytes, "image/png");
-    return key;
-  } catch (err) {
-    console.error("[ingest] region crop failed:", err);
-    return null;
-  }
+/**
+ * One report's files on their way to storage, all at once. `settled` waits
+ * for every put and throws the first required one's error; `discard` waits
+ * for them too, then removes every key this set wrote, so a report that isn't
+ * kept leaves no files that the retention purge, which goes by the issue's
+ * keys, could never find. An optional put's failure is its caller's to handle.
+ */
+function uploadSet(storage: Storage) {
+  const keys: string[] = [];
+  const all: Promise<void>[] = [];
+  const required: Promise<void>[] = [];
+  return {
+    put(key: string, body: Uint8Array, contentType: string, opts: { optional?: boolean } = {}): Promise<void> {
+      keys.push(key);
+      const put = storage.put(key, body, contentType);
+      all.push(put);
+      if (!opts.optional) required.push(put);
+      // Handled in settled/discard; never an unhandled rejection meanwhile.
+      put.catch(() => {});
+      return put;
+    },
+    async settled(): Promise<void> {
+      await Promise.allSettled(all);
+      for (const result of await Promise.allSettled(required)) {
+        if (result.status === "rejected") throw result.reason;
+      }
+    },
+    async discard(): Promise<void> {
+      await Promise.allSettled(all);
+      if (keys.length === 0 || !storage.delete) return;
+      await storage.delete(keys).catch((err: unknown) => console.error("[ingest] removing unkept files failed:", err));
+    },
+  };
 }
 
 /** 429, with when to try again in `Retry-After` and in the body. */
