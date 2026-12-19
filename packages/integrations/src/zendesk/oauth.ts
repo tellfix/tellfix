@@ -1,6 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
-import { ZendeskApiError, str, zendeskRequest } from "./client.ts";
+import { ZendeskApiError, isRecord, str, zendeskRequest } from "./client.ts";
 
 // Zendesk's OAuth authorization code grant, on the account's own address.
 // An app that many accounts sign in to needs a global OAuth client: built

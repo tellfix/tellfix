@@ -8,8 +8,7 @@ import {
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type { IssueRecord } from "../store/types.ts";
-import { pullStatus, pushStatus, type StatusSync, type TrackerSide } from "./status-sync.ts";
+import { pullStatus, type StatusSync, type TrackerSide } from "./status-sync.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with GitHub, on the rules in status-sync.ts. GitHub
@@ -67,12 +66,6 @@ export const githubSync: StatusSync = {
     return githubSide(now.issue);
   },
 };
-
-/** After a triage change: open or close each GitHub issue `issue` was sent
- *  as (`pushStatus`). Never throws. */
-export function pushStatusToGithub(deps: Deps, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  return pushStatus(deps, githubSync, before, issue);
-}
 
 /**
  * A GitHub issue Tellfix filed was closed or reopened: move the report to

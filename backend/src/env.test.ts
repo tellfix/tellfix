@@ -136,3 +136,34 @@ describe("INGEST_RATE_LIMIT_*", () => {
     await expect(loadEnv({ INGEST_RATE_LIMIT_PER_PROJECT: "1.5" })).rejects.toThrow(/INGEST_RATE_LIMIT_PER_PROJECT must be/);
   });
 });
+
+describe("TRUSTED_PROXY", () => {
+  it("defaults to none when unset, none, or 0", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "" })).TRUSTED_PROXY).toEqual({ mode: "none" });
+    expect((await loadEnv({ TRUSTED_PROXY: "none" })).TRUSTED_PROXY).toEqual({ mode: "none" });
+    expect((await loadEnv({ TRUSTED_PROXY: "0" })).TRUSTED_PROXY).toEqual({ mode: "none" });
+  });
+
+  it("defaults to one forwarded hop on Azure Functions, unless set", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "", FUNCTIONS_WORKER_RUNTIME: "node" })).TRUSTED_PROXY).toEqual({
+      mode: "forwarded",
+      hops: 1,
+    });
+    vi.unstubAllEnvs();
+    expect((await loadEnv({ TRUSTED_PROXY: "none", FUNCTIONS_WORKER_RUNTIME: "node" })).TRUSTED_PROXY).toEqual({
+      mode: "none",
+    });
+  });
+
+  it("accepts cloudflare and positive hop counts", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "cloudflare" })).TRUSTED_PROXY).toEqual({ mode: "cloudflare" });
+    expect((await loadEnv({ TRUSTED_PROXY: "1" })).TRUSTED_PROXY).toEqual({ mode: "forwarded", hops: 1 });
+    expect((await loadEnv({ TRUSTED_PROXY: "2" })).TRUSTED_PROXY).toEqual({ mode: "forwarded", hops: 2 });
+  });
+
+  it("refuses invalid values", async () => {
+    await expect(loadEnv({ TRUSTED_PROXY: "all" })).rejects.toThrow(/TRUSTED_PROXY must be/);
+    vi.unstubAllEnvs();
+    await expect(loadEnv({ TRUSTED_PROXY: "-1" })).rejects.toThrow(/TRUSTED_PROXY must be/);
+  });
+});

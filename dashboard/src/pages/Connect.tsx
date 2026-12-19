@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { McpConnectRequest } from "@tellfix/shared";
 
 import { ConsentActions, ConsentMessage, ConsentRow, ConsentShell } from "../components/ConsentPage";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { ApiError, api, isAuthRedirect } from "../lib/api";
 
@@ -38,6 +39,7 @@ export function Connect() {
 function Answer({ request }: { request: string }) {
   const { data: session } = useSession();
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,7 +58,12 @@ function Answer({ request }: { request: string }) {
     return () => {
       cancelled = true;
     };
-  }, [request]);
+  }, [request, attempt]);
+
+  const retry = () => {
+    setState({ kind: "loading" });
+    setAttempt((n) => n + 1);
+  };
 
   async function answer(decision: "approve" | "deny") {
     setBusy(decision);
@@ -85,7 +92,11 @@ function Answer({ request }: { request: string }) {
   }
 
   if (state.kind === "failed") {
-    return <ConsentMessage title="Couldn't check this request">{state.message}.</ConsentMessage>;
+    return (
+      <ConsentMessage title="Couldn't check this request">
+        <LoadError variant="section" message={`${state.message}.`} onRetry={retry} className="items-center" />
+      </ConsentMessage>
+    );
   }
 
   if (state.kind === "leaving") {

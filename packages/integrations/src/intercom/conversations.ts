@@ -1,5 +1,4 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
 import { renderTicketHtml, type Ticket, type TicketLinks } from "../ticket.ts";
 import {
   INTERCOM_APP_URL,
@@ -8,6 +7,8 @@ import {
   intercomErrorMessage,
   intercomPost,
   intercomRequest,
+  isRecord,
+  seg,
   str,
 } from "./client.ts";
 
@@ -53,7 +54,8 @@ export function intercomConversations(options: IntercomConversationsOptions): De
       try {
         const contact = await contactFor(opts, ticket);
         const { title, body } = renderTicketHtml(ticket);
-        const message = (ticket.text ?? ticket.transcript ?? "").trim() || title;
+        // Empty text (a voice report) falls back to what was said.
+        const message = ticket.text?.trim() || ticket.transcript?.trim() || title;
         const res = await intercomRequest({
           method: "POST",
           path: "/conversations",
@@ -69,7 +71,7 @@ export function intercomConversations(options: IntercomConversationsOptions): De
         // The conversation is there either way: a note or an assignment Intercom refuses is logged.
         const attachments = IMAGES.flatMap((k) => (ticket.links[k] ? [ticket.links[k]] : [])).slice(0, ATTACHMENTS_MAX);
         await intercomPost(
-          `/conversations/${encodeURIComponent(id)}/reply`,
+          `/conversations/${seg(id)}/reply`,
           {
             message_type: "note",
             type: "admin",
@@ -81,8 +83,9 @@ export function intercomConversations(options: IntercomConversationsOptions): De
         ).catch((err: unknown) => console.error(`[integrations] Intercom would not add the report's note to conversation ${id}:`, errorMessage(err)));
         if (options.teamId) {
           await intercomPost(
-            `/conversations/${encodeURIComponent(id)}/parts`,
-            { message_type: "assignment", type: "admin", admin_id: options.adminId, assignee_id: options.teamId },
+            `/conversations/${seg(id)}/parts`,
+            // `type` is what the assignee is: a team inbox here, not a teammate.
+            { message_type: "assignment", type: "team", admin_id: options.adminId, assignee_id: options.teamId },
             opts,
           ).catch((err: unknown) => console.error(`[integrations] Intercom would not assign conversation ${id}:`, errorMessage(err)));
         }
@@ -129,7 +132,7 @@ function escapeHtml(s: string): string {
 
 /** Where a teammate opens a conversation. */
 export function intercomConversationUrl(workspaceId: string, conversationId: string, appUrl = INTERCOM_APP_URL): string {
-  return `${appUrl}/a/inbox/${encodeURIComponent(workspaceId)}/inbox/conversation/${encodeURIComponent(conversationId)}`;
+  return `${appUrl}/a/inbox/${seg(workspaceId)}/inbox/conversation/${seg(conversationId)}`;
 }
 
 /** The workspace and conversation in a link `intercomConversationUrl` made; null for anything else. */
@@ -162,7 +165,7 @@ export async function getIntercomConversation(
   try {
     res = await intercomRequest({
       method: "GET",
-      path: `/conversations/${encodeURIComponent(ref.conversationId)}?display_as=plaintext`,
+      path: `/conversations/${seg(ref.conversationId)}?display_as=plaintext`,
       ...via(ref),
     });
   } catch (err) {
@@ -185,7 +188,7 @@ export async function setIntercomConversationOpen(
   try {
     res = await intercomRequest({
       method: "POST",
-      path: `/conversations/${encodeURIComponent(ref.conversationId)}/parts`,
+      path: `/conversations/${seg(ref.conversationId)}/parts`,
       body: { message_type: change.open ? "open" : "close", type: "admin", admin_id: change.adminId },
       ...via(ref),
     });

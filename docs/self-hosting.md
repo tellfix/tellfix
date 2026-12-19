@@ -62,6 +62,7 @@ accounts let past the paywall without a subscription).
 | Shortcut destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | ClickUp destinations | `CLICKUP_CLIENT_ID`, `CLICKUP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Zendesk destinations | `ZENDESK_CLIENT_ID`, `ZENDESK_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Intercom destinations | `INTERCOM_CLIENT_ID`, `INTERCOM_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
@@ -76,7 +77,8 @@ accounts let past the paywall without a subscription).
 | A Reply-To on the email Tellfix sends | `EMAIL_REPLY_TO` |
 | A waitlist form on your own site | `MARKETING_ORIGIN`, the comma-separated origins allowed to POST `/waitlist` |
 | Bigger or smaller uploads | `MAX_SCREENSHOT_BYTES` (5 MB), `MAX_AUDIO_BYTES` (10 MB), `MAX_VIDEO_BYTES` (50 MB), `MAX_SESSION_BYTES` (15 MB) |
-| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas. The client IP comes from `CF-Connecting-IP` or `X-Forwarded-For`, so put a proxy that sets it in front |
+| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas |
+| Client IP extraction behind a reverse proxy | `TRUSTED_PROXY`: `none` (default, ignores proxy headers and uses the socket peer address), `cloudflare` (trusts `CF-Connecting-IP`, set automatically on Cloudflare Workers), or a positive whole number of trusted reverse proxies appending to `X-Forwarded-For`. `compose.yaml` sets `1` (Caddy in front) and `compose.behind-proxy.yaml` `2` (your proxy, then Caddy); change it in the root `.env`, since compose overrides `backend/.env`. Unset on Azure Functions (the host sets `FUNCTIONS_WORKER_RUNTIME`) means `1`. With Cloudflare's proxy in front of the bundled Caddy, add [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) to `trusted_proxies` in `deploy/Caddyfile` and set `2`: Caddy drops `CF-Connecting-IP`, since anyone could send it. Before this setting existed the headers were always read; with `none`, everyone behind a proxy shares one IP, and the API logs a warning once |
 | Another port for the Node server | `PORT` (default 8787) |
 | Delete old reports | `RETENTION_DAYS` (below; default 0, which keeps every report) |
 | Delete old webhook de-duplication ids | `WEBHOOK_EVENTS_RETENTION_DAYS` (below; default 30; 0 keeps them forever) |
@@ -251,6 +253,53 @@ the API). Development uses it for the local fake:
 `http://localhost:8786/apps`, and `FAKE_TRELLO_TOKEN_TTL=30` makes every call
 refresh the token first.
 
+## Asana
+
+A Team connects Asana by approving your Asana app (Settings → Destinations →
+Connect Asana), and each project then files every new report as a task in the
+project it picks, optionally in a section (and feature requests in another),
+with the screenshot uploaded as an attachment and shown in the task's
+description. Tellfix asks only for granular scopes, never Full permissions:
+`tasks:read`, `tasks:write`, `attachments:write`, `workspaces:read`,
+`projects:read`, `users:read`, `webhooks:read`, `webhooks:write` and
+`webhooks:delete`, and signs in with PKCE. Asana's access tokens last an hour:
+Tellfix keeps the access and refresh tokens sealed together with
+`INTEGRATIONS_ENCRYPTION_KEY` (above) and refreshes them when they run out.
+Without `ASANA_CLIENT_ID` and `ASANA_CLIENT_SECRET` the dashboard says Asana
+isn't set up. When Asana rejects the token or the refresh (the app was
+revoked), deliveries stop and the dashboard asks to connect again.
+
+To set it up:
+
+1. At <https://app.asana.com/0/my-apps>, create an app. Under **OAuth**, add
+   the redirect URL `<PUBLIC_API_URL>/api/integrations/asana/callback`, and
+   pick the scopes above in its permission scopes.
+2. Set `ASANA_CLIENT_ID` and `ASANA_CLIENT_SECRET` on the backend to the app's
+   client id and secret, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on: resolving or closing a report marks its task complete, and
+reopening it marks the task incomplete. Marking the task complete resolves the
+report; marking it incomplete reopens it. Saving the destination adds one
+webhook to the Asana project (for tasks whose `completed` changed), sent to
+`<publicUrl>/webhooks/asana/<connection id>/<project id>/<key>`, so
+`publicUrl` must be reachable from Asana over HTTPS. Asana checks the address
+with a handshake (`X-Hook-Secret`, which Tellfix echoes back and keeps sealed)
+and signs every event with it (`X-Hook-Signature`, an HMAC-SHA256 of the
+body). It also sends a heartbeat (an empty list of events) every 8 hours, and
+deletes a webhook whose address has failed for 24 hours; save the destination
+again to add a new one. Turning sync off, changing or removing the
+destination, deleting the project or disconnecting Asana deletes the webhook;
+one Tellfix could not delete is answered `410 Gone`, and Asana deletes it.
+
+`ASANA_URL` points the backend at another Asana (default
+`https://app.asana.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:asana`, then
+`ASANA_URL=http://localhost:8802`, `ASANA_CLIENT_ID=fake-asana-client` and
+`ASANA_CLIENT_SECRET=fake-asana-secret`. Its "Revoke access" page is at
+`http://localhost:8802/apps`, and `FAKE_ASANA_TOKEN_TTL=30` makes every call
+refresh the token first.
+
 ## Zendesk
 
 A Team connects a Zendesk account by typing its address and allowing your
@@ -298,10 +347,14 @@ ticket tagged `tellfix` changes, and calls
 `<publicUrl>/webhooks/zendesk/<connection id>/<project id>` with the ticket's
 id. Zendesk signs each call (`X-Zendesk-Webhook-Signature`, over the
 timestamp and the body) with the webhook's own secret, which Tellfix keeps
-sealed in the destination; Tellfix reads the ticket from Zendesk before it
-changes the report. The webhook and trigger are removed when sync is turned
-off, the destination is removed, its project is deleted, or Zendesk is
-disconnected.
+sealed in the destination; a call more than ten minutes old is refused, and
+one from an older webhook of the project (`X-Zendesk-Webhook-Id`) is taken
+and dropped. Tellfix reads the ticket from Zendesk before it changes the
+report. The webhook and trigger are removed when sync is turned off, the
+destination is removed, its project is deleted, or Zendesk is disconnected,
+each on its own, so one Zendesk refuses doesn't keep the rest. Connecting
+Zendesk again checks each syncing destination's webhook and trigger, and
+makes them again if an admin removed or turned them off meanwhile.
 
 `ZENDESK_URL` points the backend at another Zendesk for every account
 (default `https://<subdomain>.zendesk.com`). Development uses it for the
@@ -358,7 +411,9 @@ the customer replying (which reopens it), opens the report again; snoozed
 counts as still to do. Intercom sends every workspace's events to the one
 webhook address, signed with your client secret (`X-Hub-Signature`), and
 Tellfix reads the conversation from Intercom before it changes the report, so
-there is nothing to make or remove per destination.
+there is nothing to make or remove per destination. Intercom signs no
+timestamp, so a notification whose own `created_at` is over an hour old is
+dropped as a replay.
 
 `INTERCOM_URL` points the backend at another Intercom (default
 `https://app.intercom.com` for the install and `https://api.intercom.io` for
@@ -645,6 +700,27 @@ of the deploy, saving a destination can fail, because the old code's
 the partial one replaces it. Reports keep flowing, so save it again once the
 deploy has finished.
 
+## Telling reporters their bug was fixed
+
+A project's **Notifications** settings, all off until an admin turns them on,
+can tell the person who sent a report that it was resolved, whichever way it
+got there: the dashboard, `tellfix`, an agent over MCP, or a tracker with
+status sync.
+
+- **Email reporter when resolved** emails the address `identify()` gave or
+  the widget's email field asked for, once per report, through the
+  deployment's emailer (`EMAIL_DRIVER`). Each email ends with an unsubscribe
+  link to `/unsubscribe/...` on the API: a proxy of your own in front of it
+  must forward that path, as it does `/f/*`.
+- **Show fixed notice in the widget** shows "Fixed since you reported it" the
+  next time the browser that sent a bug report loads the widget. The widget
+  asks `POST /ingest/fixed` with the ids of the reports it sent, so it hears
+  nothing about anyone else's. It follows the bug reports sent while it is
+  on; a report closed for another reason (won't fix, a duplicate) shows
+  nothing.
+- **Message when resolved** is the project's own words, added to the email and
+  shown in the notice in place of its default.
+
 ## Keep the dashboard and the API on one site
 
 The dashboard signs in with a cookie the API sets, and browsers block that
@@ -896,6 +972,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

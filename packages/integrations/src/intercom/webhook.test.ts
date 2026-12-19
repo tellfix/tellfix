@@ -33,6 +33,14 @@ describe("intercomConversationEvent", () => {
     expect(intercomConversationEvent({ ...JSON.parse(body), topic: "contact.created" })).toBeNull();
     expect(intercomConversationEvent({ ...JSON.parse(body), data: { item: { type: "ticket", id: "1" } } })).toBeNull();
   });
+
+  it("drops a notification made over an hour ago, or well ahead: a replay", () => {
+    const now = Date.parse("2026-12-20T12:00:00Z");
+    const at = (ms: number) => ({ ...JSON.parse(body), created_at: Math.floor(ms / 1000) });
+    expect(intercomConversationEvent(at(now - 5 * 60_000), now)).toMatchObject({ conversationId: "777" });
+    expect(intercomConversationEvent(at(now - 2 * 60 * 60_000), now)).toBeNull();
+    expect(intercomConversationEvent(at(now + 30 * 60_000), now)).toBeNull();
+  });
 });
 
 describe("intercom catalog and OAuth", () => {
@@ -57,6 +65,7 @@ describe("intercom catalog and OAuth", () => {
     expect(url.searchParams.get("state")).toBe("st");
     expect(await app.exchangeCode("c0de")).toBe("ic-token");
     expect(fetch.calls[0]!.url).toBe("https://api.intercom.io/auth/eagle/token");
-    expect(fetch.calls[0]!.body).toBe("code=c0de&client_id=cid&client_secret=shh");
+    expect(fetch.calls[0]!.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(new TextDecoder().decode(fetch.calls[0]!.body as Uint8Array)).toBe("code=c0de&client_id=cid&client_secret=shh");
   });
 });

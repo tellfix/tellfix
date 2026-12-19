@@ -290,6 +290,7 @@ function TicketSettings({
   const draftKey = JSON.stringify([group, picked, syncStatus]);
   // Until the groups load, a saved group can't be told from none.
   const ready = !!groups.data;
+  const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
 
   function save() {
     if (!ready) return;
@@ -345,11 +346,18 @@ function TicketSettings({
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Solve tickets and resolve reports together, and reopen them together
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {syncStatus
-            ? "Tellfix adds a webhook and a trigger in Zendesk, so Zendesk tells Tellfix when a ticket's status changes. That takes a Zendesk admin's sign-in."
-            : "Tickets and reports stay where they are on each side."}
-        </p>
+        {syncStatus && webhookMissing ? (
+          <p className="mt-2 text-xs text-error">
+            Zendesk didn't let Tellfix add the webhook and trigger that tell it when a ticket's status changes, so that side
+            doesn't sync yet. It takes a Zendesk admin's sign-in. Save again to retry.
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-muted">
+            {syncStatus
+              ? "Tellfix adds a webhook and a trigger in Zendesk, so Zendesk tells Tellfix when a ticket's status changes. That takes a Zendesk admin's sign-in."
+              : "Tickets and reports stay where they are on each side."}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-3">

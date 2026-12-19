@@ -1,6 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
-import { IntercomApiError, arrayOf, idOf, intercomGet, str } from "./client.ts";
+import { IntercomApiError, arrayOf, idOf, intercomGet, isRecord, str } from "./client.ts";
 
 export interface IntercomCatalogOptions {
   token: string;

@@ -419,7 +419,7 @@ describe("retrying a delivery", () => {
     const bad = await app.request(`/api/issues/${issue.id}/deliveries`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ provider: "asana" }),
+      body: JSON.stringify({ provider: "carrier-pigeon" }),
     });
     expect(bad.status).toBe(400);
   });
@@ -544,5 +544,516 @@ describe("a rejection that lands after a reconnect", () => {
     expect(result).toMatchObject({ ok: false, status: 401 });
     expect((await getStore().integrations.getConnection(before.id))?.status).toBe("active");
     error.mockRestore();
+  });
+});
+
+describe("pause toggle and two-way status sync", () => {
+  it("saves paused destinations, skips automatic delivery, and allows manual send", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+
+    const saved = await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: INPUT, enabled: false }),
+    });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ enabled: false });
+
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    expect(await deliverIssue(testDeps, issue.id)).toEqual([]);
+    expect(ado.created()).toHaveLength(0);
+
+    const manual = await app.request(`/api/issues/${issue.id}/deliveries`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ provider: "azure-devops" }),
+    });
+    expect(manual.status).toBe(200);
+    expect(ado.created()).toHaveLength(1);
+  });
+
+  it("discovers states, provisions and cleans up Service Hooks, and never leaks secrets in destination listings", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+
+    const saved = await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    expect(saved.status).toBe(200);
+    const body = (await saved.json()) as {
+      config: {
+        syncStatus?: boolean;
+        bug: { doneState?: string; reopenState?: string; states?: Array<{ name: string; category: string }> };
+        hook?: { id?: string; secret?: string };
+      };
+    };
+    expect(body.config.syncStatus).toBe(true);
+    expect(body.config.bug.doneState).toBe("Closed");
+    expect(body.config.bug.reopenState).toBe("New");
+    expect(body.config.bug.states?.find((s) => s.name === "Resolved")?.category).toBe("Resolved");
+    expect(body.config.hook?.id).toBe("hook-1");
+    expect(body.config.hook?.secret).toBeUndefined();
+    expect(ado.hooks()).toHaveLength(1);
+
+    // Destination listing also strips the secret.
+    const listed = await app.request(`/api/projects/${project.id}/destinations`, { headers });
+    expect(JSON.stringify(await listed.json())).not.toContain("secret");
+
+    // Admin can fetch webhook setup.
+    const setupRes = await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers });
+    expect(setupRes.status).toBe(200);
+    const setupBody = (await setupRes.json()) as { url: string; secret: string; registered: boolean };
+    expect(setupBody.registered).toBe(true);
+    expect(setupBody.url).toContain(`/webhooks/azure-devops/${project.id}`);
+    expect(setupBody.secret).toMatch(/^[0-9a-f]{64}$/);
+
+    // Re-saving the same project keeps the existing hook without creating a second one.
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    expect(ado.hooks()).toHaveLength(1);
+    expect(ado.deletedHooks()).toEqual([]);
+
+    // Disabling sync deletes the Service Hook.
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: false }, enabled: true }),
+    });
+    expect(ado.hooks()).toHaveLength(0);
+    expect(ado.deletedHooks()).toEqual(["hook-1"]);
+
+    // Re-enabling creates a fresh hook; deleting the destination deletes it.
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    expect(ado.hooks()).toHaveLength(1);
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, { method: "DELETE", headers });
+    expect(ado.hooks()).toHaveLength(0);
+    expect(ado.deletedHooks()).toEqual(["hook-1", "hook-2"]);
+
+    // Disconnecting the connection also deletes any Service Hook.
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    expect(ado.hooks()).toHaveLength(1);
+    await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers });
+    expect(ado.hooks()).toHaveLength(0);
+    expect(ado.deletedHooks()).toEqual(["hook-1", "hook-2", "hook-3"]);
+  });
+
+  it("falls back cleanly to manual webhook setup when the PAT lacks Service Hooks scope", async () => {
+    const ado = fakeAzureDevops({ rejectHooks: 403 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+
+    const saved = await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    expect(saved.status).toBe(200);
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("active");
+
+    const setupRes = await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers });
+    expect(setupRes.status).toBe(200);
+    const setupBody = (await setupRes.json()) as { url: string; secret: string; registered: boolean };
+    expect(setupBody.registered).toBe(false);
+    expect(setupBody.secret).toMatch(/^[0-9a-f]{64}$/);
+
+    // Outbound sync still works even without an auto-registered hook.
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    const closed = await app.request(`/api/issues/${issue.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "resolved" }),
+    });
+    expect(closed.status).toBe(200);
+    await vi.waitFor(() => expect(ado.stateOf(100)).toBe("Closed"));
+    warn.mockRestore();
+  });
+
+  it("pushes outbound close/reopen on single and bulk triage, skipping in_progress", async () => {
+    const ado = fakeAzureDevops({
+      states: {
+        Bug: [
+          { name: "To Do", category: "Proposed" },
+          { name: "Doing", category: "InProgress" },
+          { name: "Done", category: "Completed" },
+        ],
+        "User Story": [
+          { name: "To Do", category: "Proposed" },
+          { name: "Doing", category: "InProgress" },
+          { name: "Done", category: "Completed" },
+        ],
+      },
+    });
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+
+    const a = await makeIssue(project.id, { screenshotKey: null });
+    const b = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, a.id);
+    await deliverIssue(testDeps, b.id);
+    expect(ado.stateOf(100)).toBe("To Do");
+    expect(ado.stateOf(101)).toBe("To Do");
+
+    // Intermediate in_progress does not push.
+    const inProg = await app.request(`/api/issues/${a.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "in_progress" }),
+    });
+    expect(inProg.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ado.stateOf(100)).toBe("To Do");
+
+    // Single close pushes Done.
+    const closed = await app.request(`/api/issues/${a.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "closed", closeReason: "wont_fix" }),
+    });
+    expect(closed.status).toBe(200);
+    await vi.waitFor(() => expect(ado.stateOf(100)).toBe("Done"));
+
+    // Single reopen pushes To Do.
+    const reopened = await app.request(`/api/issues/${a.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "open" }),
+    });
+    expect(reopened.status).toBe(200);
+    await vi.waitFor(() => expect(ado.stateOf(100)).toBe("To Do"));
+
+    // Bulk resolve pushes both.
+    const bulk = await app.request("/api/issues", {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ ids: [a.id, b.id], patch: { status: "resolved" } }),
+    });
+    expect(bulk.status).toBe(200);
+    await vi.waitFor(() => {
+      expect(ado.stateOf(100)).toBe("Done");
+      expect(ado.stateOf(101)).toBe("Done");
+    });
+  });
+
+  it("handles inbound Service Hook webhooks with secret verification, live state fetch, and echo-loop prevention", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    const { secret } = (await (
+      await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers })
+    ).json()) as { secret: string };
+
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+
+    const payload = {
+      eventType: "workitem.updated",
+      resource: {
+        workItemId: 100,
+        fields: { "System.State": { oldValue: "New", newValue: "Closed" } },
+      },
+    };
+
+    // Wrong or missing secret is rejected.
+    const noSecret = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(payload),
+    });
+    expect(noSecret.status).toBe(401);
+
+    const badSecret = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-tellfix-secret": "wrong" },
+      body: JSON.stringify(payload),
+    });
+    expect(badSecret.status).toBe(401);
+
+    // Live work item is still "New" in ADO, so even though payload says "Closed", report stays new.
+    const spoofed = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+      body: JSON.stringify(payload),
+    });
+    expect(spoofed.status).toBe(200);
+    expect((await getStore().issues.get(issue.id))?.status).toBe("new");
+
+    // Move live work item to Resolved (done category) and send webhook -> report resolves, no echo PATCH.
+    ado.setState(100, "Resolved");
+    const patchCountBefore = ado.calls.filter((c) => c.method === "PATCH").length;
+    const closedRes = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+      body: JSON.stringify(payload),
+    });
+    expect(closedRes.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await getStore().issues.get(issue.id))?.status).toBe("resolved");
+    expect(ado.calls.filter((c) => c.method === "PATCH")).toHaveLength(patchCountBefore);
+
+    // Move live work item back to Active -> report reopens, still no echo PATCH.
+    ado.setState(100, "Active");
+    const reopenRes = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+      body: JSON.stringify(payload),
+    });
+    expect(reopenRes.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await getStore().issues.get(issue.id))?.status).toBe("open");
+    expect(ado.calls.filter((c) => c.method === "PATCH")).toHaveLength(patchCountBefore);
+  });
+
+  it("finds the report among this destination's work items only: the same number elsewhere is another item", async () => {
+    // Another Team's destination filed its own work item 100 first.
+    const other = await setup();
+    const otherConn = await makeAzureDevopsConnection(other.me.id);
+    const otherDest = await makeAzureDevopsDestination(other.project.id, otherConn.id, {
+      config: { ...ADO_CONFIG, syncStatus: true },
+    });
+    const otherIssue = await makeIssue(other.project.id, { screenshotKey: null });
+    const claim = await getStore().integrations.claimDelivery({
+      issueId: otherIssue.id,
+      destinationId: otherDest.id,
+      provider: "azure-devops",
+      retry: false,
+      now: new Date(),
+    });
+    await getStore().integrations.finishDelivery(claim!, {
+      ok: true,
+      externalId: "100",
+      url: "https://dev.azure.com/acme/Web/_workitems/edit/100",
+    });
+
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    const { secret } = (await (
+      await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers })
+    ).json()) as { secret: string };
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+
+    ado.setState(100, "Closed");
+    const res = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+      body: JSON.stringify({
+        eventType: "workitem.updated",
+        resource: { id: 7, workItemId: 100, fields: { "System.State": { oldValue: "New", newValue: "Closed" } } },
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect((await getStore().issues.get(issue.id))?.status).toBe("resolved");
+    expect((await getStore().issues.get(otherIssue.id))?.status).toBe("new");
+  });
+
+  it("reads the work item's number, never the update's, from the event", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    const { secret } = (await (
+      await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers })
+    ).json()) as { secret: string };
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    ado.setState(100, "Closed");
+    const send = (resource: Record<string, unknown>) =>
+      app.request(`/webhooks/azure-devops/${project.id}`, {
+        method: "POST",
+        headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+        body: JSON.stringify({ eventType: "workitem.updated", resource: { ...resource, fields: { "System.State": {} } } }),
+      });
+
+    // `id` alone is the update's number: nothing is looked up by it.
+    expect((await send({ id: 100 })).status).toBe(200);
+    expect((await getStore().issues.get(issue.id))?.status).toBe("new");
+    // The revision carries the work item's.
+    expect((await send({ id: 3, revision: { id: 100 } })).status).toBe(200);
+    expect((await getStore().issues.get(issue.id))?.status).toBe("resolved");
+  });
+
+  it("with sync off, moves nothing either way and refuses the Service Hook", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    const save = (syncStatus: boolean) =>
+      app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus }, enabled: true }),
+      });
+    await save(true);
+    const { secret } = (await (
+      await app.request(`/api/projects/${project.id}/destinations/azure-devops/webhook`, { headers })
+    ).json()) as { secret: string };
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    expect((await save(false)).status).toBe(200);
+
+    // Tellfix to Azure DevOps: the work item stays.
+    const resolved = await app.request(`/api/issues/${issue.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "resolved" }),
+    });
+    expect(resolved.status).toBe(200);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(ado.stateOf(100)).toBe("New");
+
+    // Azure DevOps to Tellfix: the old hook's secret no longer opens the door.
+    ado.setState(100, "Active");
+    const res = await app.request(`/webhooks/azure-devops/${project.id}`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
+      body: JSON.stringify({ eventType: "workitem.updated", resource: { workItemId: 100, fields: { "System.State": {} } } }),
+    });
+    expect(res.status).toBe(401);
+    expect((await getStore().issues.get(issue.id))?.status).toBe("resolved");
+  });
+
+  it("moves a work item changed to another type through that type's own states", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    // Someone made the Bug an Issue (To Do / Doing / Done), which has no "Closed" or "New".
+    ado.setType(100, "Issue");
+    ado.setState(100, "Doing");
+
+    const patch = (status: string) =>
+      app.request(`/api/issues/${issue.id}`, { method: "PATCH", headers, body: JSON.stringify({ status }) });
+    expect((await patch("resolved")).status).toBe(200);
+    await vi.waitFor(() => expect(ado.stateOf(100)).toBe("Done"));
+    expect((await patch("open")).status).toBe(200);
+    await vi.waitFor(() => expect(ado.stateOf(100)).toBe("To Do"));
+  });
+
+  it("saves without the states when Azure DevOps can't list them, and never asks with sync off", async () => {
+    const ado = fakeAzureDevops({ failStates: 404 });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    const save = (syncStatus: boolean) =>
+      app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus }, enabled: true }),
+      });
+
+    const on = await save(true);
+    expect(on.status).toBe(200);
+    const body = (await on.json()) as { config: { bug: { states?: unknown; doneState?: string } } };
+    expect(body.config.bug.states).toBeUndefined();
+    expect(body.config.bug.doneState).toBeUndefined();
+
+    const asked = ado.calls.filter((c) => c.path.endsWith("/states?api-version=7.1")).length;
+    expect(asked).toBeGreaterThan(0);
+    expect((await save(false)).status).toBe(200);
+    expect(ado.calls.filter((c) => c.path.endsWith("/states?api-version=7.1"))).toHaveLength(asked);
+    warn.mockRestore();
+  });
+
+  it("makes the Service Hook again on a re-save when Azure DevOps deleted or disabled it", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    const save = async () => {
+      const res = await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+      });
+      return ((await res.json()) as { config: { hook?: { id?: string } } }).config.hook?.id;
+    };
+    expect(await save()).toBe("hook-1");
+    ado.breakHook("hook-1", "gone");
+    expect(await save()).toBe("hook-2");
+    ado.breakHook("hook-2", "disabledBySystem");
+    expect(await save()).toBe("hook-3");
+    // The disabled one is taken away rather than left behind.
+    expect(ado.hooks().map((h) => h.id)).toEqual(["hook-3"]);
+    expect(await save()).toBe("hook-3");
+  });
+
+  it("takes away the Service Hook it just made when the destination can't be saved", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    const failing = vi
+      .spyOn(getStore().integrations, "saveDestination")
+      .mockRejectedValueOnce(new Error("database went away"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, syncStatus: true }, enabled: true }),
+    });
+    expect(res.status).toBe(500);
+    expect(ado.deletedHooks()).toEqual(["hook-1"]);
+    expect(ado.hooks()).toEqual([]);
+    failing.mockRestore();
+    error.mockRestore();
+  });
+
+  it("keeps legacy destinations without syncStatus or discovered states working", async () => {
+    const ado = fakeAzureDevops();
+    const { me, project, headers } = await setup();
+    const conn = await makeAzureDevopsConnection(me.id);
+    // Saved directly in store without syncStatus, doneState, reopenState, stateCategories, or hook.
+    await makeAzureDevopsDestination(project.id, conn.id);
+
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    await deliverIssue(testDeps, issue.id);
+    const resolved = await app.request(`/api/issues/${issue.id}`, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ status: "resolved" }),
+    });
+    expect(resolved.status).toBe(200);
+    await vi.waitFor(() => expect(ado.stateOf(100)).toBe("Closed"));
   });
 });

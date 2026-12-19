@@ -28,12 +28,13 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
   });
 
   await test.step("cancel on Intercom's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await grace.say("starts installing Intercom, then cancels on Intercom's screen");
     await card.getByRole("button", { name: "Connect Intercom" }).click();
     await expect(page.getByRole("heading", { name: "Install Tellfix on Acme" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Intercom wasn't connected")).toBeVisible();
   });
 
@@ -120,7 +121,8 @@ test("a report becomes an Intercom conversation, and its status syncs both ways"
     await grace.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

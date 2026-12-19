@@ -1,0 +1,167 @@
+import type { OpenTarget, PopupMessage, Status } from "./messages.ts";
+import { drawPopup, type PendingAction, type PopupActions } from "./popup-view.ts";
+
+// The popup's state and action runner: tracks pending async requests, disables
+// controls while they run, remembers the user's destination pick, and surfaces
+// inline status feedback. Written against callbacks so tests can drive it
+// without a browser; popup.ts wires it to the real WebExtension APIs.
+
+export interface PopupControllerDeps {
+  root: HTMLElement;
+  tabId: number;
+  send: <T>(message: PopupMessage) => Promise<T>;
+  openTab: (url: string) => Promise<unknown>;
+  close: () => void;
+  /** Delay before closing the popup after opening a widget, so status text can
+   *  render first. */
+  closeDelayMs?: number;
+  pollIntervalMs?: number;
+}
+
+export function createPopupController({
+  root,
+  tabId,
+  send,
+  openTab,
+  close,
+  closeDelayMs = 150,
+  pollIntervalMs = 1500,
+}: PopupControllerDeps) {
+  let status: Status | null = null;
+  let error: string | null = null;
+  let pending: PendingAction | null = null;
+  let notice: string | null = null;
+  let destination: OpenTarget | undefined;
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  let closeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Counts status requests, so an answer to an older one that arrives late
+   *  can't draw over a newer one. */
+  let asked = 0;
+
+  function render(): void {
+    if (!status) return;
+    const current = status;
+    const actions: PopupActions = {
+      signIn: () => void run("sign-in", () => send({ type: "sign-in" }), () => "Sign-in started"),
+      cancelSignIn: () => void run("cancel-sign-in", () => send({ type: "cancel-sign-in" }), () => "Sign-in cancelled"),
+      signOut: () =>
+        void run(
+          "sign-out",
+          async () => {
+            destination = undefined;
+            return send({ type: "sign-out" });
+          },
+          () => "Signed out",
+        ),
+      refreshProjects: () => void run("refresh-projects", () => send({ type: "refresh-projects" }), () => "Projects updated"),
+      chooseProject: (projectId) => {
+        if (!projectId) return;
+        void run("choose-project", () => send({ type: "choose-project", tabId, projectId }), () => "Project saved");
+      },
+      chooseDestination: (next) => {
+        if (pending !== null) return;
+        destination = next;
+        error = null;
+        render();
+        // The redraw replaced the radios: keep the keyboard on the chosen one.
+        root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
+        // Kept for this site, so the next popup starts on the same choice.
+        send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
+          error = err instanceof Error ? err.message : "Couldn't save that choice";
+          render();
+        });
+      },
+      openDashboard: () =>
+        void run(
+          "open-dashboard",
+          () => openTab(current.dashboardUrl),
+          () => "Dashboard opened",
+          { reload: false },
+        ),
+      open: (target) =>
+        void run(
+          "open",
+          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target }),
+          (result) => (result.opened === "page" ? "Opened site widget" : "Widget opened"),
+          { reload: false, closeAfter: true },
+        ),
+    };
+    drawPopup(root, current, actions, { error, pending, notice, destination });
+  }
+
+  function schedulePoll(): void {
+    clearTimeout(waiting);
+    if (status?.login && pending === null) {
+      waiting = setTimeout(() => {
+        // A notice is about the last action; by the next check it is stale.
+        notice = null;
+        void refresh();
+      }, pollIntervalMs);
+    }
+  }
+
+  async function refresh(): Promise<void> {
+    clearTimeout(waiting);
+    const ask = ++asked;
+    let next: Status;
+    try {
+      next = await send<Status>({ type: "status", tabId });
+    } catch (err) {
+      if (ask !== asked) return;
+      root.textContent = err instanceof Error ? err.message : "The Tellfix extension didn't answer. Try again.";
+      return;
+    }
+    if (ask !== asked) return;
+    status = next;
+    if (!status.hasPageWidget || !status.page.ok) {
+      destination = undefined;
+    }
+    render();
+    schedulePoll();
+  }
+
+  async function run<T>(
+    action: PendingAction,
+    work: () => Promise<T>,
+    doneNotice: (result: T) => string,
+    options: { reload?: boolean; closeAfter?: boolean } = {},
+  ): Promise<void> {
+    if (pending !== null) return;
+    const { reload = true, closeAfter = false } = options;
+    clearTimeout(waiting);
+    // A status request still out from before this action is stale now.
+    asked++;
+    pending = action;
+    error = null;
+    notice = null;
+    render();
+    try {
+      const result = await work();
+      pending = null;
+      notice = doneNotice(result);
+      if (reload) {
+        await refresh();
+      } else {
+        render();
+        schedulePoll();
+      }
+      if (closeAfter) {
+        clearTimeout(closeTimer);
+        if (closeDelayMs <= 0) close();
+        else closeTimer = setTimeout(close, closeDelayMs);
+      }
+    } catch (err) {
+      pending = null;
+      notice = null;
+      error = err instanceof Error ? err.message : "Something went wrong";
+      await refresh();
+    }
+  }
+
+  function dispose(): void {
+    clearTimeout(waiting);
+    clearTimeout(closeTimer);
+  }
+
+  return { refresh, dispose };
+}

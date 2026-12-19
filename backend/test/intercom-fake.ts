@@ -53,7 +53,8 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.host !== "api.intercom.io") return realFetch(input, init);
     const method = init?.method ?? "GET";
-    const raw = typeof init?.body === "string" ? init.body : undefined;
+    // The token exchange sends its form as bytes.
+    const raw = typeof init?.body === "string" ? init.body : init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : undefined;
     let body: unknown;
     if (raw !== undefined) {
       try {
@@ -108,6 +109,10 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
       const conversation = conversations.get(part[1]!);
       if (!conversation) return notFound;
       const b = body as Record<string, unknown>;
+      // As Intercom: an assignment's `type` is what the assignee is, and the fake's assignees are teams.
+      if (b.message_type === "assignment" && b.type !== "team") {
+        return { status: 400, body: { type: "error.list", errors: [{ code: "parameter_invalid", message: "Admin not found" }] } };
+      }
       conversation.parts.push(b);
       if (b.message_type === "close") conversation.state = "closed";
       if (b.message_type === "open") conversation.state = "open";
@@ -135,9 +140,9 @@ export function fakeIntercom(opts: { rejectAll?: boolean; me?: typeof IC_ME } = 
 }
 
 /** A notification, signed as Intercom signs it, to the app's webhook. */
-export async function sendIntercomEvent(body: object, secret = testEnv.INTERCOM_CLIENT_SECRET!) {
+export async function sendIntercomEvent(body: object, secret = testEnv.INTERCOM_CLIENT_SECRET!, via: { request: typeof app.request } = app) {
   const raw = JSON.stringify(body);
-  return app.request("/webhooks/intercom", {
+  return via.request("/webhooks/intercom", {
     method: "POST",
     headers: { "content-type": "application/json", "x-hub-signature": await signIntercomWebhook(raw, secret) },
     body: raw,
@@ -151,7 +156,7 @@ export function conversationEvent(topic: string, conversationId: string, workspa
     app_id: workspaceId,
     topic,
     id: "notif_1",
-    created_at: 1734600000,
+    created_at: Math.floor(Date.now() / 1000),
     data: { type: "notification_event_data", item: { type: "conversation", id: conversationId, state: "closed" } },
   };
 }

@@ -11,14 +11,22 @@
 // screens arrive when the widget first shows, rrweb and modern-screenshot on
 // the first capture.
 
-import { captureErrors, captureTrail, optInChoice, takeOptInLink, type TrailOptions } from "@tellfix/core";
+import {
+  captureErrors,
+  captureSlowInteractions,
+  captureTrail,
+  optInChoice,
+  takeOptInLink,
+  type TrailOptions,
+} from "@tellfix/core";
 import type { MountOptions, WidgetHandle } from "@tellfix/widget";
 import { NO_DESTINATION, transportFor, type Destination } from "./destination.ts";
+import { onPage } from "./on-page.ts";
 
 /** Everything `init()` takes: where reports go, then what `mount()` and the
  *  engine take, all optional. */
 export type InitOptions = Destination &
-  Omit<MountOptions, "transport" | "consoleErrors" | "trail" | "optInScope"> & {
+  Omit<MountOptions, "transport" | "consoleErrors" | "trail" | "slowInteractions" | "optInScope"> & {
     /** Collect console errors for bug reports, from the moment `init()` is
      *  called. Default true. */
     consoleErrors?: boolean;
@@ -28,6 +36,10 @@ export type InitOptions = Destination &
      *  from the moment `init()` is called. Default true; false keeps
      *  neither. */
     trail?: boolean | TrailOptions;
+    /** Keep the last 10 clicks and key presses the page took 200 ms or more
+     *  to answer, with those the browser kept from before `init()`. Default
+     *  true; Safari can't time them and keeps none. */
+    slowInteractions?: boolean;
   };
 
 /** The widget on the page: the calls `window.Tellfix` has, plus `destroy()`. */
@@ -47,9 +59,6 @@ const NO_HANDLE: TellfixHandle = {
   setSentry: () => {},
   destroy: () => {},
 };
-
-/** The widget the last `init()` put on this page. A page holds one. */
-let onPage: TellfixHandle | null = null;
 
 /**
  * Put Tellfix on the page. Call it once, when your app starts:
@@ -74,7 +83,7 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
     console.error(NO_DESTINATION);
     return NO_HANDLE;
   }
-  onPage?.destroy();
+  onPage.get()?.destroy();
 
   // The user's opt-in is answered now, not when the widget's code arrives: a
   // host's "Help improve this app" toggle renders with the right value, and a
@@ -96,6 +105,7 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
           ...(options.consoleErrors === false && { console: false }),
           ...(typeof options.trail === "object" && options.trail),
         });
+  const slow = options.slowInteractions === false ? null : captureSlowInteractions();
   let widget: WidgetHandle | null = null;
   let destroyed = false;
   const early: ((widget: WidgetHandle) => void)[] = [];
@@ -121,13 +131,14 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
       if (!widget) {
         errors?.stop();
         trail?.stop();
+        slow?.stop();
       }
       widget?.destroy();
       widget = null;
-      if (onPage === handle) onPage = null;
+      onPage.release(handle);
     },
   };
-  onPage = handle;
+  onPage.set(handle);
 
   import("@tellfix/widget").then(
     ({ mount }) => {
@@ -138,6 +149,7 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
         optInScope,
         consoleErrors: errors ?? false,
         trail: trail ?? false,
+        slowInteractions: slow ?? false,
         transport,
       });
       for (const call of early.splice(0)) call(widget);

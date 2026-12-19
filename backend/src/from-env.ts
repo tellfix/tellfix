@@ -87,13 +87,14 @@ export function fromEnv(): AppDeps {
       },
       ...(env.EMAIL_REPLY_TO && { replyTo: env.EMAIL_REPLY_TO }),
       ingestRateLimit: ingestRateLimitFromEnv(),
+      proxyTrust: env.TRUSTED_PROXY,
     },
   };
 }
 
 /** INGEST_RATE_LIMIT_*, as `options.ingestRateLimit` takes them: a max of 0
  *  turns that limit off. */
-export function ingestRateLimitFromEnv(): IngestRateLimit {
+function ingestRateLimitFromEnv(): IngestRateLimit {
   const windowMs = env.INGEST_RATE_LIMIT_WINDOW_SECONDS * 1000;
   const rule = (max: number) => (max > 0 ? { max, windowMs } : null);
   return {
@@ -210,6 +211,17 @@ function integrationsFromEnv(): IntegrationsOptions {
           clientSecret: env.TRELLO_CLIENT_SECRET,
           encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
           ...(env.TRELLO_URL && { url: env.TRELLO_URL }),
+        },
+      }),
+    // Tokens are stored (and refreshed), so Asana needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ASANA_CLIENT_ID &&
+      env.ASANA_CLIENT_SECRET && {
+        asana: {
+          clientId: env.ASANA_CLIENT_ID,
+          clientSecret: env.ASANA_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ASANA_URL && { url: env.ASANA_URL }),
         },
       }),
     // A token and webhook secrets are stored, so Zendesk needs the key as well as its client.

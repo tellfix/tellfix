@@ -1,6 +1,7 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
-import { INTERCOM_API_URL, INTERCOM_APP_URL, IntercomApiError, str } from "./client.ts";
+import { utf8 } from "../encoding.ts";
+import { jsonRequest } from "../http.ts";
+import { INTERCOM_API_URL, INTERCOM_APP_URL, IntercomApiError, isRecord, str } from "./client.ts";
 
 // Installing our Intercom app with OAuth. Intercom's apps for other
 // workspaces have to use OAuth rather than ask for access tokens. What the
@@ -41,16 +42,17 @@ export function intercomApp(options: IntercomAppOptions): IntercomApp {
       return url.toString();
     },
     async exchangeCode(code) {
-      const doFetch = options.fetch ?? fetch;
       // In the body, so the client secret is never in a URL or a log of one.
-      const res = await doFetch(`${options.apiUrl ?? INTERCOM_API_URL}/auth/eagle/token`, {
+      const form = new URLSearchParams({ code, client_id: options.clientId, client_secret: options.clientSecret });
+      const { status, body } = await jsonRequest({
         method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-        body: new URLSearchParams({ code, client_id: options.clientId, client_secret: options.clientSecret }).toString(),
-        signal: AbortSignal.timeout(15_000),
+        url: `${options.apiUrl ?? INTERCOM_API_URL}/auth/eagle/token`,
+        headers: { accept: "application/json" },
+        body: utf8(form.toString()),
+        contentType: "application/x-www-form-urlencoded",
+        fetch: options.fetch,
       });
-      const body: unknown = await res.json().catch(() => null);
-      if (res.status !== 200) throw new IntercomApiError(res.status, body);
+      if (status !== 200) throw new IntercomApiError(status, body);
       // Intercom names it both ways.
       const token = isRecord(body) ? (str(body.access_token) ?? str(body.token)) : undefined;
       if (!token) throw new IntercomApiError(502, { errors: [{ message: "Intercom returned no access token" }] });

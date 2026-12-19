@@ -5,6 +5,7 @@ import {
   renderTicket,
   renderTicketAdaptiveCard,
   renderTicketAdf,
+  renderTicketAsana,
   renderTicketBlocks,
   renderTicketDiscordEmbed,
   renderTicketHtml,
@@ -354,6 +355,63 @@ describe("renderTicket with uploaded files", () => {
   it("is the plain Markdown body without any", () => {
     const t = ticket({ links: { dashboard: "d", screenshot: "https://api.tellfix.app/f/shot" } });
     expect(renderTicket(t, {})).toEqual(renderTicket(t));
+  });
+});
+
+describe("slow interactions", () => {
+  // The ticket's createdAt is 2026-10-11T09:30:00Z.
+  const reported = Date.parse("2026-10-11T09:30:00.000Z");
+  const slowInteractions = [
+    { at: reported - 95_000, type: "keypress" as const, ms: 240 },
+    { at: reported - 12_000, type: "click" as const, target: "form#pay > button<b>", ms: 1_480 },
+  ];
+  const slow = ticket({ metadata: { ...metadata, slowInteractions, consoleErrors: ["TypeError: x"] } });
+
+  it("lists them newest first with how long before the report, folded below the console errors", () => {
+    const body = renderTicket(slow).body;
+    expect(body).toContain(
+      [
+        "<details>",
+        "<summary>2 slow interactions</summary>",
+        "",
+        "```",
+        "Click on form#pay > button<b> took 1.5 s (12 s before the report)",
+        "Key press took 240 ms (2 min before the report)",
+        "```",
+        "",
+        "</details>",
+      ].join("\n"),
+    );
+    expect(body.indexOf("console error")).toBeLessThan(body.indexOf("slow interactions"));
+  });
+
+  it("caps the list at 10 and says how many more there were", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ at: reported - 1_000 * (12 - i), type: "click" as const, ms: 300 }));
+    const body = renderTicket(ticket({ metadata: { ...metadata, slowInteractions: many } })).body;
+    expect(body).toContain("<summary>12 slow interactions</summary>");
+    expect(body).toContain("Click took 300 ms (1 s before the report)");
+    expect(body).not.toContain("(11 s before");
+    expect(body).toContain("… and 2 more");
+  });
+
+  it("says the same in HTML and in Slack, escaped", () => {
+    const html = renderTicketHtml(slow).body;
+    expect(html).toContain(
+      "<p><strong>2 slow interactions</strong></p>\n<pre>Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)\nKey press took 240 ms (2 min before the report)</pre>",
+    );
+    const contexts = renderTicketBlocks(slow).blocks.flatMap((b) =>
+      b.type === "context" ? b.elements.map((e) => e.text) : [],
+    );
+    expect(contexts).toContain(
+      "*2 slow interactions* · `Click on form#pay &gt; button&lt;b&gt; took 1.5 s (12 s before the report)`",
+    );
+  });
+
+  it("adds nothing for a report with none, or from an older widget or a browser that can't time them", () => {
+    for (const m of [metadata, { ...metadata, slowInteractions: [] }]) {
+      expect(renderTicket(ticket({ metadata: m })).body).not.toContain("slow interaction");
+      expect(renderTicketHtml(ticket({ metadata: m })).body).not.toContain("slow interaction");
+    }
   });
 });
 
@@ -994,6 +1052,17 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("gives an Asana description the crash's stack and the last steps", () => {
+    const { body } = renderTicketAsana(ticket({ crash: { ...crash, stackHead: "<script>" }, steps }));
+    expect(body).toContain("<strong>Stack (first 1 of 120 lines)</strong>\n<pre>&lt;script&gt;</pre>");
+    expect(body).toContain("<strong>Last 10 of 14 steps</strong>\n<pre>");
+    expect(body).not.toContain("Step 3&quot;");
+    expect(body).toContain('<a href="https://app.tellfix.app/projects/p1/issues/iss_1">All 14 steps in Tellfix</a>');
+    const none = renderTicketAsana(ticket({ text: "x" })).body;
+    expect(none).not.toContain("Stack");
+    expect(none).not.toContain("steps");
+  });
+
   it("says nothing of either on a report without them", () => {
     const { body } = renderTicket(ticket({ text: "x" }));
     expect(body).not.toContain("Crashed");
@@ -1073,5 +1142,61 @@ describe("Sentry", () => {
     expect(renderTicket(ticket()).body).not.toContain("Sentry");
     expect(JSON.stringify(renderTicketAdaptiveCard(ticket()))).not.toContain("Sentry");
     expect(JSON.stringify(renderTicketDiscordEmbed(ticket()))).not.toContain("Sentry");
+  });
+});
+
+describe("renderTicketAsana", () => {
+  it("writes one <body> of Asana's tags, with literal line breaks and the details as a list", () => {
+    const { title, body } = renderTicketAsana(
+      ticket({
+        text: "Total is wrong\n\nIt shows 0 & then <b>NaN</b>",
+        transcript: "Line one\nline two",
+        kind: "feature",
+        importance: "critical",
+        links: { dashboard: "https://app.tellfix.app/i/1", crop: "https://api.tellfix.app/f/crop", screenshot: "https://api.tellfix.app/f/shot" },
+        metadata: { ...metadata, consoleErrors: ["TypeError: x is undefined"] },
+      }),
+    );
+    expect(title).toBe("Total is wrong");
+    expect(body.startsWith("<body>")).toBe(true);
+    expect(body.endsWith("</body>")).toBe(true);
+    expect(body).toContain("Total is wrong\n\nIt shows 0 &amp; then &lt;b&gt;NaN&lt;/b&gt;");
+    expect(body).toContain("<strong>Voice note</strong>\n<blockquote>Line one\nline two</blockquote>");
+    expect(body).toContain('<a href="https://api.tellfix.app/f/crop">Highlighted region</a>');
+    expect(body).toContain("<li><strong>Type:</strong> Feature request</li>");
+    expect(body).toContain("<li><strong>Importance:</strong> Blocking them</li>");
+    expect(body).toContain('<li><strong>Page:</strong> <a href="https://app.example.com/billing">Billing · Example</a></li>');
+    expect(body).toContain("<strong>1 console error</strong>\n<pre>TypeError: x is undefined</pre>");
+    expect(body).toContain('<a href="https://app.tellfix.app/i/1">Open in Tellfix</a> · <a href="https://api.tellfix.app/f/shot">Full screenshot</a>');
+    // Tags Asana refuses in a description.
+    expect(body).not.toMatch(/<(p|br|table|tr|td|th|details|summary)\b/);
+  });
+
+  it("shows an uploaded image inline by its gid, and links the tracker's copies of the rest", () => {
+    const { body } = renderTicketAsana(
+      ticket({ links: { dashboard: "https://app.tellfix.app/i/1", screenshot: "https://api.tellfix.app/f/shot", video: "https://api.tellfix.app/f/v" } }),
+      { uploaded: { screenshot: "https://app.asana.com/a/1", video: "https://app.asana.com/a/2" }, imageGid: "4001" },
+    );
+    expect(body).toContain('<body><img data-asana-gid="4001"/>');
+    expect(body).toContain('<a href="https://app.asana.com/a/2">Watch the recording</a>');
+    expect(body).not.toContain("api.tellfix.app/f/");
+  });
+
+  it("drops characters XML can't hold, and never links anything but a web address", () => {
+    const { body } = renderTicketAsana(
+      ticket({ text: "bell\u0007 here", metadata: { ...metadata, url: "javascript:alert(1)", title: "" } }),
+    );
+    expect(body).toContain("bell here");
+    expect(body).not.toContain("\u0007");
+    // Shown as text, never as a link.
+    expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
+    expect(body).not.toContain('href="javascript:');
+  });
+
+  it("drops half an emoji that a long report's cut leaves, keeping whole ones", () => {
+    // No space to cut at: the cut falls inside the emoji.
+    const { body } = renderTicketAsana(ticket({ text: `${"a".repeat(19_998)}\u{1F600}${"b".repeat(5_000)}` }));
+    expect(renderTicketAsana(ticket({ text: "ok \u{1F44D}" })).body).toContain("ok \u{1F44D}");
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body)).toBe(false);
   });
 });

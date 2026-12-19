@@ -1,4 +1,7 @@
 import {
+  asanaTasks,
+  intercomConversations,
+  zendeskTickets,
   azureDevopsWorkItems,
   clickupTasks,
   discordMessages,
@@ -11,8 +14,6 @@ import {
   slackMessages,
   teamsMessages,
   trelloCards,
-  intercomConversations,
-  zendeskTickets,
   webhook as webhookDestination,
   type Destination,
   type GithubApp,
@@ -21,7 +22,10 @@ import {
 import type { IntegrationProvider } from "@tellfix/shared";
 
 import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
+import { asanaAccess, tasksOptions as asanaTasksOptions, type AsanaSettings } from "./asana.ts";
 import { openChatEndpoint } from "./chat.ts";
+import { conversationsOptions, type IntercomSettings } from "./intercom.ts";
+import { ticketsOptions as zendeskTicketsOptions, type ZendeskSettings } from "./zendesk.ts";
 import { authFor, workItemsOptions, type AzureDevopsSettings } from "./azure-devops.ts";
 import { tasksOptions, type ClickupSettings } from "./clickup.ts";
 import { gitlabAccess, issuesOptions as gitlabIssuesOptions, type GitlabSettings } from "./gitlab.ts";
@@ -31,8 +35,6 @@ import { issuesOptions as jiraIssuesOptions, jiraToken, type JiraSettings } from
 import { messagesOptions, type SlackSettings } from "./slack.ts";
 import { cardsOptions, trelloAccess, type TrelloSettings } from "./trello.ts";
 import { openToken } from "./tokens.ts";
-import { conversationsOptions, type IntercomSettings } from "./intercom.ts";
-import { ticketsOptions as zendeskTicketsOptions, type ZendeskSettings } from "./zendesk.ts";
 import { openEndpoint, type WebhookSettings, webhookTransport } from "./webhook.ts";
 
 export { PROVIDER_NAME } from "./tokens.ts";
@@ -63,12 +65,14 @@ export interface IntegrationsOptions {
   gitlab?: GitlabSettings;
   jira?: JiraSettings;
   trello?: TrelloSettings;
+  asana?: AsanaSettings;
   zendesk?: ZendeskSettings;
   intercom?: IntercomSettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
- *  its own address, where a Trello card's webhook calls back. */
+ *  its own address, where a Trello card's webhook calls back and what
+ *  Asana wants named when a token is refreshed. */
 export interface IntegrationsContext {
   publicUrl: string;
 }
@@ -86,6 +90,7 @@ export interface Integrations {
   readonly gitlab: GitlabSettings | null;
   readonly jira: JiraSettings | null;
   readonly trello: TrelloSettings | null;
+  readonly asana: AsanaSettings | null;
   readonly zendesk: ZendeskSettings | null;
   readonly intercom: IntercomSettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
@@ -94,7 +99,7 @@ export interface Integrations {
   githubApp(): GithubApp;
   /** The `Destination` that sends to a stored destination, as its connection.
    *  Throws when the connection's credentials can't be read. `store` keeps
-   *  the tokens a Linear, gitlab.com, Jira or Trello connection refreshes on the way
+   *  the tokens a Linear, gitlab.com, Jira, Trello or Asana connection refreshes on the way
    *  (and Jira hands a refresh to the Team's other sites signed in with it). */
   destinationFor(
     dest: DestinationRecord,
@@ -124,6 +129,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const gitlab = options.gitlab ?? null;
   const jira = options.jira ?? null;
   const trello = options.trello ?? null;
+  const asana = options.asana ?? null;
   const zendesk = options.zendesk ?? null;
   const intercom = options.intercom ?? null;
   let app: GithubApp | null = null;
@@ -139,6 +145,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     gitlab,
     jira,
     trello,
+    asana,
     zendesk,
     intercom,
     configured(provider) {
@@ -169,6 +176,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return jira !== null;
         case "trello":
           return trello !== null;
+        case "asana":
+          return asana !== null;
         case "zendesk":
           return zendesk !== null;
         case "intercom":
@@ -255,6 +264,13 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Linear's are.
           const access = await trelloAccess(trello, store, conn);
           return trelloCards(cardsOptions(trello, context.publicUrl, conn, dest.config, access.token));
+        }
+        case "asana": {
+          if (!asana) throw new Error("Asana is not configured");
+          if (!context) throw new Error("Asana needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await asanaAccess(asana, store, context.publicUrl, conn);
+          return asanaTasks(asanaTasksOptions(asana, dest.config, access.token));
         }
         case "zendesk": {
           if (!zendesk) throw new Error("Zendesk is not configured");

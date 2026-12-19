@@ -1,4 +1,5 @@
 import { isReviewerCode, isReviewerEmail } from "./auth/reviewer.ts";
+import type { ProxyTrust } from "./lib/rate-limit.ts";
 import { isEncryptionKey } from "./store/credentials.ts";
 import { parseAutoPauseAfter } from "./store/webhook-health.ts";
 
@@ -46,6 +47,24 @@ function wholeDays(name: string, unset = 0): number {
   if (!value) return unset;
   if (!/^\d+$/.test(value)) throw new Error(`${name} must be a whole number of days (0 keeps forever); got "${value}"`);
   return Number(value);
+}
+
+/** How client IPs are extracted from proxy headers: "none" / "0" (default,
+ *  ignore headers and use the socket peer), "cloudflare" (trust
+ *  CF-Connecting-IP), or a positive whole number of trusted reverse proxies
+ *  appending to X-Forwarded-For (e.g. "1" behind Caddy). */
+function parseTrustedProxy(name: string): ProxyTrust {
+  const value = (process.env[name] ?? "").trim().toLowerCase();
+  // Azure Functions has no socket to read, but always runs behind Azure's
+  // front end, which adds the caller to X-Forwarded-For: trust that one hop.
+  if (!value && process.env.FUNCTIONS_WORKER_RUNTIME) return { mode: "forwarded", hops: 1 };
+  if (!value || value === "none" || value === "0") return { mode: "none" };
+  if (value === "cloudflare") return { mode: "cloudflare" };
+  if (/^\d+$/.test(value)) {
+    const hops = Number(value);
+    if (hops >= 1) return { mode: "forwarded", hops };
+  }
+  throw new Error(`${name} must be "none", "cloudflare", or a whole number of trusted proxy hops; got "${value}"`);
 }
 
 // Where data and uploaded files live. Each driver needs only its own settings,
@@ -199,6 +218,13 @@ export const env = {
   // Session replay (gzipped rrweb events) - 15MB.
   MAX_SESSION_BYTES: Number(process.env.MAX_SESSION_BYTES ?? 15 * 1024 * 1024),
 
+  // How client IPs are extracted for rate limits and CLI approval screens.
+  // "none" (default) ignores proxy headers and uses the socket peer address;
+  // "cloudflare" trusts CF-Connecting-IP; a positive whole number (e.g. "1"
+  // behind Caddy) reads that many hops from the right of X-Forwarded-For.
+  // Unset on Azure Functions means 1; Workers always use "cloudflare".
+  TRUSTED_PROXY: parseTrustedProxy("TRUSTED_PROXY"),
+
   // Reports POST /ingest takes per window before it answers 429: from one
   // client IP, and into one project. 0 turns that limit off. Counted in
   // Postgres when DATABASE_DRIVER=postgres, so it holds across replicas.
@@ -336,6 +362,20 @@ export const env = {
   // page, the token endpoint, the API and the card pages from one address.
   TRELLO_URL: process.env.TRELLO_URL ? trimTrailingSlashes(process.env.TRELLO_URL) : "",
 
+  // Asana OAuth app, made at https://app.asana.com/0/my-apps with granular
+  // scopes (see ASANA_SCOPES in @tellfix/integrations). Optional: without the
+  // client id and secret (and INTEGRATIONS_ENCRYPTION_KEY, which seals each
+  // connection's tokens and each webhook's secret) the Asana section answers
+  // 503 and the dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/asana/callback. Status sync needs
+  // Asana to reach <PUBLIC_API_URL>/webhooks/asana/... over HTTPS.
+  ASANA_CLIENT_ID: process.env.ASANA_CLIENT_ID ?? "",
+  ASANA_CLIENT_SECRET: process.env.ASANA_CLIENT_SECRET ?? "",
+  // Asana itself unless set, e.g. to the local fake (`pnpm fake:asana`,
+  // http://localhost:8802), which serves the sign-in page, the token
+  // endpoint, the API and the task pages from one address.
+  ASANA_URL: process.env.ASANA_URL ? trimTrailingSlashes(process.env.ASANA_URL) : "",
+
   // Zendesk global OAuth client (identifier `zdg-...`), made in a Zendesk
   // developer account and made global through the Marketplace portal.
   // Optional: without the client id and secret (and
@@ -357,7 +397,7 @@ export const env = {
   // dashboard hides its Connect button. The app's redirect URL is
   // <PUBLIC_API_URL>/api/integrations/intercom/callback, and its webhooks go
   // to <PUBLIC_API_URL>/webhooks/intercom. The secret also checks Intercom's
-  // webhook signatures.
+  // webhook signatures. Workspaces in Intercom's US region only.
   INTERCOM_CLIENT_ID: process.env.INTERCOM_CLIENT_ID ?? "",
   INTERCOM_CLIENT_SECRET: process.env.INTERCOM_CLIENT_SECRET ?? "",
   // app.intercom.com and api.intercom.io unless set, e.g. to the local fake

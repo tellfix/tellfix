@@ -1,15 +1,15 @@
-import { Component, inject } from "@angular/core";
-import { FeedbackService } from "./feedback.service";
+import { Component } from "@angular/core";
+import { injectTellfix } from "@tellfix/web/angular";
 
 @Component({
   selector: "app-root",
   template: `
     <main>
       <h1>Angular</h1>
-      <button (click)="feedback.reportBug()">Report a bug</button>
+      <button (click)="tellfix.start('screenshot')">Report a bug</button>
     </main>
   `,
 })
 export class App {
-  protected readonly feedback = inject(FeedbackService);
+  protected readonly tellfix = injectTellfix();
 }

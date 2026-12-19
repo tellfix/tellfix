@@ -250,7 +250,12 @@ async function setStatus(ticket: Ticket, to: string) {
     try {
       const res = await fetch(hook.endpoint, {
         method: "POST",
-        headers: { "content-type": "application/json", "x-zendesk-webhook-signature": signature, "x-zendesk-webhook-signature-timestamp": timestamp },
+        headers: {
+          "content-type": "application/json",
+          "x-zendesk-webhook-id": hook.id,
+          "x-zendesk-webhook-signature": signature,
+          "x-zendesk-webhook-signature-timestamp": timestamp,
+        },
         body: event,
       });
       console.log(`[fake-zendesk] webhook ${hook.endpoint} answered ${res.status}`);

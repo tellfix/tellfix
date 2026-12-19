@@ -107,6 +107,17 @@ export function TrelloMark({ className }: { className?: string }) {
   );
 }
 
+/** Asana's mark, three dots, in one colour like the others here. */
+export function AsanaMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <circle cx="12" cy="6.2" r="5.2" />
+      <circle cx="5.2" cy="17.8" r="5.2" />
+      <circle cx="18.8" cy="17.8" r="5.2" />
+    </svg>
+  );
+}
+
 /** Zendesk's mark (Simple Icons, CC0) in one colour, like the others here. */
 export function ZendeskMark({ className }: { className?: string }) {
   return (
@@ -152,6 +163,8 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <ClickupMark className={className} />;
     case "trello":
       return <TrelloMark className={className} />;
+    case "asana":
+      return <AsanaMark className={className} />;
     case "zendesk":
       return <ZendeskMark className={className} />;
     case "intercom":

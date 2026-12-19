@@ -143,6 +143,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (part[2] === "reply" && type === "note") {
       conversation.parts.push({ type: "note", body: String(b.body ?? ""), attachments: Array.isArray(b.attachment_urls) ? b.attachment_urls.map(String) : [] });
     } else if (part[2] === "parts" && type === "assignment") {
+      // As Intercom: `type` is what the assignee is, so a team is assigned as one.
+      if (b.type !== "team") return send(res, 400, { type: "error.list", errors: [{ code: "parameter_invalid", message: "Admin not found" }] });
       conversation.teamId = String(b.assignee_id ?? "");
       conversation.parts.push({ type: "assignment", attachments: [] });
     } else if (part[2] === "parts" && (type === "close" || type === "open")) {

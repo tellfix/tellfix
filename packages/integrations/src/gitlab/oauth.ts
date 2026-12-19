@@ -1,7 +1,6 @@
 import type { FetchLike } from "../destination.ts";
+import { DEFAULT_TIMEOUT_MS } from "../http.ts";
 import { GITLAB_URL, GitlabApiError, gitlabErrorMessage, isRecord, readJson, str, unreachable } from "./client.ts";
-
-const TIMEOUT_MS = 15_000;
 
 /**
  * `api` is the only scope that creates issues and project webhooks:
@@ -57,7 +56,7 @@ export function gitlabApp(options: GitlabAppOptions): GitlabApp {
           client_secret: options.clientSecret,
           ...form,
         }).toString(),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
     } catch (err) {
       throw unreachable(err);

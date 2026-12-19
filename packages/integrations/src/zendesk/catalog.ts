@@ -1,6 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
-import { ZendeskApiError, arrayOf, idOf, str, zendeskGet, zendeskRequest } from "./client.ts";
+import { ZendeskApiError, arrayOf, idOf, isRecord, seg, str, zendeskGet, zendeskRequest } from "./client.ts";
 
 export interface ZendeskCatalogOptions {
   token: string;
@@ -108,27 +107,27 @@ export function zendesk(options: ZendeskCatalogOptions): ZendeskCatalog {
       if (!id) throw unexpected("webhook");
       let secret: string | undefined;
       try {
-        const signing = await get(`/api/v2/webhooks/${encodeURIComponent(id)}/signing_secret`);
+        const signing = await get(`/api/v2/webhooks/${seg(id)}/signing_secret`);
         secret = isRecord(signing) && isRecord(signing.signing_secret) ? str(signing.signing_secret.secret) : undefined;
       } catch (err) {
-        await remove(`/api/v2/webhooks/${encodeURIComponent(id)}`).catch(() => false);
+        await remove(`/api/v2/webhooks/${seg(id)}`).catch(() => false);
         throw err;
       }
       if (!secret) {
-        await remove(`/api/v2/webhooks/${encodeURIComponent(id)}`).catch(() => false);
+        await remove(`/api/v2/webhooks/${seg(id)}`).catch(() => false);
         throw unexpected("signing secret");
       }
       return { id, secret };
     },
     async webhookActive(id) {
-      const res = await zendeskRequest({ method: "GET", path: `/api/v2/webhooks/${encodeURIComponent(id)}`, ...options });
+      const res = await zendeskRequest({ method: "GET", path: `/api/v2/webhooks/${seg(id)}`, ...options });
       if (res.status === 404) return false;
       if (res.status !== 200) throw new ZendeskApiError(res.status, res.body);
       const hook = isRecord(res.body) && isRecord(res.body.webhook) ? res.body.webhook : null;
       return str(hook?.status) === "active";
     },
     deleteWebhook(id) {
-      return remove(`/api/v2/webhooks/${encodeURIComponent(id)}`);
+      return remove(`/api/v2/webhooks/${seg(id)}`);
     },
     async addStatusTrigger(trigger) {
       const res = await zendeskRequest({
@@ -163,14 +162,14 @@ export function zendesk(options: ZendeskCatalogOptions): ZendeskCatalog {
       return { id };
     },
     async triggerActive(id) {
-      const res = await zendeskRequest({ method: "GET", path: `/api/v2/triggers/${encodeURIComponent(id)}`, ...options });
+      const res = await zendeskRequest({ method: "GET", path: `/api/v2/triggers/${seg(id)}`, ...options });
       if (res.status === 404) return false;
       if (res.status !== 200) throw new ZendeskApiError(res.status, res.body);
       const trigger = isRecord(res.body) && isRecord(res.body.trigger) ? res.body.trigger : null;
       return trigger?.active === true;
     },
     deleteTrigger(id) {
-      return remove(`/api/v2/triggers/${encodeURIComponent(id)}`);
+      return remove(`/api/v2/triggers/${seg(id)}`);
     },
   };
 }

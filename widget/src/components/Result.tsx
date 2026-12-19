@@ -47,7 +47,7 @@ export function Result({
   return (
     <div
       tabIndex={-1}
-      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl outline-none`}
+      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl focus-ring-none`}
       data-report-id={id}
     >
       {/* Static words, not a spinner: the ellipsis says it is under way. */}
@@ -65,7 +65,7 @@ export function Result({
           </p>
           <button
             onClick={onClose}
-            className="mt-3 rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="mt-3 rounded-md text-xs text-muted focus-ring hover:text-emphasis"
           >
             Close
           </button>
@@ -87,14 +87,14 @@ export function Result({
             {onRetry && (
               <button
                 onClick={onRetry}
-                className="rounded-md text-xs text-emphasis outline-none hover:text-default focus-visible:ring-[3px] focus-visible:ring-focus"
+                className="rounded-md text-xs text-emphasis focus-ring hover:text-default"
               >
                 Try again
               </button>
             )}
             <button
               onClick={onClose}
-              className="rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+              className="rounded-md text-xs text-muted focus-ring hover:text-emphasis"
             >
               Dismiss
             </button>

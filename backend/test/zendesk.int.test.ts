@@ -3,6 +3,7 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
+import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { pushStatus } from "../src/integrations/status-sync.ts";
@@ -22,6 +23,7 @@ import {
   makeUser,
   makeZendeskConnection,
   makeZendeskDestination,
+  REPORT_METADATA,
   settled,
 } from "./helpers.ts";
 import { fakeZendesk, sendZendeskEvent, ZD_TOKEN } from "./zendesk-fake.ts";
@@ -291,6 +293,48 @@ describe("saving a Zendesk destination", () => {
     expect(await stored.destinations()).toEqual([]);
   });
 
+  it("on disconnect, removes each destination's webhook and trigger on its own: one that fails doesn't keep the rest", async () => {
+    const zd = fakeZendesk();
+    const { me, project, headers } = await setup();
+    const conn = await makeZendeskConnection(me.id);
+    await put(headers, project.id, conn.id, { tags: [] });
+    const other = await makeProject(me.id);
+    await put(headers, other.id, conn.id, { tags: [] });
+    const [first] = [...zd.triggers.keys()];
+
+    vi.unstubAllGlobals();
+    const failing = fakeZendesk({ failTriggerDelete: first });
+    for (const [id, hook] of zd.hooks) failing.hooks.set(id, hook);
+    for (const [id, trigger] of zd.triggers) failing.triggers.set(id, trigger);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    error.mockRestore();
+    // The other destination's trigger and webhook are gone; only the one Zendesk refused stays.
+    expect([...failing.triggers.keys()]).toEqual([first]);
+    expect([...failing.hooks.values()].map((h) => h.id)).toEqual([failing.triggers.get(first!)!.webhookId]);
+  });
+
+  it("makes a destination's webhook and trigger again when Zendesk is connected again and they are gone", async () => {
+    const zd = fakeZendesk();
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeZendeskConnection(me.id);
+    await put(headers, project.id, conn.id, { tags: [] });
+    const before = (await stored.destinations())[0]!.config as { webhook?: { id: string } };
+    expect(before.webhook?.id).toBe("01WH1");
+    // Revoked, and an admin removed the webhook and trigger meanwhile.
+    await getStore().integrations.setConnectionStatus(conn.id, "needs_reauth");
+    zd.triggers.clear();
+    zd.hooks.clear();
+
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(async () => {
+      const config = (await stored.destinations())[0]!.config as { webhook?: { id: string; triggerId?: string } };
+      expect(config.webhook?.id).toBe("01WH2");
+    });
+    expect(zd.hooks.size).toBe(1);
+    expect(zd.triggers.size).toBe(1);
+  });
+
   it("still saves, without sync, when the person who connected isn't a Zendesk admin", async () => {
     fakeZendesk({ role: "agent" });
     const { me, project, headers } = await setup();
@@ -485,6 +529,57 @@ describe("Zendesk to Tellfix", () => {
     await sendZendeskEvent(conn.id, project.id, { ticket_id: String(ticketId) }, HOOK.secret);
     expect(await statusOf(issue.id)).toEqual({ status: "closed", closeReason: "wont_fix" });
     expect(zd.moves()).toHaveLength(1);
+  });
+
+  it("emails the reporter once when a solved ticket resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const { zd, conn, project } = await filed();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const ticketId = Number(delivery!.externalId);
+    const event = { ticket_id: String(ticketId) };
+    const send = () => sendZendeskEvent(conn.id, project.id, event, HOOK.secret, undefined, { via: withMail });
+
+    zd.tickets.get(ticketId)!.status = "solved";
+    expect((await send()).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Reopened and solved again in Zendesk, and the same call twice: no second email.
+    zd.tickets.get(ticketId)!.status = "open";
+    await send();
+    zd.tickets.get(ticketId)!.status = "solved";
+    await send();
+    await send();
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("takes and drops a call from another of the project's webhooks, which signs with its own secret", async () => {
+    const { zd, conn, project, issue, ticketId } = await filed();
+    zd.tickets.get(ticketId)!.status = "solved";
+    const event = { ticket_id: String(ticketId) };
+    const res = await sendZendeskEvent(conn.id, project.id, event, "an-older-webhooks-secret", undefined, { webhookId: "01WHold" });
+    expect(await res.json()).toEqual({ received: true });
+    expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
+    // Its own webhook, named, still counts.
+    await sendZendeskEvent(conn.id, project.id, event, HOOK.secret, undefined, { webhookId: HOOK.id });
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
   });
 
   it("refuses a bad, missing or stale signature, and an address with no Zendesk destination", async () => {

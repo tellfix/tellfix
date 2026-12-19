@@ -154,5 +154,9 @@ describe("subdomains", () => {
     expect(["", "-acme", "acme.evil", "ACME", "a/b", "acme-"].some(isZendeskSubdomain)).toBe(false);
     expect(zendeskBaseUrl("acme")).toBe("https://acme.zendesk.com");
     expect(zendeskBaseUrl("acme", "http://localhost:8790")).toBe("http://localhost:8790");
+    // Only ever a host Zendesk would have: anything else throws before a request.
+    for (const bad of ["evil.test#", "acme.zendesk.com.evil.test", "user@evil.test", "evil.test:80"]) {
+      expect(() => zendeskBaseUrl(bad)).toThrow("Not a Zendesk subdomain");
+    }
   });
 });

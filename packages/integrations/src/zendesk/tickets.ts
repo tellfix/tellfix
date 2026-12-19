@@ -1,8 +1,7 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
 import { renderTicket, renderTicketHtml, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
 import { ZENDESK_TAG } from "./catalog.ts";
-import { UPLOAD_TIMEOUT_MS, idOf, str, zendeskErrorMessage, zendeskRequest } from "./client.ts";
+import { UPLOAD_TIMEOUT_MS, idOf, isRecord, seg, str, zendeskErrorMessage, zendeskRequest } from "./client.ts";
 
 export interface ZendeskTicketsOptions {
   token: string;
@@ -89,7 +88,7 @@ async function upload(options: ZendeskTicketsOptions, ticket: Ticket): Promise<{
     try {
       const res = await zendeskRequest({
         method: "POST",
-        path: `/api/v2/uploads?filename=${encodeURIComponent(file.name)}`,
+        path: `/api/v2/uploads?filename=${seg(file.name)}`,
         token: options.token,
         body: await file.load(),
         contentType: file.contentType,
@@ -112,7 +111,7 @@ async function upload(options: ZendeskTicketsOptions, ticket: Ticket): Promise<{
 
 /** Where an agent opens a ticket: `https://<subdomain>.zendesk.com/agent/tickets/<id>`. */
 export function zendeskTicketUrl(baseUrl: string, id: string): string {
-  return `${baseUrl}/agent/tickets/${encodeURIComponent(id)}`;
+  return `${baseUrl}/agent/tickets/${seg(id)}`;
 }
 
 /** The ticket id in a link `zendeskTicketUrl` made; null for anything else. */
@@ -150,7 +149,7 @@ export type ZendeskResult<T> = ({ ok: true } & T) | { ok: false; status?: number
 export async function getZendeskTicket(ref: ZendeskTicketRef): Promise<ZendeskResult<{ ticket: ZendeskTicketNow }>> {
   let res;
   try {
-    res = await zendeskRequest({ method: "GET", path: `/api/v2/tickets/${encodeURIComponent(ref.ticketId)}`, ...via(ref) });
+    res = await zendeskRequest({ method: "GET", path: `/api/v2/tickets/${seg(ref.ticketId)}`, ...via(ref) });
   } catch (err) {
     return { ok: false, error: errorMessage(err) };
   }
@@ -173,7 +172,7 @@ export async function setZendeskTicketStatus(
   try {
     res = await zendeskRequest({
       method: "PUT",
-      path: `/api/v2/tickets/${encodeURIComponent(ref.ticketId)}`,
+      path: `/api/v2/tickets/${seg(ref.ticketId)}`,
       body: { ticket: { status: change.status, ...(change.assigneeId && { assignee_id: Number(change.assigneeId) }) } },
       ...via(ref),
     });

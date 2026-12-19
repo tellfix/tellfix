@@ -2,6 +2,10 @@ import type { IntegrationProvider, IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type { IssueRecord } from "../store/types.ts";
+import { asanaSync } from "./asana-sync.ts";
+import { intercomSync } from "./intercom-sync.ts";
+import { zendeskSync } from "./zendesk-sync.ts";
+import { azureDevopsSync } from "./azure-devops-sync.ts";
 import { clickupSync } from "./clickup-sync.ts";
 import { githubSync } from "./github-sync.ts";
 import { gitlabSync } from "./gitlab-sync.ts";
@@ -9,19 +13,19 @@ import { jiraSync } from "./jira-sync.ts";
 import { linearSync } from "./linear-sync.ts";
 import { shortcutSync } from "./shortcut-sync.ts";
 import { trelloSync } from "./trello-sync.ts";
-import { zendeskSync } from "./zendesk-sync.ts";
-import { intercomSync } from "./intercom-sync.ts";
 import { pushStatus, type StatusSync } from "./status-sync.ts";
 
 /** Every tracker with two-way status sync (status-sync.ts). */
 const SYNCS: readonly StatusSync[] = [
   githubSync,
+  azureDevopsSync,
   linearSync,
   shortcutSync,
   gitlabSync,
   jiraSync,
   clickupSync,
   trelloSync,
+  asanaSync,
   zendeskSync,
   intercomSync,
 ];
@@ -29,7 +33,7 @@ const SYNCS: readonly StatusSync[] = [
 /**
  * After a triage change: move what `issue` was sent as in every tracker
  * that syncs, except `except`, the one a pulled change came from (it is
- * already there). A report sent to GitHub, Linear, Shortcut, GitLab, Jira, ClickUp, Trello,
+ * already there). A report sent to GitHub, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana,
  * Zendesk and Intercom stays in step with all of them, whichever side moves. Never throws.
  */
 export function pushStatusEverywhere(

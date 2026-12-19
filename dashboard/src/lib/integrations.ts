@@ -34,7 +34,7 @@ interface DeliveryLabel {
   href?: string;
 }
 
-const PROVIDER_NAME: Record<IntegrationProvider, string> = {
+export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   github: "GitHub",
   "azure-devops": "Azure DevOps",
   slack: "Slack",
@@ -47,9 +47,27 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   shortcut: "Shortcut",
   clickup: "ClickUp",
   trello: "Trello",
+  asana: "Asana",
   zendesk: "Zendesk",
   intercom: "Intercom",
 };
+
+/** The destinations a report can still be sent to by hand: each one set up
+ *  that takes new reports (a webhook only if it picked `issue.created`, as the
+ *  backend sends) and has no delivery of this report yet. Matched by
+ *  destination, not provider, so a second webhook, or a repository added after
+ *  the first was removed, still gets its button. */
+export function unsentDestinations<D extends ProjectDestination>(
+  destinations: readonly D[],
+  deliveries: readonly Pick<Delivery, "destinationId">[],
+): D[] {
+  const sent = new Set(deliveries.map((d) => d.destinationId));
+  return destinations.filter(
+    (d) =>
+      !sent.has(d.id) &&
+      (d.provider !== "webhook" || webhookEventsOf(d.config).includes("issue.created")),
+  );
+}
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
 export function providerList(providers: readonly IntegrationProvider[]): string {
@@ -59,7 +77,7 @@ export function providerList(providers: readonly IntegrationProvider[]): string 
 }
 
 /** "in under a minute", "in 4 min", "in 2 h": when a retry is due. */
-export function retryIn(at: string, now: Date): string {
+function retryIn(at: string, now: Date): string {
   const minutes = Math.round((new Date(at).getTime() - now.getTime()) / 60_000);
   if (minutes < 1) return "in under a minute";
   if (minutes < 90) return `in ${minutes} min`;
@@ -100,6 +118,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "clickup") return { text: "Sent to ClickUp", tone: "ok", href: d.url };
       // So is a Trello card's.
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
+      // So is an Asana task's.
+      if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
       // An Intercom conversation's id is a long number nobody cites.
       if (d.provider === "intercom") return { text: "Sent to Intercom", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
@@ -206,14 +226,27 @@ export const TRELLO_INSTALL_NOTICE: Record<TrelloInstallResult, { text: string; 
   error: { text: "Trello didn't connect. Try again.", error: true },
 };
 
-/** A Trello label as a picker shows it: by name, or its colour for one with none. */
-export function trelloLabelName(label: { name: string; color?: string }): string {
-  return label.name || (label.color ? `${label.color} (no name)` : "(no name)");
+export type AsanaInstallResult = "connected" | "cancelled" | "error";
+
+const ASANA_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Asana sign-in round-trip, from the `?asana=` the backend redirects with. */
+export function asanaInstallResult(search: URLSearchParams): AsanaInstallResult | null {
+  const v = search.get("asana");
+  return v !== null && ASANA_INSTALL_RESULTS.includes(v) ? (v as AsanaInstallResult) : null;
 }
 
-/** The list resolved reports go to unless someone picks: one called Done, if the board has one. */
-export function trelloDoneList<T extends { id: string; name: string }>(lists: readonly T[], startId: string): T | undefined {
-  return lists.find((l) => l.id !== startId && /^(done|closed|complete(d)?|shipped|resolved)$/i.test(l.name.trim()));
+/** What to tell someone who came back from Asana. */
+export const ASANA_INSTALL_NOTICE: Record<AsanaInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Asana connected. Pick a project below.", error: false },
+  cancelled: { text: "Asana wasn't connected: the request was denied on Asana's screen.", error: false },
+  error: { text: "Asana didn't connect. Try again.", error: true },
+};
+
+/** The section feature requests go to unless someone picks: one whose name
+ *  says so, if the project has one. */
+export function asanaFeatureSection<T extends { id: string; name: string }>(sections: readonly T[]): T | undefined {
+  return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
 }
 
 export type ZendeskInstallResult = "connected" | "cancelled" | "error";
@@ -249,19 +282,30 @@ export const INTERCOM_INSTALL_NOTICE: Record<IntercomInstallResult, { text: stri
 
 /** What someone typed for their Zendesk account, as its subdomain: `acme`,
  *  `acme.zendesk.com` and `https://acme.zendesk.com/agent` are all `acme`.
- *  Null for anything that can't be one. */
+ *  Null for anything that can't be one; the backend checks it the same way. */
 export function zendeskSubdomain(input: string): string | null {
-  const s = input
+  const host = input
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, "")
-    .replace(/\.zendesk\.com(\/.*)?$/, "");
+    .replace(/[/?#].*$/, "");
+  const s = host.endsWith(".zendesk.com") ? host.slice(0, -".zendesk.com".length) : host;
   return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : null;
 }
 
 /** Zendesk tags as typed: split on spaces and commas (a tag is one word), lower-cased, once each. */
 export function zendeskTags(input: string): string[] {
   return [...new Set(input.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
+}
+
+/** A Trello label as a picker shows it: by name, or its colour for one with none. */
+export function trelloLabelName(label: { name: string; color?: string }): string {
+  return label.name || (label.color ? `${label.color} (no name)` : "(no name)");
+}
+
+/** The list resolved reports go to unless someone picks: one called Done, if the board has one. */
+export function trelloDoneList<T extends { id: string; name: string }>(lists: readonly T[], startId: string): T | undefined {
+  return lists.find((l) => l.id !== startId && /^(done|closed|complete(d)?|shipped|resolved)$/i.test(l.name.trim()));
 }
 
 // ClickUp setup.
@@ -318,7 +362,7 @@ export function linearIdentifier(url: string): string | null {
   return /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z0-9]+-\d+)(?:[/?#]|$)/.exec(url)?.[1] ?? null;
 }
 
-export type LinearInstallResult = "connected" | "cancelled" | "error";
+type LinearInstallResult = "connected" | "cancelled" | "error";
 
 const LINEAR_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 

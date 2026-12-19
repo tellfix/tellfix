@@ -42,6 +42,12 @@ const ok = { status: 200, body: { type: "conversation", id: "777" } };
 type Body = Record<string, unknown>;
 
 describe("intercomConversations", () => {
+  it("starts a voice report's conversation with what was said, when nothing was typed", async () => {
+    const fetch = fakeFetch(lead, message, ok);
+    await intercomConversations({ ...base, fetch }).deliver({ ...ticket, text: "  ", transcript: "The pay button does nothing" });
+    expect(fetch.calls[1]!.body).toMatchObject({ body: "The pay button does nothing" });
+  });
+
   it("starts a conversation from a new lead for the reporter, notes the report with the screenshot, and links it", async () => {
     const fetch = fakeFetch(lead, message, ok, ok);
     const dest = intercomConversations({ ...base, teamId: "55", fetch });
@@ -64,7 +70,8 @@ describe("intercomConversations", () => {
     expect(n.attachment_urls).toEqual(["https://api.tellfix.app/f/shot", "https://api.tellfix.app/f/crop"]);
     expect(n.body).toContain("TypeError: cart is null");
     expect(assign!.url).toBe("https://api.intercom.io/conversations/777/parts");
-    expect(assign!.body).toEqual({ message_type: "assignment", type: "admin", admin_id: "991", assignee_id: "55" });
+    // `type` names what the assignee is: a team, by the teammate who connected.
+    expect(assign!.body).toEqual({ message_type: "assignment", type: "team", admin_id: "991", assignee_id: "55" });
   });
 
   it("leaves out an email that isn't one, and one an archived contact holds", async () => {

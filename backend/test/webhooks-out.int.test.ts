@@ -7,6 +7,9 @@ import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { retryDueDeliveries } from "../src/integrations/retry.ts";
 import { getStore } from "../src/store/index.ts";
+import { newWebhookKey } from "../src/integrations/asana.ts";
+import { fakeAsana, sendAsanaEvent, taskCompleted } from "./asana-fake.ts";
+import { testEnv } from "./env.ts";
 import { fakeGithub, sendGithubEvent } from "./github-fake.ts";
 import { fakeLinear, sendLinearEvent } from "./linear-fake.ts";
 import { fakeShortcut, sendShortcutEvent, storyMoved } from "./shortcut-fake.ts";
@@ -15,6 +18,8 @@ import { stored, testDeps } from "./harness.ts";
 import {
   addMember,
   authCookie,
+  makeAsanaConnection,
+  makeAsanaDestination,
   makeConnection,
   makeDestination,
   makeIssue,
@@ -896,6 +901,34 @@ describe("status change events", () => {
       data: {
         id: issue.id,
         change: { from: "new", to: "resolved", closeReason: null, actor: { type: "trello", id: null, name: "Trello" } },
+      },
+    });
+  });
+
+  it("sends issue.status_changed when Asana two-way sync moves the report", async () => {
+    const as = fakeAsana();
+    const s = await setup();
+    const conn = await makeAsanaConnection(s.me.id);
+    const key = newWebhookKey();
+    await makeAsanaDestination(s.project.id, conn, { webhook: { id: "9001", key, secret: "hook-secret" } });
+    const issue = await makeIssue(s.project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({ provider: "asana", status: "sent" });
+    const received = fakeReceiver();
+    await sendingTo(s, HOOK, ["issue.status_changed"]);
+
+    const task = as.tasks.get(delivery!.externalId!)!;
+    task.completed = true;
+    const hook = { target: `${testEnv.PUBLIC_API_URL}/webhooks/asana/${conn.id}/${s.project.id}/${key}`, secret: "hook-secret" };
+    const res = await sendAsanaEvent(hook, taskCompleted(task.gid), undefined, app);
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+
+    expect(received[0]!.body).toMatchObject({
+      type: "issue.status_changed",
+      data: {
+        id: issue.id,
+        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "asana", id: null, name: "Asana" } },
       },
     });
   });

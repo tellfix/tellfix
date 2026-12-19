@@ -44,7 +44,9 @@ interface Hook {
  * the real fetch. Returns the recorded calls, and the tickets, webhooks and
  * triggers, which a test can change.
  */
-export function fakeZendesk(opts: { rejectAll?: boolean; failUploads?: boolean; role?: string; failTriggers?: boolean } = {}) {
+export function fakeZendesk(
+  opts: { rejectAll?: boolean; failUploads?: boolean; role?: string; failTriggers?: boolean; failTriggerDelete?: string } = {},
+) {
   const calls: ZendeskCall[] = [];
   const tickets = new Map<number, ZendeskTicket>();
   const hooks = new Map<string, Hook>();
@@ -64,6 +66,9 @@ export function fakeZendesk(opts: { rejectAll?: boolean; failUploads?: boolean; 
     calls.push({ method, host: url.host, path: url.pathname + url.search, body });
     // Unreachable, as a timeout is: fetch throws rather than answering.
     if (opts.failTriggers && url.pathname === "/api/v2/triggers") throw new TypeError("fetch failed");
+    if (method === "DELETE" && opts.failTriggerDelete && url.pathname === `/api/v2/triggers/${opts.failTriggerDelete}`) {
+      return new Response(JSON.stringify({ error: "InternalError" }), { status: 500, headers: { "content-type": "application/json" } });
+    }
     const reply = route(method, url, body, new Headers(init?.headers).get("authorization"));
     return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), {
       status: reply.status,
@@ -183,13 +188,23 @@ export function fakeZendesk(opts: { rejectAll?: boolean; failUploads?: boolean; 
   };
 }
 
-/** A trigger's delivery, signed as Zendesk signs it, to a destination's address. */
-export async function sendZendeskEvent(connectionId: string, projectId: string, body: object, secret: string, at = new Date().toISOString()) {
+/** A trigger's delivery, signed as Zendesk signs it, to a destination's
+ *  address. `webhookId` is the webhook Zendesk names in its header: the
+ *  destination's own unless given. */
+export async function sendZendeskEvent(
+  connectionId: string,
+  projectId: string,
+  body: object,
+  secret: string,
+  at = new Date().toISOString(),
+  opts: { webhookId?: string; via?: { request: typeof app.request } } = {},
+) {
   const raw = JSON.stringify(body);
-  return app.request(`/webhooks/zendesk/${connectionId}/${projectId}`, {
+  return (opts.via ?? app).request(`/webhooks/zendesk/${connectionId}/${projectId}`, {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      ...(opts.webhookId && { "x-zendesk-webhook-id": opts.webhookId }),
       "x-zendesk-webhook-signature": await signZendeskWebhook(raw, at, secret),
       "x-zendesk-webhook-signature-timestamp": at,
     },

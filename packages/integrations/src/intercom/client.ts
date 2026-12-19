@@ -1,19 +1,20 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, seg } from "../http.ts";
+import { isRecord, nonEmptyStr as str, records as arrayOf } from "../json.ts";
 
 // Intercom's REST API (https://developers.intercom.com/docs/references/rest-api/).
 // Tellfix signs in with OAuth (oauth.ts): an app installed in the workspace,
 // whose token goes as `Authorization: Bearer <token>` and doesn't expire
 // until the app is uninstalled (a 401 then). Every request names the API
 // version it was written against. Workspaces hosted in Intercom's US region
-// only: EU and Australian ones have their own API address.
+// only: EU and Australian ones have their own API address
+// (api.eu.intercom.io, api.au.intercom.io), which their tokens need.
 
 export const INTERCOM_API_URL = "https://api.intercom.io";
 /** Where people approve the app and open conversations. */
 export const INTERCOM_APP_URL = "https://app.intercom.com";
 /** The API version every request is written against. */
 export const INTERCOM_VERSION = "2.11";
-const TIMEOUT_MS = 15_000;
 
 export interface IntercomRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
@@ -42,29 +43,18 @@ export class IntercomApiError extends Error {
 }
 
 /** Resolves on any status; throws only when fetch itself fails. */
-export async function intercomRequest(req: IntercomRequest): Promise<IntercomResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const res = await doFetch(`${req.apiUrl ?? INTERCOM_API_URL}${req.path}`, {
+export function intercomRequest(req: IntercomRequest): Promise<IntercomResponse> {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? INTERCOM_API_URL}${req.path}`,
     headers: {
       accept: "application/json",
       authorization: `Bearer ${req.token}`,
       "intercom-version": INTERCOM_VERSION,
-      ...(req.body !== undefined && { "content-type": "application/json" }),
     },
-    body: req.body === undefined ? undefined : JSON.stringify(req.body),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    body: req.body,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 /** GET, throwing `IntercomApiError` on anything but a 200. */
@@ -98,10 +88,6 @@ export function intercomErrorMessage(status: number, body: unknown): string {
   return `Intercom answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" && v ? v : undefined;
-}
-
 /** An id Intercom sends as a string or a number, as a string. */
 export function idOf(v: unknown): string | undefined {
   if (typeof v === "string" && v) return v;
@@ -109,12 +95,10 @@ export function idOf(v: unknown): string | undefined {
   return undefined;
 }
 
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
 /** Whether a string is an id Intercom would have made (digits, or a
  *  workspace's letters and digits). Ids go into API paths and links. */
 export function isIntercomId(value: string): boolean {
   return /^[A-Za-z0-9_-]{1,64}$/.test(value);
 }
+
+export { arrayOf, isRecord, seg, str };

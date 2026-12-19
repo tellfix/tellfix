@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
-import type { Delivery, ShortcutWorkflow } from "@tellfix/shared";
+import type { Delivery, ProjectDestination, ShortcutWorkflow } from "@tellfix/shared";
 
 import {
   autoPauseNotice,
   bugVisibilityWarning,
   CLICKUP_INSTALL_NOTICE,
   TRELLO_INSTALL_NOTICE,
+  ASANA_INSTALL_NOTICE,
+  asanaFeatureSection,
+  asanaInstallResult,
   INTERCOM_INSTALL_NOTICE,
   intercomInstallResult,
   ZENDESK_INSTALL_NOTICE,
@@ -52,6 +55,7 @@ import {
   slackInstallResult,
   stopSendingConfirmationText,
   syncsStatus,
+  unsentDestinations,
   webhookEventsOf,
 } from "./integrations";
 import { ApiError } from "./api";
@@ -65,6 +69,32 @@ const base: Delivery = {
   createdAt: "2026-10-11T00:00:00.000Z",
   updatedAt: "2026-10-11T00:00:00.000Z",
 };
+
+describe("unsentDestinations", () => {
+  const dest = (id: string, provider: ProjectDestination["provider"], config: unknown = {}) =>
+    ({ id, projectId: "p1", connectionId: `c-${id}`, provider, config, enabled: true, createdAt: "" }) as ProjectDestination;
+  const github = dest("gh", "github");
+  const slack = dest("sl", "slack");
+  const hookA = dest("wa", "webhook", { url: "https://a.example", events: ["issue.created"] });
+  const hookB = dest("wb", "webhook", { url: "https://b.example" });
+  const statusOnly = dest("ws", "webhook", { url: "https://s.example", events: ["issue.status_changed"] });
+
+  it("offers every destination when the report went nowhere yet", () => {
+    expect(unsentDestinations([github, slack], []).map((d) => d.id)).toEqual(["gh", "sl"]);
+  });
+
+  it("leaves out destinations with a sent, failed or pending delivery, matched by destination", () => {
+    expect(unsentDestinations([github, slack, hookA, hookB], [{ destinationId: "sl" }, { destinationId: "wa" }]).map((d) => d.id)).toEqual(["gh", "wb"]);
+  });
+
+  it("still offers a destination when the delivery of its provider went to one since removed", () => {
+    expect(unsentDestinations([github], [{ destinationId: undefined }]).map((d) => d.id)).toEqual(["gh"]);
+  });
+
+  it("never offers a webhook that only takes status changes", () => {
+    expect(unsentDestinations([statusOnly, hookB], []).map((d) => d.id)).toEqual(["wb"]);
+  });
+});
 
 describe("deliveryLabel", () => {
   it("links a sent delivery by issue number", () => {
@@ -537,37 +567,6 @@ describe("ClickUp setup", () => {
   });
 });
 
-describe("Zendesk and Intercom setup", () => {
-  it("cites a Zendesk ticket by its number, and says a report was sent to Intercom", () => {
-    expect(
-      deliveryLabel({ ...base, provider: "zendesk", externalId: "101", url: "https://acme.zendesk.com/agent/tickets/101" }),
-    ).toEqual({ text: "Zendesk #101", tone: "ok", href: "https://acme.zendesk.com/agent/tickets/101" });
-    const url = "https://app.intercom.com/a/inbox/ws1/inbox/conversation/7001";
-    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({ text: "Sent to Intercom", tone: "ok", href: url });
-  });
-
-  it("reads how each sign-in ended", () => {
-    expect(zendeskInstallResult(new URLSearchParams("zendesk=connected"))).toBe("connected");
-    expect(zendeskInstallResult(new URLSearchParams("zendesk=other"))).toBeNull();
-    expect(intercomInstallResult(new URLSearchParams("intercom=cancelled"))).toBe("cancelled");
-    expect(intercomInstallResult(new URLSearchParams("zendesk=cancelled"))).toBeNull();
-    expect(ZENDESK_INSTALL_NOTICE.error.error).toBe(true);
-    expect(INTERCOM_INSTALL_NOTICE.cancelled.error).toBe(false);
-  });
-
-  it("takes a Zendesk address however it is typed", () => {
-    for (const typed of ["acme", " Acme ", "acme.zendesk.com", "https://acme.zendesk.com/agent/tickets/1"]) {
-      expect(zendeskSubdomain(typed)).toBe("acme");
-    }
-    for (const typed of ["", "acme.example.com", "a b", "-acme"]) expect(zendeskSubdomain(typed)).toBeNull();
-  });
-
-  it("splits Zendesk tags into words, once each", () => {
-    expect(zendeskTags(" Feedback, web  feedback ")).toEqual(["feedback", "web"]);
-    expect(zendeskTags("")).toEqual([]);
-  });
-});
-
 describe("Trello setup", () => {
   it("says a report was sent to Trello, linking the card", () => {
     expect(
@@ -700,5 +699,66 @@ describe("autoPauseNotice", () => {
     expect(autoPauseNotice({ enabled: false })).toBeNull();
     expect(autoPauseNotice({ enabled: true, autoPaused })).toBeNull();
     expect(autoPauseNotice({ enabled: true })).toBeNull();
+  });
+});
+
+describe("Asana setup", () => {
+  it("says a report was sent to Asana, linking the task", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "asana", externalId: "1201", url: "https://app.asana.com/1/1001/task/1201" }),
+    ).toEqual({ text: "Sent to Asana", tone: "ok", href: "https://app.asana.com/1/1001/task/1201" });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(asanaInstallResult(new URLSearchParams("asana=connected"))).toBe("connected");
+    expect(asanaInstallResult(new URLSearchParams("asana=cancelled"))).toBe("cancelled");
+    expect(asanaInstallResult(new URLSearchParams("asana=other"))).toBeNull();
+    expect(asanaInstallResult(new URLSearchParams("trello=connected"))).toBeNull();
+    expect(ASANA_INSTALL_NOTICE.error.error).toBe(true);
+    expect(ASANA_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a section for feature requests by its name", () => {
+    const sections = [
+      { id: "a", name: "Bugs" },
+      { id: "b", name: "Feature requests" },
+    ];
+    expect(asanaFeatureSection(sections)?.id).toBe("b");
+    expect(asanaFeatureSection([{ id: "x", name: "Ideas" }])?.id).toBe("x");
+    expect(asanaFeatureSection([{ id: "x", name: "Untitled section" }])).toBeUndefined();
+    expect(asanaFeatureSection([{ id: "x", name: "Bug requests" }])).toBeUndefined();
+  });
+});
+
+describe("Zendesk and Intercom setup", () => {
+  it("cites a Zendesk ticket by its number, and says a report was sent to Intercom", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "zendesk", externalId: "101", url: "https://acme.zendesk.com/agent/tickets/101" }),
+    ).toEqual({ text: "Zendesk #101", tone: "ok", href: "https://acme.zendesk.com/agent/tickets/101" });
+    const url = "https://app.intercom.com/a/inbox/ws1/inbox/conversation/7001";
+    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({ text: "Sent to Intercom", tone: "ok", href: url });
+  });
+
+  it("reads how each sign-in ended", () => {
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=connected"))).toBe("connected");
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=other"))).toBeNull();
+    expect(intercomInstallResult(new URLSearchParams("intercom=cancelled"))).toBe("cancelled");
+    expect(intercomInstallResult(new URLSearchParams("zendesk=cancelled"))).toBeNull();
+    expect(ZENDESK_INSTALL_NOTICE.error.error).toBe(true);
+    expect(INTERCOM_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("takes a Zendesk address however it is typed, and nothing that names another host", () => {
+    for (const typed of ["acme", " Acme ", "acme.zendesk.com", "https://acme.zendesk.com/agent/tickets/1"]) {
+      expect(zendeskSubdomain(typed)).toBe("acme");
+    }
+    for (const typed of ["", "acme.example.com", "a b", "-acme", "acme.zendesk.com.evil.test", "user@evil.test"]) {
+      expect(zendeskSubdomain(typed)).toBeNull();
+    }
+  });
+
+  it("splits Zendesk tags into words, once each", () => {
+    expect(zendeskTags(" Feedback, web  feedback ")).toEqual(["feedback", "web"]);
+    expect(zendeskTags("")).toEqual([]);
   });
 });

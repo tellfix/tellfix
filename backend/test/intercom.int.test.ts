@@ -3,6 +3,7 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
+import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { intercomSync } from "../src/integrations/intercom-sync.ts";
@@ -20,6 +21,7 @@ import {
   makeIssue,
   makeProject,
   makeUser,
+  REPORT_METADATA,
   settled,
 } from "./helpers.ts";
 import { conversationEvent, fakeIntercom, IC_ME, IC_TOKEN, sendIntercomEvent } from "./intercom-fake.ts";
@@ -244,7 +246,7 @@ describe("delivering to Intercom", () => {
     expect(note).toMatchObject({ message_type: "note", admin_id: "991" });
     expect(String(note!.body)).toContain("TypeError: total is undefined");
     expect(note!.attachment_urls).toEqual([expect.stringContaining("/f/")]);
-    expect(assignment).toEqual({ message_type: "assignment", type: "admin", admin_id: "991", assignee_id: "55" });
+    expect(assignment).toEqual({ message_type: "assignment", type: "team", admin_id: "991", assignee_id: "55" });
   });
 
   it("marks a connection whose token is revoked, and stops calling until it is reconnected", async () => {
@@ -333,6 +335,52 @@ describe("Intercom to Tellfix", () => {
     ic.conversations.get(conversationId)!.state = "open";
     await sendIntercomEvent(conversationEvent("conversation.user.replied", conversationId));
     expect(await statusOf(issue.id)).toEqual({ status: "open", closeReason: null });
+  });
+
+  it("emails the reporter once when a closed conversation resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const { ic, project } = await filed();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const conversationId = delivery!.externalId!;
+    const send = (topic: string) => sendIntercomEvent(conversationEvent(topic, conversationId), undefined, withMail);
+
+    ic.conversations.get(conversationId)!.state = "closed";
+    expect((await send("conversation.admin.closed")).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Reopened by a reply, closed again, and the same notification twice: no second email.
+    ic.conversations.get(conversationId)!.state = "open";
+    await send("conversation.user.replied");
+    ic.conversations.get(conversationId)!.state = "closed";
+    await send("conversation.admin.closed");
+    await send("conversation.admin.closed");
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("drops a notification made over an hour ago: a replay changes nothing", async () => {
+    const { ic, issue, conversationId } = await filed();
+    ic.conversations.get(conversationId)!.state = "closed";
+    const old = { ...conversationEvent("conversation.admin.closed", conversationId), created_at: Math.floor(Date.now() / 1000) - 2 * 3600 };
+    expect(await (await sendIntercomEvent(old)).json()).toEqual({ received: true });
+    expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
 
   it("goes by where the conversation is now: snoozed isn't done, and Tellfix's own change doesn't bounce", async () => {

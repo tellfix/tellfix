@@ -12,7 +12,7 @@ import type { DestinationInputs, IntercomDestinationConfig } from "@tellfix/shar
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { openToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Intercom: our public app's settings, a connection's
 // token (sealed at rest, like ClickUp's: Intercom's don't expire), and a
@@ -25,6 +25,11 @@ import { openToken, reportUnreadableToken, unreadableToken } from "./tokens.ts";
 // every workspace the app is installed in to the one address set on the app
 // in the Developer Hub, /webhooks/intercom, signed with the client secret.
 // So there is nothing to make or remove per destination.
+//
+// Only workspaces hosted in Intercom's US region are supported: EU and
+// Australian workspaces have their own API address (api.eu.intercom.io,
+// api.au.intercom.io), and a token for one of them is refused here (a 401
+// when the install is checked, so it never connects).
 
 /** An Intercom app of your own. */
 export interface IntercomSettings {
@@ -83,10 +88,7 @@ export function conversationsOptions(
   };
 }
 
-export type PreparedIntercomDestination =
-  | { ok: true; config: IntercomDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };
+export type PreparedIntercomDestination = PreparedDestination<IntercomDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: who the token
@@ -105,8 +107,7 @@ export async function prepareIntercomDestination(
     token = await openToken(settings.encryptionKey, conn);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
+    return unreadableDestination(conn, err);
   }
   const catalog = intercomCatalogFor(settings, token);
   const invalid = (error: string) => ({ ok: false as const, rejected: false, status: 422 as const, error });

@@ -4,17 +4,21 @@ import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
+import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
   ConnectionRecord,
   DeliveryRecord,
   DestinationRecord,
   DeviceGrantRecord,
+  IssueCommentRecord,
   IssueEventRecord,
   FeatureRecord,
   IssueFilter,
   IssueRecord,
+  IssueShareRecord,
   ProjectRecord,
+  ProjectTagRecord,
   ReviewLinkRecord,
   FullStore,
   ShopifyShopRecord,
@@ -50,6 +54,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async members(teamId) {
         const rows = await convex.query(api.teams.members, { teamId });
         return rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) }));
+      },
+      async ownersForTeams(teamIds) {
+        if (teamIds.length === 0) return [];
+        return convex.query(api.teams.ownersForTeams, { teamIds: [...teamIds] });
       },
       async setRole(teamId, userId, role, actorId) {
         return convex.mutation(api.teams.setRole, { teamId, userId, role, ...(actorId !== undefined && { actorId }) });
@@ -98,6 +106,20 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async update(id, patch) {
         return maybe(await convex.mutation(api.projects.update, { id, ...patch }), toProject);
       },
+      async isEmailUnsubscribed(projectId, email) {
+        return convex.query(api.projects.isEmailUnsubscribed, { projectId, email });
+      },
+      async unsubscribeEmail(projectId, email) {
+        await convex.mutation(api.projects.unsubscribeEmail, { projectId, email });
+      },
+      async recordInstallSignal(id, signal) {
+        await convex.mutation(api.projects.recordInstallSignal, {
+          id,
+          origin: signal.origin,
+          outcome: signal.outcome,
+          seenAt: signal.seenAt.getTime(),
+        });
+      },
       async delete(id) {
         await convex.mutation(api.projects.remove, { id });
       },
@@ -115,6 +137,14 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async countForProject(projectId, filter) {
         return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });
+      },
+      async countByStatus(projectId, filter) {
+        return convex.query(api.issues.countByStatus, { projectId, ...issueFilterArgs(filter) });
+      },
+      async mergedCounts(projectId, ids) {
+        if (ids.length === 0) return new Map();
+        const record = await convex.query(api.issues.mergedCounts, { projectId, ids: [...new Set(ids)] });
+        return new Map(Object.entries(record));
       },
       async get(id) {
         return maybe(await convex.query(api.issues.get, { id }), toIssue);
@@ -143,6 +173,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           status: outcome.status,
           ...(outcome.status === "done" && { text: outcome.text }),
         });
+      },
+      async markEmailSent(id, kind, at) {
+        await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },
     },
 
@@ -192,13 +225,97 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
     triage: {
       async apply(ids, patch, actorId) {
-        return (await convex.mutation(api.issues.triage, { ids: [...ids], patch, actorId })).map(toIssue);
+        return (
+          await convex.mutation(api.issues.triage, {
+            ids: [...ids],
+            patch: {
+              ...(patch.status !== undefined && { status: patch.status }),
+              ...(patch.priority !== undefined && { priority: patch.priority }),
+              ...(patch.closeReason !== undefined && { closeReason: patch.closeReason }),
+              ...(patch.duplicateOf !== undefined && { duplicateOf: patch.duplicateOf }),
+              ...(patch.assigneeId !== undefined && { assigneeId: patch.assigneeId }),
+            },
+            actorId,
+          })
+        ).map(toIssue);
       },
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
+      },
+    },
+
+    collaboration: {
+      async listTags(projectId) {
+        return (await convex.query(api.collaboration.listTags, { projectId })).map(toProjectTag);
+      },
+      async getTag(id) {
+        return maybe(await convex.query(api.collaboration.getTag, { id }), toProjectTag);
+      },
+      async createTag(input) {
+        const result = await convex.mutation(api.collaboration.createTag, input);
+        if (result.conflict) throw new TagConflictError(input.slug);
+        return toProjectTag(result.tag);
+      },
+      async updateTag(projectId, tagId, patch) {
+        const result = await convex.mutation(api.collaboration.updateTag, { projectId, tagId, ...patch });
+        if (result.conflict) throw new TagConflictError(patch.slug ?? tagId);
+        return maybe(result.tag, toProjectTag);
+      },
+      async deleteTag(projectId, tagId) {
+        return convex.mutation(api.collaboration.deleteTag, { projectId, tagId });
+      },
+      async tagsForIssues(issueIds) {
+        const rows = await convex.query(api.collaboration.tagsForIssues, { issueIds: [...issueIds] });
+        return new Map(rows.map((r) => [r.issueId, r.tags.map(toProjectTag)]));
+      },
+      async setIssueTags(issueId, tagIds, actorId) {
+        return (await convex.mutation(api.collaboration.setIssueTags, { issueId, tagIds: [...tagIds], actorId })).map(
+          toProjectTag,
+        );
+      },
+      async bulkUpdateIssueTags(issueIds, { addTagIds, removeTagIds }, actorId) {
+        await convex.mutation(api.collaboration.bulkUpdateIssueTags, {
+          issueIds: [...issueIds],
+          ...(addTagIds && { addTagIds: [...addTagIds] }),
+          ...(removeTagIds && { removeTagIds: [...removeTagIds] }),
+          actorId,
+        });
+      },
+      async listComments(issueId) {
+        return (await convex.query(api.collaboration.listComments, { issueId })).map(toIssueComment);
+      },
+      async getComment(id) {
+        return maybe(await convex.query(api.collaboration.getComment, { id }), toIssueComment);
+      },
+      async createComment(input) {
+        return toIssueComment(
+          await convex.mutation(api.collaboration.createComment, {
+            ...input,
+            mentionedUserIds: [...input.mentionedUserIds],
+          }),
+        );
+      },
+      async updateComment(id, body, mentionedUserIds) {
+        return maybe(
+          await convex.mutation(api.collaboration.updateComment, { id, body, mentionedUserIds: [...mentionedUserIds] }),
+          toIssueComment,
+        );
+      },
+      async deleteComment(id) {
+        return convex.mutation(api.collaboration.deleteComment, { id });
+      },
+      async setCommentResolved(id, resolved, actorId) {
+        return maybe(
+          await convex.mutation(api.collaboration.setCommentResolved, { id, resolved, actorId }),
+          toIssueComment,
+        );
+      },
+      async unresolvedThreadCounts(issueIds) {
+        const rows = await convex.query(api.collaboration.unresolvedThreadCounts, { issueIds: [...issueIds] });
+        return new Map(rows.map((r) => [r.issueId, r.count]));
       },
     },
 
@@ -226,6 +343,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async attach(issueId, featureId) {
         await convex.mutation(api.issues.setFeature, { id: issueId, featureId });
+      },
+      async attachMany(issueIds, featureId) {
+        if (issueIds.length === 0) return;
+        await convex.mutation(api.issues.setFeatureMany, { ids: [...issueIds], featureId });
       },
     },
 
@@ -286,12 +407,22 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async listDeliveries(issueId) {
         return (await convex.query(api.integrations.listDeliveries, { issueId })).map(toDelivery);
       },
+      async listDeliveriesForIssues(issueIds) {
+        if (issueIds.length === 0) return [];
+        return (
+          await convex.query(api.integrations.listDeliveriesForIssues, { issueIds: [...issueIds] })
+        ).map(toDelivery);
+      },
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
       },
-      async findSentDeliveryByExternalId(provider, externalId) {
+      async findSentDeliveryByExternalId(provider, externalId, destinationId) {
         return maybe(
-          await convex.query(api.integrations.findSentDeliveryByExternalId, { provider, externalId }),
+          await convex.query(api.integrations.findSentDeliveryByExternalId, {
+            provider,
+            externalId,
+            ...(destinationId !== undefined && { destinationId }),
+          }),
           toDelivery,
         );
       },
@@ -328,6 +459,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
     billing: {
       async subscriptionFor(userId) {
         return maybe(await convex.query(api.billing.subscriptionFor, { userId }), toSubscription);
+      },
+      async subscriptionsForUsers(userIds) {
+        if (userIds.length === 0) return [];
+        return (await convex.query(api.billing.subscriptionsForUsers, { userIds: [...userIds] })).map(toSubscription);
       },
       async countUsageForUser(userId, since, until) {
         return convex.query(api.billing.countUsageForUser, {
@@ -463,6 +598,34 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         await convex.mutation(api.reviewLinks.setRequired, { projectId, required });
       },
     },
+    shares: {
+      async create({ expiresAt, ...input }, now) {
+        return toIssueShare(
+          await convex.mutation(api.shares.create, { ...input, expiresAt: millis(expiresAt), now: now.getTime() }),
+        );
+      },
+      async getForIssue(issueId) {
+        return maybe(await convex.query(api.shares.getForIssue, { issueId }), toIssueShare);
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(await convex.query(api.shares.findByTokenHash, { tokenHash }), toIssueShare);
+      },
+      async updateForIssue(issueId, patch) {
+        const hasExpiresAt = patch.expiresAt !== undefined;
+        return maybe(
+          await convex.mutation(api.shares.updateForIssue, {
+            issueId,
+            ...(patch.includeReporter !== undefined && { includeReporter: patch.includeReporter }),
+            hasExpiresAt,
+            expiresAt: hasExpiresAt ? millis(patch.expiresAt ?? null) : null,
+          }),
+          toIssueShare,
+        );
+      },
+      async revokeForIssue(issueId, at) {
+        return maybe(await convex.mutation(api.shares.revokeForIssue, { issueId, at: at.getTime() }), toIssueShare);
+      },
+    },
 
     auth: {
       adapter() {
@@ -491,7 +654,7 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
 /** The filter's own keys only: Convex rejects an argument it has no
  *  validator for, where the other stores ignore what they don't read. */
-function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId }: IssueFilter = {}) {
+function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {}) {
   return {
     ...(status && { status: [...status] }),
     ...(kind && { kind }),
@@ -499,6 +662,9 @@ function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId }: 
     ...(q !== undefined && { q }),
     ...(duplicateOf !== undefined && { duplicateOf }),
     ...(featureId !== undefined && { featureId }),
+    ...(assigneeId !== undefined && { assigneeId }),
+    ...(tagId !== undefined && { tagId }),
+    ...(unresolved && { unresolved }),
   };
 }
 
@@ -546,12 +712,38 @@ function toInvite(row: Stamped<TeamInviteRecord, "createdAt" | "expiresAt">): Te
 }
 
 function toProject(
-  row: Stamped<Omit<ProjectRecord, "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey">, "createdAt"> & {
+  row: Stamped<
+    Omit<
+      ProjectRecord,
+      | "key"
+      | "teamId"
+      | "allowedApps"
+      | "sentryOrg"
+      | "aiKey"
+      | "emailCapture"
+      | "sendReceiptEmail"
+      | "sendResolutionEmail"
+      | "showFixedNotice"
+      | "resolutionMessage"
+      | "teamAlertEmails"
+      | "installOkAt"
+      | "installBlockedAt"
+    >,
+    "createdAt"
+  > & {
     key: string;
     teamId?: string;
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
+    emailCapture?: ProjectRecord["emailCapture"];
+    sendReceiptEmail?: boolean;
+    sendResolutionEmail?: boolean;
+    showFixedNotice?: boolean;
+    resolutionMessage?: string | null;
+    teamAlertEmails?: string[];
+    installOkAt?: number | null;
+    installBlockedAt?: number | null;
   },
 ): ProjectRecord {
   return {
@@ -563,6 +755,16 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
+    emailCapture: row.emailCapture ?? "off",
+    sendReceiptEmail: row.sendReceiptEmail ?? false,
+    sendResolutionEmail: row.sendResolutionEmail ?? false,
+    showFixedNotice: row.showFixedNotice ?? false,
+    resolutionMessage: row.resolutionMessage ?? null,
+    teamAlertEmails: row.teamAlertEmails ?? [],
+    installOkOrigin: row.installOkOrigin ?? null,
+    installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
+    installBlockedOrigin: row.installBlockedOrigin ?? null,
+    installBlockedAt: row.installBlockedAt == null ? null : new Date(row.installBlockedAt),
     createdAt: new Date(row.createdAt),
   };
 }
@@ -583,24 +785,44 @@ type IssueDoc = Omit<
   | "crashKey"
   | "crash"
   | "duplicateOf"
+  | "assigneeId"
   | "embedding"
   | "importSource"
   | "importId"
+  | "receiptEmailSentAt"
+  | "resolutionEmailSentAt"
 > &
   Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
     duplicateOf?: string | null;
+    assigneeId?: string | null;
     embedding?: number[] | null;
     closeReason?: IssueRecord["closeReason"];
     statusChangedAt?: number | null;
     eventsKey?: string | null;
     crashKey?: string | null;
     crash?: IssueRecord["crash"];
+    receiptEmailSentAt?: number | null;
+    resolutionEmailSentAt?: number | null;
   };
 
-function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, embedding, importSource, importId, ...row }: IssueDoc): IssueRecord {
+function toIssue({
+  status,
+  priority,
+  closeReason,
+  statusChangedAt,
+  duplicateOf,
+  assigneeId,
+  embedding,
+  importSource,
+  importId,
+  receiptEmailSentAt,
+  resolutionEmailSentAt,
+  ...row
+}: IssueDoc): IssueRecord {
   return {
     ...row,
     duplicateOf: duplicateOf ?? null,
+    assigneeId: assigneeId ?? null,
     embedding: embedding ?? null,
     importSource: importSource ?? null,
     importId: importId ?? null,
@@ -615,6 +837,23 @@ function toIssue({ status, priority, closeReason, statusChangedAt, duplicateOf, 
     priority: priority ?? "none",
     closeReason: closeReason ?? null,
     statusChangedAt: statusChangedAt == null ? null : new Date(statusChangedAt),
+    receiptEmailSentAt: receiptEmailSentAt == null ? null : new Date(receiptEmailSentAt),
+    resolutionEmailSentAt: resolutionEmailSentAt == null ? null : new Date(resolutionEmailSentAt),
+  };
+}
+
+function toProjectTag(row: Stamped<ProjectTagRecord, "createdAt">): ProjectTagRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function toIssueComment(
+  row: Stamped<IssueCommentRecord, "createdAt" | "updatedAt" | "resolvedAt">,
+): IssueCommentRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+    resolvedAt: row.resolvedAt == null ? null : new Date(row.resolvedAt),
   };
 }
 
@@ -715,6 +954,15 @@ function toReviewLink(
     expiresAt: date(row.expiresAt),
     revokedAt: date(row.revokedAt),
     lastUsedAt: date(row.lastUsedAt),
+  };
+}
+
+function toIssueShare(row: Stamped<IssueShareRecord, "createdAt" | "expiresAt" | "revokedAt">): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: date(row.expiresAt),
+    revokedAt: date(row.revokedAt),
   };
 }
 

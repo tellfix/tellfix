@@ -11,13 +11,14 @@ export type IntegrationProvider =
   | "jira"
   | "clickup"
   | "trello"
+  | "asana"
   | "zendesk"
   | "intercom";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Zendesk,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Zendesk,
  *  Intercom), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
@@ -63,6 +64,15 @@ export type AzureDevopsIterationConfig =
   | { kind: "current" }
   | { kind: "fixed"; path: string };
 
+/** Azure DevOps workflow state category, common across Basic, Agile, Scrum, CMMI, and inherited processes. */
+export type AzureDevopsStateCategory = "Proposed" | "InProgress" | "Resolved" | "Completed" | "Removed";
+
+/** One workflow state of an Azure DevOps work item type. */
+export interface AzureDevopsWorkItemState {
+  name: string;
+  category: AzureDevopsStateCategory;
+}
+
 /** How one kind of report (bug or feature request) is filed. */
 export interface AzureDevopsWorkItemConfig {
   /** "Bug", "User Story", ... as the project's process names it. */
@@ -78,6 +88,20 @@ export interface AzureDevopsWorkItemConfig {
   bodyField: string;
   /** Where browser details go, for types that have System Info. Set by the backend. */
   systemInfoField?: string;
+  /** State a resolved or closed report moves this type to (Resolved or Completed category). Set by the backend on save. */
+  doneState?: string;
+  /** State a reopened report moves this type back to (Proposed or InProgress category). Set by the backend on save. */
+  reopenState?: string;
+  /** Discovered workflow states and their Azure DevOps state categories. Set by the backend on save. */
+  states?: AzureDevopsWorkItemState[];
+}
+
+/** The Azure DevOps Service Hook subscription Tellfix manages for status sync. */
+export interface AzureDevopsHookConfig {
+  /** Subscription id when Tellfix registered the Service Hook automatically. */
+  id?: string;
+  /** Sealed per-destination webhook secret at rest; stripped before leaving the backend. */
+  secret?: string;
 }
 
 export interface AzureDevopsDestinationConfig {
@@ -90,6 +114,21 @@ export interface AzureDevopsDestinationConfig {
   assignedTo?: string;
   bug: AzureDevopsWorkItemConfig;
   feature: AzureDevopsWorkItemConfig;
+  /** Whether closing or reopening the work item on one side does the same on
+   *  the other. Absent (saved before two-way sync) means on. */
+  syncStatus?: boolean;
+  /** Service Hook metadata for inbound sync. Set by the backend on save. */
+  hook?: AzureDevopsHookConfig;
+}
+
+/** How an Azure DevOps project tells Tellfix a work item's state changed:
+ *  a Service Hook posting to `url` with `X-Tellfix-Secret: <secret>`.
+ *  `registered`: Tellfix created the subscription with the PAT; otherwise
+ *  an admin adds it in Azure DevOps Project Settings → Service hooks. */
+export interface AzureDevopsWebhookSetup {
+  url: string;
+  secret: string;
+  registered: boolean;
 }
 
 /** A Slack channel as a destination keeps it: Slack is called with the id;
@@ -309,6 +348,37 @@ export interface TrelloDestinationConfig {
   syncStatus?: boolean;
 }
 
+/** Something in Asana a destination names: Asana is called with the id (its
+ *  gid); the name is what it was called when picked, for showing. */
+export interface AsanaRef {
+  id: string;
+  name: string;
+}
+
+/** The webhook Asana tells Tellfix about the project's tasks through. The
+ *  backend keeps its signing secret, sealed, beside the id, and the key in
+ *  its address; the dashboard is only ever sent the id. */
+export interface AsanaWebhookRef {
+  id: string;
+  secret?: string;
+  key?: string;
+}
+
+export interface AsanaDestinationConfig {
+  workspace: AsanaRef;
+  project: AsanaRef;
+  /** The section new tasks go in. Absent: the project's first. */
+  section?: AsanaRef;
+  /** The section feature requests go in instead. Absent: `section`. */
+  featureSection?: AsanaRef;
+  /** Whether a task being marked complete or incomplete does the same to
+   *  the report (resolved, or open again), and the other way round. Absent
+   *  means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Asana wouldn't add it. */
+  webhook?: AsanaWebhookRef;
+}
+
 /** Something in Zendesk or Intercom a destination names: called with the
  *  id; the name is what it was called when picked, for showing. */
 export interface SupportRef {
@@ -367,6 +437,7 @@ export interface DestinationConfigs {
   jira: JiraDestinationConfig;
   clickup: ClickupDestinationConfig;
   trello: TrelloDestinationConfig;
+  asana: AsanaDestinationConfig;
   zendesk: ZendeskDestinationConfig;
   intercom: IntercomDestinationConfig;
 }
@@ -378,9 +449,9 @@ export type DestinationConfig = DestinationConfigs[IntegrationProvider];
  *  type puts the report). */
 export interface DestinationInputs {
   github: GithubDestinationConfig;
-  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "bug" | "feature"> & {
-    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
-    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
+  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "hook" | "bug" | "feature"> & {
+    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
+    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
   };
   /** Channel ids only: the backend reads each one's name from Slack. */
   slack: { channelId: string; featureChannelId?: string };
@@ -433,6 +504,15 @@ export interface DestinationInputs {
     listId: string;
     doneListId?: string;
     labelIds: string[];
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Asana, and checks the
+   *  project is the workspace's and the sections the project's. */
+  asana: {
+    workspaceId: string;
+    projectId: string;
+    sectionId?: string;
+    featureSectionId?: string;
     syncStatus?: boolean;
   };
   /** The group by id: the backend checks it and keeps its name. The
@@ -506,6 +586,9 @@ export interface IntegrationsState {
   /** False without our Trello OAuth 2.0 client (TRELLO_CLIENT_ID and
    *  TRELLO_CLIENT_SECRET). Absent from a backend older than Trello. */
   trello?: { available: boolean };
+  /** False without our Asana OAuth app (ASANA_CLIENT_ID and
+   *  ASANA_CLIENT_SECRET). Absent from a backend older than Asana. */
+  asana?: { available: boolean };
   /** False without our Zendesk OAuth client (ZENDESK_CLIENT_ID and
    *  ZENDESK_CLIENT_SECRET). Absent from a backend older than Zendesk. */
   zendesk?: { available: boolean };
@@ -757,6 +840,9 @@ export interface ClickupTag {
 
 // What a Trello connection offers the destination pickers: its boards,
 // a board's lists (each a `TrelloRef`) and labels (`TrelloLabel`).
+
+// What an Asana connection offers the destination pickers: its workspaces,
+// a workspace's projects and a project's sections, each an `AsanaRef`.
 
 export type DeliveryStatus = "pending" | "sent" | "failed";
 

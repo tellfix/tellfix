@@ -1,4 +1,5 @@
 import {
+  AsanaApiError,
   type DeliveryResult,
   GitlabApiError,
   LinearApiError,
@@ -233,8 +234,11 @@ async function sendThrough(
       reportUnreadableToken(conn, err);
       return { ok: false, error: unreadableToken(conn.provider) };
     }
-    // A refresh token Linear, GitLab or Trello won't take is a rejected token like any other.
-    const status = err instanceof LinearApiError || err instanceof GitlabApiError || err instanceof TrelloApiError ? err.status : undefined;
+    // A refresh token Linear, GitLab, Trello or Asana won't take is a rejected token like any other.
+    const status =
+      err instanceof LinearApiError || err instanceof GitlabApiError || err instanceof TrelloApiError || err instanceof AsanaApiError
+        ? err.status
+        : undefined;
     result = { ok: false, ...(status !== undefined && { status }), error: err instanceof Error ? err.message : String(err) };
   }
   if (result.ok || result.status === undefined || !stopStatuses.includes(result.status) || conn.auth === "app") {

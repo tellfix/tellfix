@@ -1,6 +1,13 @@
-import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
-import { idOf, str } from "./client.ts";
+import { utf8 } from "../encoding.ts";
+import { verifyHmacSha1Hex } from "../hmac.ts";
+import { idOf, isRecord, str } from "./client.ts";
+
+/** How old a notification may be: Intercom signs no timestamp, but each
+ *  notification says when it was made (`created_at`, in seconds), and the
+ *  signature covers it. Intercom sends at once and retries soon after, so an
+ *  older one is a replay. A little ahead is allowed, for clocks. */
+const MAX_AGE_MS = 60 * 60_000;
+const MAX_AHEAD_MS = 5 * 60_000;
 
 /**
  * The topics the app subscribes to, in the Developer Hub: a teammate
@@ -11,8 +18,8 @@ export const INTERCOM_WEBHOOK_TOPICS = ["conversation.admin.closed", "conversati
 
 /**
  * Checks Intercom's `X-Hub-Signature` against the raw body: `sha1=` and the
- * hex HMAC-SHA1 of the body, keyed with the app's client secret.
- * https://developers.intercom.com/docs/references/webhooks/webhook-models
+ * hex HMAC-SHA1 of the body, keyed with the app's client secret, in constant
+ * time. https://developers.intercom.com/docs/references/webhooks/webhook-models
  * Never throws.
  */
 export async function verifyIntercomSignature(
@@ -20,11 +27,8 @@ export async function verifyIntercomSignature(
   signatureHeader: string | null | undefined,
   clientSecret: string,
 ): Promise<boolean> {
-  if (!clientSecret || !signatureHeader) return false;
-  const hex = signatureHeader.trim().replace(/^sha1=/, "");
-  if (!/^[0-9a-f]{40}$/i.test(hex)) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(clientSecret), { name: "HMAC", hash: "SHA-1" }, false, ["verify"]);
-  return crypto.subtle.verify("HMAC", key, fromHex(hex), utf8(rawBody));
+  if (!signatureHeader) return false;
+  return verifyHmacSha1Hex(clientSecret, rawBody, signatureHeader.trim().replace(/^sha1=/, ""));
 }
 
 /** The `X-Hub-Signature` `verifyIntercomSignature` checks: for tests and the local fake. */
@@ -44,12 +48,15 @@ export interface IntercomConversationEvent {
 
 /**
  * The conversation event a notification is, or null for any other topic
- * (and for the `ping` Intercom sends when the URL is saved). Where the
+ * (and for the `ping` Intercom sends when the URL is saved), and for one
+ * over an hour old (a replay). Where the
  * conversation is now is read from Intercom, since notifications may come
  * late, twice or out of order.
  */
-export function intercomConversationEvent(payload: unknown): IntercomConversationEvent | null {
+export function intercomConversationEvent(payload: unknown, now = Date.now()): IntercomConversationEvent | null {
   if (!isRecord(payload)) return null;
+  const createdAt = typeof payload.created_at === "number" ? payload.created_at * 1000 : undefined;
+  if (createdAt !== undefined && (createdAt < now - MAX_AGE_MS || createdAt > now + MAX_AHEAD_MS)) return null;
   const topic = str(payload.topic);
   if (!topic || !(INTERCOM_WEBHOOK_TOPICS as readonly string[]).includes(topic)) return null;
   const workspaceId = str(payload.app_id);
