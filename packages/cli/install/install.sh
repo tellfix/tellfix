@@ -9,7 +9,7 @@
 #
 #   TELLFIX_VERSION=0.3.0       install that version instead of the newest
 #   TELLFIX_INSTALL_DIR=<dir>   install there instead of ~/.tellfix/bin
-#   TELLFIX_REQUIRE_SIGNATURE=1 fail if cosign is not installed
+#   TELLFIX_REQUIRE_SIGNATURE=1 install only after cosign checks the signature
 #
 # On Windows, in PowerShell: irm https://tellfix.app/install.ps1 | iex
 
@@ -59,26 +59,33 @@ main() {
   download "$base/v$version/$file" "$tmp/$file"
   download "$base/v$version/SHA256SUMS" "$tmp/SHA256SUMS"
 
+  # SHA256SUMS is signed in CI with keyless Sigstore Cosign. With cosign on
+  # this machine, the signature is checked against the release workflow's
+  # identity before SHA256SUMS is trusted. Versions released before signing
+  # (0.5.0 and older) have no signature, and get the checksum check alone.
   require_sig="${TELLFIX_REQUIRE_SIGNATURE:-0}"
-  skip_sig="${TELLFIX_SKIP_SIGNATURE:-0}"
-  oidc_issuer="https://token.actions.githubusercontent.com"
-  cert_identity="https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main"
-
-  if [ "$require_sig" != "1" ] && [ "$skip_sig" = "1" ]; then
-    say "Note: skipping cryptographic signature verification (TELLFIX_SKIP_SIGNATURE=1)."
+  if [ "$require_sig" != 1 ] && [ "${TELLFIX_SKIP_SIGNATURE:-0}" = 1 ]; then
+    say "Note: not checking the signature (TELLFIX_SKIP_SIGNATURE=1)."
   elif command -v cosign > /dev/null 2>&1; then
-    download "$base/v$version/SHA256SUMS.sigstore.json" "$tmp/SHA256SUMS.sigstore.json"
-    if ! cosign verify-blob \
-      --bundle "$tmp/SHA256SUMS.sigstore.json" \
-      --certificate-oidc-issuer "$oidc_issuer" \
-      --certificate-identity "$cert_identity" \
-      "$tmp/SHA256SUMS" > /dev/null 2>&1; then
-      fail "signature verification failed for SHA256SUMS, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app"
+    if fetch "$base/v$version/SHA256SUMS.sigstore.json" "$tmp/SHA256SUMS.sigstore.json"; then
+      if ! cosign verify-blob \
+        --bundle "$tmp/SHA256SUMS.sigstore.json" \
+        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+        --certificate-identity https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main \
+        "$tmp/SHA256SUMS" > /dev/null 2> "$tmp/cosign.err"; then
+        cat "$tmp/cosign.err" >&2
+        fail "cosign could not verify the signature of tellfix $version (above), so it was not installed. If it keeps happening, email hello@tellfix.app"
+      fi
+      say "Verified the signature of tellfix $version with cosign."
+    elif [ "$require_sig" = 1 ]; then
+      fail "tellfix $version has no signature to check (TELLFIX_REQUIRE_SIGNATURE=1), so it was not installed"
+    else
+      say "Note: tellfix $version has no signature, so only its checksum is checked."
     fi
-  elif [ "$require_sig" = "1" ]; then
-    fail "TELLFIX_REQUIRE_SIGNATURE=1 is set, but cosign is not installed"
+  elif [ "$require_sig" = 1 ]; then
+    fail "checking the signature (TELLFIX_REQUIRE_SIGNATURE=1) needs cosign, and this machine does not have it: https://docs.sigstore.dev/cosign/system_config/installation/"
   else
-    say "Note: skipping cryptographic signature verification because cosign is not installed. Install cosign and set TELLFIX_REQUIRE_SIGNATURE=1 to enforce signature verification."
+    say "Note: install cosign to have the signature checked as well as the checksum."
   fi
 
   expected="$(awk -v name="$file" '$2 == name { print $1 }' "$tmp/SHA256SUMS")"
@@ -147,6 +154,18 @@ download() {
     curl --fail --silent --show-error --location --output "$2" "$1" || fail "could not download $1"
   elif command -v wget > /dev/null 2>&1; then
     wget --quiet --output-document="$2" "$1" || fail "could not download $1"
+  else
+    fail "downloading needs curl or wget, and this machine has neither"
+  fi
+}
+
+# download, but quiet, and a failure (a file that isn't there) is the
+# caller's to handle.
+fetch() {
+  if command -v curl > /dev/null 2>&1; then
+    curl --fail --silent --location --output "$2" "$1"
+  elif command -v wget > /dev/null 2>&1; then
+    wget --quiet --output-document="$2" "$1"
   else
     fail "downloading needs curl or wget, and this machine has neither"
   fi

@@ -9,7 +9,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync, inflateRawSync } from "node:zlib";
@@ -35,7 +35,7 @@ export const BUN_SHASUMS: Readonly<Record<string, string>> = {
  *  ".gz". The x64 builds are Bun's baseline ones: its default x64 build
  *  needs AVX2, which older CPUs and some VMs lack, and a CLI gains nothing
  *  from it. */
-const TARGETS = [
+export const TARGETS = [
   { target: "bun-darwin-arm64", file: "tellfix-darwin-arm64" },
   { target: "bun-darwin-x64-baseline", file: "tellfix-darwin-x64" },
   { target: "bun-linux-x64-baseline", file: "tellfix-linux-x64" },
@@ -132,45 +132,58 @@ export function extractFileFromZip(zip: Buffer, basename: string): Buffer {
   throw new Error(`ZIP archive does not contain ${basename}`);
 }
 
-/** Downloads (or reuses from cache) the pinned Bun release archive, verifies its
- *  exact SHA-256 digest, and extracts the executable into `extractDir`. */
-async function resolvePinnedBun(extractDir: string): Promise<string> {
-  const { archive, binary } = bunArchiveForHost(process.platform, process.arch, process.platform === "linux" && musl());
+/** The pinned Bun release archive that holds the runtime for a `bun build
+ *  --compile --target`. Each target's runtime is passed to Bun with
+ *  --compile-executable-path, so Bun never fetches an unchecked one itself. */
+export function bunArchiveForTarget(target: string): string {
+  const match = /^bun-(darwin|linux|windows)-(x64|arm64)(-musl)?(-baseline)?$/.exec(target);
+  if (!match) throw new Error(`Unsupported build target: ${target}`);
+  const [, os, arch, libc = "", baseline = ""] = match;
+  const archive = `bun-${os}-${arch === "arm64" ? "aarch64" : "x64"}${libc}${baseline}.zip`;
+  if (!(archive in BUN_SHASUMS)) throw new Error(`No pinned SHA-256 digest for ${archive}`);
+  return archive;
+}
+
+/** Where downloaded Bun archives are kept between builds: per user, since a
+ *  folder another user made in a shared tmp can't be written to. Each archive
+ *  is checked against BUN_SHASUMS before use, wherever it came from. */
+function bunCacheDir(): string {
+  const base = process.env.XDG_CACHE_HOME || (process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache"));
+  return join(base, "tellfix-bun", BUN_VERSION);
+}
+
+/** The pinned Bun release archive, downloaded or from the cache, checked
+ *  against its exact SHA-256 digest, and its `binary` extracted to `path`. */
+async function pinnedBun(archive: string, binary: string, path: string): Promise<string> {
   const expectedSha256 = BUN_SHASUMS[archive];
   if (!expectedSha256) throw new Error(`No pinned SHA-256 digest for ${archive}`);
 
-  const cacheDir = join(tmpdir(), "tellfix-bun-cache", BUN_VERSION);
-  mkdirSync(cacheDir, { recursive: true });
+  const cacheDir = bunCacheDir();
   const archivePath = join(cacheDir, archive);
-
   let zipBytes: Buffer | null = null;
   if (existsSync(archivePath)) {
     const cached = readFileSync(archivePath);
-    if (createHash("sha256").update(cached).digest("hex") === expectedSha256) {
-      zipBytes = cached;
-    } else {
-      rmSync(archivePath, { force: true });
-    }
+    if (createHash("sha256").update(cached).digest("hex") === expectedSha256) zipBytes = cached;
   }
 
   if (!zipBytes) {
     const url = `https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${archive}`;
     const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`Could not download ${url}: HTTP ${response.status}`);
-    }
+    if (!response.ok) throw new Error(`Could not download ${url}: HTTP ${response.status}`);
     zipBytes = Buffer.from(await response.arrayBuffer());
     verifySha256(zipBytes, expectedSha256, archive);
-    writeFileSync(archivePath, zipBytes);
+    try {
+      mkdirSync(cacheDir, { recursive: true });
+      writeFileSync(archivePath, zipBytes);
+    } catch {
+      // Only a cache: the build goes on without it.
+    }
   }
 
-  // Always verify the archive digest before extracting the executable.
   verifySha256(zipBytes, expectedSha256, archive);
-  const extracted = extractFileFromZip(zipBytes, binary);
-  const binPath = join(extractDir, binary);
-  writeFileSync(binPath, extracted);
-  if (process.platform !== "win32") chmodSync(binPath, 0o755);
-  return binPath;
+  writeFileSync(path, extractFileFromZip(zipBytes, binary));
+  if (process.platform !== "win32") chmodSync(path, 0o755);
+  return path;
 }
 
 async function main(): Promise<void> {
@@ -181,17 +194,22 @@ async function main(): Promise<void> {
   const out = values.out ?? join(root, "dist-bin");
   // Only what this script writes goes: --out may name a folder with more in it.
   mkdirSync(out, { recursive: true });
-  for (const name of [...TARGETS.map(({ file }) => `${file}.gz`), "SHA256SUMS"]) rmSync(join(out, name), { force: true });
+  // A signature of an older SHA256SUMS goes too: it would not match the new one.
+  for (const name of [...TARGETS.map(({ file }) => `${file}.gz`), "SHA256SUMS", "SHA256SUMS.sigstore.json"]) rmSync(join(out, name), { force: true });
 
   const bunDir = mkdtempSync(join(tmpdir(), "tellfix-bun-bin-"));
   try {
-    const bunBin = await resolvePinnedBun(bunDir);
+    const compiler = bunArchiveForHost(process.platform, process.arch, process.platform === "linux" && musl());
+    const bunBin = await pinnedBun(compiler.archive, compiler.binary, join(bunDir, compiler.binary));
     const sums: string[] = [];
     for (const { target, file } of values.host ? [host()] : TARGETS) {
       const binary = join(out, file);
+      // The runtime inside the binary, from its own checked archive.
+      const archive = bunArchiveForTarget(target);
+      const runtime = await pinnedBun(archive, target.startsWith("bun-windows-") ? "bun.exe" : "bun", join(bunDir, `${target}.runtime`));
       execFileSync(
         bunBin,
-        ["build", "--compile", "--minify", `--target=${target}`, "src/standalone.ts", "--outfile", binary],
+        ["build", "--compile", "--minify", `--target=${target}`, `--compile-executable-path=${runtime}`, "src/standalone.ts", "--outfile", binary],
         { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
       );
       const gzipped = gzipSync(readFileSync(binary), { level: 9 });

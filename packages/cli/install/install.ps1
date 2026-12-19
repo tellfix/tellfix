@@ -9,7 +9,7 @@
 #
 #   $env:TELLFIX_VERSION = "0.3.0"      install that version instead of the newest
 #   $env:TELLFIX_INSTALL_DIR = "<dir>"  install there instead
-#   $env:TELLFIX_REQUIRE_SIGNATURE = "1" fail if cosign is not installed
+#   $env:TELLFIX_REQUIRE_SIGNATURE = "1" install only after cosign checks the signature
 #
 # On macOS or Linux: curl -fsSL https://tellfix.app/install.sh | sh
 
@@ -41,34 +41,47 @@
     Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/$file" -OutFile $download
     Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/SHA256SUMS" -OutFile $sumsPath
 
+    # SHA256SUMS is signed in CI with keyless Sigstore Cosign. With cosign on
+    # this machine, the signature is checked against the release workflow's
+    # identity before SHA256SUMS is trusted. Versions released before signing
+    # (0.5.0 and older) have no signature, and get the checksum check alone.
     $requireSig = $env:TELLFIX_REQUIRE_SIGNATURE -eq '1'
-    $skipSig = (-not $requireSig) -and ($env:TELLFIX_SKIP_SIGNATURE -eq '1')
-    $oidcIssuer = 'https://token.actions.githubusercontent.com'
-    $certIdentity = 'https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main'
-
-    if ($skipSig) {
-      Write-Host 'Note: skipping cryptographic signature verification (TELLFIX_SKIP_SIGNATURE=1).'
-    } else {
-      $cosign = Get-Command cosign -ErrorAction SilentlyContinue
-
-      if ($cosign) {
+    $cosign = Get-Command cosign -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ((-not $requireSig) -and ($env:TELLFIX_SKIP_SIGNATURE -eq '1')) {
+      Write-Host 'Note: not checking the signature (TELLFIX_SKIP_SIGNATURE=1).'
+    } elseif ($cosign) {
+      $bundled = $true
+      try {
         Invoke-WebRequest -UseBasicParsing -Uri "$base/v$version/SHA256SUMS.sigstore.json" -OutFile $bundlePath
+      } catch {
+        $bundled = $false
+      }
+      if ($bundled) {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-          & $cosign.Source verify-blob --bundle $bundlePath --certificate-oidc-issuer $oidcIssuer --certificate-identity $certIdentity $sumsPath 2>$null | Out-Null
+          $cosignOutput = & $cosign.Source verify-blob --bundle $bundlePath `
+            --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' `
+            --certificate-identity 'https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main' `
+            $sumsPath 2>&1 | Out-String
           $sigExit = $LASTEXITCODE
         } finally {
           $ErrorActionPreference = $prevEap
         }
         if ($sigExit -ne 0) {
-          throw 'tellfix install: signature verification failed for SHA256SUMS, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app'
+          [Console]::Error.WriteLine($cosignOutput.Trim())
+          throw "tellfix install: cosign could not verify the signature of tellfix $version (above), so it was not installed. If it keeps happening, email hello@tellfix.app"
         }
+        Write-Host "Verified the signature of tellfix $version with cosign."
       } elseif ($requireSig) {
-        throw 'tellfix install: TELLFIX_REQUIRE_SIGNATURE=1 is set, but cosign is not installed'
+        throw "tellfix install: tellfix $version has no signature to check (TELLFIX_REQUIRE_SIGNATURE=1), so it was not installed"
       } else {
-        Write-Host 'Note: skipping cryptographic signature verification because cosign is not installed. Install cosign and set $env:TELLFIX_REQUIRE_SIGNATURE = "1" to enforce signature verification.'
+        Write-Host "Note: tellfix $version has no signature, so only its checksum is checked."
       }
+    } elseif ($requireSig) {
+      throw 'tellfix install: checking the signature (TELLFIX_REQUIRE_SIGNATURE=1) needs cosign, and this machine does not have it: https://docs.sigstore.dev/cosign/system_config/installation/'
+    } else {
+      Write-Host 'Note: install cosign to have the signature checked as well as the checksum.'
     }
 
     $expected = Get-Content $sumsPath |

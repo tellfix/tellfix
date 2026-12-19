@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { BUN_SHASUMS, BUN_VERSION, bunArchiveForHost, extractFileFromZip, verifySha256 } from "../scripts/binaries.ts";
+import { BUN_SHASUMS, BUN_VERSION, TARGETS, bunArchiveForHost, bunArchiveForTarget, extractFileFromZip, verifySha256 } from "../scripts/binaries.ts";
 
 /** Builds a minimal valid ZIP archive containing a single file (stored or deflated). */
 function makeZip(name: string, content: Buffer, method: 0 | 8): Buffer {
@@ -60,6 +60,23 @@ describe("binaries.ts pinned Bun compiler", () => {
     expect(bunArchiveForHost("darwin", "arm64", false)).toEqual({ archive: "bun-darwin-aarch64.zip", binary: "bun" });
     expect(bunArchiveForHost("darwin", "x64", false)).toEqual({ archive: "bun-darwin-x64-baseline.zip", binary: "bun" });
     expect(bunArchiveForHost("win32", "x64", false)).toEqual({ archive: "bun-windows-x64-baseline.zip", binary: "bun.exe" });
+  });
+
+  it("takes the runtime inside every build from a pinned, checked archive", () => {
+    // Passed to bun build as --compile-executable-path: without one, Bun
+    // downloads a cross-compile target's runtime itself, unchecked.
+    expect(TARGETS.map(({ target }) => [target, bunArchiveForTarget(target)])).toEqual([
+      ["bun-darwin-arm64", "bun-darwin-aarch64.zip"],
+      ["bun-darwin-x64-baseline", "bun-darwin-x64-baseline.zip"],
+      ["bun-linux-x64-baseline", "bun-linux-x64-baseline.zip"],
+      ["bun-linux-arm64", "bun-linux-aarch64.zip"],
+      ["bun-linux-x64-musl-baseline", "bun-linux-x64-musl-baseline.zip"],
+      ["bun-linux-arm64-musl", "bun-linux-aarch64-musl.zip"],
+      ["bun-windows-x64-baseline", "bun-windows-x64-baseline.zip"],
+    ]);
+    const source = readFileSync(join(import.meta.dirname, "../scripts/binaries.ts"), "utf8");
+    expect(source).toContain("--compile-executable-path=");
+    expect(() => bunArchiveForTarget("bun-freebsd-x64")).toThrow(/Unsupported build target/);
   });
 
   it("verifies exact SHA-256 digests and throws on mismatch", () => {

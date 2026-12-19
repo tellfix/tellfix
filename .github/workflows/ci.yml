@@ -599,11 +599,19 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      # Signed, then checked the way install.sh and install.ps1 check it, with
+      # the identity they expect: a signature they would refuse never ships.
+      # Either step failing stops the release before anything is uploaded.
       - name: Sign SHA256SUMS with keyless Sigstore Cosign
         if: steps.build.outputs.released == 'true'
         run: |
           cosign sign-blob --yes \
             --bundle packages/cli/dist-bin/SHA256SUMS.sigstore.json \
+            packages/cli/dist-bin/SHA256SUMS
+          cosign verify-blob \
+            --bundle packages/cli/dist-bin/SHA256SUMS.sigstore.json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/tellfix/tellfix/.github/workflows/ci.yml@refs/heads/main \
             packages/cli/dist-bin/SHA256SUMS
       - name: Upload signed release and move /cli/latest
         if: steps.build.outputs.released == 'true'
@@ -612,10 +620,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
       - name: Check the release
+        env:
+          RELEASED: ${{ steps.build.outputs.released }}
         run: |
           version=$(node -p "require('./packages/cli/package.json').version")
           curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --output /dev/null "https://tellfix.app/cli/v$version/SHA256SUMS"
-          curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --output /dev/null "https://tellfix.app/cli/v$version/SHA256SUMS.sigstore.json"
+          # Its signature, when this run uploaded it: 0.5.0 and older have none.
+          if [ "$RELEASED" = true ]; then
+            curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors --output /dev/null "https://tellfix.app/cli/v$version/SHA256SUMS.sigstore.json"
+          fi
           # latest names this version, or a newer one when this run is a rerun of an old release
           latest="$(curl --fail --silent --show-error "https://tellfix.app/cli/latest?run=$GITHUB_RUN_ID")"
           test "$(printf '%s\n%s\n' "$version" "$latest" | sort -V | tail -n 1)" = "$latest"
