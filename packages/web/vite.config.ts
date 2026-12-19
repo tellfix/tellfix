@@ -37,6 +37,8 @@ export default defineConfig({
         core: here("./src/core.ts"),
         ui: here("./src/ui.ts"),
         markup: here("./src/markup.ts"),
+        build: here("./src/build.ts"),
+        "names-loader": here("./src/names-loader.ts"),
       },
       formats: ["es"],
       fileName: (_format, name) => `${name}.js`,

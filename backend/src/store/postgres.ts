@@ -593,6 +593,13 @@ export function createPostgresStore(db: DB): FullStore {
       async attach(issueId, featureId) {
         await db.update(issues).set({ featureId }).where(eq(issues.id, issueId));
       },
+      async attachMany(issueIds, featureId) {
+        if (issueIds.length === 0) return;
+        await db
+          .update(issues)
+          .set({ featureId })
+          .where(inArray(issues.id, [...new Set(issueIds)]));
+      },
     },
 
     integrations: {

@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Camera, Copy, Mic, Play, Search, Video } from "lucide-react";
-import type { Issue, IssueTriagePatch } from "@tellfix/shared";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Camera, ChevronDown, Copy, Mic, Play, Search, Video } from "lucide-react";
+import { toast } from "sonner";
+import type { Issue, IssuePriority, IssueTriagePatch } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
@@ -11,6 +12,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
@@ -27,7 +29,25 @@ import {
   type ReportFilterKey,
   shownFilters,
 } from "../lib/issue";
-import { priorityLabel, statusLabel, TRIAGE_TABS, byPriority, defaultTab, type TriageTabKey } from "../lib/triage";
+import {
+  parseHide,
+  parsePriorities,
+  parseReportsParams,
+  priorityFilterLabel,
+  updateReportsParams,
+} from "../lib/reports-params";
+import {
+  byPriority,
+  chunkIds,
+  defaultTab,
+  describeBulkPatch,
+  groupUndoPatches,
+  PRIORITIES,
+  priorityLabel,
+  statusLabel,
+  TRIAGE_TABS,
+  type TriageTabKey,
+} from "../lib/triage";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
@@ -59,6 +79,7 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_PRIORITIES: ReadonlySet<IssuePriority> = new Set();
 
 function splitByToday(issues: readonly Issue[]): { today: Issue[]; earlier: Issue[] } {
   const now = new Date();
@@ -232,11 +253,12 @@ const ReportListItem = memo(function ReportListItem({
   projectLabel?: string;
   isSelected: boolean;
   anySelected: boolean;
-  onToggle?: (id: string) => void;
+  onToggle?: (id: string, shiftKey?: boolean) => void;
   locked: boolean;
   queue: Queue;
   onOpen: (id: string) => void;
 }) {
+  const shiftRef = useRef(false);
   return (
     <li
       data-issue={issue.id}
@@ -262,7 +284,14 @@ const ReportListItem = memo(function ReportListItem({
             type="checkbox"
             checked={isSelected}
             disabled={locked}
-            onChange={() => onToggle(issue.id)}
+            onClick={(e) => {
+              if (e.shiftKey) shiftRef.current = true;
+            }}
+            onChange={() => {
+              const shift = shiftRef.current;
+              shiftRef.current = false;
+              onToggle(issue.id, shift);
+            }}
             aria-label={`Select "${title}"`}
             className={cn(
               "size-3.5 accent-current",
@@ -307,7 +336,7 @@ function ReportList({
   projectNames?: Map<string, string>;
   selected: ReadonlySet<string>;
   /** Absent when the backend has no triage: nothing to select rows for. */
-  onToggle?: (id: string) => void;
+  onToggle?: (id: string, shiftKey?: boolean) => void;
   /** A bulk change is out: the ticks it applies to stay as they are. */
   locked?: boolean;
 }) {
@@ -337,6 +366,60 @@ function ReportList({
   );
 }
 
+/** How long typing rests before the search lands in `?q=`. */
+const QUERY_WRITE_MS = 300;
+
+/**
+ * The search box's text. Typing goes to local state, so the input never waits
+ * on the router (whose updates are transitions, which can't control an input),
+ * and reaches `?q=` once typing rests (Safari throttles replaceState). A `?q=`
+ * that changes from elsewhere - Back, a link - replaces the text.
+ */
+function useSearchText(urlQuery: string, write: (q: string) => void): [string, (q: string) => void, () => void] {
+  const [text, setText] = useState(urlQuery);
+  const written = useRef(urlQuery);
+  const pending = useRef<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (urlQuery === written.current) return;
+    written.current = urlQuery;
+    pending.current = null;
+    clearTimeout(timer.current);
+    setText(urlQuery);
+  }, [urlQuery]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    const next = pending.current;
+    pending.current = null;
+    if (next === null || next === written.current) return;
+    written.current = next;
+    write(next);
+  }, [write]);
+  const change = useCallback(
+    (next: string) => {
+      setText(next);
+      pending.current = next;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, QUERY_WRITE_MS);
+    },
+    [flush],
+  );
+  return [text, change, flush];
+}
+
+/**
+ * Reports a bulk Undo put back, for every list on screen: the Undo toast
+ * outlives the list it came from, and the list may have been read again since.
+ */
+const restoredListeners = new Set<(restored: ReadonlyMap<string, Issue>) => void>();
+
+function announceRestored(restored: ReadonlyMap<string, Issue>) {
+  if (restored.size === 0) return;
+  for (const id of restored.keys()) forgetIssue(id);
+  for (const listener of restoredListeners) listener(restored);
+}
+
 export function Reports() {
   const { project, projects } = useProject();
   const { has } = useModules();
@@ -344,24 +427,30 @@ export function Reports() {
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
   const featuresOn = has("features");
-  const [pickedFilter, setFilter] = useState<ReportFilterKey>("all");
-  // Both keyed by scope, so another project starts on its default tab with
-  // nothing ticked. No tab picked yet means it follows the data (defaultTab).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
+  const pickedFilter = params.filter;
+  // the sort control sits in the triage row: without it, a shared ?sort= can't be undone
+  const sort = triageOn ? params.sort : "newest";
+  // Sets keyed on their raw text, so a change to ?q= doesn't refilter by project and priority
+  const rawHide = searchParams.get("hide");
+  const rawPriority = searchParams.get("priority");
+  const hiddenProjects = useMemo(() => parseHide(rawHide), [rawHide]);
+  const urlPriorities = useMemo(() => parsePriorities(rawPriority), [rawPriority]);
+  const activePriorities = triageOn ? urlPriorities : EMPTY_PRIORITIES;
   const location = useLocation();
-  // a report sent back here names the tab it was opened from
-  const [picked, setPicked] = useState<{ scope: string; tab: TriageTabKey } | null>(() => {
-    const tab = readTab(location.state);
-    return tab ? { scope: project?.id ?? ALL_PROJECTS, tab } : null;
-  });
+  const stateTab = readTab(location.state);
+  // A filter change keeps the history entry's state: the tab a report was
+  // opened from stays picked when there is no ?tab= to say so.
+  const stateRef = useRef<unknown>(location.state);
+  useEffect(() => {
+    stateRef.current = location.state;
+  }, [location.state]);
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
-  const [sort, setSort] = useState<"newest" | "priority">("newest");
   // keyed by scope too: another project doesn't inherit this one's error
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(
     null,
   );
-  const [query, setQuery] = useState("");
-  // all-projects view: ids unticked in the Projects dropdown
-  const [hiddenProjects, setHiddenProjects] = useState<ReadonlySet<string>>(new Set());
   // keyed by scope so switching projects reads as loading, not stale data
   // `reading` while older pages are still on their way; `read` names the read
   // the list came from
@@ -376,6 +465,48 @@ export function Reports() {
   const scope = project?.id ?? ALL_PROJECTS;
   const shortcutMode = useShortcutMode();
   const searchShortcutHint = formatShortcutHint("/", shortcutMode);
+  const anchorRef = useRef<string | null>(null);
+  const visibleIdsRef = useRef<string[]>([]);
+  const hasSelectionRef = useRef(false);
+  const bulkBusyRef = useRef(false);
+  const editParams = useCallback(
+    (edit: (prev: URLSearchParams) => URLSearchParams) => {
+      setSearchParams(edit, { replace: true, state: stateRef.current });
+    },
+    [setSearchParams],
+  );
+  const updateParams = useCallback(
+    (patch: Parameters<typeof updateReportsParams>[1]) => editParams((prev) => updateReportsParams(prev, patch)),
+    [editParams],
+  );
+  const setFilter = useCallback((next: ReportFilterKey) => updateParams({ filter: next }), [updateParams]);
+  const setTab = useCallback((next: TriageTabKey) => updateParams({ tab: next }), [updateParams]);
+  const setSort = useCallback((next: "newest" | "priority") => updateParams({ sort: next }), [updateParams]);
+  const writeQuery = useCallback((next: string) => updateParams({ q: next }), [updateParams]);
+  const [query, setQuery, flushQuery] = useSearchText(params.q, writeQuery);
+  const togglePriority = useCallback(
+    (priority: IssuePriority, checked: boolean) => {
+      editParams((prev) => {
+        const next = new Set(parseReportsParams(prev).priorities);
+        if (checked) next.add(priority);
+        else next.delete(priority);
+        return updateReportsParams(prev, { priorities: next });
+      });
+    },
+    [editParams],
+  );
+  const clearPriorities = useCallback(() => updateParams({ priorities: EMPTY_PRIORITIES }), [updateParams]);
+  const toggleHiddenProject = useCallback(
+    (projectId: string, visible: boolean) => {
+      editParams((prev) => {
+        const next = new Set(parseReportsParams(prev).hide);
+        if (visible) next.delete(projectId);
+        else next.add(projectId);
+        return updateReportsParams(prev, { hide: next });
+      });
+    },
+    [editParams],
+  );
   const lists = useRef<HTMLDivElement>(null);
   // "/" goes to search, as in most tools that have one; Escape leaves it
   const search = useRef<HTMLInputElement>(null);
@@ -407,9 +538,24 @@ export function Reports() {
   const navigate = useNavigate();
 
   // J/K move through the rows, as on a report; Enter opens one (it's a link);
-  // X ticks it. No animation: these are keys, pressed many times a day.
+  // X ticks it; Escape clears active ticks. No animation: these are keys, pressed many times a day.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (
+          notForShortcuts(e) ||
+          document.querySelector('[role="menu"], [role="listbox"]') !== null ||
+          !hasSelectionRef.current ||
+          bulkBusyRef.current
+        ) {
+          return;
+        }
+        e.preventDefault();
+        anchorRef.current = null;
+        setTicks({ scope, ids: new Set() });
+        setBulk((prev) => (prev?.busy ? prev : null));
+        return;
+      }
       const box = lists.current;
       const key = shortcutKey(e);
       if (!box || notForShortcuts(e) || (key !== "j" && key !== "k" && key !== "x")) return;
@@ -430,7 +576,7 @@ export function Reports() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     let cancelled = false;
@@ -515,8 +661,8 @@ export function Reports() {
     [issues, hidden],
   );
   const activeTab = useMemo<TriageTabKey>(
-    () => (!triageOn ? "all" : picked?.scope === scope ? picked.tab : defaultTab(scoped ?? [])),
-    [triageOn, picked, scope, scoped],
+    () => (!triageOn ? "all" : params.tab ?? stateTab ?? defaultTab(scoped ?? [])),
+    [triageOn, params.tab, stateTab, scoped],
   );
   const tabDef = useMemo(
     () => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0],
@@ -536,32 +682,48 @@ export function Reports() {
     }
     return counts;
   }, [scoped]);
-  const filterCounts = useMemo(() => {
-    const counts: Record<ReportFilterKey, number> = { all: 0, replay: 0, video: 0, errors: 0, crash: 0 };
+  const priorityCounts = useMemo(() => {
+    const counts: Record<IssuePriority, number> = { urgent: 0, high: 0, medium: 0, low: 0, none: 0 };
     if (!tabIssues) return counts;
     for (const issue of tabIssues) {
+      counts[issue.priority] += 1;
+    }
+    return counts;
+  }, [tabIssues]);
+  const priorityIssues = useMemo(
+    () =>
+      !tabIssues || activePriorities.size === 0
+        ? tabIssues
+        : tabIssues.filter((issue) => activePriorities.has(issue.priority)),
+    [tabIssues, activePriorities],
+  );
+  const filterCounts = useMemo(() => {
+    const counts: Record<ReportFilterKey, number> = { all: 0, replay: 0, video: 0, errors: 0, crash: 0 };
+    if (!priorityIssues) return counts;
+    for (const issue of priorityIssues) {
       for (const { key, match } of REPORT_FILTERS) {
         if (match(issue)) counts[key] += 1;
       }
     }
     return counts;
-  }, [tabIssues]);
+  }, [priorityIssues]);
   const filtered = useMemo(() => {
-    if (!tabIssues) return null;
+    if (!priorityIssues) return null;
     const q = query.trim().toLowerCase();
-    if (!q && active.key === "all") return tabIssues;
+    if (!q && active.key === "all") return priorityIssues;
     const { match: matchesFilter } = active;
-    return tabIssues.filter((issue) => {
+    return priorityIssues.filter((issue) => {
       if (!matchesFilter(issue)) return false;
       if (!q) return true;
       const indexed = issueIndex.get(issue.id);
       return indexed ? indexed.searchHaystack.includes(q) : matchesIssue(issue, q);
     });
-  }, [tabIssues, active, query, issueIndex]);
+  }, [priorityIssues, active, query, issueIndex]);
   const visible = useMemo(
     () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
     [filtered, sort],
   );
+  const visibleIds = useMemo(() => visible?.map((i) => i.id) ?? [], [visible]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
       return { today: [] as Issue[], earlier: [] as Issue[] };
@@ -576,41 +738,89 @@ export function Reports() {
     () => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [],
     [visible, selected],
   );
+  useEffect(() => {
+    visibleIdsRef.current = visibleIds;
+    hasSelectionRef.current = ticked.length > 0;
+    bulkBusyRef.current = bulk.busy;
+  }, [visibleIds, ticked.length, bulk.busy]);
+  useEffect(() => {
+    anchorRef.current = null;
+  }, [scope]);
+  useEffect(() => {
+    const onRestored = (restored: ReadonlyMap<string, Issue>) =>
+      setResult((prev) =>
+        prev?.issues ? { ...prev, issues: prev.issues.map((i) => restored.get(i.id) ?? i) } : prev,
+      );
+    restoredListeners.add(onRestored);
+    return () => {
+      restoredListeners.delete(onRestored);
+    };
+  }, []);
+  const currentUrl = `${location.pathname}${location.search}`;
   // what a report opened from here steps through: this list, in this order
   const queue = useMemo<Queue>(
     () => ({
       items: (visible ?? []).map(({ id, projectId }) => ({ id, projectId })),
-      back: location.pathname,
+      back: currentUrl,
       ...(triageOn && { tab: activeTab }),
     }),
-    [visible, location.pathname, triageOn, activeTab],
+    [visible, currentUrl, triageOn, activeTab],
   );
   const noteOpened = useCallback(
     (id: string) => {
-      void navigate(location.pathname, { replace: true, state: { tab: activeTab, from: id } });
+      void navigate(currentUrl, { replace: true, state: { tab: activeTab, from: id } });
     },
-    [navigate, location.pathname, activeTab],
+    [navigate, currentUrl, activeTab],
   );
   const setSelected = useCallback(
     (ids: ReadonlySet<string>) => {
+      if (ids.size === 0) anchorRef.current = null;
       setTicks({ scope, ids });
       // the error was about the last change to a selection that is now another
       setBulk((prev) => (prev?.busy ? prev : null));
     },
     [scope],
   );
+  const selectAll = useCallback(() => {
+    if (bulkBusyRef.current) return;
+    setSelected(new Set(visibleIdsRef.current));
+  }, [setSelected]);
   const toggle = useCallback(
-    (id: string) => {
-      if (bulk.busy) return;
+    (id: string, shiftKey = false) => {
+      if (bulkBusyRef.current) return;
       setTicks((prev) => {
-        const next = new Set(prev?.scope === scope ? prev.ids : EMPTY_SET);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+        const prevIds = prev?.scope === scope ? prev.ids : EMPTY_SET;
+        const next = new Set(prevIds);
+        const nextChecked = !prevIds.has(id);
+        const ids = visibleIdsRef.current;
+        const anchor = anchorRef.current;
+        if (shiftKey && anchor) {
+          const a = ids.indexOf(anchor);
+          const b = ids.indexOf(id);
+          if (a !== -1 && b !== -1) {
+            const [start, end] = a < b ? [a, b] : [b, a];
+            for (let i = start; i <= end; i += 1) {
+              const rowId = ids[i];
+              if (!rowId) continue;
+              if (nextChecked) next.add(rowId);
+              else next.delete(rowId);
+            }
+          } else if (nextChecked) {
+            next.add(id);
+          } else {
+            next.delete(id);
+          }
+        } else if (nextChecked) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
+        anchorRef.current = id;
         return { scope, ids: next };
       });
       setBulk((prev) => (prev?.busy ? prev : null));
     },
-    [bulk.busy, scope],
+    [scope],
   );
 
   if (error) {
@@ -658,20 +868,82 @@ export function Reports() {
   }
 
   async function applyBulk(patch: IssueTriagePatch) {
-    if (bulk.busy) return;
-    setBulk({ scope, busy: true, error: null });
-    try {
-      const updated = new Map((await api.triageIssues(ticked, patch)).map((i) => [i.id, i]));
+    if (bulk.busy || ticked.length === 0) return;
+    const applyScope = scope;
+    const targetIds = [...ticked];
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    const snapshots = targetIds.flatMap((id) => {
+      const item = issueById.get(id);
+      if (!item) return [];
+      return [
+        {
+          id,
+          before: {
+            status: item.status,
+            priority: item.priority,
+            closeReason: item.closeReason,
+            duplicateOf: item.duplicateOf,
+          },
+        },
+      ];
+    });
+    setBulk({ scope: applyScope, busy: true, error: null });
+    // Sent 100 at a time; the batches that land show, even when a later one fails.
+    const updated = new Map<string, Issue>();
+    const showUpdated = () => {
       // a report fetched ahead must not open as it was
-      for (const id of ticked) forgetIssue(id);
+      for (const id of updated.keys()) forgetIssue(id);
       setResult((prev) =>
-        prev?.issues ? { ...prev, issues: prev.issues.map((i) => updated.get(i.id) ?? i) } : prev,
+        prev?.scope === applyScope && prev.issues
+          ? { ...prev, issues: prev.issues.map((i) => updated.get(i.id) ?? i) }
+          : prev,
       );
-      setTicks({ scope, ids: new Set() });
-      setBulk(null);
+    };
+    try {
+      for (const chunk of chunkIds(targetIds)) {
+        for (const item of await api.triageIssues(chunk, patch)) {
+          updated.set(item.id, item);
+        }
+      }
     } catch (e) {
-      setBulk({ scope, busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+      showUpdated();
+      setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+      return;
     }
+    for (const id of targetIds) forgetIssue(id);
+    showUpdated();
+    anchorRef.current = null;
+    setTicks({ scope: applyScope, ids: new Set() });
+    setBulk(null);
+
+    // Puts back each report's own status, priority and close reason, as they
+    // were before this change, on whatever list is on screen by then.
+    let undoing = false;
+    const undo = async () => {
+      if (undoing) return;
+      undoing = true;
+      const restored = new Map<string, Issue>();
+      try {
+        for (const group of groupUndoPatches(snapshots, patch)) {
+          for (const item of await api.triageIssues(group.ids, group.patch)) {
+            restored.set(item.id, item);
+          }
+        }
+      } catch (e) {
+        if (!isAuthRedirect(e)) {
+          toast.error("Couldn't undo", {
+            description: (e as Error).message,
+            action: { label: "Retry", onClick: () => void undo() },
+          });
+        }
+      } finally {
+        undoing = false;
+        announceRestored(restored);
+      }
+    };
+    toast(describeBulkPatch(targetIds.length, patch), {
+      action: { label: "Undo", onClick: () => void undo() },
+    });
   }
 
   return (
@@ -693,7 +965,11 @@ export function Reports() {
                 ref={search}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+                onBlur={flushQuery}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") flushQuery();
+                  if (e.key === "Escape") e.currentTarget.blur();
+                }}
                 placeholder="Search title, reporter, or page…"
                 aria-label="Search reports"
                 aria-keyshortcuts={formatAriaKeyShortcuts("/", shortcutMode)}
@@ -741,14 +1017,7 @@ export function Reports() {
                       <DropdownMenuCheckboxItem
                         key={p.id}
                         checked={!hiddenProjects.has(p.id)}
-                        onCheckedChange={(checked) =>
-                          setHiddenProjects((prev) => {
-                            const next = new Set(prev);
-                            if (checked === true) next.delete(p.id);
-                            else next.add(p.id);
-                            return next;
-                          })
-                        }
+                        onCheckedChange={(checked) => toggleHiddenProject(p.id, checked === true)}
                         // keep the menu open while ticking several projects
                         onSelect={(e) => e.preventDefault()}
                       >
@@ -768,7 +1037,7 @@ export function Reports() {
               <button
                 key={t.key}
                 type="button"
-                onClick={() => setPicked({ scope, tab: t.key })}
+                onClick={() => setTab(t.key)}
                 aria-pressed={activeTab === t.key}
                 className={cn(
                   "border-b-2 px-3 py-2 text-sm",
@@ -780,20 +1049,59 @@ export function Reports() {
                 {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
               </button>
             ))}
-            <label className="ml-auto flex items-center gap-1.5 pb-1 text-xs text-muted">
-              Sort
-              <Select
-                aria-label="Sort"
-                value={sort}
-                onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
-                align="end"
-                className="gap-1 rounded-md px-1 py-0.5 text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
-                options={[
-                  { value: "newest", label: "Newest" },
-                  { value: "priority", label: "Priority" },
-                ]}
-              />
-            </label>
+            <div className="ml-auto flex items-center gap-2 pb-1">
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  className={cn(
+                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus",
+                    activePriorities.size > 0
+                      ? "bg-interactive-hover text-emphasis"
+                      : "text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",
+                  )}
+                >
+                  <span>{priorityFilterLabel(activePriorities)}</span>
+                  <ChevronDown className="size-3 text-muted" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-48">
+                  {PRIORITIES.map((p) => (
+                    <DropdownMenuCheckboxItem
+                      key={p.value}
+                      checked={activePriorities.has(p.value)}
+                      onCheckedChange={(checked) => togglePriority(p.value, checked === true)}
+                      onSelect={(e) => e.preventDefault()}
+                    >
+                      <PriorityIcon priority={p.value} />
+                      <span>{p.label}</span>
+                      <span className="ml-auto pl-3 text-xs tabular-nums text-muted">
+                        {priorityCounts[p.value]}
+                      </span>
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                  {activePriorities.size > 0 && (
+                    <DropdownMenuItem
+                      onSelect={() => clearPriorities()}
+                      className="mt-1 text-xs text-muted"
+                    >
+                      Clear priorities
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <label className="flex items-center gap-1.5 text-xs text-muted">
+                Sort
+                <Select
+                  aria-label="Sort"
+                  value={sort}
+                  onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
+                  align="end"
+                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "newest", label: "Newest" },
+                    { value: "priority", label: "Priority" },
+                  ]}
+                />
+              </label>
+            </div>
           </div>
         )}
 
@@ -824,9 +1132,9 @@ export function Reports() {
                 ? "No projects ticked - pick some in the Projects filter."
                 : query.trim()
                   ? `No reports match "${query.trim()}".`
-                  : activeTab === "inbox" && filter === "all"
+                  : activeTab === "inbox" && filter === "all" && activePriorities.size === 0
                     ? "Inbox zero. New reports land here until someone triages them."
-                    : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
+                    : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
             </p>
           )}
         </div>
@@ -834,9 +1142,11 @@ export function Reports() {
       {triageOn && (
         <BulkBar
           count={ticked.length}
+          total={visible?.length ?? 0}
           busy={bulk.busy}
           error={bulk.error}
           onApply={(patch) => void applyBulk(patch)}
+          onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}
         />
