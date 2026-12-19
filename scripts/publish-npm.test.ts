@@ -1,7 +1,18 @@
 // scripts/publish-npm.mjs: what it publishes, and when. Run with `pnpm test:repo`.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { PACKAGES, entryPoints, isPublished, pack, packProblems } from "./publish-npm.mjs";
+import {
+  PACKAGES,
+  checkoutRefusal,
+  distTag,
+  entryPoints,
+  isPublished,
+  pack,
+  packProblems,
+  pending,
+  waitUntilListed,
+} from "./publish-npm.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
@@ -32,6 +43,47 @@ describe("whether a version is on npm", () => {
   it("stops on any other failure rather than publish blind", () => {
     const npm = fakeNpm(1, "", "npm error code ECONNREFUSED\n");
     expect(() => isPublished("@tellfix/web", "0.5.1", npm.run)).toThrow(/Could not tell whether @tellfix\/web@0\.5\.1/);
+    expect(() => pending(npm.run)).toThrow(/Could not tell whether/);
+  });
+
+  it("lists the packages whose version npm doesn't have", () => {
+    const run = (args: string[]) =>
+      args[1]?.startsWith("@tellfix/cli@")
+        ? { status: 1, stdout: "", stderr: "npm error code E404\n" }
+        : { status: 0, stdout: "0.5.0\n", stderr: "" };
+    expect(pending(run)).toEqual(["packages/cli"]);
+    expect(pending(fakeNpm(0, "0.5.0\n").run)).toEqual([]);
+  });
+
+  it("after a publish, waits for npm to list it and rides out registry errors", () => {
+    let calls = 0;
+    const flaky = () => {
+      calls++;
+      if (calls === 1) return { status: 1, stdout: "", stderr: "npm error code ECONNRESET\n" };
+      if (calls === 2) return { status: 1, stdout: "", stderr: "npm error code E404\n" };
+      return { status: 0, stdout: "0.5.1\n", stderr: "" };
+    };
+    expect(waitUntilListed("@tellfix/web", "0.5.1", { run: flaky, delayMs: 1 })).toBe(true);
+    expect(calls).toBe(3);
+    const never = fakeNpm(1, "", "npm error code E404\n");
+    expect(waitUntilListed("@tellfix/web", "0.5.1", { run: never.run, attempts: 3, delayMs: 1 })).toBe(false);
+    expect(never.calls).toHaveLength(3);
+  });
+});
+
+describe("how a version goes out", () => {
+  it("sends a pre-release out as next, never as latest", () => {
+    expect(distTag("0.5.1")).toBe("latest");
+    expect(distTag("0.6.0-beta.1")).toBe("next");
+  });
+
+  it("publishes by hand only from a clean checkout of origin/main", () => {
+    const clean = { status: "", branch: "main", head: "abc", main: "abc" };
+    expect(checkoutRefusal(clean)).toBeNull();
+    expect(checkoutRefusal({ ...clean, status: " M packages/web/src/index.ts" })).toMatch(/working tree has changes/);
+    expect(checkoutRefusal({ ...clean, branch: "feat/x" })).toMatch(/On feat\/x, not main/);
+    expect(checkoutRefusal({ ...clean, branch: "" })).toMatch(/detached HEAD/);
+    expect(checkoutRefusal({ ...clean, head: "def" })).toMatch(/not at origin\/main/);
   });
 });
 
@@ -64,7 +116,9 @@ describe("what a packed package may hold", () => {
 
   // The real packs, unbuilt: checks the manifests pnpm writes into them.
   it.each(PACKAGES)("packs %s with its dist/ entry points and none of its source", (dir) => {
-    const packed = pack(new URL(dir, ROOT).pathname);
+    const packed = pack(fileURLToPath(new URL(dir, ROOT)));
+    rmSync(packed.out, { recursive: true, force: true });
+    expect(existsSync(packed.tarball)).toBe(false);
     expect(packed.manifest.name).toBe(JSON.parse(read(`${dir}/package.json`)).name);
     expect(entryPoints(packed.manifest).length).toBeGreaterThan(0);
     expect(packProblems(packed.manifest, packed.files, { built: false })).toEqual([]);
@@ -79,19 +133,34 @@ describe("how it is run", () => {
     );
   });
 
-  it("runs in CI on a GitHub-hosted runner, the only kind npm's trusted publishing takes", () => {
-    const ci = read(".github/workflows/ci.yml");
-    const start = ci.indexOf("\n  publish-npm:\n");
+  const ci = read(".github/workflows/ci.yml");
+  /** A job in ci.yml: from its name up to the next job, or the end of the file. */
+  const job = (name: string) => {
+    const start = ci.indexOf(`\n  ${name}:\n`);
     expect(start).toBeGreaterThan(-1);
-    // up to the next job, or the end of the file
-    const job = ci.slice(start + 1);
-    const end = job.slice(1).search(/\n {2}[a-z-]+:\n/);
-    const body = end === -1 ? job : job.slice(0, end + 1);
+    const rest = ci.slice(start + 1);
+    const end = rest.slice(1).search(/\n {2}[a-z-]+:\n/);
+    return end === -1 ? rest : rest.slice(0, end + 1);
+  };
+
+  it("runs in CI on a GitHub-hosted runner, the only kind npm's trusted publishing takes", () => {
+    const body = job("publish-npm");
     expect(body).toContain("runs-on: ubuntu-latest");
     expect(body).toContain("id-token: write");
     expect(body).toContain("name: npm");
     expect(body).toContain("node scripts/publish-npm.mjs");
-    // the OIDC token is this job's alone
-    expect(ci.match(/id-token: write/g)).toHaveLength(1);
+    expect(body).toContain("needs.npm-pending.outputs.pending == 'true'");
+    expect(body).toContain("github.repository == 'tellfix/tellfix'");
+    // the OIDC token is granted per job, never to the whole workflow
+    expect(ci.slice(0, ci.indexOf("\njobs:\n"))).not.toContain("id-token");
+  });
+
+  it("asks npm on every push to main, not only on one that bumps a version", () => {
+    const body = job("npm-pending");
+    expect(body).toContain("github.ref == 'refs/heads/main'");
+    expect(body).toContain("github.event_name != 'pull_request'");
+    expect(body).not.toContain("paths-filter");
+    expect(body).not.toContain("id-token");
+    expect(body).toContain("node scripts/publish-npm.mjs --pending");
   });
 });

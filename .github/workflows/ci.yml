@@ -472,7 +472,6 @@ jobs:
     outputs:
       app: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.app == 'true' }}
       cli: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.cli == 'true' }}
-      npm: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.npm == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - id: filter
@@ -493,14 +492,6 @@ jobs:
             cli:
               - .github/workflows/**
               - packages/cli/**
-            # @tellfix/web and @tellfix/cli on npm: published when a version is
-            # new, which only a change to its package.json makes
-            npm:
-              - .github/workflows/**
-              - packages/web/package.json
-              - packages/cli/package.json
-              - scripts/publish-npm.mjs
-
 
   # Production deploy gate: wait for the four core verification jobs to pass,
   # plus `frameworks` whenever it ran (accepting `skipped` when its files did
@@ -621,18 +612,35 @@ jobs:
     with:
       site: https://tellfix.app
 
+  # Whether npm lacks @tellfix/web's or @tellfix/cli's version, asked on every
+  # push to main rather than only on one that bumps it: a bump whose own run
+  # failed then goes out with the next green run. Cheap, and holds no secret.
+  npm-pending:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'tellfix/tellfix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pending: ${{ steps.pending.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - id: pending
+        run: node scripts/publish-npm.mjs --pending
+
   # @tellfix/web and @tellfix/cli on npm: each one whose version npm doesn't
   # have yet is built, packed by pnpm (which applies publishConfig) and
-  # published (scripts/publish-npm.mjs). A version npm has is left alone.
-  # npm's trusted publishing: npm trusts this job's GitHub OIDC token, for this
-  # workflow file and the `npm` environment, so there is no npm token. It takes
-  # only GitHub-hosted runners. Provenance is not turned on yet. Only this
+  # published with a provenance attestation (scripts/publish-npm.mjs). A
+  # version npm has is left alone. npm's trusted publishing: npm trusts this
+  # job's GitHub OIDC token, for this workflow file and the `npm` environment,
+  # so there is no npm token. It takes only GitHub-hosted runners. Only this
   # repository publishes: a fork's main skips the job.
   publish-npm:
     # After the install test of the web package, when it ran.
-    needs: [checks, test, build, e2e, frameworks, changes]
+    needs: [checks, test, build, e2e, frameworks, npm-pending]
     if: >-
-      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.changes.outputs.npm == 'true'
+      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.npm-pending.outputs.pending == 'true'
       && needs.checks.result == 'success' && needs.test.result == 'success'
       && needs.build.result == 'success' && needs.e2e.result == 'success'
       && needs.frameworks.result != 'failure' }}
@@ -643,7 +651,7 @@ jobs:
       url: https://www.npmjs.com/org/tellfix
     permissions:
       contents: read
-      # the OIDC token npm trades for a one-time publish token; this job's only
+      # the OIDC token npm trades for a one-time publish token, and signs provenance with
       id-token: write
     concurrency:
       group: publish-npm
