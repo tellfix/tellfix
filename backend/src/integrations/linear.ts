@@ -16,7 +16,7 @@ import {
   type SealedCredentials,
 } from "../store/credentials.ts";
 import type { ConnectionRecord, IntegrationStore } from "../store/types.ts";
-import { reportUnreadableToken, sealToken, unreadableToken } from "./tokens.ts";
+import { sealToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Linear: our Linear OAuth app's settings, a
 // connection's tokens (sealed at rest, like Slack's), and a stored destination
@@ -175,18 +175,7 @@ export function issuesOptions(
   };
 }
 
-type PreparedLinearDestination =
-  | { ok: true; config: LinearDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | {
-      ok: false;
-      rejected: boolean;
-      unreadable?: false;
-      status: 422 | 502;
-      error: string;
-      /** The credentials Linear rejected, to mark only while they are the connection's. */
-      credentials?: SealedCredentials | null;
-    };
+type PreparedLinearDestination = PreparedDestination<LinearDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: the team looked
@@ -208,8 +197,7 @@ export async function prepareLinearDestination(
     team = await linearCatalogFor(settings, access.token).team(input.teamId);
   } catch (err) {
     if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(conn, err);
-      return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
+      return unreadableDestination(conn, err);
     }
     if (!(err instanceof LinearApiError)) throw err;
     if (err.status === 404) {

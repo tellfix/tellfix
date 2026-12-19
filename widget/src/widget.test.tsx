@@ -1040,4 +1040,28 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     pressKey(shot, "Escape");
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
+
+  it("cancels an active recording immediately without entering the Finishing screen", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Record")?.click());
+
+    // RecordOverlay is active with elapsed/cap clock and Cancel button
+    expect(shadow()?.textContent).toContain("0:00 / 1:00");
+    const cancelBtn = must(findButton("Cancel recording"), "Cancel recording button");
+
+    // Clicking Cancel discards immediately and returns to Launcher without "Finishing the recording"
+    act(() => cancelBtn.click());
+    expect(shadow()?.textContent).not.toContain("Finishing the recording");
+    expect(findButton("Send feedback")).toBeDefined();
+  });
 });
