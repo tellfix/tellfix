@@ -51,6 +51,25 @@ describe("requestLine", () => {
   it("shows an address it can't read as it came", () => {
     expect(requestLine({ at: T0, method: "GET", url: "not a url", status: 200 }, page)).toBe("GET not a url → 200");
   });
+
+  it("stays compatible with requests carrying opt-in redacted headers and bodies", () => {
+    expect(
+      requestLine(
+        {
+          at: T0,
+          method: "POST",
+          url: "https://shop.test/api/checkout",
+          status: 500,
+          ms: 1_200,
+          requestHeaders: { authorization: "redacted", "content-type": "application/json" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"promoCode":"SAVE20"}',
+          responseBody: '{"error":"Promo validation failed","token":"redacted"}',
+        },
+        page,
+      ),
+    ).toBe("POST /api/checkout → 500 (1.2 s)");
+  });
 });
 
 describe("consoleLine", () => {

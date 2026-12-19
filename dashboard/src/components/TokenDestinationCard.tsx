@@ -73,7 +73,11 @@ export function TokenDestinationCard<P extends TokenDestinationProvider>({
         <div className="flex items-center gap-2">
           {icon}
           <span className="text-sm text-emphasis">{name}</span>
-          <DestinationStatusBadge errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null} active={Boolean(destination)} />
+          <DestinationStatusBadge
+            errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null}
+            active={Boolean(destination)}
+            enabled={destination?.enabled ?? true}
+          />
         </div>
         {connection && (
           <div className="flex items-center gap-1">

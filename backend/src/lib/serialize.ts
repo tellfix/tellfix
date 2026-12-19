@@ -125,6 +125,12 @@ export async function toIssue(
     ...(row.importSource !== null &&
       row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
     ...(deliveryRows && { deliveries: deliveryRows.map(toDelivery) }),
+    ...((row.receiptEmailSentAt || row.resolutionEmailSentAt) && {
+      emails: {
+        ...(row.receiptEmailSentAt && { receiptSentAt: row.receiptEmailSentAt.toISOString() }),
+        ...(row.resolutionEmailSentAt && { resolutionSentAt: row.resolutionEmailSentAt.toISOString() }),
+      },
+    }),
   };
 }
 
@@ -172,6 +178,10 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps,
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
+    emailCapture: row.emailCapture,
+    sendReceiptEmail: row.sendReceiptEmail,
+    sendResolutionEmail: row.sendResolutionEmail,
+    teamAlertEmails: row.teamAlertEmails,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),
@@ -231,6 +241,13 @@ export function toDestination(row: DestinationRow): ProjectDestination {
     ...(autoPaused && { autoPaused: { ...autoPaused, at: autoPaused.at.toISOString() } }),
     createdAt: row.createdAt.toISOString(),
   } as ProjectDestination;
+  // An Azure DevOps hook's secret, sealed or not, stays in the backend.
+  if (out.provider === "azure-devops" && out.config.hook) {
+    return {
+      ...out,
+      config: { ...out.config, hook: out.config.hook.id ? { id: out.config.hook.id } : {} },
+    };
+  }
   // A ClickUp webhook's secret, sealed or not, stays in the backend.
   if (out.provider === "clickup" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };

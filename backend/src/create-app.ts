@@ -33,8 +33,10 @@ import { reviewLinksRoute } from "./routes/review-links.ts";
 import { signInOptions } from "./routes/sign-in-options.ts";
 import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
+import { unsubscribeRoute } from "./routes/unsubscribe.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
+  azureDevopsWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
@@ -88,6 +90,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   app.route("/ingest", ingest);
   // Public signed file links, embedded in external tickets (GitHub issue bodies).
   app.route("/f", publicFiles);
+  // Public signed one-click unsubscribe links for automated reporter emails.
+  app.route("/unsubscribe", unsubscribeRoute);
   // Public marketing waitlist capture - CORS-scoped to the marketing origins.
   if (store.waitlist) app.route("/waitlist", createWaitlistRoute(options.marketingOrigins));
   // Public webhooks - authenticated by signature, not by a session, so they
@@ -95,6 +99,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   if (deps.billing) app.route("/webhooks", dodoWebhook);
   if (store.integrations) {
     app.route("/webhooks", githubWebhook);
+    app.route("/webhooks", azureDevopsWebhook);
     app.route("/webhooks", slackWebhook);
     app.route("/webhooks", jiraWebhook);
     app.route("/webhooks", linearWebhook);

@@ -12,13 +12,20 @@ import type {
   ProjectTag,
   TeamMember,
 } from "@tellfix/shared";
-import { SessionReplay } from "@tellfix/replay";
+import {
+  SessionReplay,
+  type SessionReplayHandle,
+  type SessionReplayMarker,
+  type SessionReplayMeta,
+} from "@tellfix/replay";
 import "@tellfix/replay/styles.css";
+import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
+import { trailCursor, trailTimes } from "../lib/trail";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
@@ -93,22 +100,36 @@ function Shot({ label, url, onZoom }: { label: string; url: string; onZoom: (u: 
   );
 }
 
+/** A move to resolved, told not to email the reporter when "Notify reporter"
+ *  is unticked on a report that has an email. */
+function withNotify(issue: Issue, notifyReporter: boolean, patch: IssueTriagePatch): IssueTriagePatch {
+  const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
+  return patch.status === "resolved" && hasReporterEmail && !notifyReporter
+    ? { ...patch, notifyReporter: false }
+    : patch;
+}
+
 /** The one obvious next triage action, with its shortcut. */
 function TriageBar({
   issue,
   busy,
   error,
+  notifyReporter,
+  onNotifyReporterChange,
   onChange,
   onQuick,
 }: {
   issue: Issue;
   busy: boolean;
   error: string | null;
+  notifyReporter: boolean;
+  onNotifyReporterChange: (next: boolean) => void;
   onChange: (patch: IssueTriagePatch) => void;
   /** Accept and Resolve: the triage decisions, which move on to the next report. */
   onQuick: (patch: IssueTriagePatch) => void;
 }) {
   const done = issue.status === "resolved" || issue.status === "closed";
+  const hasReporterEmail = !!issue.metadata.identity?.email?.trim();
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2">
       {issue.status === "new" && (
@@ -117,9 +138,26 @@ function TriageBar({
         </Button>
       )}
       {!done && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onQuick({ status: "resolved" })}>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={busy}
+          onClick={() => onQuick(withNotify(issue, notifyReporter, { status: "resolved" }))}
+        >
           <Check /> Resolve <kbd className="text-xs text-muted">E</kbd>
         </Button>
+      )}
+      {!done && hasReporterEmail && (
+        <label className="flex cursor-pointer items-center gap-1.5 px-1 text-xs text-muted select-none hover:text-default">
+          <input
+            type="checkbox"
+            checked={notifyReporter}
+            disabled={busy}
+            onChange={(e) => onNotifyReporterChange(e.target.checked)}
+            className="size-3.5 accent-[var(--bg-brand)]"
+          />
+          Notify reporter
+        </label>
       )}
       {done && (
         <Button size="sm" variant="ghost" disabled={busy} onClick={() => onChange({ status: "open" })}>
@@ -206,6 +244,11 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  // Unticking "Notify reporter" holds for this report only: the pane stays
+  // mounted as Resolve moves on, and the next report starts ticked again.
+  const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
+  const notifyReporter = muteReporterFor !== issueId;
+  const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -235,6 +278,74 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   // An app's steps: loaded once per report, not again each time a poll
   // brings a fresh link to the same file.
   const appEvents = useAppEvents(issue?.events);
+
+  const replayRef = useRef<SessionReplayHandle>(null);
+  const [replayState, setReplayState] = useState<{
+    issueId: string;
+    meta: SessionReplayMeta | null;
+    time: number;
+  }>({ issueId, meta: null, time: 0 });
+  const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
+  const replayTime = replayState.issueId === issueId ? replayState.time : 0;
+
+  // Playback reports its clock every frame; the trail only needs to hear when
+  // the clock passes one of its entries, so only that is kept in state.
+  const replayTrailTimes = useMemo(() => (issue ? trailTimes(issue.metadata) : []), [issue]);
+  const handleReplayMeta = useCallback(
+    (meta: SessionReplayMeta) => {
+      setReplayState((prev) => ({
+        issueId,
+        meta,
+        time: trailCursor(replayTrailTimes, meta.startTime, prev.issueId === issueId ? prev.time : 0),
+      }));
+    },
+    [issueId, replayTrailTimes],
+  );
+  const handleReplayTime = useCallback(
+    (time: number) => {
+      setReplayState((prev) => {
+        const meta = prev.issueId === issueId ? prev.meta : null;
+        const next = meta ? trailCursor(replayTrailTimes, meta.startTime, time) : time;
+        if (prev.issueId === issueId && prev.time === next) return prev;
+        return { issueId, meta, time: next };
+      });
+    },
+    [issueId, replayTrailTimes],
+  );
+
+  const replayMarkers = useMemo<SessionReplayMarker[]>(() => {
+    if (!replayMeta || !issue) return [];
+    const meta = issue.metadata;
+    const markers: SessionReplayMarker[] = [];
+    for (const req of meta.requests ?? []) {
+      if (!requestFailed(req)) continue;
+      const at = Math.max(0, Math.min(req.at - replayMeta.startTime, replayMeta.totalTime));
+      const outcome = req.status !== undefined ? String(req.status) : `failed: ${req.failed}`;
+      markers.push({
+        at,
+        label: `${req.method} ${requestAddress(req.url, meta.url)} (${outcome})`,
+        tone: "error",
+      });
+    }
+    for (const entry of meta.console ?? []) {
+      if (entry.level !== "error") continue;
+      const at = Math.max(0, Math.min(entry.at - replayMeta.startTime, replayMeta.totalTime));
+      markers.push({
+        at,
+        label: entry.text.slice(0, 120),
+        tone: "error",
+      });
+    }
+    return markers;
+  }, [issue, replayMeta]);
+
+  const seekReplayTo = useCallback(
+    (atEpochMs: number) => {
+      if (!replayMeta) return;
+      replayRef.current?.seek(Math.max(0, atEpochMs - replayMeta.startTime));
+    },
+    [replayMeta],
+  );
 
   const navigate = useNavigate();
   const state = useLocation().state;
@@ -597,12 +708,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       if (!issue || !triageOn) return;
       if (key === "a" && issue.status === "new") quickTriage({ status: "open" });
       if (key === "e" && issue.status !== "resolved" && issue.status !== "closed") {
-        quickTriage({ status: "resolved" });
+        quickTriage(withNotify(issue, notifyReporter, { status: "resolved" }));
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [issue, triageOn, quickTriage, next, prev, queue, navigate]);
+  }, [issue, triageOn, quickTriage, notifyReporter, next, prev, queue, navigate]);
 
   // Fetched fresh even when the cache painted it: it may have changed since.
   // Gated like the poll, so a change made here in the meantime isn't undone.
@@ -784,6 +895,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             issue={issue}
             busy={triage.busy}
             error={triage.error}
+            notifyReporter={notifyReporter}
+            onNotifyReporterChange={setNotifyReporter}
             onChange={(patch) => void changeTriage(patch)}
             onQuick={quickTriage}
           />
@@ -844,12 +957,16 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Figure label="Session replay" aside={issue.audio ? "with voice" : undefined}>
               <ErrorBoundary resetKey={issue.session.url} fallback={renderReplayFallback}>
                 <SessionReplay
+                  ref={replayRef}
                   url={issue.session.url}
                   audioUrl={issue.audio?.url}
                   vw={m.viewport.width}
                   vh={m.viewport.height}
                   // local storage serves files behind the session cookie
                   credentials="include"
+                  onMeta={handleReplayMeta}
+                  onTimeChange={handleReplayTime}
+                  markers={replayMarkers}
                 />
               </ErrorBoundary>
             </Figure>
@@ -915,7 +1032,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               busy={triage.busy}
               collaborationOn={collaborationOn}
               canManageTags={teamAdmin}
-              onTriage={(patch) => void changeTriage(patch)}
+              onTriage={(patch) => void changeTriage(withNotify(issue, notifyReporter, patch))}
               onProjectTagCreated={(tag) =>
                 setProjectTags((prev) =>
                   [...prev, tag].sort((a, b) => a.name.localeCompare(b.name)),
@@ -953,7 +1070,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             }}
           />
 
-          <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} />
+          <ReporterCard identity={m.identity} fields={m.fields} reviewLink={m.reviewLink} emails={issue.emails} />
 
           {/* status is only set when transcription ran; "done" implies text */}
           {transcript && (
@@ -988,7 +1105,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Meta key={row.label} label={row.label} value={row.value} />
           ))}
 
-          <IssueTrail metadata={m} />
+          <IssueTrail
+            metadata={m}
+            replayStart={replayMeta?.startTime}
+            replayTime={replayMeta ? replayTime : undefined}
+            onSeek={replayMeta ? seekReplayTo : undefined}
+          />
         </aside>
       </div>
 

@@ -208,7 +208,18 @@ function everyField(projectId: string): Complete<NewIssue> {
       consoleErrors: ["TypeError: x is undefined"],
       console: [{ at: 1_700_000_000_000, level: "warn", text: "slow", repeats: 3 }],
       requests: [
-        { at: 1_700_000_000_100, method: "POST", url: "https://api.example.com/save", status: 0, ms: 12.5, failed: "network" },
+        {
+          at: 1_700_000_000_100,
+          method: "POST",
+          url: "https://api.example.com/save",
+          status: 0,
+          ms: 12.5,
+          failed: "network",
+          requestHeaders: { "content-type": "application/json", authorization: "redacted" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"ok":true}',
+          responseBody: '{"error":"failed"}',
+        },
       ],
       identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
       fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],
@@ -1671,6 +1682,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(sent.issueId).toBe(issue.id);
     expect(await store.integrations.findSentDeliveryByExternalId("azure-devops", externalId)).toBeNull();
     expect(await store.integrations.findSentDeliveryByExternalId("github", `${externalId}0`)).toBeNull();
+    // Kept to one destination's when asked: the same id from another is not it.
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, claim.destinationId)).toEqual(sent);
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
   it("swaps refreshed credentials in only over the ones they replace", async () => {

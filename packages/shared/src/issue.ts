@@ -36,6 +36,10 @@ export interface IssueTriagePatch {
    *  pointing there. Null removes the pointer and leaves it closed. Leaving
    *  `closed`, or closing for another reason, removes it too. */
   duplicateOf?: string | null;
+  /** When transitioning to `resolved`, whether to send the automated
+   *  resolution email to the reporter if enabled on the project. Defaults to
+   *  `true`. */
+  notifyReporter?: boolean;
   /** Teammate assigned to this report; null unassigns. */
   assigneeId?: string | null;
   /** Replace the report's governed tags with this exact set of project tag ids. */
@@ -44,6 +48,14 @@ export interface IssueTriagePatch {
   addTagIds?: string[];
   /** Detach these project tag ids (for single or bulk updates). */
   removeTagIds?: string[];
+}
+
+/** Delivery timestamps for automated transactional emails sent to the reporter. */
+export interface IssueEmailStatus {
+  /** ISO 8601 timestamp when the receipt email was sent. */
+  receiptSentAt?: string;
+  /** ISO 8601 timestamp when the resolution email was sent. */
+  resolutionSentAt?: string;
 }
 
 /** Why two reports look like the same problem (`SimilarIssue.reasons`). */
@@ -167,4 +179,6 @@ export interface Issue {
   imported?: IssueImport;
   /** Where this issue was sent (GitHub, ...). Only on the single-issue endpoint. */
   deliveries?: Delivery[];
+  /** Delivery status of automated reporter emails (receipt, resolution). */
+  emails?: IssueEmailStatus;
 }

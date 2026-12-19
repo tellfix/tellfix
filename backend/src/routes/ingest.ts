@@ -16,8 +16,10 @@ import { z } from "zod";
 import { deliverIssue } from "../integrations/dispatch.ts";
 import { embedIssue } from "../lib/embeddings.ts";
 import { cropRegion } from "../lib/crop.ts";
+import { recordProjectInstallSignal } from "../lib/install-status.ts";
+import { sendIngestEmails } from "../lib/lifecycle-emails.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
-import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
+import { checkRateLimit, clientIp, createRateLimit, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
 import type { Storage } from "../storage/types.ts";
@@ -122,10 +124,40 @@ function originAllowed(project: ProjectRecord, origin: string | undefined): bool
   return !origin || project.allowedOrigins.length === 0 || isOriginAllowed(origin, project.allowedOrigins);
 }
 
-/** Whether the host app said who is reporting. */
-function hasIdentity(identity: CapturedMetadata["identity"]): boolean {
-  return !!identity && Object.values(identity).some((value) => typeof value === "string" && value.trim() !== "");
+/** Who a report through a review link is from. A reporter the host app
+ *  identified (by id or name) stays as it said, with the link's email only
+ *  filling a gap. Otherwise the link names them, and its email (the one the
+ *  team made the link for) wins over one typed into the widget. Every other
+ *  field the host sent, such as a phone, is kept. */
+function reviewIdentity(
+  identity: CapturedMetadata["identity"],
+  link: { name: string; email: string | null },
+): NonNullable<CapturedMetadata["identity"]> {
+  const own = identity ?? {};
+  const ownEmail = own.email?.trim();
+  if (hasHostIdentity(own)) {
+    return { ...own, ...(!ownEmail && link.email && { email: link.email }) };
+  }
+  const email = link.email ?? ownEmail;
+  return { ...own, name: link.name, ...(email && { email }) };
 }
+
+/** Whether the host app identified the reporter (id or name, not just a
+ *  widget-captured email). */
+function hasHostIdentity(identity: CapturedMetadata["identity"]): boolean {
+  if (!identity) return false;
+  return (
+    (typeof identity.id === "string" && identity.id.trim() !== "") ||
+    (typeof identity.name === "string" && identity.name.trim() !== "")
+  );
+}
+
+/** Access checks one address may make a minute, per instance: a speed bump
+ *  in memory, since every page view asks once and counting each in the
+ *  database would cost a write per page view. Well above what one office
+ *  behind one address loads; a widget that is turned away shows anyway. */
+export const ACCESS_PER_IP_PER_MINUTE = 300;
+const accessLimit = createRateLimit(ACCESS_PER_IP_PER_MINUTE, 60_000);
 
 // Asked by the widget as it loads: should it show on this page view, and does
 // the review link it came with still work. The body is JSON sent as
@@ -137,6 +169,12 @@ ingest.post(
   bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "Body too large" }, 413) }),
   async (c) => {
   c.header("Cache-Control", "no-store");
+  // No known IP (no proxy header) is everyone at once: it skips the limit.
+  const ip = clientIp(c);
+  if (ip !== "unknown" && accessLimit.limited(ip, Date.now())) {
+    c.header("Retry-After", "60");
+    return c.json({ error: "Too many requests" }, 429);
+  }
   const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
   const parsed = accessSchema.safeParse(raw);
   if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
@@ -145,12 +183,18 @@ ingest.post(
     ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
     : null;
   if (!project) return c.json({ error: "Unknown project key" }, 401);
-  if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
-
   const now = new Date();
+  const originHeader = c.req.header("origin");
+  // Kept for the dashboard's "Verify install" panel, at most once a minute
+  // per project and outcome, and after the response: never on the page's
+  // load path.
+  const allowed = originAllowed(project, originHeader);
+  runInBackground(c, recordProjectInstallSignal(store, project, originHeader, allowed ? "ok" : "origin_blocked", now));
+  if (!allowed) return c.json({ error: "Origin not allowed" }, 403);
+
   const review = await checkReview(store, project, parsed.data.reviewToken, now);
   if (review.link) await touchLink(store, review.link, now);
-  return c.json<WidgetAccess>(widgetAccess(review));
+  return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
   },
 );
 
@@ -229,20 +273,21 @@ ingest.post("/", ingestBodyLimit, async (c) => {
       403,
     );
   }
+  // A reporter email that isn't an address (a host app's "N/A", say) is kept
+  // as sent, never a reason to refuse the report: emails just skip it.
   // A review link's token left in the page address (a widget that didn't
   // take it off) would hand a working link to everyone who reads the report
   // or its tickets: it never gets stored.
   const page: CapturedMetadata = { ...feedback.metadata, url: stripReviewToken(feedback.metadata.url) };
   // The schema already drops a `reviewLink` the widget sent; only a link that
   // works here puts one on the report. A reviewer the host app hasn't
-  // identified is named by their link.
+  // identified is named by their link, and a verified link's email is never
+  // overwritten by an unverified widget-captured email.
   const metadata = review.link
     ? {
         ...page,
         reviewLink: reportReviewLink(review.link),
-        identity: hasIdentity(page.identity)
-          ? page.identity
-          : { name: review.link.name, ...(review.link.email && { email: review.link.email }) },
+        identity: reviewIdentity(page.identity, review.link),
       }
     : page;
 
@@ -469,6 +514,10 @@ export async function acceptReport(
         ]),
       ),
     );
+  }
+
+  if (project.sendReceiptEmail || project.teamAlertEmails.length > 0) {
+    runInBackground(c, sendIngestEmails(deps, project, record));
   }
 
   return { id: issueId, created: true };

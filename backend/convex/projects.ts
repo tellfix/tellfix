@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
-import { nullable } from "./validators.ts";
+import { emailCaptureMode, nullable } from "./validators.ts";
 
 // Store.projects. See src/store/types.ts for the contract.
 
@@ -28,8 +28,12 @@ export const create = serverMutation({
     key: v.string(),
     allowedOrigins: v.array(v.string()),
     allowedApps: v.optional(v.array(v.string())),
+    emailCapture: v.optional(emailCaptureMode),
+    sendReceiptEmail: v.optional(v.boolean()),
+    sendResolutionEmail: v.optional(v.boolean()),
+    teamAlertEmails: v.optional(v.array(v.string())),
   },
-  handler: async (ctx, { allowedApps, ...input }) => {
+  handler: async (ctx, { allowedApps, emailCapture, sendReceiptEmail, sendResolutionEmail, teamAlertEmails, ...input }) => {
     const taken = await ctx.db
       .query("projects")
       .withIndex("by_key", (q) => q.eq("key", input.key))
@@ -38,6 +42,10 @@ export const create = serverMutation({
     const record = {
       ...input,
       allowedApps: allowedApps ?? [],
+      emailCapture: emailCapture ?? ("off" as const),
+      sendReceiptEmail: sendReceiptEmail ?? false,
+      sendResolutionEmail: sendResolutionEmail ?? false,
+      teamAlertEmails: teamAlertEmails ?? [],
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       issueCount: 0,
@@ -77,8 +85,15 @@ export const update = serverMutation({
     allowedApps: v.optional(v.array(v.string())),
     sentryOrg: v.optional(v.union(v.string(), v.null())),
     aiKey: v.optional(nullable(v.string())),
+    emailCapture: v.optional(emailCaptureMode),
+    sendReceiptEmail: v.optional(v.boolean()),
+    sendResolutionEmail: v.optional(v.boolean()),
+    teamAlertEmails: v.optional(v.array(v.string())),
   },
-  handler: async (ctx, { id, name, allowedOrigins, allowedApps, sentryOrg, aiKey }) => {
+  handler: async (
+    ctx,
+    { id, name, allowedOrigins, allowedApps, sentryOrg, aiKey, emailCapture, sendReceiptEmail, sendResolutionEmail, teamAlertEmails },
+  ) => {
     const row = await ctx.db
       .query("projects")
       .withIndex("with_id", (q) => q.eq("id", id))
@@ -90,9 +105,60 @@ export const update = serverMutation({
       ...(allowedApps !== undefined && { allowedApps }),
       ...(sentryOrg !== undefined && { sentryOrg }),
       ...(aiKey !== undefined && { aiKey }),
+      ...(emailCapture !== undefined && { emailCapture }),
+      ...(sendReceiptEmail !== undefined && { sendReceiptEmail }),
+      ...(sendResolutionEmail !== undefined && { sendResolutionEmail }),
+      ...(teamAlertEmails !== undefined && { teamAlertEmails }),
     });
     const updated = await ctx.db.get(row._id);
     return updated && strip(updated);
+  },
+});
+
+export const isEmailUnsubscribed = serverQuery({
+  args: { projectId: v.string(), email: v.string() },
+  handler: async (ctx, { projectId, email }) => {
+    const normalized = email.trim().toLowerCase();
+    const row = await ctx.db
+      .query("emailUnsubscribes")
+      .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", normalized))
+      .unique();
+    return row !== null;
+  },
+});
+
+export const unsubscribeEmail = serverMutation({
+  args: { projectId: v.string(), email: v.string() },
+  handler: async (ctx, { projectId, email }) => {
+    const normalized = email.trim().toLowerCase();
+    const existing = await ctx.db
+      .query("emailUnsubscribes")
+      .withIndex("by_project_email", (q) => q.eq("projectId", projectId).eq("email", normalized))
+      .unique();
+    if (existing) return;
+    await ctx.db.insert("emailUnsubscribes", { projectId, email: normalized, createdAt: Date.now() });
+  },
+});
+
+export const recordInstallSignal = serverMutation({
+  args: {
+    id: v.string(),
+    origin: nullable(v.string()),
+    outcome: v.union(v.literal("ok"), v.literal("origin_blocked")),
+    seenAt: v.number(),
+  },
+  handler: async (ctx, { id, origin, outcome, seenAt }) => {
+    const row = await ctx.db
+      .query("projects")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return;
+    await ctx.db.patch(
+      row._id,
+      outcome === "ok"
+        ? { installOkOrigin: origin, installOkAt: seenAt }
+        : { installBlockedOrigin: origin, installBlockedAt: seenAt },
+    );
   },
 });
 
