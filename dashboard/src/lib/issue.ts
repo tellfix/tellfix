@@ -1,4 +1,4 @@
-import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
+import type { CapturedMetadata, Importance, Issue, IssuePriority } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
 import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
@@ -109,14 +109,21 @@ export function importanceLabel(importance: Importance): string {
   return IMPORTANCE_LABEL[importance];
 }
 
-/** The full list pipeline: project untick (all view) → type filter → search. */
+/** The full list pipeline: project untick (all view) → priority → type filter → search. */
 export function visibleReports(
   issues: Issue[],
-  opts: { filter: ReportFilterKey; query: string; hiddenProjects?: ReadonlySet<string> },
+  opts: {
+    filter: ReportFilterKey;
+    query: string;
+    priorities?: ReadonlySet<IssuePriority>;
+    hiddenProjects?: ReadonlySet<string>;
+  },
 ): Issue[] {
   const active = REPORT_FILTERS.find((f) => f.key === opts.filter) ?? REPORT_FILTERS[0];
+  const priorities = opts.priorities && opts.priorities.size > 0 ? opts.priorities : undefined;
   return issues
     .filter((i) => !opts.hiddenProjects?.has(i.projectId))
+    .filter((i) => !priorities || priorities.has(i.priority))
     .filter(active.match)
     .filter((i) => matchesIssue(i, opts.query));
 }
