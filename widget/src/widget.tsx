@@ -1,9 +1,21 @@
-import { lazy, Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { optInChoice, takeOptInLink } from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
+import { Launcher } from "./components/Launcher.tsx";
+import { LoaderHandoffContext } from "./lib/host-context.ts";
+import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
+import { launcherCss } from "./lib/launcher-css.ts";
 import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
@@ -12,8 +24,9 @@ import type { WidgetComponents } from "./slots.ts";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 
 // The screens and their stylesheet are most of the widget's weight, and most
-// page views never open it. A bundler host gets them as a split chunk; the
-// script-tag build inlines it.
+// page views never open it. A bundler host gets them as a split chunk loaded
+// only when the visitor opens the widget; the floating launcher renders from
+// this wrapper with minimal CSS until then.
 const WidgetUi = lazy(() => import("./widget-ui.tsx"));
 
 export interface TellfixWidgetProps {
@@ -77,11 +90,12 @@ export function TellfixWidget({
   emailCapture,
 }: TellfixWidgetProps) {
   const tellfix = useTellfix();
-  const host = useShadowHost(theme, { id: TELLFIX_HOST_ID });
+  const handoff = useContext(LoaderHandoffContext);
+  const host = useShadowHost(theme, { given: handoff?.host, id: TELLFIX_HOST_ID });
 
   // Opt-in: the launcher waits for the user's remembered choice. Off on the
   // server, so a server render never shows it.
-  const choice = optInChoice(optInScope);
+  const choice = handoff?.optIn ?? optInChoice(optInScope);
   const enabled = useSyncExternalStore(choice.subscribe, choice.isEnabled, optedOutOnServer);
   useEffect(() => {
     if (optIn && optInLink) takeOptInLink(choice);
@@ -99,19 +113,53 @@ export function TellfixWidget({
   }, [optIn, choice, tellfix]);
   const launcher = trigger === "floating" && (!optIn || enabled);
 
-  // Our launcher has to show, so it loads the UI straight away; without one
-  // (`manual`, or opt-in before the user opts in) the UI waits until the host
-  // first opens or starts a capture, and keeps it from then on (the UI's own
-  // state, e.g. a draft, outlives a close).
-  const { isOpen } = useTellfixWidget();
+  // Our floating launcher renders directly from this wrapper with minimal
+  // CSS, so `widget-ui.tsx` (all seven screens and the full stylesheet) is
+  // only fetched when the visitor first opens the widget, and kept from then
+  // on (its draft and state outlive a close). A host's own launcher is
+  // promised the widget's stylesheet (its reset and utility classes), which
+  // only the UI brings, so with one the UI loads straight away as before.
+  const { isOpen, open } = useTellfixWidget();
+  const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
-  if (!wanted && (launcher || isOpen)) setWanted(true);
+  if (!wanted && (isOpen || ownLauncher)) setWanted(true);
+
+  const [moved, setMoved] = useState<Position | null>(loadCorner);
+  const movable = draggable && launcher;
+  const corner = movable ? (moved ?? position) : position;
+  const moveLauncher = useCallback(
+    (to: Position) => {
+      const next = to === position ? null : to;
+      setMoved(next);
+      saveCorner(next);
+    },
+    [position],
+  );
 
   const access = useAccess(tellfix);
 
-  if (!tellfix || !host || !wanted || !access.show) return null;
+  if (!tellfix || !host || !access.show) return null;
+
+  const LauncherButton = components?.Launcher ?? Launcher;
+  const idleLauncher = launcher ? (
+    <>
+      <style>{launcherCss}</style>
+      <LauncherButton
+        position={corner}
+        onClick={open}
+        onMove={movable ? moveLauncher : undefined}
+      />
+    </>
+  ) : null;
+
+  if (!wanted) {
+    if (!idleLauncher) return null;
+    return createPortal(idleLauncher, host.container);
+  }
+
   return createPortal(
-    <Suspense fallback={null}>
+    // a host's own launcher waits for the stylesheet, as it always has
+    <Suspense fallback={ownLauncher ? null : idleLauncher}>
       <WidgetUi
         tellfix={tellfix}
         hostEl={host.element}

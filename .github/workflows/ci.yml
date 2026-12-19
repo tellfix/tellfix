@@ -314,7 +314,7 @@ jobs:
           esac
           docker run --rm --entrypoint sh tellfix-ci-web:test -c '
             set -eu
-            for f in /srv/app/widget.js /srv/app/widget-capture.js /srv/app/index.html; do
+            for f in /srv/app/widget.js /srv/app/widget-app.js /srv/app/widget-capture-screenshot.js /srv/app/widget-capture-record.js /srv/app/widget-capture.js /srv/app/index.html; do
               test -s "$f" || { echo "Missing or empty asset: $f" >&2; exit 1; }
             done
           '

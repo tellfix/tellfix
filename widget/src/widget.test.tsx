@@ -337,6 +337,7 @@ describe("TellfixWidget", () => {
 
     // opting out hides it, and closes the widget the user had open
     act(() => shadow()?.querySelector<HTMLButtonElement>('[aria-label="Send feedback"]')?.click());
+    await uiReady();
     expect(hostSees()).toBe("open");
     act(() => choice.disable());
     expect(hostSees()).toBe("closed");
@@ -411,6 +412,7 @@ describe("TellfixWidget", () => {
     });
     await uiReady();
     act(() => shadow()?.querySelector<HTMLButtonElement>('[aria-label="Send feedback"]')?.click());
+    await uiReady();
     expect(hostSees()).toBe("open");
 
     act(() => shadow()?.querySelector<HTMLButtonElement>('[aria-label="Close"]')?.click());
@@ -839,6 +841,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(launcher);
 
     act(() => launcher.click());
+    await uiReady();
     const closeBtn = must(findButton("Close"), "Close button");
     const lastLink = must(shadow()?.querySelector<HTMLAnchorElement>("a[href]"), "footer link");
     expect(shadow()?.activeElement).toBe(closeBtn);
@@ -881,6 +884,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     // MarkupOverlay is open and focus moved into its toolbar.
     expect(shadow()?.activeElement?.tagName).toBe("BUTTON");
@@ -915,6 +919,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
 
     // Bug flow: MarkupOverlay -> open colour popover -> Escape closes popover only -> Escape closes widget.
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     const colourBtn = must(findButton("Colour"), "Colour button");
     act(() => colourBtn.click());
@@ -967,6 +972,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")?.click());
     const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
     act(() => typeInto(textarea, "Retry focus check"));
@@ -1087,6 +1093,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     const shot = must(findButton("Custom shot"), "Custom shot");
     const close = must(findButton("Custom close"), "Custom close");
     expect(shadow()?.activeElement).toBe(shot);

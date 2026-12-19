@@ -12,9 +12,16 @@ const labels = () =>
   );
 const uiReady = () =>
   act(async () => {
+    await import("./mount.tsx");
     await import("./widget-ui.tsx");
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
+/** Wait, a tick at a time, for the lazily loaded UI to get somewhere. */
+async function until(ok: () => boolean) {
+  for (let i = 0; i < 200 && !ok(); i++) {
+    await act(() => new Promise((resolve) => setTimeout(resolve, 10)));
+  }
+}
 const tag = `<script data-project="pk_embed_opt_in" data-endpoint="http://x/ingest" data-opt-in="on"></script>`;
 
 describe("widget.js with data-opt-in", () => {
@@ -49,7 +56,9 @@ describe("widget.js with data-opt-in", () => {
     expect(labels()).toEqual(["Send feedback"]);
 
     // open, then opt out: the button goes, and the open widget closes
+    // the first open loads the UI bundle (here the module) before it shows
     act(() => window.Tellfix.open());
+    await until(() => labels().includes("Close"));
     expect(labels()).toContain("Close");
     act(() => window.Tellfix.disable());
     expect(window.Tellfix.isEnabled()).toBe(false);

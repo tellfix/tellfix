@@ -91,6 +91,42 @@ describe("IssueTrail", () => {
     expect(sought[0]).toBe(T0 - 3_000);
   });
 
+  it("puts the slow interactions on the trail in time order, with a Slow tab, and seeks on click", () => {
+    const sought: number[] = [];
+    const host = render(
+      {
+        console: [{ at: T0 + 2_000, level: "error", text: "boom" }],
+        slowInteractions: [
+          { at: T0 + 1_000, type: "click", target: "button#pay", ms: 900 },
+          { at: T0 + 3_000, type: "keypress", ms: 240 },
+        ],
+      },
+      { replayStart: T0, replayTime: 0, onSeek: (at) => sought.push(at) },
+    );
+    const rows = () => [...host.querySelectorAll("li")].map((row) => row.textContent);
+    expect(rows()).toEqual(["0:01slowClick on button#pay900 ms", "0:02errorboom", "0:03slowKey press240 ms"]);
+
+    act(() => host.querySelector<HTMLButtonElement>("li button")?.click());
+    expect(sought).toEqual([T0 + 1_000]);
+
+    const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    act(() => tabs.find((t) => t.textContent === "Slow · 2")?.click());
+    expect(rows()).toEqual(["0:01slowClick on button#pay900 ms", "0:03slowKey press240 ms"]);
+  });
+
+  it("says how long before the report a slow interaction was when there is no replay", () => {
+    const host = render(
+      { slowInteractions: [{ at: T0, type: "click", ms: 300 }] },
+      { reportedAt: new Date(T0 + 4_000).toISOString() },
+    );
+    expect([...host.querySelectorAll("li")].map((row) => row.textContent)).toEqual(["slowClick300 ms · 4 s before"]);
+  });
+
+  it("shows no Slow tab for a report without slow interactions", () => {
+    const host = render({ console: [{ at: T0, level: "warn", text: "low" }] });
+    expect(host.textContent).not.toContain("Slow");
+  });
+
   it("filters by keyword search and Errors/Failed tabs", () => {
     const host = render({
       console: [

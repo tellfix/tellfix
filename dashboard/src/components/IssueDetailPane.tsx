@@ -1115,6 +1115,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <IssueTrail
             metadata={m}
+            reportedAt={issue.createdAt}
             replayStart={replayMeta?.startTime}
             replayTime={replayMeta ? replayTime : undefined}
             onSeek={replayMeta ? seekReplayTo : undefined}
