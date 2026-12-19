@@ -14,6 +14,7 @@ import { AsanaDestination } from "../components/AsanaDestination";
 import { NotionDestination } from "../components/NotionDestination";
 import { MondayDestination } from "../components/MondayDestination";
 import { BasecampDestination } from "../components/BasecampDestination";
+import { WrikeDestination } from "../components/WrikeDestination";
 import { GithubDestination } from "../components/GithubDestination";
 import { GitlabDestination } from "../components/GitlabDestination";
 import { JiraDestination } from "../components/JiraDestination";
@@ -348,6 +349,13 @@ export function Settings() {
                 />
                 <BasecampDestination
                   key={`basecamp:${project.id}`}
+                  projectId={project.id}
+                  projectName={project.name}
+                  teamId={project.team.id}
+                  teamName={project.team.name}
+                />
+                <WrikeDestination
+                  key={`wrike:${project.id}`}
                   projectId={project.id}
                   projectName={project.name}
                   teamId={project.team.id}

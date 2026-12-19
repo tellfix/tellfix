@@ -9,6 +9,7 @@ import { retryDueDeliveries } from "../src/integrations/retry.ts";
 import { getStore } from "../src/store/index.ts";
 import { newWebhookKey } from "../src/integrations/asana.ts";
 import { newWebhookKey as newBasecampWebhookKey } from "../src/integrations/basecamp.ts";
+import { wrikeWebhookSecret, wrikeWebhookUrl } from "../src/integrations/wrike.ts";
 import { fakeAsana, sendAsanaEvent, taskCompleted } from "./asana-fake.ts";
 import { fakeBasecamp, sendBasecampEvent, todoEvent } from "./basecamp-fake.ts";
 import { testEnv } from "./env.ts";
@@ -18,6 +19,7 @@ import { fakeMonday, sendMondayEvent, statusChanged } from "./monday-fake.ts";
 import { fakeNotion, propertiesUpdated, sendNotionEvent } from "./notion-fake.ts";
 import { fakeShortcut, sendShortcutEvent, storyMoved } from "./shortcut-fake.ts";
 import { cardMoved, fakeTrello, sendTrelloEvent } from "./trello-fake.ts";
+import { WR_FOLDERS, WR_STATUS, fakeWrike, sendWrikeEvents, statusEvent } from "./wrike-fake.ts";
 import { stored, testDeps } from "./harness.ts";
 import {
   addMember,
@@ -38,6 +40,8 @@ import {
   makeProject,
   makeShortcutConnection,
   makeShortcutDestination,
+  makeWrikeConnection,
+  makeWrikeDestination,
   makeTrelloConnection,
   makeTrelloDestination,
   makeUser,
@@ -1020,6 +1024,38 @@ describe("status change events", () => {
       data: {
         id: issue.id,
         change: { from: "new", to: "resolved", closeReason: null, actor: { type: "basecamp", id: null, name: "Basecamp" } },
+      },
+    });
+  });
+
+  it("sends issue.status_changed when Wrike two-way sync moves the report", async () => {
+    const wr = fakeWrike();
+    const s = await setup();
+    const conn = await makeWrikeConnection(s.me.id);
+    const key = newWebhookKey();
+    const hook = {
+      id: "IEAAAFABJAWH0901",
+      hookUrl: wrikeWebhookUrl(testEnv.PUBLIC_API_URL!, conn.id, s.project.id, key),
+      secret: wrikeWebhookSecret({ encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! }, conn.id, s.project.id, key),
+    };
+    await makeWrikeDestination(s.project.id, conn, { webhook: { hooks: [{ id: hook.id, folderId: WR_FOLDERS.bugs }], key } });
+    const issue = await makeIssue(s.project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({ provider: "wrike", status: "sent" });
+    const received = fakeReceiver();
+    await sendingTo(s, HOOK, ["issue.status_changed"]);
+
+    const task = wr.tasks.get(delivery!.externalId!)!;
+    task.customStatusId = WR_STATUS.shipped;
+    const res = await sendWrikeEvents(hook, [statusEvent(task, hook)], undefined, app);
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+
+    expect(received[0]!.body).toMatchObject({
+      type: "issue.status_changed",
+      data: {
+        id: issue.id,
+        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "wrike", id: null, name: "Wrike" } },
       },
     });
   });

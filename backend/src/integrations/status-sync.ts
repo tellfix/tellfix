@@ -18,7 +18,7 @@ import type { IssueStatusMove } from "./webhook-events.ts";
 // Each tool supplies how to read and set where its item is (a `StatusSync`):
 // github-sync.ts, linear-sync.ts, shortcut-sync.ts, gitlab-sync.ts,
 // jira-sync.ts, clickup-sync.ts, trello-sync.ts, asana-sync.ts,
-// notion-sync.ts, monday-sync.ts and basecamp-sync.ts. syncs.ts lists them,
+// notion-sync.ts, monday-sync.ts, basecamp-sync.ts and wrike-sync.ts. syncs.ts lists them,
 // and is the one way a report's change reaches every tracker it was sent to.
 
 /** Resolved and closed are done; the rest are still to do. */

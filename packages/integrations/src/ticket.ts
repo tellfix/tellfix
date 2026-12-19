@@ -1182,6 +1182,74 @@ function basecampLink(href: string, text: string): string {
   return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
 }
 
+// Wrike HTML
+
+/**
+ * The same ticket as the HTML Wrike keeps in a task's `description`
+ * (https://developers.wrike.com/docs/special-syntax.md lists the tags a
+ * description takes: line breaks, headings, bold, italic, links, lists and
+ * tables; no paragraphs, `pre` or `blockquote`). So this uses only `br`,
+ * `h3`, `strong`, `em`, `a` (with `rel="nofollow"`, as Wrike asks for links
+ * out), `ul` and `li`; code and console output are escaped lines. Wrike
+ * shows only a task's own attachments as images, and the screenshot is
+ * attached once the task exists, so the description always links it too.
+ * Every value from the report is escaped, and links are web links only.
+ */
+export function renderTicketWrike(ticket: Ticket): RenderedTicket {
+  const c = contentOf(ticket);
+  const parts: string[] = [];
+  if (c.image) parts.push(`<strong>${escapeHtml(c.image.alt)}:</strong> ${wrikeLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`)}`);
+  if (c.text) parts.push(wrikeParagraphs(truncate(c.text, WRIKE_TEXT_MAX)));
+  if (c.transcript) {
+    parts.push(`<h3>Voice note</h3><em>${lines(truncate(c.transcript, WRIKE_TEXT_MAX))}</em>`);
+  } else if (c.audio) {
+    parts.push(`<strong>Voice note:</strong> ${wrikeLink(c.audio, "Listen to the voice note")}`);
+  }
+  if (c.video) parts.push(`<strong>Screen recording:</strong> ${wrikeLink(c.video, "Watch the recording")}`);
+  parts.push(
+    `<ul>${c.details
+      .map(([k, v]) => `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? wrikeLink(v.href, v.text) : escapeHtml(v.text)}</li>`)
+      .join("")}</ul>`,
+  );
+  // No `pre` here, so a stack, a Sentry event and the steps are lists too, a line each.
+  if (c.stack) parts.push(wrikeList(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(wrikeList("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(wrikeList(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(wrikeList(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest = c.steps.shown.length < c.steps.total ? `<br>${wrikeLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}` : "";
+    parts.push(`${wrikeList(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(c.links.map((l) => wrikeLink(l.url, l.label)).join(" · "));
+  return { title: titleFor(ticket), body: parts.join("<br><br>") };
+}
+
+/** What a report's own words may take of a task's description. */
+const WRIKE_TEXT_MAX = 20_000;
+
+function wrikeParagraphs(s: string): string {
+  return s
+    .split(/\n\s*\n/)
+    .filter((p) => p.trim())
+    .map((p) => lines(p.trim()))
+    .join("<br><br>");
+}
+
+function wrikeList(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const rows = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])];
+  return `<h3>${escapeHtml(label)}</h3><ul>${rows.map((r) => `<li>${lines(r)}</li>`).join("")}</ul>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function wrikeLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}" rel="nofollow">${escapeHtml(text)}</a>`;
+}
+
 // Slack blocks
 
 /** Block Kit's limits: characters in a header, in a section's text and in

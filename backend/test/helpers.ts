@@ -8,6 +8,7 @@ import type {
   BasecampDestinationConfig,
   ClickupDestinationConfig,
   TrelloDestinationConfig,
+  WrikeDestinationConfig,
   MondayDestinationConfig,
   NotionDestinationConfig,
   GithubDestinationConfig,
@@ -26,6 +27,7 @@ import { sealLinearTokens } from "../src/integrations/linear.ts";
 import { sealShortcut, type ShortcutCredentials } from "../src/integrations/shortcut.ts";
 import { webhookKeyHash } from "../src/integrations/basecamp.ts";
 import { sealStoredTokens } from "../src/integrations/oauth-tokens.ts";
+import { sealWrikeTokens, webhookKeyHash as wrikeKeyHash } from "../src/integrations/wrike.ts";
 import { sealToken } from "../src/integrations/tokens.ts";
 import { getStore, type NewIssue } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -761,6 +763,49 @@ export function makeBasecampDestination(
     connectionId: conn.id,
     provider: "basecamp",
     config: { ...BASECAMP_CONFIG, ...over.config, ...(webhook && { webhook }) },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** A Wrike connection for the Team `userId` owns, its tokens sealed as the
+ *  callback seals them, with the data centre's host. The defaults are the
+ *  fake's user and the tokens it accepts (test/wrike-fake.ts), good for an hour. */
+export async function makeWrikeConnection(
+  userId: string,
+  tokens: { accessToken?: string; refreshToken?: string; expiresAt?: number; host?: string } = {},
+  externalId = "IEAAAFAB:KUAAAADA",
+) {
+  const identity = { teamId: await teamOf(userId), provider: "wrike" as const, externalId };
+  return getStore().integrations.saveConnection({
+    ...identity,
+    label: "Ada Lovelace (Fabrikam)",
+    auth: "oauth",
+    credentials: await sealWrikeTokens({ encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! }, identity, {
+      accessToken: tokens.accessToken ?? "wr-access-1",
+      refreshToken: tokens.refreshToken ?? "wr-refresh-1",
+      expiresAt: tokens.expiresAt ?? Date.now() + 3_600_000,
+      host: tokens.host ?? "www.wrike.com",
+    }),
+  });
+}
+
+/** The fake's Engineering space, new tasks in Bugs. */
+export const WRIKE_CONFIG: WrikeDestinationConfig = {
+  space: { id: "IEAAAFABI4SP0001", name: "Engineering" },
+  folder: { id: "IEAAAFABI4FB0001", name: "Bugs" },
+};
+
+export function makeWrikeDestination(
+  projectId: string,
+  conn: { id: string },
+  over: { config?: Partial<WrikeDestinationConfig>; enabled?: boolean; webhook?: { hooks: { id: string; folderId: string }[]; key: string } } = {},
+) {
+  const webhook = over.webhook && { hooks: over.webhook.hooks, keyHash: wrikeKeyHash(over.webhook.key) };
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "wrike",
+    config: { ...WRIKE_CONFIG, ...over.config, ...(webhook && { webhook }) },
     enabled: over.enabled ?? true,
   });
 }

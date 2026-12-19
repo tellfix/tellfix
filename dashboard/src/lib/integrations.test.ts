@@ -9,6 +9,10 @@ import {
   ASANA_INSTALL_NOTICE,
   MONDAY_INSTALL_NOTICE,
   BASECAMP_INSTALL_NOTICE,
+  WRIKE_INSTALL_NOTICE,
+  wrikeFeatureFolder,
+  wrikeFolderLabel,
+  wrikeInstallResult,
   basecampFeatureTodolist,
   basecampInstallResult,
   NOTION_INSTALL_NOTICE,
@@ -803,5 +807,31 @@ describe("Notion setup", () => {
     // Without groups, by name; nothing to suggest leaves picks empty.
     const plain = { id: "ds", name: "Ideas", properties: [{ id: "t", name: "Name", type: "title" as const }] };
     expect(notionSuggestedMapping(plain)).toEqual({ titleId: "t", statusId: "", doneId: "", openId: "", kindId: "", importanceId: "" });
+  });
+});
+
+describe("Wrike setup", () => {
+  it("says a report was sent to Wrike, linking the task's permalink", () => {
+    expect(deliveryLabel({ ...base, provider: "wrike", externalId: "IEAAAFABKQTK0001", url: "https://www.wrike.com/open.htm?id=1001" })).toEqual({
+      text: "Sent to Wrike",
+      tone: "ok",
+      href: "https://www.wrike.com/open.htm?id=1001",
+    });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(wrikeInstallResult(new URLSearchParams("wrike=connected"))).toBe("connected");
+    expect(wrikeInstallResult(new URLSearchParams("wrike=cancelled"))).toBe("cancelled");
+    expect(wrikeInstallResult(new URLSearchParams("wrike=other"))).toBeNull();
+    expect(wrikeInstallResult(new URLSearchParams("basecamp=connected"))).toBeNull();
+    expect(WRIKE_INSTALL_NOTICE.error.error).toBe(true);
+    expect(WRIKE_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a folder for feature requests by its name, and labels projects", () => {
+    expect(wrikeFeatureFolder([{ id: "1", name: "Bugs", project: false }, { id: "2", name: "Web / Ideas", project: false }])?.id).toBe("2");
+    expect(wrikeFeatureFolder([{ id: "1", name: "Bugs", project: false }])).toBeUndefined();
+    expect(wrikeFolderLabel({ name: "Roadmap", project: true })).toBe("Roadmap (project)");
+    expect(wrikeFolderLabel({ name: "Web / Bugs", project: false })).toBe("Web / Bugs");
   });
 });

@@ -165,6 +165,7 @@ export const provider = v.union(
   v.literal("notion"),
   v.literal("monday"),
   v.literal("basecamp"),
+  v.literal("wrike"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
 export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
@@ -327,6 +328,15 @@ export const basecampConfig = v.object({
   syncStatus: v.optional(v.boolean()),
   webhook: v.optional(v.object({ id: v.string(), keyHash: v.optional(v.string()) })),
 });
+export const wrikeConfig = v.object({
+  space: named,
+  folder: named,
+  featureFolder: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(
+    v.object({ hooks: v.array(v.object({ id: v.string(), folderId: v.string() })), keyHash: v.optional(v.string()) }),
+  ),
+});
 export const destinationConfig = v.union(
   githubConfig,
   azureDevopsConfig,
@@ -342,6 +352,7 @@ export const destinationConfig = v.union(
   notionConfig,
   mondayConfig,
   basecampConfig,
+  wrikeConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });

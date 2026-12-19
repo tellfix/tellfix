@@ -4,7 +4,7 @@ import { isRecord } from "./github/client.ts";
 
 // The OAuth 2.0 authorization code grant with PKCE and refresh tokens, as
 // tools with short-lived access tokens use it (Trello through Atlassian,
-// Asana, Notion, monday.com and Basecamp). Each tool gives its endpoints, scopes and
+// Asana, Notion, monday.com, Basecamp and Wrike). Each tool gives its endpoints, scopes and
 // whether its token endpoint takes JSON or a form; the rest is the same.
 
 const TIMEOUT_MS = 15_000;

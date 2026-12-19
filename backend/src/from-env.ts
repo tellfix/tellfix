@@ -260,6 +260,17 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.BASECAMP_URL && { url: env.BASECAMP_URL }),
         },
       }),
+    // Tokens are stored (and refreshed), so Wrike needs the key too.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.WRIKE_CLIENT_ID &&
+      env.WRIKE_CLIENT_SECRET && {
+        wrike: {
+          clientId: env.WRIKE_CLIENT_ID,
+          clientSecret: env.WRIKE_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.WRIKE_URL && { url: env.WRIKE_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

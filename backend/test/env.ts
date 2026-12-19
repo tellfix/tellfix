@@ -166,4 +166,8 @@ export const testEnv: Record<string, string> = {
   // A Basecamp (Launchpad) app, against a stubbed fetch (test/basecamp-fake.ts).
   BASECAMP_CLIENT_ID: "basecamp-test-client",
   BASECAMP_CLIENT_SECRET: "basecamp-client-secret-test",
+
+  // A Wrike App Console app, against a stubbed fetch (test/wrike-fake.ts).
+  WRIKE_CLIENT_ID: "wrike-test-client",
+  WRIKE_CLIENT_SECRET: "wrike-client-secret-test",
 };

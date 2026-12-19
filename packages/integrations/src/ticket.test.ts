@@ -15,6 +15,7 @@ import {
   type AdfNode,
   renderTicketMonday,
   renderTicketBasecamp,
+  renderTicketWrike,
   type SlackBlock,
   type Ticket,
 } from "./ticket.ts";
@@ -1057,6 +1058,18 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("gives a Wrike task the crash's stack and the last steps", () => {
+    const { body } = renderTicketWrike(ticket({ crash: { ...crash, stackHead: "<script>" }, steps }));
+    expect(body).toContain("<h3>Stack (first 1 of 120 lines)</h3><ul><li>&lt;script&gt;</li></ul>");
+    expect(body).toContain("<h3>Last 10 of 14 steps</h3><ul><li>");
+    expect(body).not.toContain("Step 3&quot;");
+    expect(body).toContain('<br><a href="https://app.tellfix.app/projects/p1/issues/iss_1" rel="nofollow">All 14 steps in Tellfix</a>');
+    expect(body).not.toContain("<pre>");
+    const none = renderTicketWrike(ticket({ text: "x" })).body;
+    expect(none).not.toContain("Stack");
+    expect(none).not.toContain("steps");
+  });
+
   it("says nothing of either on a report without them", () => {
     const { body } = renderTicket(ticket({ text: "x" }));
     expect(body).not.toContain("Crashed");
@@ -1351,5 +1364,38 @@ describe("renderTicketBasecamp", () => {
     // Shown as text, never as a link.
     expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
     expect(body).not.toContain('href="javascript:');
+  });
+});
+
+describe("renderTicketWrike", () => {
+  it("writes the report in the HTML Wrike keeps: line breaks, headings, lists and nofollow links, everything escaped", () => {
+    const { title, body } = renderTicketWrike(
+      ticket({
+        text: "Total is wrong\n\nIt shows <b>NaN</b>\nagain",
+        kind: "feature",
+        importance: "critical",
+        links: { dashboard: "https://app.tellfix.app/i/1", crop: "https://api.tellfix.app/f/crop", screenshot: "https://api.tellfix.app/f/shot" },
+        metadata: { ...metadata, consoleErrors: ["TypeError: <x> is undefined"] },
+      }),
+    );
+    expect(title).toBe("Total is wrong");
+    expect(body).toContain('<strong>Highlighted region:</strong> <a href="https://api.tellfix.app/f/crop" rel="nofollow">View the highlighted region</a>');
+    expect(body).toContain("Total is wrong<br><br>It shows &lt;b&gt;NaN&lt;/b&gt;<br>again");
+    expect(body).toContain("<li><strong>Importance:</strong> Blocking them</li>");
+    expect(body).toContain('<li><strong>Page:</strong> <a href="https://app.example.com/billing" rel="nofollow">Billing · Example</a></li>');
+    expect(body).toContain("<h3>1 console error</h3><ul><li>TypeError: &lt;x&gt; is undefined</li></ul>");
+    expect(body).toContain('<a href="https://api.tellfix.app/f/shot" rel="nofollow">Full screenshot</a>');
+    // Only tags Wrike's descriptions take.
+    const tags = new Set([...body.matchAll(/<\/?([a-z0-9]+)/g)].map((m) => m[1]));
+    expect([...tags].every((t) => ["br", "h3", "strong", "em", "a", "ul", "li"].includes(t!))).toBe(true);
+  });
+
+  it("puts a transcript in italics, and leaves a link that isn't a web link as text", () => {
+    const { body } = renderTicketWrike(
+      ticket({ transcript: "It <froze>", metadata: { ...metadata, url: "javascript:alert(1)", title: "" } }),
+    );
+    expect(body).toContain("<h3>Voice note</h3><em>It &lt;froze&gt;</em>");
+    expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
+    expect(body).not.toContain('href="javascript');
   });
 });

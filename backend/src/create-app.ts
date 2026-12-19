@@ -47,6 +47,7 @@ import {
   shortcutWebhook,
   slackWebhook,
   trelloWebhook,
+  wrikeWebhook,
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
@@ -109,6 +110,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", notionWebhook);
     app.route("/webhooks", mondayWebhook);
     app.route("/webhooks", basecampWebhook);
+    app.route("/webhooks", wrikeWebhook);
   }
 
   const { auth } = deps;

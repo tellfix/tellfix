@@ -53,6 +53,7 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   notion: "Notion",
   monday: "Monday.com",
   basecamp: "Basecamp",
+  wrike: "Wrike",
 };
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
@@ -112,6 +113,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "monday") return { text: "Sent to Monday.com", tone: "ok", href: d.url };
       // And a Basecamp to-do's.
       if (d.provider === "basecamp") return { text: "Sent to Basecamp", tone: "ok", href: d.url };
+      // And a Wrike task's permalink.
+      if (d.provider === "wrike") return { text: "Sent to Wrike", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -291,6 +294,32 @@ export const BASECAMP_INSTALL_NOTICE: Record<BasecampInstallResult, { text: stri
 /** The to-do list feature requests go to unless someone picks: one named
  *  for them, as Asana's sections are. */
 export const basecampFeatureTodolist = asanaFeatureSection;
+
+export type WrikeInstallResult = "connected" | "cancelled" | "error";
+
+const WRIKE_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Wrike sign-in round-trip, from the `?wrike=` the backend redirects with. */
+export function wrikeInstallResult(search: URLSearchParams): WrikeInstallResult | null {
+  const v = search.get("wrike");
+  return v !== null && WRIKE_INSTALL_RESULTS.includes(v) ? (v as WrikeInstallResult) : null;
+}
+
+/** What to tell someone who came back from Wrike's sign-in. */
+export const WRIKE_INSTALL_NOTICE: Record<WrikeInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Wrike connected. Pick a space below.", error: false },
+  cancelled: { text: "Wrike wasn't connected: the request was declined on Wrike's screen.", error: false },
+  error: { text: "Wrike didn't connect. Try again.", error: true },
+};
+
+/** The folder or project feature requests go to unless someone picks: one
+ *  named for them, as Asana's sections are. */
+export const wrikeFeatureFolder = asanaFeatureSection;
+
+/** A folder as the pickers show it: its path, and whether it is a project. */
+export function wrikeFolderLabel(folder: { name: string; project: boolean }): string {
+  return folder.project ? `${folder.name} (project)` : folder.name;
+}
 
 export type NotionInstallResult = "connected" | "cancelled" | "error";
 

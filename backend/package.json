@@ -41,7 +41,8 @@
     "fake:asana": "tsx scripts/fake-asana.ts",
     "fake:notion": "tsx scripts/fake-notion.ts",
     "fake:monday": "tsx scripts/fake-monday.ts",
-    "fake:basecamp": "tsx scripts/fake-basecamp.ts"
+    "fake:basecamp": "tsx scripts/fake-basecamp.ts",
+    "fake:wrike": "tsx scripts/fake-wrike.ts"
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.5",
