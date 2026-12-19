@@ -79,7 +79,7 @@ async function mountReports(
   initialEntry?: string | { pathname: string; search?: string; state?: unknown },
   modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
 ) {
-  vi.spyOn(api, "listIssues").mockResolvedValue(issues);
+  vi.spyOn(api, "listIssues").mockImplementation(async (projectId) => issues.filter((i) => i.projectId === projectId));
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
   const outletCtx: ProjectOutletContext = {
     project,
@@ -647,5 +647,34 @@ describe("Reports", () => {
       "a",
       "b",
     ]);
+  });
+
+  it("drops back to All when the picked filter's button isn't shown for this list", async () => {
+    // no report here has a recording, so ?filter=video would leave an empty
+    // list behind a button nobody can see to turn off
+    const issues = [makeIssue(1, { id: "a" }), makeIssue(2, { id: "b" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?filter=video");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a", "b"]);
+    expect([...host.querySelectorAll("button")].some((b) => b.textContent.includes("Recordings"))).toBe(false);
+  });
+
+  it("drops unticked projects in the all view before the filter and search", async () => {
+    const issues = [
+      makeIssue(1, { id: "a1", projectId: "p1", text: "save button dead" }),
+      makeIssue(2, { id: "b1", projectId: "p2", text: "save fails" }),
+      makeIssue(3, { id: "b2", projectId: "p2", text: "other" }),
+    ];
+    const rendered = (host: HTMLElement) =>
+      [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+
+    const hidden = await mountReports(issues, null, "/projects/all?hide=p2");
+    expect(rendered(hidden.host)).toEqual(["a1"]);
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    hidden.host.remove();
+
+    const searched = await mountReports(issues, null, "/projects/all?hide=p1&q=save");
+    expect(rendered(searched.host)).toEqual(["b1"]);
   });
 });
