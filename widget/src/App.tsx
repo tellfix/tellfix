@@ -158,6 +158,10 @@ export function App({
     if (dispatch({ type: "mark" })) draft.captureScreenshot();
   }, [draft, dispatch]);
 
+  const retryCapture = useCallback(() => {
+    draft.captureScreenshot();
+  }, [draft]);
+
   const onMarksDone = useCallback(
     (marks: Mark[]) => {
       if (dispatch({ type: "marked" })) draft.markUp(marks);
@@ -363,6 +367,7 @@ export function App({
           screenshotUrl={report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
+          onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : reset}
         />
@@ -371,6 +376,8 @@ export function App({
         <RecordOverlay
           annotations={step.recording.annotations}
           onStop={() => void finishRecording(step.recording)}
+          onCancel={reset}
+          maxMs={60_000}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
         />

@@ -4,6 +4,7 @@ import {
   Grid3x3,
   MousePointer2,
   Pencil,
+  Redo2,
   Square,
   Trash2,
   Type,
@@ -24,18 +25,22 @@ const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] =
   { tool: "blur", label: "Blur", key: "b", Icon: Grid3x3 },
 ];
 
-/** The markup step's tools, colour, undo and Next. Controlled: it holds only
- *  whether its colour popover is open. Sits at the bottom of a positioned
+/** The markup step's tools, colour, undo, redo and Next. Controlled: it holds
+ *  only whether its colour popover is open. Sits at the bottom of a positioned
  *  drawing surface and keeps its own presses off it. */
 export interface MarkupToolbarProps {
   tool: Tool;
   color: string;
   canUndo: boolean;
+  canRedo?: boolean;
   /** A mark is selected. */
   canDelete: boolean;
+  /** Disable drawing, colour, and history controls (e.g. when capture failed). */
+  disabled?: boolean;
   onTool: (t: Tool) => void;
   onColor: (c: string) => void;
   onUndo: () => void;
+  onRedo?: () => void;
   onDelete: () => void;
   onCancel: () => void;
   /** Next: the marks are done. */
@@ -46,10 +51,13 @@ export function MarkupToolbar({
   tool,
   color,
   canUndo,
+  canRedo = false,
   canDelete,
+  disabled = false,
   onTool,
   onColor,
   onUndo,
+  onRedo,
   onDelete,
   onCancel,
   onDone,
@@ -57,17 +65,18 @@ export function MarkupToolbar({
   const [pickerOpen, setPickerOpen] = useState(false);
   const picker = useRef<HTMLDivElement>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const showPicker = pickerOpen && !disabled;
 
   const dismissPicker = useCallback(() => {
     setPickerOpen(false);
     toggleRef.current?.focus();
   }, []);
 
-  useDismissLayer(pickerOpen, dismissPicker, 20);
+  useDismissLayer(showPicker, dismissPicker, 20);
 
   // The swatch row is transient - anything else the user reaches for closes it.
   useEffect(() => {
-    if (!pickerOpen) return;
+    if (!showPicker) return;
     const close = (e: Event) => {
       const el = picker.current;
       if (!el) return;
@@ -77,7 +86,7 @@ export function MarkupToolbar({
     };
     window.addEventListener("pointerdown", close, true);
     return () => window.removeEventListener("pointerdown", close, true);
-  }, [pickerOpen]);
+  }, [showPicker]);
 
   return (
     // Centred with flex rather than `left-1/2 -translate-x-1/2`: transforms are
@@ -114,10 +123,11 @@ export function MarkupToolbar({
             type="button"
             title={`${label} (${key})`}
             aria-label={label}
-            aria-pressed={t === tool}
+            aria-pressed={!disabled && t === tool}
+            disabled={disabled}
             onClick={() => onTool(t)}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl ${
-              t === tool
+            className={`flex h-9 w-9 items-center justify-center rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-default ${
+              !disabled && t === tool
                 ? "bg-brand text-on-brand"
                 : "text-default hover:bg-interactive-hover hover:text-emphasis"
             }`}
@@ -136,9 +146,10 @@ export function MarkupToolbar({
             type="button"
             title="Colour (c)"
             aria-label="Colour"
-            aria-expanded={pickerOpen}
+            aria-expanded={showPicker}
+            disabled={disabled}
             onClick={() => setPickerOpen((o) => !o)}
-            className="flex h-9 w-9 items-center justify-center rounded-xl hover:bg-interactive-hover"
+            className="flex h-9 w-9 items-center justify-center rounded-xl outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
           >
             <span
               className="h-5 w-5 rounded-full border border-default"
@@ -146,7 +157,7 @@ export function MarkupToolbar({
             />
           </button>
 
-          {pickerOpen && (
+          {showPicker && (
             // Above the swatch that opened it, right-aligned.
             <div className="absolute bottom-11 right-0 flex items-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl">
               {MARK_COLORS.map((c) => (
@@ -160,7 +171,7 @@ export function MarkupToolbar({
                     onColor(c);
                     setPickerOpen(false);
                   }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg hover:bg-interactive-hover ${
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus ${
                     c === color ? "bg-interactive-hover" : ""
                   }`}
                 >
@@ -177,10 +188,17 @@ export function MarkupToolbar({
         {/* The row break under 32rem: a full-width, zero-height flex item. */}
         <span aria-hidden="true" className="hidden basis-full max-[32rem]:block" />
 
-        <IconButton label="Undo (⌘Z)" disabled={!canUndo} onClick={onUndo}>
+        <IconButton label="Undo (⌘Z)" disabled={disabled || !canUndo} onClick={onUndo}>
           <Undo2 className="h-4 w-4" />
         </IconButton>
-        <IconButton label="Delete (⌫)" disabled={!canDelete} onClick={onDelete}>
+        <IconButton
+          label="Redo (⇧⌘Z)"
+          disabled={disabled || !canRedo || !onRedo}
+          onClick={() => onRedo?.()}
+        >
+          <Redo2 className="h-4 w-4" />
+        </IconButton>
+        <IconButton label="Delete (⌫)" disabled={disabled || !canDelete} onClick={onDelete}>
           <Trash2 className="h-4 w-4" />
         </IconButton>
 
@@ -194,7 +212,7 @@ export function MarkupToolbar({
         <button
           type="button"
           onClick={onDone}
-          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button hover:bg-brand-hover"
+          className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
         >
           Next
         </button>
@@ -224,7 +242,7 @@ function IconButton({
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="flex h-9 w-9 items-center justify-center rounded-xl text-default hover:bg-interactive-hover hover:text-emphasis disabled:opacity-30 disabled:hover:bg-transparent"
+      className="flex h-9 w-9 items-center justify-center rounded-xl text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-30 disabled:hover:bg-transparent"
     >
       {children}
     </button>
