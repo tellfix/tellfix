@@ -20,5 +20,5 @@ export { BarRow, type BarRowProps } from "./components/BarVisualizer.tsx";
 export { useMultibandVolume, type MultibandOptions } from "./lib/use-multiband.ts";
 export type { WidgetComponents } from "./slots.ts";
 export type { Position } from "./lib/position.ts";
-// Last, as it brings the stylesheet: see `manualChunks` in vite.config.ts.
+// Last, as it brings the stylesheet: see `codeSplitting` in vite.config.ts.
 export * from "./markup.ts";

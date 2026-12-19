@@ -1,0 +1,40 @@
+{
+  "name": "@tellfix/vue",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Vue bindings for the Tellfix web SDK: a <Tellfix> component that puts the widget on the page, and useTellfix() to open it. Bundled into @tellfix/web as its /vue entry.",
+  "license": "MIT",
+  "homepage": "https://tellfix.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/vue"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=jsdom --preload ../../scripts/test-reset.ts src"
+  },
+  "dependencies": {
+    "@tellfix/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "devDependencies": {
+    "bun-types": "catalog:",
+    "jsdom": "catalog:",
+    "typescript": "catalog:",
+    "vue": "3.5.47"
+  }
+}

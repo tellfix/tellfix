@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
 import { trello } from "./catalog.ts";
 import { TRELLO_APP_URL, UPLOAD_TIMEOUT_MS, seg, str, trelloErrorMessage, trelloRequest } from "./client.ts";
