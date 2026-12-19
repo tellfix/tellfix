@@ -57,7 +57,7 @@ describe("BillingReturn page", () => {
     getBillingStateMock.mockImplementation(async () => {
       // First call advances past the 30s give-up window so we enter the slow phase immediately.
       now += 31_000;
-      return { subscription: null, exempt: false, coveredByTeam: false, hasAccess: false };
+      return { subscription: null, trial: null, exempt: false, coveredByTeam: false, hasAccess: false };
     });
 
     const host = await renderReturn();

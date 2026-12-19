@@ -6,8 +6,9 @@ import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
-import { embedIssue } from "../lib/embeddings.ts";
+import { claimTranscriptionSlot, recordBillableReport } from "../lib/billing.ts";
 import { cropRegion } from "../lib/crop.ts";
+import { embedIssue } from "../lib/embeddings.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
 import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
@@ -285,9 +286,11 @@ export async function acceptReport(
     await storage.put(audioKey, audioBytes, audio.type);
   }
 
-  const willTranscribeAudio = audioBytes !== null && transcriber !== null;
+  const willTranscribeAudio =
+    audioBytes !== null && transcriber !== null && (await claimTranscriptionSlot(deps, project.teamId));
   // The video's mic audio track; whisper takes the webm/mp4 container as-is.
-  const willTranscribeVideo = videoBytes !== null && transcriber !== null;
+  const willTranscribeVideo =
+    videoBytes !== null && transcriber !== null && (await claimTranscriptionSlot(deps, project.teamId));
 
   const record: NewIssue = {
     id: issueId,
@@ -314,6 +317,15 @@ export async function acceptReport(
   // Another upload with the same key got there first, between the check
   // in /ingest and now: its report stands.
   if (storedId !== issueId) return { id: storedId, created: false };
+
+  // Counts toward the paying Owner's allowance: usage emails, and Dodo's
+  // meter for overage. Never delays or fails the submission.
+  runInBackground(
+    c,
+    recordBillableReport(deps, project.teamId, { id: issueId, projectId: project.id, createdAt: new Date() }).catch(
+      (err: unknown) => console.error(`[ingest] usage for ${issueId} failed:`, err),
+    ),
+  );
 
   // In the background: transcription must never delay or fail the submission.
   // Delivery waits for it so the ticket carries the transcript.

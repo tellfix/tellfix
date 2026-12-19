@@ -8,12 +8,15 @@ import { getStore } from "../src/store/index.ts";
 import {
   addMember,
   authCookie,
+  expireTrial,
   makeIssue,
   makeTeam,
   makeTeamProject,
   makeUser,
+  seedTrial,
   teamOf,
 } from "./helpers.ts";
+import { stored } from "./harness.ts";
 
 /** A signed-in request as `user`. */
 async function as(user: { id: string; email: string }, path: string, init: RequestInit = {}) {
@@ -302,6 +305,43 @@ describe("a Team's plan", () => {
     const member = await makeUser(undefined, { subscribed: false });
     await addMember(teamId, member.id);
     expect((await as(member, `/api/projects/${project.id}`)).status).toBe(200);
+    // Inheriting the team's paid plan must not burn the member's own personal trial.
+    expect(await stored.trial(member.id)).toBeNull();
+  });
+
+  it("lets an invited member inherit the Owner's active 14-day trial without starting a personal trial", async () => {
+    const owner = await makeUser(undefined, { subscribed: false });
+    await seedTrial(owner.id);
+    const member = await makeUser(undefined, { subscribed: false });
+    const t = await makeTeam(owner.id);
+    await addMember(t.id, member.id);
+    const project = await makeTeamProject(t.id);
+
+    expect((await as(member, `/api/projects/${project.id}`)).status).toBe(200);
+    expect(await stored.trial(member.id)).toBeNull();
+
+    // Reading /api/billing/subscription as the invited member does not burn their personal trial either.
+    const billingRes = await as(member, "/api/billing/subscription");
+    expect(billingRes.status).toBe(200);
+    expect(await billingRes.json()).toEqual({
+      subscription: null,
+      trial: null,
+      exempt: false,
+      coveredByTeam: true,
+      hasAccess: true,
+    });
+    expect(await stored.trial(member.id)).toBeNull();
+  });
+
+  it("closes a Team to members once its Owner's trial expires", async () => {
+    const owner = await makeUser(undefined, { subscribed: false });
+    await expireTrial(owner.id);
+    const member = await makeUser(undefined, { subscribed: false });
+    const t = await makeTeam(owner.id);
+    await addMember(t.id, member.id);
+    const project = await makeTeamProject(t.id);
+
+    expect((await as(member, `/api/projects/${project.id}`)).status).toBe(402);
   });
 });
 

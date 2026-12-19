@@ -38,12 +38,25 @@ function makeApp(opts: {
       subscriptionFor: vi.fn().mockResolvedValue(null),
       countUsageForUser: vi.fn().mockResolvedValue(0),
       applySubscriptionEvent: vi.fn().mockResolvedValue("applied"),
+      trialFor: vi.fn().mockResolvedValue(null),
+      ensureTrial: vi.fn(),
+      claimTrialTranscription: vi.fn().mockResolvedValue(false),
+      countProjectsForUser: vi.fn().mockResolvedValue(0),
+      spendCapFor: vi.fn().mockResolvedValue(null),
+      setSpendCap: vi.fn().mockResolvedValue(undefined),
+      claimUsageAlert: vi.fn().mockResolvedValue(false),
       ...opts.store,
     },
     dodo: {
       apiKey: "dodo_key",
       environment: "test_mode",
       products: {
+        "starter:monthly": "pdt_starter_m",
+        "starter:annual": "pdt_starter_a",
+        "team:monthly": "pdt_team_m",
+        "team:annual": "pdt_team_a",
+        "agency:monthly": "pdt_agency_m",
+        "agency:annual": "pdt_agency_a",
         "pro:monthly": "pdt_pro_m",
         "pro:annual": "pdt_pro_a",
         "business:monthly": "pdt_biz_m",
@@ -54,12 +67,18 @@ function makeApp(opts: {
     exemptEmails: [],
     reviewerEmail: null,
     disabled: false,
+    trialTranscriptionCap: 100,
+    reportUsage: vi.fn().mockResolvedValue(undefined),
     ...opts.billing,
   };
 
   const app = new Hono<AppEnv>();
   app.use("*", async (c, next) => {
-    c.set("deps", { billing: resolvedBilling, store: { teams: opts.teams } } as unknown as Deps);
+    c.set("deps", {
+      billing: resolvedBilling,
+      store: { teams: opts.teams },
+      options: { dashboardOrigin: "https://app.test" },
+    } as unknown as Deps);
     c.set("authUser", { token: opts.token ?? null } as never);
     await next();
   });
@@ -92,6 +111,7 @@ describe("GET /api/billing/subscription", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: true,
       hasAccess: true,
@@ -200,5 +220,71 @@ describe("POST /api/billing/portal", () => {
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: "Could not open billing portal" });
     errSpy.mockRestore();
+  });
+});
+
+describe("PUT /api/billing/spend-cap", () => {
+  const put = (app: ReturnType<typeof makeApp>, body: unknown) =>
+    app.request("/api/billing/spend-cap", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("saves a cap in cents for a subscriber, and clears it with null", async () => {
+    const setSpendCap = vi.fn().mockResolvedValue(undefined);
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription()), setSpendCap },
+    });
+    const res = await put(app, { spendCapCents: 2_500 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ spendCapCents: 2_500 });
+    expect(setSpendCap).toHaveBeenCalledWith("user_1", 2_500);
+
+    expect((await put(app, { spendCapCents: null })).status).toBe(200);
+    expect(setSpendCap).toHaveBeenLastCalledWith("user_1", null);
+  });
+
+  it("refuses a negative, fractional or huge cap", async () => {
+    const app = makeApp({
+      token: { sub: "user_1", email: "user@example.com" },
+      store: { subscriptionFor: vi.fn().mockResolvedValue(makeSubscription()) },
+    });
+    for (const spendCapCents of [-1, 1.5, 1_000_001, "10"]) {
+      expect((await put(app, { spendCapCents })).status).toBe(400);
+    }
+  });
+
+  it("returns 404 without a subscription and 401 signed out", async () => {
+    expect((await put(makeApp({ token: { sub: "user_1", email: "u@x.test" } }), { spendCapCents: 100 })).status).toBe(404);
+    expect((await put(makeApp({ token: null }), { spendCapCents: 100 })).status).toBe(401);
+  });
+});
+
+describe("POST /api/billing/checkout", () => {
+  const checkout = (app: ReturnType<typeof makeApp>, body: unknown) =>
+    app.request("/api/billing/checkout", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+  it("sells only the tiers: the Founding plan is never sold again", async () => {
+    const app = makeApp({ token: { sub: "user_1", email: "user@example.com" } });
+    expect((await checkout(app, { plan: "pro", period: "monthly" })).status).toBe(400);
+    expect((await checkout(app, { plan: "business", period: "annual" })).status).toBe(400);
+  });
+
+  it("starts checkout for Agency with its own product", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ checkout_url: "https://test.dodopayments.com/c/1", session_id: "cs_1" })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const app = makeApp({ token: { sub: "user_1", email: "user@example.com" } });
+    const res = await checkout(app, { plan: "agency", period: "annual" });
+    expect(res.status).toBe(200);
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as { product_cart: { product_id: string }[] };
+    expect(body.product_cart[0]?.product_id).toBe("pdt_agency_a");
   });
 });

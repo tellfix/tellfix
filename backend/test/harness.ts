@@ -41,7 +41,7 @@ const postgres: StoreInspector = {
   async reset() {
     await getDb().execute(
       sql.raw(
-        `truncate table shopify_shops, rate_limits, api_tokens, device_grants, review_links, team_invites, team_members, teams, sign_in_attempts, waitlist_signups, webhook_events, subscriptions, deliveries, project_destinations, integration_connections, issue_events, issues, features, projects, accounts, sessions, "verificationTokens", users restart identity cascade`,
+        `truncate table shopify_shops, rate_limits, api_tokens, device_grants, review_links, team_invites, team_members, teams, sign_in_attempts, waitlist_signups, webhook_events, trials, subscriptions, deliveries, project_destinations, integration_connections, issue_events, issues, features, projects, accounts, sessions, "verificationTokens", users restart identity cascade`,
       ),
     );
   },
@@ -82,6 +82,7 @@ export const stored = {
   issueCount: (projectId: string) => getStore().issues.countForProject(projectId),
   deliveries: (issueId: string) => getStore().integrations.listDeliveries(issueId),
   subscriptions: async (userId: string) => list(await getStore().billing.subscriptionFor(userId)),
+  trial: (userId: string) => getStore().billing.trialFor(userId),
   connections: async (teamId?: string) =>
     (await inspector.connections()).filter((c) => teamId === undefined || c.teamId === teamId),
   destinations: () => inspector.destinations(),

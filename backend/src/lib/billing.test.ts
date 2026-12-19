@@ -6,6 +6,7 @@ import {
   accountHasAccess,
   billingStateFor,
   periodStartFor,
+  recordBillableReport,
   subtractBillingCycle,
 } from "./billing.ts";
 
@@ -33,12 +34,25 @@ function makeBilling(store: Partial<BillingStore>, over: Partial<ResolvedBilling
       subscriptionFor: vi.fn().mockResolvedValue(null),
       countUsageForUser: vi.fn().mockResolvedValue(0),
       applySubscriptionEvent: vi.fn().mockResolvedValue("applied"),
+      trialFor: vi.fn().mockResolvedValue(null),
+      ensureTrial: vi.fn(),
+      claimTrialTranscription: vi.fn().mockResolvedValue(false),
+      countProjectsForUser: vi.fn().mockResolvedValue(0),
+      spendCapFor: vi.fn().mockResolvedValue(null),
+      setSpendCap: vi.fn().mockResolvedValue(undefined),
+      claimUsageAlert: vi.fn().mockResolvedValue(false),
       ...store,
     },
     dodo: {
       apiKey: "test_key",
       environment: "test_mode",
       products: {
+        "starter:monthly": "pdt_starter_m",
+        "starter:annual": "pdt_starter_a",
+        "team:monthly": "pdt_team_m",
+        "team:annual": "pdt_team_a",
+        "agency:monthly": "pdt_agency_m",
+        "agency:annual": "pdt_agency_a",
         "pro:monthly": "pdt_pro_m",
         "pro:annual": "pdt_pro_a",
         "business:monthly": "pdt_biz_m",
@@ -49,6 +63,8 @@ function makeBilling(store: Partial<BillingStore>, over: Partial<ResolvedBilling
     exemptEmails: [],
     reviewerEmail: null,
     disabled: false,
+    trialTranscriptionCap: 100,
+    reportUsage: vi.fn().mockResolvedValue(undefined),
     ...over,
   };
 }
@@ -115,6 +131,7 @@ describe("billingStateFor", () => {
       new Date("2027-01-15T00:00:00.000Z"),
     );
     expect(state).toEqual({
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: true,
@@ -124,6 +141,10 @@ describe("billingStateFor", () => {
         status: "active",
         ticketsPerPeriod: 1_000,
         ticketsUsed: 1_140,
+        projectsUsed: 0,
+        projectLimit: null,
+        overageCentsPerTicket: 5,
+        spendCapCents: null,
         currentPeriodStart: "2026-12-15T00:00:00.000Z",
         currentPeriodEnd: "2027-01-15T00:00:00.000Z",
         hasAccess: true,
@@ -178,6 +199,7 @@ describe("billingStateFor", () => {
     const state = await billingStateFor(billing, "member_1", "member@acme.test", deps);
     expect(state).toEqual({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: true,
       hasAccess: true,
@@ -202,6 +224,7 @@ describe("billingStateFor", () => {
     const state = await billingStateFor(billing, "member_1", "member@acme.test", deps);
     expect(state).toEqual({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,
@@ -217,5 +240,112 @@ describe("billingStateFor", () => {
 
     expect(await accountHasAccess(billing, "user_1", "dev@tellfix.io")).toBe(true);
     expect(countUsageForUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordBillableReport", () => {
+  const report = { id: "issue_1", projectId: "proj_1", createdAt: new Date("2026-12-20T00:00:00.000Z") };
+
+  function setup(opts: { plan?: SubscriptionRecord["plan"]; used: number; cap?: number | null; email?: string; claimed?: Set<string> }) {
+    const claimed = opts.claimed ?? new Set<string>();
+    const billing = makeBilling({
+      subscriptionFor: vi.fn().mockResolvedValue(makeSubscription({ plan: opts.plan ?? "starter" })),
+      countUsageForUser: vi.fn().mockResolvedValue(opts.used),
+      spendCapFor: vi.fn().mockResolvedValue(opts.cap ?? null),
+      claimUsageAlert: vi.fn(async (_u: string, start: Date, t: number) => {
+        const key = `${start.toISOString()}:${t}`;
+        if (claimed.has(key)) return false;
+        claimed.add(key);
+        return true;
+      }),
+    });
+    const send = vi.fn().mockResolvedValue({ id: null });
+    const deps = {
+      billing,
+      emailer: { send },
+      options: { dashboardOrigin: "https://app.test" },
+      store: {
+        teams: {
+          members: vi.fn().mockResolvedValue([
+            { userId: "user_1", email: opts.email ?? "owner@acme.test", role: "owner" },
+            { userId: "member_1", email: "member@acme.test", role: "member" },
+          ]),
+        },
+      },
+    } as unknown as Deps;
+    return { deps, billing, send, claimed };
+  }
+
+  it("sends every billable report to Dodo's meter under the subscriber's customer, by report id", async () => {
+    const { deps, billing, send } = setup({ used: 10 });
+    await recordBillableReport(deps, "team_1", report);
+    expect(billing.reportUsage).toHaveBeenCalledWith(billing.dodo, {
+      eventId: "issue_1",
+      customerId: "cus_123",
+      timestamp: report.createdAt,
+      projectId: "proj_1",
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("emails once at 80% and once at 100% of the included reports", async () => {
+    const claimed = new Set<string>();
+    const at80 = setup({ used: 800, claimed });
+    await recordBillableReport(at80.deps, "team_1", report);
+    expect(at80.send).toHaveBeenCalledTimes(1);
+    expect(at80.send.mock.calls[0]?.[0]).toMatchObject({
+      to: "owner@acme.test",
+      subject: "You've used 80% of the reports your Tellfix plan includes",
+    });
+
+    const again = setup({ used: 801, claimed });
+    await recordBillableReport(again.deps, "team_1", report);
+    expect(again.send).not.toHaveBeenCalled();
+
+    const at100 = setup({ used: 1_000, claimed });
+    await recordBillableReport(at100.deps, "team_1", report);
+    expect(at100.send).toHaveBeenCalledTimes(1);
+    expect(at100.send.mock.calls[0]?.[0].subject).toBe("You've used all the reports your Tellfix plan includes");
+    expect(at100.send.mock.calls[0]?.[0].text).toContain("$0.05");
+  });
+
+  it("sends one email, not two, when a burst crosses both thresholds at once", async () => {
+    const { deps, send, claimed } = setup({ used: 1_200 });
+    await recordBillableReport(deps, "team_1", report);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(claimed.size).toBe(2);
+  });
+
+  it("stops billing past the spend cap but still counts the report", async () => {
+    // Starter: 1,000 included, $0.05 each; a $10 cap pays for 200 more.
+    const within = setup({ used: 1_200, cap: 1_000 });
+    await recordBillableReport(within.deps, "team_1", report);
+    expect(within.billing.reportUsage).toHaveBeenCalledTimes(1);
+
+    const past = setup({ used: 1_201, cap: 1_000 });
+    await recordBillableReport(past.deps, "team_1", report);
+    expect(past.billing.reportUsage).not.toHaveBeenCalled();
+  });
+
+  it("uses each plan's own allowance: Team includes 5,000", async () => {
+    const { deps, send } = setup({ plan: "team", used: 1_000 });
+    await recordBillableReport(deps, "team_1", report);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("bills nothing for an exempt owner", async () => {
+    const { deps, billing } = setup({ used: 5_000 });
+    billing.exemptEmails = ["owner@acme.test"];
+    await recordBillableReport(deps, "team_1", report);
+    expect(billing.reportUsage).not.toHaveBeenCalled();
+  });
+
+  it("never throws when Dodo is down", async () => {
+    const { deps, billing } = setup({ used: 10 });
+    vi.mocked(billing.reportUsage).mockRejectedValue(new Error("Dodo 500"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(recordBillableReport(deps, "team_1", report)).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalled();
+    error.mockRestore();
   });
 });

@@ -30,7 +30,7 @@ const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
  *  into it, and the CLI uses shared for types only. */
 const PUBLISHED = ["packages/web", "packages/cli"];
 const PRIVATE = [
-  ...["shared", "core", "react", "server", "integrations", "replay", "vscode"].map((name) => `packages/${name}`),
+  ...["shared", "core", "react", "server", "integrations", "pricing", "replay", "vscode"].map((name) => `packages/${name}`),
   "widget",
   "extension",
   "integrations/segment",
@@ -80,6 +80,10 @@ describe("publishing", () => {
 describe("what each library may depend on", () => {
   it("shared is types only and depends on nothing", () => {
     expect(deps("packages/shared")).toEqual([]);
+  });
+
+  it("pricing is data and takes nothing but shared's types", () => {
+    expect(deps("packages/pricing")).toEqual(["@tellfix/shared"]);
   });
 
   it("core has no React", () => {

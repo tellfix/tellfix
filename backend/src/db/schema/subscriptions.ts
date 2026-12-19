@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import type { BillingPeriod, PlanId, SubscriptionStatus } from "@tellfix/shared";
 
 import { users } from "./auth-schema.ts";
@@ -53,6 +53,54 @@ export const subscriptions = pgTable(
       .defaultNow(),
   },
   (t) => [uniqueIndex("subscriptions_user_id_key").on(t.userId)],
+);
+
+// One-time 14-day cardless free trial per Account. Separate from `subscriptions`
+// so `subscriptions` remains a clean mirror of Dodo's webhook state.
+export const trials = pgTable(
+  "trials",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    startedAt: timestamp("started_at", { mode: "date", withTimezone: true }).notNull(),
+    endsAt: timestamp("ends_at", { mode: "date", withTimezone: true }).notNull(),
+    transcriptionsUsed: integer("transcriptions_used").notNull().default(0),
+  },
+  (t) => [uniqueIndex("trials_user_id_key").on(t.userId)],
+);
+
+// What an Account's Owner sets about billing, apart from Dodo's state: the
+// monthly cap on overage spend. Null: no cap. Its own table so replacing a
+// subscription (a webhook rewrites that row) never loses the setting.
+export const billingSettings = pgTable("billing_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  spendCapCents: integer("spend_cap_cents"),
+  updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+// The usage emails already sent: one per Account, billing period and
+// threshold (80 or 100 percent of the included reports), so each goes once.
+export const usageAlerts = pgTable(
+  "usage_alerts",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    periodStart: timestamp("period_start", { mode: "date", withTimezone: true }).notNull(),
+    threshold: integer("threshold").notNull(),
+    sentAt: timestamp("sent_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.periodStart, t.threshold] })],
 );
 
 // Webhook de-duplication. Dodo retries any delivery that does not return 2xx,

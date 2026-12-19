@@ -69,10 +69,11 @@
     // hosted Whisper. Its key, GROQ_API_KEY, is a Worker secret. The privacy
     // policy at tellfix.app/legal/privacy names Groq as a provider.
     "TRANSCRIPTION_PROVIDER": "groq",
-    // Reports are kept 12 months, the history the Pro plan promises; a cron
+    // Reports are kept 24 months, the longest history a plan promises (Team
+    // and Agency; Starter and Founding promise at least 12); a cron
     // run (below) deletes older ones. It only logs what it would delete until
     // RETENTION_DRY_RUN is "false": read the first runs' logs before that.
-    "RETENTION_DAYS": "365",
+    "RETENTION_DAYS": "730",
     "RETENTION_DRY_RUN": "true",
   },
 

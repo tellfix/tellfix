@@ -5,7 +5,7 @@ import { isReviewerCode, isReviewerEmail, type ReviewerSignIn } from "./auth/rev
 import { ConsoleEmailer } from "./email/console.ts";
 import type { Emailer } from "./email/types.ts";
 import { createIntegrations, type Integrations, type IntegrationsOptions } from "./integrations/registry.ts";
-import { billingConfigured, type DodoSettings } from "./lib/dodo.ts";
+import { billingConfigured, ingestUsageEvent, missingProducts, type DodoSettings } from "./lib/dodo.ts";
 import { openAiEmbedder, type Embedder } from "./lib/embeddings.ts";
 import { memoryHitCounter, type HitCounter, type RateRule } from "./lib/rate-limit.ts";
 import type { ShopifyOptions } from "./lib/shopify.ts";
@@ -86,7 +86,18 @@ export interface BillingOptions {
    *  whatever this says, while `dodo` has no API key or lacks a product id:
    *  nobody could pay, so nobody is asked to. */
   disabled?: boolean;
+  /** Per-trial transcription soft cap (default 100 recordings). */
+  trialTranscriptionCap?: number;
+  /** Sends one billable report to Dodo's meter. Default: Dodo's events API
+   *  (ingestUsageEvent); tests pass a recorder. */
+  reportUsage?: ReportUsage;
 }
+
+/** Sends one billable report to the payment provider's usage meter. */
+export type ReportUsage = (
+  dodo: DodoSettings,
+  event: { eventId: string; customerId: string; timestamp: Date; projectId: string },
+) => Promise<void>;
 
 /** Duplicate detection by what reports mean, each project with its own
  *  OpenAI key (bring your own: nothing is billed to the deployment). Needs a
@@ -164,6 +175,9 @@ export interface ResolvedBilling {
   reviewerEmail: string | null;
   /** Nobody is asked to pay: switched off, or Dodo isn't configured. */
   disabled: boolean;
+  /** Maximum Whisper transcriptions allowed per cardless free trial. */
+  trialTranscriptionCap: number;
+  reportUsage: ReportUsage;
 }
 
 export interface ResolvedOptions extends AppOptions {
@@ -223,9 +237,8 @@ export function resolveDeps(deps: AppDeps): Deps {
     // A paywall whose checkout can't take a payment would lock everyone out.
     const sellable = billingConfigured(deps.billing.dodo);
     if (!disabled && !sellable) {
-      console.warn(
-        "[billing] Dodo Payments is not configured (DODO_API_KEY and every DODO_PRODUCT_*): the paywall is off",
-      );
+      const missing = deps.billing.dodo.apiKey === "" ? ["DODO_API_KEY"] : missingProducts(deps.billing.dodo);
+      console.warn(`[billing] Dodo Payments is not configured (missing ${missing.join(", ")}): the paywall is off`);
     }
     billing = {
       store: store.billing,
@@ -234,6 +247,8 @@ export function resolveDeps(deps: AppDeps): Deps {
       exemptEmails: deps.billing.exemptEmails ?? [],
       reviewerEmail: auth?.reviewer?.email ?? null,
       disabled: disabled || !sellable,
+      trialTranscriptionCap: deps.billing.trialTranscriptionCap ?? 100,
+      reportUsage: deps.billing.reportUsage ?? ingestUsageEvent,
     };
   }
 

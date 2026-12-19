@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { TIER_IDS } from "@tellfix/pricing";
 import type { BillingPeriod, PlanId } from "@tellfix/shared";
 
 import { billingStateFor, isExempt, requireBilling } from "../lib/billing.ts";
@@ -11,9 +12,18 @@ import {
 } from "../lib/dodo.ts";
 import type { AppEnv } from "../types.ts";
 
+// Only the tiers on sale: Founding (pro) is kept by those who have it, never
+// sold again.
 const checkoutSchema = z.object({
-  plan: z.enum(["pro", "business"]),
+  plan: z.enum(TIER_IDS),
   period: z.enum(["monthly", "annual"]),
+});
+
+/** The most a spend cap may be: $10,000 a month. */
+export const MAX_SPEND_CAP_CENTS = 1_000_000;
+
+const spendCapSchema = z.object({
+  spendCapCents: z.number().int().min(0).max(MAX_SPEND_CAP_CENTS).nullable(),
 });
 
 // Mounted behind verifyAuth() on a deployment with billing, but NOT behind the
@@ -24,7 +34,26 @@ export const billing = new Hono<AppEnv>()
     const token = c.get("authUser").token;
     const uid = token?.sub;
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    return c.json(await billingStateFor(requireBilling(c), uid, token?.email, c.get("deps")));
+    return c.json(
+      await billingStateFor(requireBilling(c), uid, token?.email, c.get("deps"), { ensureTrial: true }),
+    );
+  })
+
+  // The Owner's monthly cap on overage spend. Past it reports are still
+  // stored, only no longer sent to Dodo's meter (lib/billing.ts).
+  .put("/spend-cap", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    const parsed = spendCapSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "spendCapCents must be a whole number of cents from 0 to 1000000, or null" }, 400);
+    }
+    const billing = requireBilling(c);
+    if (!(await billing.store.subscriptionFor(uid))) {
+      return c.json({ error: "No subscription: a spend cap applies to a paid plan" }, 404);
+    }
+    await billing.store.setSpendCap(uid, parsed.data.spendCapCents);
+    return c.json({ spendCapCents: parsed.data.spendCapCents });
   })
 
   .post("/portal", async (c) => {

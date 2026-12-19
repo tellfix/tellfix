@@ -41,7 +41,7 @@ export function BillingReturn() {
       try {
         const state = await api.getBillingState();
         if (cancelled) return;
-        if (state.hasAccess) {
+        if (state.subscription?.hasAccess || state.exempt) {
           setPhase("active");
           track("subscription_activated");
           // Brief pause so the confirmation is readable rather than a flash.

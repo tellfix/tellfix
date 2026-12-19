@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router-dom";
 import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
-import type { Project } from "@tellfix/shared";
+import type { BillingState, Project } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { logout } from "../lib/logout";
@@ -10,6 +10,7 @@ import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../li
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { Loading } from "./ui/loading";
+import { TrialCard } from "./TrialCard";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
 
@@ -68,8 +69,10 @@ export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
   const [projects, setProjects] = useState<Project[] | null>(null);
+  const [billing, setBilling] = useState<BillingState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { has } = useModules();
+  const billingOn = has("billing");
 
   useEffect(() => {
     let cancelled = false;
@@ -87,6 +90,22 @@ export function ProjectLayout() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (!billingOn) return;
+    let cancelled = false;
+    api
+      .getBillingState()
+      .then((state) => {
+        if (!cancelled) setBilling(state);
+      })
+      .catch(() => {
+        // Non-fatal: the sidebar still renders without the trial strip.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [billingOn]);
 
   // `/` forwards here next session
   useEffect(() => {
@@ -188,7 +207,10 @@ export function ProjectLayout() {
             <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />
           )}
         </nav>
-        <div className="mt-auto p-2">
+        <div className="mt-auto flex flex-col gap-2 p-2">
+          {billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active" && (
+            <TrialCard trial={billing.trial} />
+          )}
           <UserMenu />
         </div>
       </aside>

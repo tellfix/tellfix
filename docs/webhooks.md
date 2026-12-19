@@ -21,7 +21,7 @@ Self-hosting: `docs/self-hosting.md`.
   which is what any library verifies without custom code.
 - **The retry policy is written down** (Delivery rules, below), so a receiver
   knows what a failed delivery costs it.
-- **Webhooks come with every integration**, on Pro.
+- **Webhooks come with every integration**, on every plan.
 - **A generic webhook has to work alone.** Zapier, n8n and Make all take one,
   so the native apps can wait (Later, below).
 

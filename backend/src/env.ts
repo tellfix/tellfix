@@ -221,6 +221,14 @@ export const env = {
 
   // Product ids are per-environment (the live catalogue has different ids from
   // test), so they are configuration, not constants.
+  DODO_PRODUCT_STARTER_MONTHLY: process.env.DODO_PRODUCT_STARTER_MONTHLY ?? "",
+  DODO_PRODUCT_STARTER_ANNUAL: process.env.DODO_PRODUCT_STARTER_ANNUAL ?? "",
+  DODO_PRODUCT_TEAM_MONTHLY: process.env.DODO_PRODUCT_TEAM_MONTHLY ?? "",
+  DODO_PRODUCT_TEAM_ANNUAL: process.env.DODO_PRODUCT_TEAM_ANNUAL ?? "",
+  DODO_PRODUCT_AGENCY_MONTHLY: process.env.DODO_PRODUCT_AGENCY_MONTHLY ?? "",
+  DODO_PRODUCT_AGENCY_ANNUAL: process.env.DODO_PRODUCT_AGENCY_ANNUAL ?? "",
+  // The Founding (pro) and legacy business products are only read back from
+  // webhooks of subscriptions bought before the tiers.
   DODO_PRODUCT_PRO_MONTHLY: process.env.DODO_PRODUCT_PRO_MONTHLY ?? "",
   DODO_PRODUCT_PRO_ANNUAL: process.env.DODO_PRODUCT_PRO_ANNUAL ?? "",
   DODO_PRODUCT_BUSINESS_MONTHLY: process.env.DODO_PRODUCT_BUSINESS_MONTHLY ?? "",

@@ -246,6 +246,27 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_dodo_id", ["dodoSubscriptionId"]),
 
+  trials: defineTable({
+    id: v.string(),
+    userId: v.string(),
+    startedAt: v.number(),
+    endsAt: v.number(),
+    transcriptionsUsed: v.number(),
+  }).index("by_user", ["userId"]),
+
+  billingSettings: defineTable({
+    userId: v.string(),
+    spendCapCents: nullable(v.number()),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
+  usageAlerts: defineTable({
+    userId: v.string(),
+    periodStart: v.number(),
+    threshold: v.number(),
+    sentAt: v.number(),
+  }).index("by_user_period_threshold", ["userId", "periodStart", "threshold"]),
+
   webhookEvents: defineTable({
     id: v.string(),
     type: v.string(),

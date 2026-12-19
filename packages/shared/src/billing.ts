@@ -1,6 +1,8 @@
-/** The two paid tiers. Account-level: a plan covers every project the Account
- *  owns, which is why the pricing page can promise unlimited projects. */
-export type PlanId = "pro" | "business";
+/** A paid plan. Account-level: a plan covers every project the Account owns.
+ *  `starter`, `team` and `agency` are on sale; `pro` is the Founding plan that
+ *  subscribers from before the tiers keep, and `business` a legacy id. The
+ *  catalogue (prices, allowances, caps) is @tellfix/pricing. */
+export type PlanId = "starter" | "team" | "agency" | "pro" | "business";
 
 /** How often the plan renews. Annual is one payment for twelve months. */
 export type BillingPeriod = "monthly" | "annual";
@@ -31,6 +33,16 @@ export interface Subscription {
   ticketsPerPeriod: number;
   /** Non-imported tickets created across subscriber-owned team projects in the current cycle. */
   ticketsUsed: number;
+  /** Projects across the Teams the Account owns. */
+  projectsUsed: number;
+  /** The plan's project cap; null is unlimited. Past it is a nudge to
+   *  upgrade, never a block. */
+  projectLimit: number | null;
+  /** Charged per ticket past the allowance, in cents. */
+  overageCentsPerTicket: number;
+  /** The Owner's monthly cap on overage spend, in cents; null when none is
+   *  set. Past it reports are still stored, just no longer billed. */
+  spendCapCents: number | null;
   /** Start of the current billing period, ISO 8601. */
   currentPeriodStart: string;
   /** End of the paid period, ISO 8601. Null until Dodo reports one. */
@@ -40,17 +52,34 @@ export interface Subscription {
   hasAccess: boolean;
 }
 
+export type TrialStatus = "active" | "expired";
+
+/** An Account's one-time 14-day cardless free trial, as the dashboard sees it. */
+export interface Trial {
+  status: TrialStatus;
+  /** When the trial started, ISO 8601. */
+  startedAt: string;
+  /** When the trial ends (or ended), ISO 8601. */
+  endsAt: string;
+  /** Total trial length in days (14), so the dashboard can render progress. */
+  totalDays: number;
+  /** Whole days remaining (0 when expired, 1..14 while active). */
+  daysRemaining: number;
+}
+
 /**
  * What `GET /api/billing/subscription` returns.
  *
- * `subscription` is null for an Account that has never paid. `exempt` marks an
- * Account allowed through without one (our own accounts, via
- * BILLING_EXEMPT_EMAILS) - the dashboard shows no upgrade nag for those.
- * `coveredByTeam` marks a member without an active personal plan who has access
- * through a Team whose Owner pays.
+ * `subscription` is null for an Account that has never paid. `trial` is present
+ * for non-exempt accounts that have started a cardless trial and do not hold a
+ * paid subscription. `exempt` marks an Account allowed through without one (our
+ * own accounts, via BILLING_EXEMPT_EMAILS) - the dashboard shows no upgrade nag
+ * for those. `coveredByTeam` marks a member without an active personal plan who
+ * has access through a Team whose Owner pays or holds an active trial.
  */
 export interface BillingState {
   subscription: Subscription | null;
+  trial: Trial | null;
   exempt: boolean;
   coveredByTeam: boolean;
   hasAccess: boolean;
