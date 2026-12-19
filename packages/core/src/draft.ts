@@ -6,7 +6,7 @@ import type { CaptureLoader } from "./loader.ts";
 import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import { componentPath, cssPath, elementAt } from "./selector.ts";
+import { componentPath, cssPath, elementIn } from "./selector.ts";
 import {
   startSessionRecording,
   type RecordingOptions,
@@ -23,9 +23,6 @@ const MAX_SESSION_BYTES = 15 * 1024 * 1024;
 export interface DraftState {
   /** Object URL of the latest screenshot (plain or baked), for previews. */
   screenshotUrl: string | null;
-  /** Object URL of the unmarked capture, kept alive so the user can re-edit
-   *  markup without double-baking onto an earlier baked shot. */
-  rawScreenshotUrl: string | null;
   /** A screenshot, or the bake of the user's marks onto it, is still rendering. */
   screenshotPending: boolean;
   /** The screenshot could not be taken. The report can still go out without it. */
@@ -38,7 +35,6 @@ export interface DraftState {
 
 const EMPTY: DraftState = {
   screenshotUrl: null,
-  rawScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
   hasSession: false,
@@ -186,9 +182,6 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  this, never onto an earlier bake, so marking up twice doesn't stack the
    *  first set of marks under the second. */
   let base: Promise<Blob> | null = null;
-  /** The settled unmarked blob behind `rawScreenshotUrl`, so reverting to it
-   *  can reuse `rawScreenshotUrl` instead of allocating a second object URL. */
-  let rawShot: Blob | null = null;
   let session: Blob | null = null;
   let voice: Blob | null = null;
   let region: Region | null = null;
@@ -228,35 +221,23 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     }
   };
 
-  /** The area `marks` cover (viewport coordinates) and the element under
-   *  its middle, with its React component on a React page, or null when
-   *  there are none. Blur marks are ignored when any non-blur annotation mark
-   *  exists so the region centres on the bug rather than redacted content. */
+  /** The area `marks` cover (viewport coordinates) and the element they
+   *  are drawn around (`elementIn`), with its React component on a React
+   *  page, or null when there are none. Blur marks are ignored when any
+   *  non-blur annotation mark exists so the region centres on the bug rather
+   *  than redacted content. */
   const regionOf = (marks: Mark[]): Region | null => {
     const focus = marks.filter((m) => m.kind !== "blur");
     const bounds = unionBounds(focus.length > 0 ? focus : marks);
     if (!bounds) return null;
-    const cx = bounds.x + bounds.width / 2;
-    const cy = bounds.y + bounds.height / 2;
-    const el = elementAt(cx, cy, exclude);
+    const el = elementIn(bounds, exclude);
     const component = componentPath(el);
     return { ...bounds, selector: cssPath(el), ...(component && { component }) };
   };
 
-  const revoke = (url: string | null) => {
-    if (url) URL.revokeObjectURL(url);
-  };
-
   const setShot = (blob: Blob) => {
     shot = blob;
-    const prevShot = state.screenshotUrl;
-    const prevRaw = state.rawScreenshotUrl;
-    if (blob === rawShot && prevRaw) {
-      if (prevShot && prevShot !== prevRaw) revoke(prevShot);
-      set({ screenshotUrl: prevRaw });
-      return;
-    }
-    if (prevShot && prevShot !== prevRaw) revoke(prevShot);
+    if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
     set({ screenshotUrl: URL.createObjectURL(blob) });
   };
 
@@ -353,50 +334,24 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     captureScreenshot() {
       if (until === null) holdPage();
       set({ screenshotFailed: false });
-      const r = run;
-      const nextBase = shoot();
-      base = nextBase;
-      nextBase.then(
-        (blob) => {
-          if (run !== r || base !== nextBase) return;
-          const prevRaw = state.rawScreenshotUrl;
-          rawShot = blob;
-          const nextRawUrl = URL.createObjectURL(blob);
-          const patch: Partial<DraftState> = { rawScreenshotUrl: nextRawUrl };
-          if (state.screenshotUrl && state.screenshotUrl === prevRaw) {
-            patch.screenshotUrl = nextRawUrl;
-          }
-          revoke(prevRaw);
-          set(patch);
-        },
-        () => {},
-      );
+      base = shoot();
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
-      track(nextBase, failShot);
+      track(base, failShot);
     },
 
     markUp(marks) {
-      const plain = base;
-      if (marks.length === 0) {
-        region = null;
-        if (!plain) return;
-        set({ screenshotFailed: false });
-        track(plain, failShot);
-        return;
-      }
       // What the user drew *is* the region, so the issue still records where
       // on the page it happened.
       region = regionOf(marks) ?? region;
-      if (!plain) return;
+      const plain = base;
+      if (!plain || marks.length === 0) return;
       const hasBlur = marks.some((m) => m.kind === "blur");
       if (hasBlur) {
         // Fail closed for redaction: drop any settled unredacted shot so a
         // failed bake can never fall back to uploading it.
         shot = null;
-        if (state.screenshotUrl && state.screenshotUrl !== state.rawScreenshotUrl) {
-          revoke(state.screenshotUrl);
-        }
+        if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
         set({ screenshotUrl: null, screenshotFailed: false });
       }
       // Without redaction marks, a failed bake falls back to the plain shot.
@@ -530,7 +485,6 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       run += 1;
       pending = null;
       base = null;
-      rawShot = null;
       shot = null;
       session = null;
       voice = null;
@@ -548,10 +502,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         rec.handle.annotations.clear();
         void rec.raw.stop().catch(() => {});
       }
-      if (state.screenshotUrl && state.screenshotUrl !== state.rawScreenshotUrl) {
-        revoke(state.screenshotUrl);
-      }
-      revoke(state.rawScreenshotUrl);
+      if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
       set(EMPTY);
     },
   };

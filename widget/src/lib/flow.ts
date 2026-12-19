@@ -6,7 +6,7 @@ import type { IssueKind, Recording } from "@tellfix/core";
 type Step =
   | { name: "idle" }
   | { name: "choosing" }
-  | { name: "marking"; returnToForm?: boolean }
+  | { name: "marking" }
   | { name: "recording"; recording: Recording }
   /** Stop was pressed: the recorder is handing over the session and the
    *  last frame, which can take seconds on a big page. */
@@ -47,10 +47,6 @@ export type FlowAction =
   | { type: "mark" }
   /** The marks are done: on to the form. */
   | { type: "marked" }
-  /** Return from the bug composer to edit the screenshot's marks. */
-  | { type: "editMarkup" }
-  /** Cancel a markup re-edit and return to the bug composer unchanged. */
-  | { type: "cancelMarkup" }
   /** Start a feature request. */
   | { type: "feature" }
   /** Start commenting on the live page. */
@@ -85,7 +81,6 @@ export function formMounted(flow: Flow): boolean {
   const { step } = flow;
   if (step.name === "submitting") return true;
   if (step.name === "error") return step.retry;
-  if (step.name === "marking" && step.returnToForm) return true;
   if (flow.kind === "feature") return step.name === "requesting" || step.name === "marking";
   return step.name === form(flow).name;
 }
@@ -113,12 +108,6 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
       return canStart(flow) || step.name === "requesting" ? to({ name: "marking" }) : flow;
     case "marked":
       return step.name === "marking" ? to(form(flow)) : flow;
-    case "editMarkup":
-      return flow.kind === "bug" && !flow.comment && step.name === "composing"
-        ? to({ name: "marking", returnToForm: true })
-        : flow;
-    case "cancelMarkup":
-      return step.name === "marking" && step.returnToForm ? to(form(flow)) : flow;
     case "feature":
       return canStart(flow) ? to({ name: "requesting" }, "feature") : flow;
     case "comment":

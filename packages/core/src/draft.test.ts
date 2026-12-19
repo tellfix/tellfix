@@ -129,13 +129,7 @@ describe("Draft screenshots", () => {
     expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 100, height: 50 });
     expect(sent[0]?.region?.selector).toBe("html > body");
     expect(sent[0]?.metadata.selector).toBe("html > body");
-    // the plain shot's URL stays alive as rawScreenshotUrl for re-editing until cancel()
-    expect(draft.getState().rawScreenshotUrl).toBe("blob:1");
-    expect(draft.getState().screenshotUrl).toBe("blob:2");
-    expect(revokeObjectURL).not.toHaveBeenCalledWith("blob:1");
-
-    draft.cancel();
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:2");
+    // the plain shot's URL was handed back when the bake replaced it
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:1");
   });
 
@@ -297,46 +291,6 @@ describe("Draft screenshots", () => {
     expect(capture.bakeMarks).toHaveBeenCalledTimes(2);
     expect(capture.bakeMarks.mock.calls[1]?.[0]).toBe(plain);
     expect(capture.bakeMarks.mock.calls[1]?.[1]).toEqual([box, arrow]);
-    // the first bake's URL was revoked when the second bake replaced it, while rawScreenshotUrl stayed alive
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:2");
-    expect(draft.getState().rawScreenshotUrl).toBe("blob:1");
-  });
-
-  it("clears region and reverts screenshotUrl to rawScreenshotUrl when markUp([]) removes all marks", async () => {
-    const plain = blob("plain");
-    const baked = blob("baked");
-    capture.captureViewport.mockResolvedValue(plain);
-    capture.bakeMarks.mockResolvedValue(baked);
-    const draft = bb.draft();
-
-    draft.captureScreenshot();
-    await flush();
-    expect(draft.getState()).toMatchObject({
-      screenshotUrl: "blob:1",
-      rawScreenshotUrl: "blob:1",
-    });
-
-    draft.markUp([box]);
-    await flush();
-    expect(draft.getState()).toMatchObject({
-      screenshotUrl: "blob:2",
-      rawScreenshotUrl: "blob:1",
-    });
-
-    draft.markUp([]);
-    await flush();
-    expect(draft.getState()).toMatchObject({
-      screenshotUrl: "blob:1",
-      rawScreenshotUrl: "blob:1",
-      screenshotPending: false,
-      screenshotFailed: false,
-    });
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:2");
-
-    await draft.submit({ text: "cleared marks" });
-    expect(sent[0]?.screenshot).toBe(plain);
-    expect(sent[0]?.region).toBeUndefined();
-    expect(sent[0]?.metadata.selector).toBeUndefined();
   });
 
   it("flags a capture that fails under a bake still waiting on it", async () => {

@@ -19,6 +19,7 @@ import { Checkbox, DESTINATION_SELECT_CLASS, InlineConfirm, SendTest, SendToggle
 import { GitlabMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
@@ -45,7 +46,7 @@ export function GitlabDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
+  const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
     provider: "gitlab",
     projectId,
     teamId,
@@ -72,7 +73,7 @@ export function GitlabDestination({
         </p>
       )}
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !loaded ? (
         <Loading />
       ) : !gitlab?.available ? (
@@ -137,7 +138,7 @@ function TokenForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);

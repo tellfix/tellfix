@@ -24,7 +24,6 @@ function fakeDraft(initial: DraftState) {
 
 const idle: DraftState = {
   screenshotUrl: null,
-  rawScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
   hasSession: false,

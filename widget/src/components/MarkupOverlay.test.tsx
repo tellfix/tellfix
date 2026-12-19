@@ -220,34 +220,34 @@ describe("MarkupOverlay", () => {
     ]);
   });
 
-  it("supports Redo via Cmd+Shift+Z, Ctrl+Shift+Z, Ctrl+Y, and toolbar button, and clears redo stack on new commit", () => {
+  it("supports redo via Cmd/Ctrl+Shift+Z, Ctrl+Y, and the Redo button, and clears redo on new marks", () => {
     const onDone = vi.fn<(marks: Mark[]) => void>();
     act(() => {
       root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
     });
-    const surface = container.firstElementChild as HTMLElement;
-    const overlaySvg = surface.querySelector(":scope > svg");
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
     const mouse = { id: 1, primary: true, kind: "mouse" };
-    const undoBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Undo (⌘Z)"]');
-    const redoBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Redo (⇧⌘Z)"]');
+    const drawBox = (x1: number, y1: number, x2: number, y2: number) => {
+      pointerAs(surface, "pointerdown", mouse, x1, y1);
+      pointerAs(surface, "pointermove", mouse, x2, y2);
+      pointerAs(surface, "pointerup", mouse, x2, y2);
+    };
+    const redoBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Redo"]');
+    const undoBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Undo"]');
+    const overlaySvg = surface.querySelector(":scope > svg");
 
     expect(undoBtn()?.disabled).toBe(true);
     expect(redoBtn()?.disabled).toBe(true);
 
     // Draw two boxes
-    pointerAs(surface, "pointerdown", mouse, 10, 10);
-    pointerAs(surface, "pointermove", mouse, 60, 50);
-    pointerAs(surface, "pointerup", mouse, 60, 50);
-
-    pointerAs(surface, "pointerdown", mouse, 100, 100);
-    pointerAs(surface, "pointermove", mouse, 180, 160);
-    pointerAs(surface, "pointerup", mouse, 180, 160);
-
+    drawBox(10, 10, 80, 60);
+    drawBox(100, 10, 180, 60);
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
     expect(undoBtn()?.disabled).toBe(false);
     expect(redoBtn()?.disabled).toBe(true);
 
-    // Undo twice with Cmd+Z
+    // Undo twice
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
     });
@@ -258,118 +258,443 @@ describe("MarkupOverlay", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true }));
     });
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(0);
-    expect(undoBtn()?.disabled).toBe(true);
 
-    // Redo with Cmd+Shift+Z
+    // Redo with Cmd+Shift+Z restores first box (does NOT undo)
     act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: true }));
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: true }),
+      );
     });
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
 
-    // Redo with Ctrl+Y
+    // Redo with Ctrl+Y restores second box
     act(() => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "y", ctrlKey: true }));
     });
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
     expect(redoBtn()?.disabled).toBe(true);
 
-    // Undo and redo via toolbar button and Ctrl+Shift+Z
+    // Undo and redo via toolbar Redo button
     act(() => undoBtn()?.click());
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
+    expect(redoBtn()?.disabled).toBe(false);
     act(() => redoBtn()?.click());
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
 
-    act(() => undoBtn()?.click());
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Z", ctrlKey: true, shiftKey: true }));
-    });
-    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
-
-    // Undo once, then draw a new box -> redo stack clears
+    // Undo once, then draw a new mark -> redo stack clears
     act(() => undoBtn()?.click());
     expect(redoBtn()?.disabled).toBe(false);
-    pointerAs(surface, "pointerdown", mouse, 200, 200);
-    pointerAs(surface, "pointermove", mouse, 260, 250);
-    pointerAs(surface, "pointerup", mouse, 260, 250);
+    drawBox(200, 20, 260, 70);
     expect(redoBtn()?.disabled).toBe(true);
     expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(2);
-
-    act(() => next()?.click());
-    expect(onDone).toHaveBeenCalledTimes(1);
-    expect(onDone.mock.calls[0]?.[0]).toHaveLength(2);
   });
 
-  it("loads initialMarks for re-editing and prompts Discard annotations? only when dirty", () => {
-    const onDone = vi.fn<(marks: Mark[]) => void>();
-    const onCancel = vi.fn();
-    const existing: Mark = { kind: "box", id: "m1", color: "#ef4444", x: 10, y: 10, width: 50, height: 40 };
-
-    // Clean overlay cancels immediately on Cancel button
-    act(() => {
-      root.render(<MarkupOverlay onDone={onDone} onCancel={onCancel} />);
-    });
-    const cancelBtn = () => container.querySelector<HTMLButtonElement>('button[aria-label="Cancel (Esc)"]');
-    act(() => cancelBtn()?.click());
-    expect(onCancel).toHaveBeenCalledTimes(1);
-
-    // Overlay with initialMarks renders them and cancels immediately if unchanged
-    onCancel.mockClear();
-    act(() => {
-      root.render(<MarkupOverlay key="reedit" initialMarks={[existing]} onDone={onDone} onCancel={onCancel} />);
-    });
-    const surface = container.firstElementChild as HTMLElement;
-    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(1);
-    act(() => cancelBtn()?.click());
-    expect(onCancel).toHaveBeenCalledTimes(1);
-
-    // Drawing a mark makes it dirty -> Escape prompts Discard annotations?
-    onCancel.mockClear();
-    const mouse = { id: 1, primary: true, kind: "mouse" };
-    pointerAs(surface, "pointerdown", mouse, 80, 80);
-    pointerAs(surface, "pointermove", mouse, 140, 120);
-    pointerAs(surface, "pointerup", mouse, 140, 120);
-
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    });
-    expect(onCancel).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Discard annotations?");
-
-    // Keep editing dismisses the confirmation bar
-    const keepBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Keep editing",
-    );
-    act(() => keepBtn?.click());
-    expect(container.textContent).not.toContain("Discard annotations?");
-    expect(onCancel).not.toHaveBeenCalled();
-
-    // Cancel again -> Discard confirms and calls onCancel
-    act(() => cancelBtn()?.click());
-    expect(container.textContent).toContain("Discard annotations?");
-    const discardBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Discard",
-    );
-    act(() => discardBtn?.click());
-    expect(onCancel).toHaveBeenCalledTimes(1);
-  });
-
-  it("prompts Discard annotations? when open text is present on Escape or Cancel", () => {
+  it("closes at once with nothing drawn, and asks before throwing marks away", () => {
     const onCancel = vi.fn();
     act(() => {
       root.render(<MarkupOverlay onDone={() => {}} onCancel={onCancel} />);
     });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const button = (name: string) =>
+      Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === name || b.getAttribute("aria-label") === name,
+      );
+    const escape = () =>
+      act(() => {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+        );
+      });
+    const question = () => container.querySelector('[role="alertdialog"]');
 
-    typeNote("unsaved note");
-    act(() => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    });
-    expect(onCancel).not.toHaveBeenCalled();
-    expect(container.textContent).toContain("Discard annotations?");
-
-    const discardBtn = Array.from(container.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "Discard",
-    );
-    act(() => discardBtn?.click());
+    // Nothing drawn: Cancel closes.
+    act(() => button("Cancel (Esc)")?.click());
     expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()).toBeNull();
+
+    // A box drawn: Cancel asks, and Keep editing keeps it.
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 10, 10);
+    pointerAs(surface, "pointermove", mouse, 80, 60);
+    pointerAs(surface, "pointerup", mouse, 80, 60);
+    act(() => button("Cancel (Esc)")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(question()?.textContent).toContain("Discard your marks?");
+    act(() => button("Keep editing")?.click());
+    expect(question()).toBeNull();
+    expect(surface.querySelectorAll(":scope > svg rect")).toHaveLength(1);
+
+    // Escape asks too; Escape at the question keeps editing.
+    escape();
+    expect(question()).not.toBeNull();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    escape();
+    expect(question()).toBeNull();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    // Discard does close.
+    escape();
+    act(() => button("Discard")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it("drops only the note on Escape in an open text box", () => {
+    const onCancel = vi.fn();
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={onCancel} />);
+    });
+    typeNote("oops");
+    const input = container.querySelector("input");
+    act(() => {
+      input?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+      );
+    });
+    expect(container.querySelector("input")).toBeNull();
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([]);
+  });
+
+  it("blocks drawing when captureFailed is true and exposes Retry capture and Continue without screenshot", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const onRetryCapture = vi.fn();
+    act(() => {
+      root.render(
+        <MarkupOverlay
+          captureFailed
+          onRetryCapture={onRetryCapture}
+          onDone={onDone}
+          onCancel={() => {}}
+        />,
+      );
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+
+    // Pointer strokes do not create marks
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    pointerAs(surface, "pointerup", mouse, 120, 90);
+    expect(surface.querySelector(":scope > svg")?.querySelectorAll("rect")).toHaveLength(0);
+
+    // Drawing tools, colour, undo, redo, delete are disabled; Cancel and Next stay enabled
+    for (const label of ["Select", "Box", "Arrow", "Draw", "Text", "Blur", "Colour"]) {
+      const btn = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+      expect(btn?.disabled).toBe(true);
+    }
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Undo"]')?.disabled).toBe(
+      true,
+    );
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Redo"]')?.disabled).toBe(
+      true,
+    );
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label^="Delete"]')?.disabled,
+    ).toBe(true);
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label^="Cancel"]')?.disabled,
+    ).toBe(false);
+    expect(next()?.disabled).toBe(false);
+
+    // Recovery alert bar shows Retry capture and Continue without screenshot
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Couldn't grab the screenshot");
+    const buttons = Array.from(container.querySelectorAll("button"));
+    const retryBtn = buttons.find((b) => b.textContent?.trim() === "Retry capture");
+    const continueBtn = buttons.find(
+      (b) => b.textContent?.trim() === "Continue without screenshot",
+    );
+    expect(retryBtn).toBeTruthy();
+    expect(continueBtn).toBeTruthy();
+
+    act(() => retryBtn?.click());
+    expect(onRetryCapture).toHaveBeenCalledTimes(1);
+
+    act(() => continueBtn?.click());
+    expect(onDone).toHaveBeenCalledWith([]);
+  });
+
+  it("keeps the marks drawn while the page froze when the screenshot then fails", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const render = (captureFailed: boolean) =>
+      act(() => {
+        root.render(
+          <MarkupOverlay
+            capturePending={!captureFailed}
+            captureFailed={captureFailed}
+            onRetryCapture={() => {}}
+            onDone={onDone}
+            onCancel={() => {}}
+          />,
+        );
+      });
+    render(false);
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    pointerAs(surface, "pointerup", mouse, 120, 90);
+
+    render(true);
+    const continueBtn = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Continue without screenshot",
+    );
+    // The box is still the report's region without a picture to bake it on.
+    act(() => continueBtn?.click());
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledTimes(2);
+    for (const [marks] of onDone.mock.calls) {
+      expect(marks).toEqual([
+        expect.objectContaining({ kind: "box", x: 20, y: 20, width: 100, height: 70 }),
+      ]);
+    }
+  });
+
+  it("finishes a stroke under way when the capture fails, and drops a lone first point", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    const render = (captureFailed: boolean) =>
+      act(() => {
+        root.render(
+          <MarkupOverlay
+            capturePending={!captureFailed}
+            captureFailed={captureFailed}
+            onDone={onDone}
+            onCancel={() => {}}
+          />,
+        );
+      });
+    render(false);
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+
+    // A click places a box's first point; the capture fails before the second.
+    pointerAs(surface, "pointerdown", mouse, 300, 300);
+    pointerAs(surface, "pointerup", mouse, 300, 300);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).not.toBeNull();
+    render(true);
+    expect(surface.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
+
+    // A drag under way when the capture fails still ends on release, rather
+    // than leaving a half-drawn shape stuck on screen.
+    render(false);
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    render(true);
+    pointerAs(surface, "pointermove", mouse, 140, 100);
+    pointerAs(surface, "pointerup", mouse, 140, 100);
+
+    // And nothing new starts once it has failed.
+    pointerAs(surface, "pointerdown", mouse, 400, 400);
+    pointerAs(surface, "pointermove", mouse, 500, 500);
+    pointerAs(surface, "pointerup", mouse, 500, 500);
+
+    act(() => next()?.click());
+    expect(onDone.mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({ kind: "box", x: 20, y: 20, width: 120, height: 80 }),
+    ]);
+  });
+
+  it("returns focus to the canvas when redo takes away the focused mark", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement;
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    pointerAs(surface, "pointerup", mouse, 120, 90);
+
+    const markButton = () =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Committed marks"] button');
+    const press = (init: KeyboardEventInit) =>
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", init));
+      });
+
+    // Select and delete the box from its button, then undo the delete.
+    act(() => markButton()?.focus());
+    act(() => markButton()?.click());
+    press({ key: "Delete" });
+    expect(markButton()).toBeNull();
+    press({ key: "z", metaKey: true });
+    expect(markButton()).not.toBeNull();
+
+    // Redo deletes it again while its button has focus.
+    act(() => markButton()?.focus());
+    press({ key: "z", metaKey: true, shiftKey: true });
+    expect(markButton()).toBeNull();
+    expect(document.activeElement).toBe(surface);
+    expect(container.querySelector('[role="status"]')?.textContent?.trim()).toBe("Mark redone.");
+  });
+
+  it("redraws the blur canvas on ResizeObserver and window resize", () => {
+    let roCallback: ResizeObserverCallback | null = null;
+    let observers = 0;
+    const observe = vi.fn();
+    const disconnect = vi.fn();
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+        observers += 1;
+      }
+      observe = observe;
+      unobserve = vi.fn();
+      disconnect = disconnect;
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    let rectSize = { width: 800, height: 600 };
+    const clearRect = vi.fn();
+    const drawImage = vi.fn();
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation(function (this: HTMLCanvasElement) {
+        return {
+          canvas: this,
+          clearRect,
+          drawImage,
+          save: vi.fn(),
+          restore: vi.fn(),
+          setTransform: vi.fn(),
+          beginPath: vi.fn(),
+          rect: vi.fn(),
+          clip: vi.fn(),
+          fillRect: vi.fn(),
+          imageSmoothingEnabled: true,
+        } as unknown as CanvasRenderingContext2D;
+      });
+
+    try {
+      act(() => {
+        root.render(
+          <MarkupOverlay
+            screenshotUrl="data:image/png;base64,iVBORw0KGgo="
+            onDone={() => {}}
+            onCancel={() => {}}
+          />,
+        );
+      });
+
+      const img = container.querySelector("img");
+      if (!img) throw new Error("img missing");
+      Object.defineProperty(img, "naturalWidth", { value: 800, configurable: true });
+      Object.defineProperty(img, "naturalHeight", { value: 600, configurable: true });
+      vi.spyOn(img, "getBoundingClientRect").mockImplementation(
+        () =>
+          ({
+            x: 0,
+            y: 0,
+            top: 0,
+            left: 0,
+            right: rectSize.width,
+            bottom: rectSize.height,
+            width: rectSize.width,
+            height: rectSize.height,
+            toJSON: () => ({}),
+          }) as DOMRect,
+      );
+
+      act(() => {
+        img.dispatchEvent(new Event("load"));
+      });
+
+      // Arm blur and draw a blur mark
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "b" }));
+      });
+      const surface = container.firstElementChild;
+      if (!surface) throw new Error("surface missing");
+      const mouse = { id: 1, primary: true, kind: "mouse" };
+      pointerAs(surface, "pointerdown", mouse, 20, 30);
+      pointerAs(surface, "pointermove", mouse, 80, 60);
+      pointerAs(surface, "pointermove", mouse, 140, 90);
+      pointerAs(surface, "pointerup", mouse, 140, 90);
+      // Set up once for the canvas, not again on every frame of the drag.
+      expect(observers).toBe(1);
+
+      const canvas = container.querySelector("canvas");
+      expect(canvas?.width).toBe(800);
+      expect(canvas?.height).toBe(600);
+      expect(observe).toHaveBeenCalledWith(img);
+
+      // Resize via ResizeObserver
+      rectSize = { width: 1024, height: 768 };
+      act(() => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      expect(canvas?.width).toBe(1024);
+      expect(canvas?.height).toBe(768);
+
+      // Resize via window resize event
+      rectSize = { width: 640, height: 480 };
+      act(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(canvas?.width).toBe(640);
+      expect(canvas?.height).toBe(480);
+    } finally {
+      getContextSpy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("renders a dual-contrast two-layer selection outline when a mark is selected", () => {
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+
+    // Draw a box, then select it
+    pointerAs(surface, "pointerdown", mouse, 20, 20);
+    pointerAs(surface, "pointermove", mouse, 120, 90);
+    pointerAs(surface, "pointerup", mouse, 120, 90);
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "v" }));
+    });
+    pointerAs(surface, "pointerdown", mouse, 20, 50);
+
+    const outlineGroup = surface.querySelector('g[data-selection-outline="true"]');
+    const rects = outlineGroup?.querySelectorAll("rect");
+    expect(rects).toHaveLength(2);
+    // Backing dark stroke sits beneath the dashed light stroke
+    expect(rects?.[0]?.getAttribute("stroke")).toBe("rgba(0, 0, 0, 0.75)");
+    expect(rects?.[0]?.getAttribute("stroke-dasharray")).toBeNull();
+    expect(rects?.[1]?.getAttribute("stroke")).toBe("#ffffff");
+    expect(rects?.[1]?.getAttribute("stroke-dasharray")).toBe("4 3");
+  });
+
+  it("applies standard focus-visible rings to every button in MarkupToolbar and recovery bar", () => {
+    act(() => {
+      root.render(
+        <MarkupOverlay captureFailed onRetryCapture={() => {}} onDone={() => {}} onCancel={() => {}} />,
+      );
+    });
+    const failedButtons = Array.from(container.querySelectorAll("button"));
+    expect(failedButtons.length).toBeGreaterThan(0);
+    for (const btn of failedButtons) {
+      expect(btn.className).toContain("outline-none");
+      expect(btn.className).toContain("focus-visible:ring-[3px]");
+      expect(btn.className).toContain("focus-visible:ring-focus");
+    }
+
+    // Also open the colour picker in active mode and check swatch buttons
+    act(() => {
+      root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
+    });
+    const colourBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Colour"]');
+    act(() => colourBtn?.click());
+    const activeButtons = Array.from(container.querySelectorAll("button"));
+    expect(activeButtons.length).toBeGreaterThan(failedButtons.length);
+    for (const btn of activeButtons) {
+      expect(btn.className).toContain("outline-none");
+      expect(btn.className).toContain("focus-visible:ring-[3px]");
+      expect(btn.className).toContain("focus-visible:ring-focus");
+    }
   });
 });

@@ -1,8 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
-import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
 export interface ComposerProps {
@@ -27,13 +26,11 @@ export interface ComposerProps {
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
-  /** Return to MarkupOverlay to edit annotations on the screenshot. */
-  onEditMarkup?: () => void;
-  /** Whether the user drew annotations on the screenshot. */
-  hasMarks?: boolean;
-  /** Reports whether this composer currently holds unsaved draft work. */
+  /** Whether the form holds something the user typed or said, each time
+   *  that changes. */
   onDirtyChange?: (dirty: boolean) => void;
-  /** Whether this panel is currently visible and accepting Escape dismissal. */
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
   active?: boolean;
 }
 
@@ -47,14 +44,11 @@ export function Composer({
   onCancel,
   onSubmit,
   caption,
-  onEditMarkup,
-  hasMarks = false,
   onDirtyChange,
   active = true,
 }: ComposerProps) {
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
-  const [confirmDiscard, setConfirmDiscard] = useState(false);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
@@ -71,21 +65,10 @@ export function Composer({
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
 
-  const dirty =
-    !!text.trim() || !!audio || voiceBusy || voiceDone || !!sessionReady || hasMarks;
-  const confirming = confirmDiscard && dirty && active;
-
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
   useEffect(() => {
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
-
-  const requestClose = useCallback(() => {
-    if (dirty) setConfirmDiscard(true);
-    else onCancel();
-  }, [dirty, onCancel]);
-
-  useDismissLayer(active && !confirming, requestClose, 10);
-  useDismissLayer(confirming, () => setConfirmDiscard(false), 20);
 
   const canSend =
     !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
@@ -97,7 +80,7 @@ export function Composer({
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Send feedback</span>
         <button
-          onClick={requestClose}
+          onClick={onCancel}
           aria-label="Close"
           className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
         >
@@ -105,35 +88,6 @@ export function Composer({
         </button>
       </div>
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
-
-      {confirming && (
-        <div
-          role="region"
-          aria-label="Discard confirmation"
-          className="mb-3 flex items-center justify-between gap-2 rounded-lg border border-default bg-background px-3 py-2"
-        >
-          <span className="text-xs text-muted">Discard this draft?</span>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setConfirmDiscard(false)}
-              className="rounded-md border border-default bg-interactive px-2.5 py-1 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-            >
-              Keep editing
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmDiscard(false);
-                onCancel();
-              }}
-              className="rounded-md border border-error bg-error px-2.5 py-1 text-xs font-bold text-error outline-none hover:bg-error-hover focus-visible:ring-[3px] focus-visible:ring-error"
-            >
-              Discard
-            </button>
-          </div>
-        </div>
-      )}
 
       {capturePending ? (
         // Static words, not a spinner: nothing in the widget moves.
@@ -168,22 +122,11 @@ export function Composer({
           <SessionNote voice={voiceCaptured} />
         </>
       ) : screenshotUrl ? (
-        <div className="relative mb-3 overflow-hidden rounded-lg bg-background">
-          <img
-            src={screenshotUrl}
-            alt="Captured screenshot"
-            className="max-h-44 w-full object-contain"
-          />
-          {onEditMarkup && (
-            <button
-              type="button"
-              onClick={onEditMarkup}
-              className="absolute bottom-2 right-2 flex items-center gap-1.5 rounded-md border border-default bg-elevated px-2.5 py-1 text-xs text-default shadow-button outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-            >
-              <Pencil className="h-3 w-3" /> Edit markup
-            </button>
-          )}
-        </div>
+        <img
+          src={screenshotUrl}
+          alt="Captured screenshot"
+          className="mb-3 max-h-44 w-full rounded-lg bg-background object-contain"
+        />
       ) : sessionReady ? (
         <SessionNote voice={voiceCaptured} />
       ) : null}
@@ -198,6 +141,7 @@ export function Composer({
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             autoFocus={!typing}
+            active={active}
           />
         )}
         {typing && (
