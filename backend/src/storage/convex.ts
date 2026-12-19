@@ -1,6 +1,7 @@
 import { api } from "../../convex/_generated/api.js";
 import type { Id } from "../../convex/_generated/dataModel.js";
 import type { ConvexCaller } from "../convex-caller.ts";
+import { safeStorageContentType } from "./mime.ts";
 import type { Storage } from "./types.ts";
 
 /**
@@ -21,7 +22,7 @@ export class ConvexStorage implements Storage {
     bytes.set(body);
     const res = await fetch(uploadUrl, {
       method: "POST",
-      headers: { "Content-Type": contentType },
+      headers: { "Content-Type": safeStorageContentType(contentType) },
       body: bytes,
     });
     if (!res.ok) throw new Error(`Convex upload of ${key} failed: ${res.status}`);

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router";
 import { Lightbulb, Plus } from "lucide-react";
 import type { Feature, Issue } from "@tellfix/shared";
 
@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import {
@@ -134,6 +135,9 @@ export function Features() {
 function FeaturesBoard({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const [data, setData] = useState<{ features: Feature[]; waiting: Issue[] } | null>(null);
+  // A failed read of the board, which Try again repeats; a failed change
+  // goes to `error` instead, since reading the board again wouldn't redo it.
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FeatureFilterKey>("open");
   const [newTitle, setNewTitle] = useState<string | null>(null);
@@ -148,6 +152,8 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
     [projectId],
   );
 
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     load()
@@ -155,12 +161,17 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
         if (!cancelled) setData(next);
       })
       .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
+        if (!cancelled && !isAuthRedirect(e)) setLoadError(e.message);
       });
     return () => {
       cancelled = true;
     };
-  }, [load]);
+  }, [load, attempt]);
+
+  const retry = () => {
+    setLoadError(null);
+    setAttempt((n) => n + 1);
+  };
 
   /** Run a change, then refresh; errors show above the list. */
   async function act(change: () => Promise<unknown>) {
@@ -237,9 +248,11 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
           </form>
         )}
 
+        {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
+
         {error && <p className="mt-4 text-sm text-error">{error}</p>}
 
-        {!data && !error && (
+        {!data && !loadError && (
           <Loading className="mt-6 block" />
         )}
 
