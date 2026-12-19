@@ -17,6 +17,7 @@ import { api, ApiError, isAuthRedirect } from "../lib/api";
 import { consumeBootIssue } from "../lib/boot-cache";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { notForShortcuts, shortcutKey } from "../lib/keys";
+import { trailCursor, trailTimes } from "../lib/trail";
 import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
 import { requestGate } from "../lib/latest";
 import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem } from "../lib/queue";
@@ -234,17 +235,29 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const replayMeta = replayState.issueId === issueId ? replayState.meta : null;
   const replayTime = replayState.issueId === issueId ? replayState.time : 0;
 
+  // Playback reports its clock every frame; the trail only needs to hear when
+  // the clock passes one of its entries, so only that is kept in state.
+  const replayTrailTimes = useMemo(() => (issue ? trailTimes(issue.metadata) : []), [issue]);
   const handleReplayMeta = useCallback(
     (meta: SessionReplayMeta) => {
-      setReplayState((prev) => ({ issueId, meta, time: prev.issueId === issueId ? prev.time : 0 }));
+      setReplayState((prev) => ({
+        issueId,
+        meta,
+        time: trailCursor(replayTrailTimes, meta.startTime, prev.issueId === issueId ? prev.time : 0),
+      }));
     },
-    [issueId],
+    [issueId, replayTrailTimes],
   );
   const handleReplayTime = useCallback(
     (time: number) => {
-      setReplayState((prev) => ({ issueId, meta: prev.issueId === issueId ? prev.meta : null, time }));
+      setReplayState((prev) => {
+        const meta = prev.issueId === issueId ? prev.meta : null;
+        const next = meta ? trailCursor(replayTrailTimes, meta.startTime, time) : time;
+        if (prev.issueId === issueId && prev.time === next) return prev;
+        return { issueId, meta, time: next };
+      });
     },
-    [issueId],
+    [issueId, replayTrailTimes],
   );
 
   const replayMarkers = useMemo<SessionReplayMarker[]>(() => {

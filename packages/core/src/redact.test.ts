@@ -130,3 +130,82 @@ describe("redactBody", () => {
     expect(redactBody("ab😀cd", 3)).toBe("ab");
   });
 });
+
+describe("redactBody beyond JSON and forms", () => {
+  it("redacts secret pairs in GraphQL, XML, cut-short JSON and plain text", () => {
+    expect(redactBody('mutation { login(user: "maya", password: "hunter2") { id } }', 8192, "application/graphql")).toBe(
+      'mutation { login(user: "maya", password: "redacted") { id } }',
+    );
+    expect(
+      redactBody("<login><user>maya</user><password>x1</password><ns:token a=\"1\">t</ns:token></login>", 8192, "application/xml"),
+    ).toBe('<login><user>maya</user><password>redacted</password><ns:token a="1">redacted</ns:token></login>');
+    // past the scan limit, or truncated by the server: no longer JSON that parses
+    expect(redactBody('{"user":"maya","password":"hunter2","note":"cut sho', 8192, "application/json")).toBe(
+      '{"user":"maya","password":"redacted","note":"cut sho',
+    );
+    expect(redactBody("Authorization: Bearer abc.def id=42 secret=s3", 8192, "text/plain")).toBe(
+      "Authorization: redacted id=42 secret=redacted",
+    );
+  });
+
+  it("redacts a form posted with no type of its own, and card fields in forms", () => {
+    expect(redactBody("user=maya&password=hunter2", 8192)).toBe("user=maya&password=redacted");
+    expect(redactBody("user=maya&password=hunter2", 8192, "text/plain;charset=UTF-8")).toBe("user=maya&password=redacted");
+    expect(redactBody("card_number=4111111111111111&cvv=123&qty=2", 8192, "application/x-www-form-urlencoded")).toBe(
+      "card_number=redacted&cvv=redacted&qty=2",
+    );
+  });
+
+  it("redacts card numbers by value and one-time codes by name, and keeps timestamps and ids", () => {
+    const raw = JSON.stringify({
+      card: "4111 1111 1111 1111",
+      note: "paid with 5555-5555-5555-4444 today",
+      otpCode: "123456",
+      code: "PROMO_EXPIRED",
+      at: "1700000000000",
+      orderId: "4111111111111112",
+    });
+    expect(JSON.parse(redactBody(raw))).toEqual({
+      card: "redacted",
+      note: "paid with redacted today",
+      otpCode: "redacted",
+      code: "PROMO_EXPIRED",
+      at: "1700000000000",
+      orderId: "4111111111111112",
+    });
+  });
+
+  it("keeps a __proto__ field as a field and redacts what nests past the depth limit", () => {
+    expect(JSON.parse(redactBody('{"__proto__":{"password":"x"},"ok":1}'))).toEqual(
+      JSON.parse('{"__proto__":{"password":"redacted"},"ok":1}'),
+    );
+    const deep = `${'{"a":'.repeat(25)}"secret value"${"}".repeat(25)}`;
+    expect(redactBody(deep)).not.toContain("secret value");
+  });
+
+  it("redacts text that would make a careless pattern backtrack, in linear time", () => {
+    const started = performance.now();
+    for (const body of ["x".repeat(65_536), "<a ".repeat(20_000), `"${"a".repeat(65_000)}`, "1".repeat(65_536)]) {
+      redactBody(body, 8192, "text/plain");
+    }
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("scans at most the first 64 KB of a huge body", () => {
+    const huge = `{"items":"${"x".repeat(200_000)}"}`;
+    expect(redactBody(huge).length).toBeLessThanOrEqual(65_536);
+  });
+});
+
+describe("redactHeaders names", () => {
+  it("matches a custom pattern against the name as the page wrote it", () => {
+    expect(redactHeaders({ "X-Tenant-Secret": "abc", Accept: "a" }, [/^X-Tenant-Secret/])).toEqual({
+      "x-tenant-secret": "redacted",
+      accept: "a",
+    });
+  });
+
+  it("drops names that aren't header names or that a document store reserves", () => {
+    expect(redactHeaders({ "": "v", _csrf: "x", $where: "y", "bad name": "z", "x-ok": "1" })).toEqual({ "x-ok": "1" });
+  });
+});

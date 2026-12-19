@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { captureTrail, cut, TRAIL_MAX, untracked, type Trail } from "./trail.ts";
+import { captureTrail, cut, PAYLOAD_BUDGET_BYTES, TRAIL_MAX, untracked, type Trail } from "./trail.ts";
 
 const live: Trail[] = [];
 const start = (...args: Parameters<typeof captureTrail>) => {
@@ -539,5 +539,72 @@ describe("capturePayloads", () => {
 
     trail.stop();
     expect(FakeXhr.prototype.setRequestHeader).toBe(origSetHeader);
+  });
+
+  it("redacts a URLSearchParams body as a form when the page sets no type", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response("no", { status: 401 }))));
+    const trail = start({ console: false, capturePayloads: "errors" });
+    await fetch("/login", { method: "POST", body: new URLSearchParams({ user: "maya", password: "hunter2" }) });
+    await settle();
+    expect(made(trail)[0]?.requestBody).toBe("user=maya&password=redacted");
+  });
+
+  it("reads a response only as far as it captures, and skips event streams", async () => {
+    let pulled = 0;
+    const endless = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          controller.enqueue(new TextEncoder().encode("x".repeat(16_384)));
+        },
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(
+          String(input).includes("events")
+            ? new Response(endless(), { status: 200, headers: { "content-type": "text/event-stream" } })
+            : new Response(endless(), { status: 200, headers: { "content-type": "text/csv" } }),
+        ),
+      ),
+    );
+    const trail = start({ console: false, capturePayloads: "all", maxBodyBytes: 100 });
+    await fetch("/export.csv");
+    for (let i = 0; i < 20; i++) await settle();
+    const [csv] = made(trail);
+    expect(csv?.responseBody).toBe("x".repeat(100));
+    // a bounded read, not the whole endless body
+    expect(pulled).toBeLessThan(40);
+
+    await fetch("/events");
+    await settle();
+    expect(made(trail)[1]?.responseBody).toBeUndefined();
+  });
+
+  it("drops the oldest fine payloads first so a report stays under ingest's JSON cap", async () => {
+    const big = "\u4e2d".repeat(8_192); // 3 UTF-8 bytes a character
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL) =>
+        Promise.resolve(new Response(big, { status: String(input).includes("fail") ? 500 : 200, headers: { "content-type": "text/plain" } })),
+      ),
+    );
+    const trail = start({ console: false, capturePayloads: "all", maxBodyBytes: 8_192 });
+    await fetch("/fail-first", { method: "POST", body: big });
+    for (let i = 0; i < 40; i++) await fetch(`/ok-${i}`, { method: "POST", body: big });
+    for (let i = 0; i < 20; i++) await settle();
+
+    const requests = made(trail);
+    expect(requests).toHaveLength(41);
+    const bytes = new TextEncoder().encode(
+      JSON.stringify(requests.map((r) => [r.requestHeaders, r.responseHeaders, r.requestBody, r.responseBody])),
+    ).length;
+    expect(bytes).toBeLessThanOrEqual(PAYLOAD_BUDGET_BYTES + 4_096);
+    // the failure keeps its payload; the oldest fine ones lost theirs, the newest kept them
+    expect(requests[0]?.responseBody).toBe(big);
+    expect(requests[1]?.responseBody).toBeUndefined();
+    expect(requests.at(-1)?.responseBody).toBe(big);
+    // every request is still listed
+    expect(requests.every((r) => r.status !== undefined)).toBe(true);
   });
 });

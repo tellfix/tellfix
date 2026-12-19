@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import type { CapturedMetadata } from "@tellfix/shared";
 import { logsLabel } from "@tellfix/cli/src/environment.ts";
 import { hasTrail } from "@tellfix/cli/src/timeline.ts";
@@ -92,7 +93,10 @@ function RequestDetails({ row }: { row: RequestRow }) {
   const copyCurl = () => {
     const clipboard = typeof navigator !== "undefined" ? navigator.clipboard : undefined;
     if (!clipboard?.writeText) return;
-    void clipboard.writeText(curl).then(() => flashCopied());
+    clipboard.writeText(curl).then(
+      () => flashCopied(),
+      () => toast.error("Couldn't copy to the clipboard"),
+    );
   };
 
   const hasHeaders = Boolean(row.requestHeaders || row.responseHeaders);
@@ -212,6 +216,17 @@ export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueT
     );
   }, [errors, others, requests]);
 
+  const needle = query.trim().toLowerCase();
+  const visible = useMemo(
+    () =>
+      items.filter((item) => {
+        if (filter === "errors" && !(item.kind === "console" && item.row.level === "error")) return false;
+        if (filter === "failed" && !(item.kind === "request" && item.row.failed)) return false;
+        return matchesQuery(item, needle);
+      }),
+    [items, filter, needle],
+  );
+
   // Legacy reports (before trail existed): show console errors as before, or nothing.
   if (!trailPresent) {
     if (errors.length === 0) return null;
@@ -235,13 +250,6 @@ export function IssueTrail({ metadata, replayStart, replayTime, onSeek }: IssueT
   if (items.length === 0) return null;
 
   const failedCount = requests.filter((row) => row.failed).length;
-  const needle = query.trim().toLowerCase();
-
-  const visible = items.filter((item) => {
-    if (filter === "errors" && !(item.kind === "console" && item.row.level === "error")) return false;
-    if (filter === "failed" && !(item.kind === "request" && item.row.failed)) return false;
-    return matchesQuery(item, needle);
-  });
 
   // Highlight the latest timestamped event at or before the current replay clock.
   let activeKey: string | null = null;

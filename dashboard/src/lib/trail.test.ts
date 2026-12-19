@@ -1,7 +1,16 @@
 import type { CapturedMetadata } from "@tellfix/shared";
 import { describe, expect, it } from "vitest";
 
-import { buildCurl, consoleRows, formatPayload, othersLabel, relativeClock, requestRows } from "./trail";
+import {
+  buildCurl,
+  consoleRows,
+  formatPayload,
+  othersLabel,
+  relativeClock,
+  requestRows,
+  trailCursor,
+  trailTimes,
+} from "./trail";
 
 const T0 = 1_765_000_000_000;
 
@@ -146,5 +155,24 @@ describe("relativeClock, buildCurl, and formatPayload", () => {
   it("pretty-prints valid JSON and leaves plain text intact", () => {
     expect(formatPayload('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(formatPayload("plain error text")).toBe("plain error text");
+  });
+});
+
+describe("trailCursor", () => {
+  it("moves the replay clock back to the last trail entry at or before it", () => {
+    const times = trailTimes(
+      metadata({
+        console: [{ at: T0 + 3_000, level: "error", text: "boom" }],
+        requests: [{ at: T0 + 1_000, method: "GET", url: "https://shop.test/a" }],
+      }),
+    );
+    expect(times).toEqual([T0 + 1_000, T0 + 3_000]);
+    expect(trailCursor(times, T0, 500)).toBe(Number.NEGATIVE_INFINITY);
+    expect(trailCursor(times, T0, 1_000)).toBe(1_000);
+    // every frame between two entries lands on the same value, so state doesn't change
+    expect(trailCursor(times, T0, 1_016)).toBe(1_000);
+    expect(trailCursor(times, T0, 2_999)).toBe(1_000);
+    expect(trailCursor(times, T0, 60_000)).toBe(3_000);
+    expect(trailCursor([], T0, 60_000)).toBe(Number.NEGATIVE_INFINITY);
   });
 });

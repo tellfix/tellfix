@@ -80,6 +80,27 @@ export function requestRows(metadata: CapturedMetadata): RequestRow[] {
   }));
 }
 
+/** When each timed trail entry happened (epoch ms), in order. */
+export function trailTimes(metadata: CapturedMetadata): number[] {
+  return [...(metadata.console ?? []), ...(metadata.requests ?? [])].map((entry) => entry.at).sort((x, y) => x - y);
+}
+
+/** The replay clock `time` (ms from `startTime`) moved back to the last trail
+ *  entry at or before it, or -Infinity before the first. The trail's
+ *  highlight only changes when the clock passes an entry, so the report
+ *  re-renders then, not on every frame of playback. */
+export function trailCursor(times: readonly number[], startTime: number, time: number): number {
+  const now = startTime + time;
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if ((times[mid] ?? Number.POSITIVE_INFINITY) <= now) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo === 0 ? Number.NEGATIVE_INFINITY : (times[lo - 1] ?? 0) - startTime;
+}
+
 /** Relative clock label against the recording start (`0:14`, or `-0:03` before Record). */
 export function relativeClock(at: number | undefined, startTime: number | undefined): string | undefined {
   if (at === undefined || startTime === undefined) return undefined;

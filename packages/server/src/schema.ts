@@ -94,8 +94,13 @@ export const consoleEntrySchema = z.object({
   repeats: z.number().int().positive().optional(),
 });
 
+/** An HTTP header name, and not one a document store reserves as a key
+ *  (Convex refuses `$` or `_` first, or anything not ASCII). The widget
+ *  drops any other name before sending. */
+const HEADER_NAME = /^[A-Za-z0-9!#%&'*+.^`|~-][A-Za-z0-9!#$%&'*+.^_`|~-]*$/;
+
 const headersSchema = z
-  .record(z.string().max(TRAIL_LIMITS.headerName), z.string().max(TRAIL_LIMITS.headerValue))
+  .record(z.string().max(TRAIL_LIMITS.headerName).regex(HEADER_NAME), z.string().max(TRAIL_LIMITS.headerValue))
   .refine((headers) => Object.keys(headers).length <= TRAIL_LIMITS.headers, {
     message: "Too many headers",
   });

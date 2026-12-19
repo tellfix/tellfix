@@ -47,24 +47,45 @@ const HEADER_EXACT = new Set([
   "tellfixreview",
 ]);
 
-/** JSON key names that are secret on their own (without catching common
- *  non-secret API fields like `code` or `key`). */
+/** Body field names (JSON keys, form fields, XML tags, `name: value` and
+ *  `name=value` pairs in other text) that are secret on their own. Unlike
+ *  addresses, `code`, `key` and `email` stay: in a body they are mostly error
+ *  codes and record keys, the evidence a report is for. */
 const JSON_EXACT = new Set([
   "auth",
   "authorization",
   "cookie",
   "jwt",
   "otp",
+  "totp",
   "pin",
+  "pass",
   "pwd",
+  "passcode",
+  "otpcode",
+  "mfacode",
+  "smscode",
+  "verificationcode",
   "ssn",
   "creditcard",
   "cardnumber",
+  "ccnumber",
+  "ccnum",
+  "cardno",
   "cvv",
+  "cvv2",
   "cvc",
+  "securitycode",
   "tellfixreview",
 ]);
 
+/** An HTTP header name (lowercased), and not one a document store reserves
+ *  (`$` or `_` first). */
+const HEADER_NAME = /^[a-z0-9!#%&'*+.^`|~-][a-z0-9!#$%&'*+.^_`|~-]*$/;
+/** The most of a body read before redacting it: JSON up to here is parsed
+ *  and redacted field by field; past it the text is cut first. */
+export const BODY_SCAN_MAX = 65_536;
+const MAX_JSON_DEPTH = 20;
 const MAX_HEADERS = 50;
 const MAX_HEADER_NAME = 100;
 const MAX_HEADER_VALUE = 1_000;
@@ -125,10 +146,12 @@ export function redactHeaders(
   let count = 0;
   for (const [rawName, rawValue] of Object.entries(headers)) {
     if (count >= MAX_HEADERS) break;
-    const name = cutSafe(rawName.toLowerCase().trim(), MAX_HEADER_NAME);
-    if (!name) continue;
+    const trimmed = rawName.trim();
+    const name = cutSafe(trimmed.toLowerCase(), MAX_HEADER_NAME);
+    if (!HEADER_NAME.test(name)) continue;
+    // a custom pattern is matched against the name as the page wrote it
     out[name] =
-      isSecretHeader(name, extra) || isSecretValue(rawValue)
+      isSecretHeader(trimmed, extra) || isSecretValue(rawValue)
         ? REDACTED
         : cutSafe(rawValue, MAX_HEADER_VALUE);
     count += 1;
@@ -141,36 +164,120 @@ function isSecretJsonKey(name: string): boolean {
   return JSON_EXACT.has(normalized) || PARTS.some((part) => normalized.includes(part));
 }
 
-function redactJsonValue(value: unknown, depth = 0): unknown {
-  if (depth > 20) return value;
-  if (typeof value === "string") return isSecretValue(value) ? REDACTED : value;
-  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, depth + 1));
-  if (value && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) {
-      out[k] = isSecretJsonKey(k) ? REDACTED : redactJsonValue(v, depth + 1);
-    }
-    return out;
+/** A form field: secret by the address rules or the body rules. */
+function isSecretFormKey(name: string): boolean {
+  if (isSecretParam(name)) return true;
+  try {
+    return isSecretJsonKey(decodeURIComponent(name.replace(/\+/g, " ")));
+  } catch {
+    return isSecretJsonKey(name);
   }
-  return value;
 }
 
-/** Redact secret-named JSON keys (or form-urlencoded params) in a text body
- *  and truncate cleanly to `maxChars` without splitting surrogate pairs. */
+/** Whether `digits` passes the Luhn check every payment card number does. */
+function luhn(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = digits.charCodeAt(digits.length - 1 - i) - 48;
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+/** 13 to 19 digits, maybe grouped by spaces or dashes, starting where card
+ *  numbers do (2 to 6). */
+const CARD_CANDIDATE = /(?<![\d-])[2-6]\d(?:[ -]?\d){11,17}(?![\d-])/g;
+
+/** `text` with anything that looks like a payment card number replaced. */
+function redactCards(text: string): string {
+  return text.replace(CARD_CANDIDATE, (match) => {
+    const digits = match.replace(/[ -]/g, "");
+    return digits.length >= 13 && digits.length <= 19 && luhn(digits) ? REDACTED : match;
+  });
+}
+
+function redactString(value: string): string {
+  return isSecretValue(value) ? REDACTED : redactCards(value);
+}
+
+function redactJsonValue(value: unknown, depth = 0): unknown {
+  if (typeof value === "string") return redactString(value);
+  if (value === null || typeof value !== "object") return value;
+  // deeper than anything an app sends on purpose: drop it rather than pass it on unread
+  if (depth >= MAX_JSON_DEPTH) return REDACTED;
+  if (Array.isArray(value)) return value.map((item) => redactJsonValue(item, depth + 1));
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    // defined, not assigned: a `__proto__` key stays a field
+    Object.defineProperty(out, k, {
+      value: isSecretJsonKey(k) ? REDACTED : redactJsonValue(v, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+/** A name and its value in text that isn't JSON we could read (cut JSON,
+ *  GraphQL, logs, XML attributes): `"name": "v"`, `"name": 1`, `name: "v"`,
+ *  `name=v`, `name: Bearer v`. It starts only where a name does and names
+ *  are bounded, so the scan stays linear: it runs on the host page. */
+const TEXT_PAIR =
+  /(?<![\w$.-])("?)([A-Za-z_$][\w$.-]{0,63})\1(\s*[:=]\s*)((?:[Bb]earer|[Bb]asic|[Dd]igest|[Tt]oken)\s+[^\s"',;&)}\]<>]+|"(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?|[^\s"',;&)}\]<>]+)/g;
+/** `<password>v</password>`, with a namespace or attributes. Each part stops
+ *  at the next `<`, so a page's long text costs one pass, never a loop. */
+const XML_PAIR = /<([A-Za-z_][\w.-]{0,63}:)?([A-Za-z_][\w.-]{0,63})(\s[^<>]*)?>([^<]*)<\/\1?\2\s*>/g;
+
+function redactText(text: string): string {
+  const tags = text.replace(XML_PAIR, (match, ns: string | undefined, tag: string, attrs: string | undefined) =>
+    isSecretJsonKey(tag) ? `<${ns ?? ""}${tag}${attrs ?? ""}>${REDACTED}</${ns ?? ""}${tag}>` : match,
+  );
+  const pairs = tags.replace(TEXT_PAIR, (match, quote: string, name: string, sep: string, value: string) => {
+    if (!isSecretJsonKey(name)) return match;
+    const q = value.startsWith('"') ? '"' : value.startsWith("'") ? "'" : "";
+    return `${quote}${name}${quote}${sep}${q}${REDACTED}${q}`;
+  });
+  return redactCards(pairs);
+}
+
+function mime(contentType: string | undefined): string {
+  return contentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+}
+
+/** `a=1&b=2`, as a page posts a form with no type of its own. */
+const FORM_LIKE = /^[^=&\s{}[\]<>"]+=[^&\s]*(?:&[^=&\s{}[\]<>"]+=[^&\s]*)*$/;
+
+/**
+ * A text body with its secrets replaced by `"redacted"`, then cut to
+ * `maxChars` without splitting surrogate pairs. JSON has its secret-named
+ * fields replaced; a form its secret-named fields; any other text (cut JSON,
+ * XML, GraphQL) its secret-named `name: value` pairs and tags. Anything that
+ * looks like a card number goes too, wherever it is. A body longer than
+ * `BODY_SCAN_MAX` is cut to that first, so a huge one costs no more to scan.
+ */
 export function redactBody(body: string, maxChars?: number, contentType?: string): string {
-  let out = body;
-  const trimmed = body.trim();
+  const scanned = cutSafe(body, BODY_SCAN_MAX);
+  const type = mime(contentType);
+  const trimmed = scanned.trim();
+  let out: string | undefined;
   if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
     try {
-      const parsed: unknown = JSON.parse(body);
-      if (parsed && typeof parsed === "object") {
-        out = JSON.stringify(redactJsonValue(parsed));
-      }
+      const parsed: unknown = JSON.parse(scanned);
+      if (parsed && typeof parsed === "object") out = JSON.stringify(redactJsonValue(parsed));
     } catch {
-      // Not valid JSON; fall through to text handling.
+      // not JSON we can read (or cut short): redacted as text below
     }
-  } else if (contentType?.toLowerCase().includes("application/x-www-form-urlencoded")) {
-    out = redactParams(body);
+  }
+  if (out === undefined) {
+    const form =
+      type === "application/x-www-form-urlencoded" ||
+      ((type === "" || type === "text/plain") && FORM_LIKE.test(trimmed));
+    out = form ? redactCards(redactParams(scanned, isSecretFormKey)) : redactText(scanned);
   }
   out = out.replace(REVIEW_TOKEN_GLOBAL, REDACTED);
   return maxChars !== undefined ? cutSafe(out, maxChars) : out;
@@ -178,13 +285,13 @@ export function redactBody(body: string, maxChars?: number, contentType?: string
 
 /** `a=1&token=x` with the secret values replaced. Each pair is rewritten as
  *  written, so the others keep their order and encoding. */
-function redactParams(params: string): string {
+function redactParams(params: string, secretName: (name: string) => boolean = isSecretParam): string {
   return params
     .split("&")
     .map((pair) => {
       const eq = pair.indexOf("=");
       if (eq < 0) return pair;
-      if (!isSecretParam(pair.slice(0, eq)) && !isSecretValue(pair.slice(eq + 1))) return pair;
+      if (!secretName(pair.slice(0, eq)) && !isSecretValue(pair.slice(eq + 1))) return pair;
       return `${pair.slice(0, eq + 1)}${REDACTED}`;
     })
     .join("&");

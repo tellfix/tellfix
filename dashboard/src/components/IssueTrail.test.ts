@@ -1,6 +1,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { CapturedMetadata } from "@tellfix/shared";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { IssueTrail, type IssueTrailProps } from "./IssueTrail";
@@ -176,6 +177,26 @@ describe("IssueTrail", () => {
       `curl -X POST 'https://shop.test/api/checkout?token=redacted' -H 'authorization: redacted' -H 'content-type: application/json' --data-raw '{"promoCode":"SAVE20"}'`,
     );
     expect(copyBtn?.textContent).toBe("Copied");
+  });
+
+  it("says so when the clipboard refuses the cURL", async () => {
+    const writeText = vi.fn(() => Promise.reject(new DOMException("denied", "NotAllowedError")));
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const error = vi.spyOn(toast, "error").mockImplementation(() => "");
+    const host = render({
+      requests: [
+        { at: T0, method: "POST", url: "https://shop.test/api/pay", status: 500, requestBody: "{}", responseBody: "{}" },
+      ],
+    });
+    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
+    const copyBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Copy as cURL");
+    await act(async () => {
+      copyBtn?.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(error).toHaveBeenCalledWith("Couldn't copy to the clipboard");
+    expect(copyBtn?.textContent).toBe("Copy as cURL");
   });
 
   it("shows an older report's console errors as before, and nothing else", () => {

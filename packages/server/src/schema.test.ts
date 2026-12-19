@@ -180,6 +180,10 @@ describe("feedbackSchema", () => {
       { requests: [{ ...entry, requestHeaders: tooManyHeaders }] },
       { requests: [{ ...entry, responseHeaders: { ["a".repeat(TRAIL_LIMITS.headerName + 1)]: "v" } }] },
       { requests: [{ ...entry, requestHeaders: { "x-big": "v".repeat(TRAIL_LIMITS.headerValue + 1) } }] },
+      { requests: [{ ...entry, requestHeaders: { "": "v" } }] },
+      { requests: [{ ...entry, requestHeaders: { _csrf: "v" } }] },
+      { requests: [{ ...entry, responseHeaders: { $where: "v" } }] },
+      { requests: [{ ...entry, responseHeaders: { "x-caf\u00e9": "v" } }] },
       { console: [{ at: 1, level: "trace", text: "x" }] },
       { console: [{ at: 1, level: "log", text: "a".repeat(TRAIL_LIMITS.text + 1) }] },
     ];

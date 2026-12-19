@@ -1,6 +1,6 @@
 import type { ConsoleEntry, ConsoleLevel, RequestEntry } from "@tellfix/shared";
 import { earlyErrors } from "./early.ts";
-import { redactBody, redactHeaders, redactUrl } from "./redact.ts";
+import { BODY_SCAN_MAX, redactBody, redactHeaders, redactUrl } from "./redact.ts";
 import { stringify } from "./stringify.ts";
 
 // The page's recent past, for a bug report: console messages and the requests
@@ -22,6 +22,13 @@ const URL_MAX = 500;
 /** Default and maximum per-request body character cap for opt-in payload capture. */
 const DEFAULT_MAX_BODY_BYTES = 4_096;
 const MAX_BODY_BYTES_CAP = 8_192;
+/** The most a report's request payloads (headers and bodies) may add up to,
+ *  in UTF-8 bytes as sent. Ingest refuses a report whose JSON passes 2 MB;
+ *  this leaves the rest of the report room under it. */
+export const PAYLOAD_BUDGET_BYTES = 512 * 1024;
+/** The most of a response read to capture its body: as much as redaction
+ *  scans, in the worst case of 4 UTF-8 bytes a character. */
+const RESPONSE_READ_MAX = BODY_SCAN_MAX * 4;
 /** A line logged again within this long (ms) of its first time counts as a
  *  repeat of it rather than a new line. */
 const REPEAT_WINDOW = 1_000;
@@ -191,7 +198,8 @@ function isTextContentType(contentType: string | null | undefined): boolean {
   const mime = contentType.split(";")[0]?.trim().toLowerCase() ?? "";
   return (
     mime === "" ||
-    mime.startsWith("text/") ||
+    // a stream that never ends: nothing to read for a report
+    (mime.startsWith("text/") && mime !== "text/event-stream") ||
     mime === "application/json" ||
     mime.endsWith("+json") ||
     mime === "application/xml" ||
@@ -240,10 +248,43 @@ function parseXhrHeaders(raw: string): Record<string, string> {
   return out;
 }
 
-function extractTextBody(body: unknown): string | undefined {
-  if (typeof body === "string") return body;
-  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return body.toString();
+interface TextBody {
+  text: string;
+  /** The type the browser sends it with when the page sets none. */
+  type?: string;
+}
+
+/** A body the page sent as text. Files, blobs, buffers, streams and multipart
+ *  forms are never read. */
+function extractTextBody(body: unknown): TextBody | undefined {
+  if (typeof body === "string") return { text: body };
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) {
+    return { text: body.toString(), type: "application/x-www-form-urlencoded" };
+  }
   return undefined;
+}
+
+/** `res`'s body as text, up to `BODY_SCAN_MAX` characters or `max` bytes,
+ *  then the read is cancelled: a huge download or a stream is never
+ *  buffered whole. */
+async function readLimited(res: Response, max: number): Promise<string | undefined> {
+  const reader = res.body?.getReader();
+  if (!reader) return undefined;
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  try {
+    while (read < max && text.length < BODY_SCAN_MAX) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      const chunk = value.byteLength > max - read ? value.subarray(0, max - read) : value;
+      read += chunk.byteLength;
+      text += decoder.decode(chunk, { stream: true });
+    }
+    return text;
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
 }
 
 function headerValue(headers: Record<string, string> | undefined, target: string): string | undefined {
@@ -287,11 +328,12 @@ function applyPayloads(
   active: ActiveRequest,
   outcome: RequestOutcome,
   rawReqHeaders?: Record<string, string>,
-  rawReqBody?: string,
+  reqBody?: TextBody,
   rawResHeaders?: Record<string, string>,
   rawResBody?: string | Promise<string | undefined>,
 ): void {
-  const reqContentType = headerValue(rawReqHeaders, "content-type");
+  const rawReqBody = reqBody?.text;
+  const reqContentType = headerValue(rawReqHeaders, "content-type") ?? reqBody?.type;
   const resContentType = headerValue(rawResHeaders, "content-type");
   const syncResBody = typeof rawResBody === "string" ? rawResBody : undefined;
   const awaitingResBody: Array<{ entry: RequestEntry; payload: RequestPayloadConfig }> = [];
@@ -351,7 +393,7 @@ function patchNetwork(): () => void {
           const rawReqHeaders = active.anyPayloads
             ? headersToRecord(init?.headers ?? request?.headers)
             : undefined;
-          const rawReqBody = active.anyPayloads ? extractTextBody(init?.body) : undefined;
+          const reqBody = active.anyPayloads ? extractTextBody(init?.body) : undefined;
           result.then(
             (res) => {
               const outcome: RequestOutcome = { status: res.status };
@@ -365,15 +407,12 @@ function patchNetwork(): () => void {
                 rawResHeaders = headersToRecord(res.headers);
                 const contentType = headerValue(rawResHeaders, "content-type");
                 if (isTextContentType(contentType) && typeof res.clone === "function") {
-                  rawResBody = res
-                    .clone()
-                    .text()
-                    .catch(() => undefined);
+                  rawResBody = readLimited(res.clone(), RESPONSE_READ_MAX).catch(() => undefined);
                 }
               } catch {
                 // swallow clone or header read errors
               }
-              applyPayloads(active, outcome, rawReqHeaders, rawReqBody, rawResHeaders, rawResBody);
+              applyPayloads(active, outcome, rawReqHeaders, reqBody, rawResHeaders, rawResBody);
             },
             (error: unknown) => {
               const outcome: RequestOutcome = { failed: failure(error) };
@@ -381,7 +420,7 @@ function patchNetwork(): () => void {
                 for (const { entry } of active.items) end(entry, outcome);
                 return;
               }
-              applyPayloads(active, outcome, rawReqHeaders, rawReqBody);
+              applyPayloads(active, outcome, rawReqHeaders, reqBody);
             },
           );
         }
@@ -426,7 +465,7 @@ function patchNetwork(): () => void {
         const active = request ? startRequest(request.method, request.url) : null;
         if (active) {
           const rawReqHeaders = active.anyPayloads && request ? { ...request.headers } : undefined;
-          const rawReqBody = active.anyPayloads ? extractTextBody(args[0]) : undefined;
+          const reqBody = active.anyPayloads ? extractTextBody(args[0]) : undefined;
           let failed: NonNullable<RequestEntry["failed"]> = "network";
           this.addEventListener("abort", () => (failed = "aborted"));
           this.addEventListener("timeout", () => (failed = "timeout"));
@@ -452,7 +491,7 @@ function patchNetwork(): () => void {
             } catch {
               // swallow response reading errors
             }
-            applyPayloads(active, outcome, rawReqHeaders, rawReqBody, rawResHeaders, rawResBody);
+            applyPayloads(active, outcome, rawReqHeaders, reqBody, rawResHeaders, rawResBody);
           });
         }
       } catch {
@@ -508,7 +547,13 @@ export interface TrailOptions {
   /** Opt-in capture of redacted request/response headers and text bodies.
    *  Default `false`: sends no headers or bodies until explicitly enabled.
    *  `"errors"` records payloads only for status 400+ or network failures;
-   *  `"all"` records payloads for every request. */
+   *  `"all"` records payloads for every request. Redaction happens here, in
+   *  the page: auth and cookie headers, secret-named fields (passwords,
+   *  tokens, card numbers, one-time codes) in JSON, forms and other text,
+   *  and card numbers by value. Binary bodies, files and multipart forms are
+   *  never read, a response is read only as far as it is kept, and a
+   *  report's payloads together stay under 512 KB (the oldest that went
+   *  fine are dropped first). */
   capturePayloads?: PayloadCaptureMode;
   /** Per-request text body truncation limit (characters). Default 4,096 (4 KB),
    *  capped at 8,192 (8 KB). */
@@ -547,6 +592,39 @@ function cloneRequest(r: RequestEntry): RequestEntry {
     ...(r.requestHeaders && { requestHeaders: { ...r.requestHeaders } }),
     ...(r.responseHeaders && { responseHeaders: { ...r.responseHeaders } }),
   };
+}
+
+const PAYLOAD_FIELDS = ["requestHeaders", "responseHeaders", "requestBody", "responseBody"] as const;
+
+/** UTF-8 bytes `value` takes in the report's JSON. */
+function jsonBytes(value: unknown): number {
+  const json = JSON.stringify(value) ?? "";
+  return typeof TextEncoder === "function" ? new TextEncoder().encode(json).length : json.length * 3;
+}
+
+/** `requests` (copies, changed in place) with payloads taken off until they
+ *  fit `PAYLOAD_BUDGET_BYTES`: the oldest that went fine first, then the
+ *  oldest failures, so the report still fits under ingest's cap. The
+ *  request itself (method, address, status, time) always stays. */
+function fitPayloads(requests: RequestEntry[]): RequestEntry[] {
+  const sizes = requests.map((r) =>
+    PAYLOAD_FIELDS.some((f) => r[f] !== undefined) ? jsonBytes(PAYLOAD_FIELDS.map((f) => r[f] ?? null)) : 0,
+  );
+  let total = sizes.reduce((sum, n) => sum + n, 0);
+  if (total <= PAYLOAD_BUDGET_BYTES) return requests;
+  const failed = requests.map((r) => r.failed !== undefined || (r.status ?? 0) >= 400);
+  const order = requests
+    .map((_, i) => i)
+    .filter((i) => (sizes[i] ?? 0) > 0)
+    .sort((a, b) => Number(failed[a]) - Number(failed[b]) || a - b);
+  for (const i of order) {
+    if (total <= PAYLOAD_BUDGET_BYTES) break;
+    const r = requests[i];
+    if (!r) continue;
+    for (const f of PAYLOAD_FIELDS) delete r[f];
+    total -= sizes[i] ?? 0;
+  }
+  return requests;
 }
 
 /** Start keeping the page's console messages and requests. */
@@ -619,7 +697,7 @@ export function captureTrail({
     const made = network ? requests.filter((r) => r.at <= until) : undefined;
     return (): TrailSnapshot => ({
       ...(logged && { console: logged.map((m) => ({ ...m })) }),
-      ...(made && { requests: made.map(cloneRequest) }),
+      ...(made && { requests: fitPayloads(made.map(cloneRequest)) }),
     });
   };
 
