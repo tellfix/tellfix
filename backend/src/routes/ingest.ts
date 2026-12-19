@@ -18,7 +18,7 @@ import { embedIssue } from "../lib/embeddings.ts";
 import { cropRegion } from "../lib/crop.ts";
 import { recordProjectInstallSignal } from "../lib/install-status.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
-import { checkRateLimit, clientIp, type RateCheck } from "../lib/rate-limit.ts";
+import { checkRateLimit, clientIp, createRateLimit, type RateCheck } from "../lib/rate-limit.ts";
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
 import type { Storage } from "../storage/types.ts";
@@ -128,6 +128,13 @@ function hasIdentity(identity: CapturedMetadata["identity"]): boolean {
   return !!identity && Object.values(identity).some((value) => typeof value === "string" && value.trim() !== "");
 }
 
+/** Access checks one address may make a minute, per instance: a speed bump
+ *  in memory, since every page view asks once and counting each in the
+ *  database would cost a write per page view. Well above what one office
+ *  behind one address loads; a widget that is turned away shows anyway. */
+export const ACCESS_PER_IP_PER_MINUTE = 300;
+const accessLimit = createRateLimit(ACCESS_PER_IP_PER_MINUTE, 60_000);
+
 // Asked by the widget as it loads: should it show on this page view, and does
 // the review link it came with still work. The body is JSON sent as
 // text/plain, so the browser sends it without a preflight. Never cached: a
@@ -138,6 +145,12 @@ ingest.post(
   bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "Body too large" }, 413) }),
   async (c) => {
   c.header("Cache-Control", "no-store");
+  // No known IP (no proxy header) is everyone at once: it skips the limit.
+  const ip = clientIp(c);
+  if (ip !== "unknown" && accessLimit.limited(ip, Date.now())) {
+    c.header("Retry-After", "60");
+    return c.json({ error: "Too many requests" }, 429);
+  }
   const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
   const parsed = accessSchema.safeParse(raw);
   if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
@@ -148,12 +161,13 @@ ingest.post(
   if (!project) return c.json({ error: "Unknown project key" }, 401);
   const now = new Date();
   const originHeader = c.req.header("origin");
-  if (!originAllowed(project, originHeader)) {
-    await recordProjectInstallSignal(store, project, originHeader, "origin_blocked", now);
-    return c.json({ error: "Origin not allowed" }, 403);
-  }
+  // Kept for the dashboard's "Verify install" panel, at most once a minute
+  // per project and outcome, and after the response: never on the page's
+  // load path.
+  const allowed = originAllowed(project, originHeader);
+  runInBackground(c, recordProjectInstallSignal(store, project, originHeader, allowed ? "ok" : "origin_blocked", now));
+  if (!allowed) return c.json({ error: "Origin not allowed" }, 403);
 
-  await recordProjectInstallSignal(store, project, originHeader, "ok", now);
   const review = await checkReview(store, project, parsed.data.reviewToken, now);
   if (review.link) await touchLink(store, review.link, now);
   return c.json<WidgetAccess>(widgetAccess(review));

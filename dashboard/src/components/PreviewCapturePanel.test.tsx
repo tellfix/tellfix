@@ -41,7 +41,8 @@ afterEach(() => {
 });
 
 describe("PreviewCapturePanel", () => {
-  it("mounts @tellfix/widget with a local mock transport on Try widget preview and cleans up on unmount", async () => {
+  it("mounts @tellfix/widget with a transport that sends nothing, afresh on each open, and cleans up on unmount", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
     const onSampleCreated = vi.fn();
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
@@ -56,21 +57,34 @@ describe("PreviewCapturePanel", () => {
     const previewBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Try widget preview");
     expect(previewBtn).toBeTruthy();
 
-    act(() => {
+    await act(async () => {
       previewBtn?.click();
     });
-
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledTimes(1));
     expect(mountMock).toHaveBeenCalledTimes(1);
-    expect(openMock).toHaveBeenCalledTimes(1);
 
-    const mountCall = mountMock.mock.calls[0] as unknown as [{ transport: { send: (r: unknown) => Promise<{ id?: string }> } }];
+    const mountCall = mountMock.mock.calls[0] as unknown as [
+      { transport: { send: (r: unknown) => Promise<{ id?: string }> }; endpoint?: string; projectKey?: string },
+    ];
+    expect(mountCall[0].endpoint).toBeUndefined();
+    expect(mountCall[0].projectKey).toBeUndefined();
     const result = await mountCall[0].transport.send({});
     expect(result).toEqual({ id: "preview-local" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // The widget may have been closed from its own controls: the button
+    // still opens it, replacing the old one.
+    await act(async () => {
+      previewBtn?.click();
+    });
+    await vi.waitFor(() => expect(openMock).toHaveBeenCalledTimes(2));
+    expect(destroyMock).toHaveBeenCalledTimes(1);
+    expect(previewBtn?.textContent).toBe("Try widget preview");
 
     act(() => {
       root.unmount();
     });
-    expect(destroyMock).toHaveBeenCalledTimes(1);
+    expect(destroyMock).toHaveBeenCalledTimes(2);
   });
 
   it("creates a sample report via api.createSampleReport and passes it to onSampleCreated", async () => {

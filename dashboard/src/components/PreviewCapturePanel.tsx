@@ -2,7 +2,7 @@ import { Bug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Transport } from "@tellfix/core";
 import type { Issue } from "@tellfix/shared";
-import { mount, type WidgetHandle } from "@tellfix/widget";
+import type { WidgetHandle } from "@tellfix/widget";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { Button } from "./ui/button";
@@ -13,7 +13,8 @@ interface PreviewCapturePanelProps {
   onSampleCreated: (issue: Issue) => void;
 }
 
-/** Creates a local-only widget transport that performs no network requests. */
+/** A widget transport that sends nothing anywhere: the preview's reports
+ *  never reach the project, its inbox or its trackers. */
 function createLocalPreviewTransport(): Transport {
   return {
     async send() {
@@ -26,43 +27,48 @@ function createLocalPreviewTransport(): Transport {
 }
 
 /** Interactive preview card in the empty inbox: lets teams launch a local
- *  @tellfix/widget session with a mock transport or create a realistic sample
- *  report in the inbox. */
+ *  @tellfix/widget session with a transport that sends nothing, or create a
+ *  realistic sample report in the inbox. */
 export function PreviewCapturePanel({
   projectId,
   projectName,
   onSampleCreated,
 }: PreviewCapturePanelProps) {
   const handleRef = useRef<WidgetHandle | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  // Cleared on unmount, so a widget that finishes loading after it doesn't mount.
+  const mountedRef = useRef(true);
   const [sendingSample, setSendingSample] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       handleRef.current?.destroy();
       handleRef.current = null;
-    },
-    [],
-  );
+    };
+  }, []);
 
-  function togglePreview() {
+  /** Opens a fresh widget each time: the widget can be closed from its own
+   *  controls, which this panel doesn't hear about. Loaded on first use, so
+   *  the inbox doesn't carry the widget for everyone. */
+  async function openPreview() {
     setError(null);
-    if (handleRef.current) {
-      handleRef.current.destroy();
-      handleRef.current = null;
-      setPreviewOpen(false);
-      return;
+    try {
+      const { mount } = await import("@tellfix/widget");
+      if (!mountedRef.current) return;
+      handleRef.current?.destroy();
+      const handle = mount({
+        transport: createLocalPreviewTransport(),
+        trigger: "manual",
+        theme: "system",
+        caption: `Local preview for ${projectName} (no network upload)`,
+      });
+      handleRef.current = handle;
+      handle.open();
+    } catch (e) {
+      if (mountedRef.current) setError((e as Error).message);
     }
-    const handle = mount({
-      transport: createLocalPreviewTransport(),
-      trigger: "manual",
-      theme: "system",
-      caption: `Local preview for ${projectName} (no network upload)`,
-    });
-    handleRef.current = handle;
-    handle.open();
-    setPreviewOpen(true);
   }
 
   async function handleSendSample() {
@@ -108,7 +114,7 @@ export function PreviewCapturePanel({
           <button
             type="button"
             aria-label="Open widget preview"
-            onClick={togglePreview}
+            onClick={() => void openPreview()}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-on-brand hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
           >
             <Bug aria-hidden className="h-4 w-4" />
@@ -123,8 +129,8 @@ export function PreviewCapturePanel({
       )}
 
       <div className="flex flex-col gap-2">
-        <Button type="button" className="w-full" onClick={togglePreview}>
-          {previewOpen ? "Close widget preview" : "Try widget preview"}
+        <Button type="button" className="w-full" onClick={() => void openPreview()}>
+          Try widget preview
         </Button>
         <Button
           type="button"

@@ -41,17 +41,21 @@ export interface Project {
 /** Whether a widget's POST /ingest/access ping was allowed or rejected by allowedOrigins. */
 export type InstallSignalOutcome = "ok" | "origin_blocked";
 
-/** The latest access ping recorded for a project when widget.js loaded on a page. */
+/** A widget access ping recorded for a project as widget.js loaded on a page. */
 export interface InstallSignal {
-  /** The Origin header sent by the browser, or null when no Origin header was present. */
+  /** The page's origin, as the browser sent it; null when it isn't an
+   *  http(s) origin (a sandboxed frame or a file sends "null"). */
   origin: string | null;
-  /** When the ping was recorded (ISO 8601). */
+  /** When it was recorded (ISO 8601). Pings are recorded at most once a
+   *  minute per project and outcome. */
   seenAt: string;
-  outcome: InstallSignalOutcome;
 }
 
-/** Live install verification status returned by GET /api/projects/:id/install-status. */
+/** Live install verification status returned by GET /api/projects/:id/install-status:
+ *  the latest ping that was let in and the latest one turned away, each kept
+ *  apart so one stray page can't hide the other. */
 export interface ProjectInstallStatus {
   allowedOrigins: string[];
-  lastSignal: InstallSignal | null;
+  lastOk: InstallSignal | null;
+  lastBlocked: InstallSignal | null;
 }

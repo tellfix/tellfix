@@ -386,11 +386,11 @@ export function createPostgresStore(db: DB): FullStore {
       async recordInstallSignal(id, signal) {
         await db
           .update(projects)
-          .set({
-            lastInstallOrigin: signal.origin,
-            lastInstallOutcome: signal.outcome,
-            lastInstallSeenAt: signal.seenAt,
-          })
+          .set(
+            signal.outcome === "ok"
+              ? { installOkOrigin: signal.origin, installOkAt: signal.seenAt }
+              : { installBlockedOrigin: signal.origin, installBlockedAt: signal.seenAt },
+          )
           .where(eq(projects.id, id));
       },
       async delete(id) {

@@ -109,11 +109,12 @@ export const recordInstallSignal = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return;
-    await ctx.db.patch(row._id, {
-      lastInstallOrigin: origin,
-      lastInstallOutcome: outcome,
-      lastInstallSeenAt: seenAt,
-    });
+    await ctx.db.patch(
+      row._id,
+      outcome === "ok"
+        ? { installOkOrigin: origin, installOkAt: seenAt }
+        : { installBlockedOrigin: origin, installBlockedAt: seenAt },
+    );
   },
 });
 

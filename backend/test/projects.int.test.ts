@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
+import { resetInstallSignalThrottle } from "../src/lib/install-status.ts";
+import { ACCESS_PER_IP_PER_MINUTE } from "../src/routes/ingest.ts";
 import { getStore } from "../src/store/index.ts";
 import type { Issue } from "@tellfix/shared";
 
@@ -372,51 +374,93 @@ describe("GET /api/projects issue counts", () => {
 });
 
 describe("GET /api/projects/:id/install-status", () => {
-  it("returns null lastSignal initially, then records ok and origin_blocked pings from POST /ingest/access", async () => {
+  type Status = {
+    allowedOrigins: string[];
+    lastOk: { origin: string | null; seenAt: string } | null;
+    lastBlocked: { origin: string | null; seenAt: string } | null;
+  };
+
+  function ping(key: string, origin?: string) {
+    return app.request("/ingest/access", {
+      method: "POST",
+      headers: { "content-type": "text/plain", ...(origin && { origin }) },
+      body: JSON.stringify({ projectKey: key }),
+    });
+  }
+
+  // The ping is kept after the response; ask until it shows.
+  async function statusWhen(id: string, cookie: string, done: (s: Status) => boolean): Promise<Status> {
+    let last: Status | undefined;
+    await vi.waitFor(async () => {
+      const res = await app.request(`/api/projects/${id}/install-status`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      last = (await res.json()) as Status;
+      expect(done(last)).toBe(true);
+    });
+    return last!;
+  }
+
+  it("keeps the latest ping let in and the latest turned away apart", async () => {
+    resetInstallSignalThrottle();
     const me = await makeUser();
     const p = await makeProject(me.id, ["https://allowed.example.com"]);
     const cookie = await authCookie(me.id);
 
     const initial = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
-    expect(initial.status).toBe(200);
-    expect(await initial.json()).toEqual({
-      allowedOrigins: ["https://allowed.example.com"],
-      lastSignal: null,
-    });
+    expect(await initial.json()).toEqual({ allowedOrigins: ["https://allowed.example.com"], lastOk: null, lastBlocked: null });
 
-    const blockedPing = await app.request("/ingest/access", {
-      method: "POST",
-      headers: { "content-type": "text/plain", origin: "https://blocked.example.com" },
-      body: JSON.stringify({ projectKey: p.key }),
-    });
-    expect(blockedPing.status).toBe(403);
+    expect((await ping(p.key, "https://allowed.example.com")).status).toBe(200);
+    const afterOk = await statusWhen(p.id, cookie, (s) => s.lastOk !== null);
+    expect(afterOk.lastOk?.origin).toBe("https://allowed.example.com");
+    expect(afterOk.lastBlocked).toBeNull();
 
-    const afterBlocked = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
-    expect(afterBlocked.status).toBe(200);
-    const blockedBody = (await afterBlocked.json()) as {
-      allowedOrigins: string[];
-      lastSignal: { origin: string | null; outcome: string; seenAt: string } | null;
-    };
-    expect(blockedBody.allowedOrigins).toEqual(["https://allowed.example.com"]);
-    expect(blockedBody.lastSignal?.origin).toBe("https://blocked.example.com");
-    expect(blockedBody.lastSignal?.outcome).toBe("origin_blocked");
-    expect(Number.isNaN(Date.parse(blockedBody.lastSignal?.seenAt ?? ""))).toBe(false);
+    // A stray page on another site doesn't wipe out the working install.
+    expect((await ping(p.key, "https://blocked.example.com")).status).toBe(403);
+    const after = await statusWhen(p.id, cookie, (s) => s.lastBlocked !== null);
+    expect(after.lastBlocked?.origin).toBe("https://blocked.example.com");
+    expect(after.lastOk?.origin).toBe("https://allowed.example.com");
+    expect(Number.isNaN(Date.parse(after.lastBlocked?.seenAt ?? ""))).toBe(false);
+  });
 
-    const okPing = await app.request("/ingest/access", {
-      method: "POST",
-      headers: { "content-type": "text/plain", origin: "https://allowed.example.com" },
-      body: JSON.stringify({ projectKey: p.key }),
-    });
-    expect(okPing.status).toBe(200);
+  it("keeps nothing for a ping without an Origin (curl, a server), which no browser sends", async () => {
+    resetInstallSignalThrottle();
+    const me = await makeUser();
+    const p = await makeProject(me.id);
+    const cookie = await authCookie(me.id);
+    expect((await ping(p.key)).status).toBe(200);
+    // Then one from a browser, so there is something to wait for.
+    expect((await ping(p.key, "https://shop.example.com")).status).toBe(200);
+    const status = await statusWhen(p.id, cookie, (s) => s.lastOk !== null);
+    expect(status.lastOk?.origin).toBe("https://shop.example.com");
+  });
 
-    const afterOk = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
-    expect(afterOk.status).toBe(200);
-    const okBody = (await afterOk.json()) as {
-      allowedOrigins: string[];
-      lastSignal: { origin: string | null; outcome: string; seenAt: string } | null;
-    };
-    expect(okBody.lastSignal?.origin).toBe("https://allowed.example.com");
-    expect(okBody.lastSignal?.outcome).toBe("ok");
+  it("turns away one address asking too often", async () => {
+    const me = await makeUser();
+    const p = await makeProject(me.id);
+    const env = { incoming: { socket: { remoteAddress: "203.0.113.77" } } };
+    const ask = () =>
+      app.request(
+        "/ingest/access",
+        { method: "POST", headers: { "content-type": "text/plain" }, body: JSON.stringify({ projectKey: p.key }) },
+        env,
+      );
+    for (let i = 0; i < ACCESS_PER_IP_PER_MINUTE; i++) expect((await ask()).status).toBe(200);
+    const limited = await ask();
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get("retry-after")).toBe("60");
+  });
+
+  it("writes at most once a window per project, however the Origin changes", async () => {
+    resetInstallSignalThrottle();
+    const me = await makeUser();
+    const p = await makeProject(me.id, ["https://allowed.example.com"]);
+    const cookie = await authCookie(me.id);
+    expect((await ping(p.key, "https://x1.example.com")).status).toBe(403);
+    await statusWhen(p.id, cookie, (s) => s.lastBlocked?.origin === "https://x1.example.com");
+    for (let i = 2; i <= 5; i++) expect((await ping(p.key, `https://x${i}.example.com`)).status).toBe(403);
+    await new Promise((r) => setTimeout(r, 50));
+    const status = await statusWhen(p.id, cookie, () => true);
+    expect(status.lastBlocked?.origin).toBe("https://x1.example.com");
   });
 
   it("404s another user's project", async () => {

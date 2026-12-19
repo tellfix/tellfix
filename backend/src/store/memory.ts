@@ -54,9 +54,6 @@ export function createMemoryStore(): Store {
           allowedApps: [...(input.allowedApps ?? [])],
           sentryOrg: null,
           aiKey: null,
-          lastInstallOrigin: null,
-          lastInstallOutcome: null,
-          lastInstallSeenAt: null,
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -85,9 +82,13 @@ export function createMemoryStore(): Store {
       async recordInstallSignal(id, signal) {
         const row = projects.find((p) => p.id === id);
         if (!row) return;
-        row.lastInstallOrigin = signal.origin;
-        row.lastInstallOutcome = signal.outcome;
-        row.lastInstallSeenAt = new Date(signal.seenAt);
+        if (signal.outcome === "ok") {
+          row.installOkOrigin = signal.origin;
+          row.installOkAt = new Date(signal.seenAt);
+        } else {
+          row.installBlockedOrigin = signal.origin;
+          row.installBlockedAt = new Date(signal.seenAt);
+        }
       },
       async delete(id) {
         const deletedIssueIds = new Set(issues.filter((i) => i.projectId === id).map((i) => i.id));
@@ -378,14 +379,7 @@ function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
 }
 
 function copyProject(row: ProjectRecord): ProjectRecord {
-  return {
-    ...row,
-    allowedOrigins: [...row.allowedOrigins],
-    allowedApps: [...row.allowedApps],
-    ...(row.lastInstallSeenAt !== undefined && {
-      lastInstallSeenAt: row.lastInstallSeenAt ? new Date(row.lastInstallSeenAt) : null,
-    }),
-  };
+  return { ...row, allowedOrigins: [...row.allowedOrigins], allowedApps: [...row.allowedApps] };
 }
 
 function copyIssue(row: IssueRecord): IssueRecord {

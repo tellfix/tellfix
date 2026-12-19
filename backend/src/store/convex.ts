@@ -659,7 +659,7 @@ function toProject(
   row: Stamped<
     Omit<
       ProjectRecord,
-      "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey" | "lastInstallOrigin" | "lastInstallOutcome" | "lastInstallSeenAt"
+      "key" | "teamId" | "allowedApps" | "sentryOrg" | "aiKey" | "installOkAt" | "installBlockedAt"
     >,
     "createdAt"
   > & {
@@ -668,9 +668,8 @@ function toProject(
     allowedApps?: string[];
     sentryOrg?: string | null;
     aiKey?: string | null;
-    lastInstallOrigin?: string | null;
-    lastInstallOutcome?: ProjectRecord["lastInstallOutcome"];
-    lastInstallSeenAt?: number | null;
+    installOkAt?: number | null;
+    installBlockedAt?: number | null;
   },
 ): ProjectRecord {
   return {
@@ -682,9 +681,10 @@ function toProject(
     allowedApps: row.allowedApps ?? [],
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
-    lastInstallOrigin: row.lastInstallOrigin ?? null,
-    lastInstallOutcome: row.lastInstallOutcome ?? null,
-    lastInstallSeenAt: row.lastInstallSeenAt == null ? null : new Date(row.lastInstallSeenAt),
+    installOkOrigin: row.installOkOrigin ?? null,
+    installOkAt: row.installOkAt == null ? null : new Date(row.installOkAt),
+    installBlockedOrigin: row.installBlockedOrigin ?? null,
+    installBlockedAt: row.installBlockedAt == null ? null : new Date(row.installBlockedAt),
     createdAt: new Date(row.createdAt),
   };
 }

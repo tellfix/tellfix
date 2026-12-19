@@ -1,59 +1,65 @@
-import type { InstallSignalOutcome, ProjectInstallStatus } from "@tellfix/shared";
+import type { InstallSignal, InstallSignalOutcome, ProjectInstallStatus } from "@tellfix/shared";
 
 import type { ProjectRecord, Store } from "../store/types.ts";
 
-/** How long to wait before rewriting an unchanged (same origin + outcome)
- *  install signal for the same project, so high-traffic customer sites do not
- *  overload the database with writes on every page load. */
+// Live install verification. As widget.js loads it asks POST /ingest/access
+// whether to show; that ping is kept on the project as its latest let in, or
+// its latest turned away by allowedOrigins, for the dashboard's "Verify
+// install" panel. A project keeps one of each, overwritten in place, so
+// nothing grows with traffic.
+
+/** How long a project's latest ping of one outcome stands before another
+ *  replaces it. Per project and outcome, whatever the origin: a sender that
+ *  changes its Origin on every request still writes at most once a window. */
 export const INSTALL_SIGNAL_THROTTLE_MS = 60_000;
 
 const MAX_ORIGIN_LENGTH = 300;
-const MAX_TRACKED_PROJECTS = 10_000;
+const MAX_TRACKED = 10_000;
 
-interface LastWrite {
-  origin: string | null;
-  outcome: InstallSignalOutcome;
-  seenAtMs: number;
-}
+// When this instance last wrote each project's outcome: holds back a burst
+// of page views that all read the project before the first write landed.
+// Per instance (each Workers isolate has its own); the persisted time is the
+// check every instance shares.
+const recentWrites = new Map<string, number>();
 
-// Per-instance write throttle cache to coalesce concurrent bursts for the same
-// project before the persisted columns catch up.
-const recentWrites = new Map<string, LastWrite>();
-
-/** Normalizes a request Origin header for storage: trimmed, capped, or null when absent. */
+/** The Origin header as kept: an http(s) origin, or null for anything else
+ *  ("null" from a sandboxed frame or a file, or a value no browser sends). */
 export function normalizeSignalOrigin(header: string | undefined): string | null {
   const trimmed = header?.trim();
-  if (!trimmed) return null;
-  return trimmed.length > MAX_ORIGIN_LENGTH ? trimmed.slice(0, MAX_ORIGIN_LENGTH) : trimmed;
+  if (!trimmed || trimmed.length > MAX_ORIGIN_LENGTH) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    // Exactly an origin, as a browser sends it: no path, no userinfo.
+    return url.origin === trimmed ? trimmed : null;
+  } catch {
+    return null;
+  }
 }
 
-/** Whether a new access ping should be persisted now or skipped by the throttle.
- *  Always writes when no signal was recorded yet, or when the origin or outcome changed. */
+function lastAt(project: ProjectRecord, outcome: InstallSignalOutcome): Date | null | undefined {
+  return outcome === "ok" ? project.installOkAt : project.installBlockedAt;
+}
+
+/** Whether a ping should be written now: not when this project's latest of
+ *  the same outcome, here or in the store, is younger than `throttleMs`. */
 export function shouldWriteInstallSignal(
-  project: Pick<ProjectRecord, "id" | "lastInstallOrigin" | "lastInstallOutcome" | "lastInstallSeenAt">,
-  origin: string | null,
+  project: ProjectRecord,
   outcome: InstallSignalOutcome,
   now: Date,
   throttleMs = INSTALL_SIGNAL_THROTTLE_MS,
 ): boolean {
   const nowMs = now.getTime();
-  const cached = recentWrites.get(project.id);
-  if (cached && cached.origin === origin && cached.outcome === outcome && nowMs - cached.seenAtMs < throttleMs) {
-    return false;
-  }
-  if (
-    project.lastInstallSeenAt &&
-    project.lastInstallOutcome === outcome &&
-    (project.lastInstallOrigin ?? null) === origin &&
-    nowMs - project.lastInstallSeenAt.getTime() < throttleMs
-  ) {
-    return false;
-  }
-  return true;
+  const cached = recentWrites.get(`${project.id}:${outcome}`);
+  if (cached !== undefined && nowMs - cached < throttleMs) return false;
+  const stored = lastAt(project, outcome);
+  return !stored || nowMs - stored.getTime() >= throttleMs;
 }
 
-/** Records a widget access ping for `project` when not throttled. Never throws
- *  so a transient store error cannot break `POST /ingest/access`. */
+/** Keeps a widget access ping for `project` unless the throttle holds it
+ *  back. A ping without an Origin header (curl, a server) isn't a browser
+ *  loading the widget, so it is never kept. Never throws, so a store error
+ *  can't break `POST /ingest/access`. True when it wrote. */
 export async function recordProjectInstallSignal(
   store: Store,
   project: ProjectRecord,
@@ -62,42 +68,43 @@ export async function recordProjectInstallSignal(
   now: Date,
   throttleMs = INSTALL_SIGNAL_THROTTLE_MS,
 ): Promise<boolean> {
-  const origin = normalizeSignalOrigin(rawOrigin);
-  if (!shouldWriteInstallSignal(project, origin, outcome, now, throttleMs)) {
-    return false;
-  }
-  if (recentWrites.size >= MAX_TRACKED_PROJECTS && !recentWrites.has(project.id)) {
+  if (!rawOrigin?.trim()) return false;
+  if (!shouldWriteInstallSignal(project, outcome, now, throttleMs)) return false;
+  const key = `${project.id}:${outcome}`;
+  recentWrites.delete(key);
+  if (recentWrites.size >= MAX_TRACKED) {
     const oldest = recentWrites.keys().next().value;
     if (oldest !== undefined) recentWrites.delete(oldest);
   }
-  recentWrites.set(project.id, { origin, outcome, seenAtMs: now.getTime() });
+  recentWrites.set(key, now.getTime());
   try {
-    await store.projects.recordInstallSignal(project.id, { origin, outcome, seenAt: now });
+    await store.projects.recordInstallSignal(project.id, {
+      origin: normalizeSignalOrigin(rawOrigin),
+      outcome,
+      seenAt: now,
+    });
     return true;
   } catch (err) {
-    recentWrites.delete(project.id);
+    recentWrites.delete(key);
     console.error("[ingest] failed to record install signal:", err);
     return false;
   }
 }
 
-/** Clears the in-memory throttle cache (used by tests). */
+/** Clears the in-memory throttle (for tests). */
 export function resetInstallSignalThrottle(): void {
   recentWrites.clear();
 }
 
-/** Serializes a project's install verification status for `GET /api/projects/:id/install-status`. */
+function signal(origin: string | null | undefined, at: Date | null | undefined): InstallSignal | null {
+  return at ? { origin: origin ?? null, seenAt: at.toISOString() } : null;
+}
+
+/** A project's install verification status, for `GET /api/projects/:id/install-status`. */
 export function toInstallStatus(project: ProjectRecord): ProjectInstallStatus {
-  const lastSignal =
-    project.lastInstallSeenAt && project.lastInstallOutcome
-      ? {
-          origin: project.lastInstallOrigin ?? null,
-          seenAt: project.lastInstallSeenAt.toISOString(),
-          outcome: project.lastInstallOutcome,
-        }
-      : null;
   return {
     allowedOrigins: project.allowedOrigins,
-    lastSignal,
+    lastOk: signal(project.installOkOrigin, project.installOkAt),
+    lastBlocked: signal(project.installBlockedOrigin, project.installBlockedAt),
   };
 }

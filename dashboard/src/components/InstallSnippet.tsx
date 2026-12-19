@@ -12,12 +12,13 @@ import { CopyButton } from "./CopyButton";
  *  first: one tab per platform whose SDK has shipped. On the web, under it,
  *  folded away, is the optional <head> snippet that keeps errors from before
  *  the widget loads. */
-export function InstallSnippet({ projectKey, projectName }: { projectKey: string; projectName?: string }) {
-  const tabs = installTabs();
+export function InstallSnippet({ projectKey, projectId }: { projectKey: string; projectId?: string }) {
+  const endpoint = `${API_URL}/ingest`;
+  const tabs = installTabs(undefined, endpoint);
   const [picked, setPicked] = useState<InstallPlatform>("web");
   const tab = tabs.find((t) => t.platform === picked) ?? tabs[0];
   if (!tab) return null;
-  const code = tab.code(projectKey, `${API_URL}/ingest`, projectName);
+  const code = tab.code(projectKey, endpoint, projectId);
   return (
     <div>
       {tabs.length > 1 && (
