@@ -2,7 +2,9 @@
 // gets published, and that every setting the backend reads is documented.
 // Run with `pnpm test:repo` (part of `pnpm verify`).
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -337,5 +339,49 @@ describe("typecheck", () => {
     expect(scripts.typecheck).toContain("bun check -p tsconfig.json");
     expect(scripts.typecheck).toContain("bun check -p convex/tsconfig.json");
     expect(scripts["typecheck:convex"]).toBe("bun check -p convex/tsconfig.json");
+  });
+});
+
+describe("git hooks", () => {
+  it("tracks executable pre-commit and pre-push POSIX scripts with strict mode", () => {
+    const preCommit = read(".githooks/pre-commit");
+    const prePush = read(".githooks/pre-push");
+    expect(statSync(new URL(".githooks/pre-commit", ROOT)).mode & 0o111).toBeGreaterThan(0);
+    expect(statSync(new URL(".githooks/pre-push", ROOT)).mode & 0o111).toBeGreaterThan(0);
+    expect(preCommit).toMatch(/^#!\/bin\/sh\nset -eu\b/);
+    expect(preCommit).toContain("pnpm lint");
+    expect(preCommit).toContain("pnpm test:repo");
+    expect(prePush).toMatch(/^#!\/bin\/sh\nset -eu\b/);
+    expect(prePush).toContain("pnpm typecheck");
+  });
+
+  it("configures core.hooksPath locally via prepare and skips safely in CI, Docker, or without git", () => {
+    const rootManifest = JSON.parse(read("package.json")) as Manifest;
+    const prepare = rootManifest.scripts?.prepare;
+    expect(prepare).toBeDefined();
+    if (!prepare) return;
+
+    const dir = mkdtempSync(join(tmpdir(), "tellfix-hooks-"));
+    try {
+      // Without .git (e.g. Docker build): exits 0 cleanly.
+      execFileSync("/bin/sh", ["-c", prepare], { cwd: dir, env: { PATH: process.env.PATH ?? "" } });
+
+      // Initialize a git repo in the temp directory.
+      execFileSync("git", ["init", "-q"], { cwd: dir });
+
+      // With CI=true: exits 0 without modifying local core.hooksPath.
+      execFileSync("/bin/sh", ["-c", prepare], { cwd: dir, env: { PATH: process.env.PATH ?? "", CI: "true" } });
+      expect(() => execFileSync("git", ["config", "--local", "--get", "core.hooksPath"], { cwd: dir, stdio: "pipe" })).toThrow();
+
+      // Without git on PATH: exits 0 without modifying local core.hooksPath.
+      execFileSync("/bin/sh", ["-c", prepare], { cwd: dir, env: { PATH: "" } });
+      expect(() => execFileSync("git", ["config", "--local", "--get", "core.hooksPath"], { cwd: dir, stdio: "pipe" })).toThrow();
+
+      // Local checkout without CI: sets local core.hooksPath to .githooks.
+      execFileSync("/bin/sh", ["-c", prepare], { cwd: dir, env: { PATH: process.env.PATH ?? "" } });
+      expect(execFileSync("git", ["config", "--local", "--get", "core.hooksPath"], { cwd: dir, encoding: "utf8" }).trim()).toBe(".githooks");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

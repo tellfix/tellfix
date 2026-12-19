@@ -6,6 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@10.28.2",
   "scripts": {
+    "prepare": "[ -n \"${CI:-}\" ] || [ ! -e .git ] || ! command -v git >/dev/null 2>&1 || git config core.hooksPath .githooks",
     "build": "pnpm -r build",
     "lint": "bun lint --type-aware",
     "typecheck": "pnpm -r typecheck",
