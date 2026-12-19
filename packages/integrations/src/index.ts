@@ -11,6 +11,7 @@ export {
   renderTicketAdf,
   renderTicketBlocks,
   renderTicketDiscordEmbed,
+  renderTicketAsana,
   renderTicketHtml,
   teamsMessage,
   type AdaptiveCard,
@@ -225,6 +226,29 @@ export { trello, type TrelloCatalog, type TrelloCatalogOptions, type TrelloMembe
 export { trelloApp, TRELLO_AUTHORIZE_URL, TRELLO_SCOPES, TRELLO_TOKEN_URL, type TrelloAppOptions } from "./trello/oauth.ts";
 export { trelloCardEvent, verifyTrelloSignature, type TrelloCardEvent } from "./trello/webhook.ts";
 export { TrelloApiError, TRELLO_API_URL, TRELLO_APP_URL } from "./trello/client.ts";
+
+export {
+  asanaTasks,
+  asanaTaskUrl,
+  getAsanaTask,
+  parseAsanaTaskUrl,
+  setAsanaTaskCompleted,
+  type AsanaResult,
+  type AsanaTaskRef,
+  type AsanaTasksOptions,
+} from "./asana/tasks.ts";
+export {
+  asana,
+  type AsanaCatalog,
+  type AsanaCatalogOptions,
+  type AsanaProject,
+  type AsanaUser,
+  type AsanaWebhookFilter,
+  type AsanaWebhookInfo,
+} from "./asana/catalog.ts";
+export { asanaApp, ASANA_AUTHORIZE_URL, ASANA_SCOPES, ASANA_TOKEN_URL, type AsanaAppOptions } from "./asana/oauth.ts";
+export { ASANA_WEBHOOK_FILTERS, asanaCompletedTasks, verifyAsanaSignature } from "./asana/webhook.ts";
+export { AsanaApiError, ASANA_API_URL, ASANA_APP_URL } from "./asana/client.ts";
 
 export {
   oauth2Client,

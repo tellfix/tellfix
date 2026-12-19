@@ -8,6 +8,9 @@ import {
   FAKE_TRELLO_APP,
   FAKE_TRELLO_PORT,
   FAKE_TRELLO_URL,
+  FAKE_ASANA_APP,
+  FAKE_ASANA_PORT,
+  FAKE_ASANA_URL,
   FAKE_ADO_PORT,
   FAKE_ADO_URL,
   FAKE_JIRA_URL,
@@ -117,6 +120,20 @@ export default defineConfig({
         FAKE_TRELLO_CLIENT_SECRET: FAKE_TRELLO_APP.clientSecret,
         // Under a minute: every call the backend makes refreshes the token first.
         FAKE_TRELLO_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-asana.ts",
+      cwd: "../backend",
+      url: `${FAKE_ASANA_URL}/apps`,
+      env: {
+        FAKE_ASANA_PORT: String(FAKE_ASANA_PORT),
+        FAKE_ASANA_CLIENT_ID: FAKE_ASANA_APP.clientId,
+        FAKE_ASANA_CLIENT_SECRET: FAKE_ASANA_APP.clientSecret,
+        // Under a minute: every call the backend makes refreshes the token first.
+        FAKE_ASANA_TOKEN_TTL: "30",
       },
       reuseExistingServer: false,
       timeout: 60_000,
