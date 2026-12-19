@@ -96,4 +96,5 @@ export function nodes(v: unknown): Record<string, unknown>[] {
   return isRecord(v) && Array.isArray(v.nodes) ? v.nodes.filter(isRecord) : [];
 }
 
+/** `str` here is `nonEmptyStr`: Linear's empty fields count as missing. */
 export { readJson, str };

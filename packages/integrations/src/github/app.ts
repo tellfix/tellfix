@@ -1,5 +1,6 @@
 import type { FetchLike } from "../destination.ts";
 import { base64url, pemToDer, utf8 } from "../encoding.ts";
+import { DEFAULT_TIMEOUT_MS } from "../http.ts";
 import { isRecord } from "../json.ts";
 import { GithubApiError, githubRequest } from "./client.ts";
 
@@ -158,7 +159,7 @@ export function githubApp(options: GithubAppOptions): GithubApp {
         client_secret: options.clientSecret,
         code,
       }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     const body: unknown = await res.json().catch(() => null);
     if (isRecord(body) && typeof body.access_token === "string") return body.access_token;

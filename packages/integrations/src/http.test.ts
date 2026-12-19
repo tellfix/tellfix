@@ -1,9 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_TIMEOUT_MS, jsonRequest, readJson, seg, UPLOAD_TIMEOUT_MS } from "./http.ts";
 import { fakeFetch } from "./test/fake-fetch.ts";
 
 describe("http helpers", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("exports standard timeout constants and encodes path segments", () => {
     expect(DEFAULT_TIMEOUT_MS).toBe(15_000);
     expect(UPLOAD_TIMEOUT_MS).toBe(120_000);
@@ -74,5 +78,25 @@ describe("http helpers", () => {
     });
     expect(res).toEqual({ status: 200, body: "pong" });
     expect(seenSignal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("jsonRequest times out after the caller's timeoutMs, else the default", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const fetch = fakeFetch({ status: 200 }, { status: 200 });
+    await jsonRequest({ method: "POST", url: "https://example.test/upload", body: {}, timeoutMs: UPLOAD_TIMEOUT_MS, fetch });
+    await jsonRequest({ method: "GET", url: "https://example.test/ping", fetch });
+    expect(timeout.mock.calls).toEqual([[UPLOAD_TIMEOUT_MS], [DEFAULT_TIMEOUT_MS]]);
+  });
+
+  it("jsonRequest lets a caller's header win over the JSON content-type", async () => {
+    const fetch = fakeFetch({ status: 200 });
+    await jsonRequest({
+      method: "POST",
+      url: "https://example.test/items",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: { name: "bug" },
+      fetch,
+    });
+    expect(fetch.calls[0]?.headers["content-type"]).toBe("application/json; charset=utf-8");
   });
 });

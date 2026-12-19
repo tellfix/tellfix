@@ -107,4 +107,5 @@ export function projectRef(project: number | string): string {
   return encodeURIComponent(String(project));
 }
 
+/** `str` here is `nonEmptyStr`: GitLab's empty fields count as missing. */
 export { int, isRecord, readJson, str };

@@ -1,9 +1,9 @@
 import type { FetchLike } from "../destination.ts";
+import { DEFAULT_TIMEOUT_MS } from "../http.ts";
 import { isRecord } from "../json.ts";
 import { LINEAR_API, LinearApiError, readJson, str } from "./client.ts";
 
 export const LINEAR_AUTHORIZE_URL = "https://linear.app/oauth/authorize";
-const TIMEOUT_MS = 15_000;
 
 /**
  * What a destination needs and no more: read teams, labels and states for the
@@ -63,7 +63,7 @@ export function linearApp(options: LinearAppOptions): LinearApp {
           "content-type": "application/x-www-form-urlencoded",
         },
         body: new URLSearchParams(form).toString(),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
     } catch {
       throw new LinearApiError(502, "Couldn't reach Linear; try again");
