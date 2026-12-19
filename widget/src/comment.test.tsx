@@ -5,6 +5,7 @@ import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
+import type { CommentOverlayProps } from "./components/CommentOverlay.tsx";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
 // something on the live page, write about it, send it, find its pin.
@@ -307,15 +308,116 @@ describe("comment mode", () => {
     expect(inWidget('[role="dialog"]')).toBeNull();
     expect(findButton("Stop commenting")).toBeDefined();
 
-    // Re-pick and click directly on the host button: still zero host clicks, returns to picking
+    // Re-pick, then the page's own script clicks its button: absorbed, and
+    // what the user picked and typed stays (only a click the user makes,
+    // which jsdom can't fire, goes back to picking).
     act(() => buy.click());
     await settle();
     expect(inWidget('[role="dialog"]')).not.toBeNull();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Keep me"));
     act(() => buy.click());
     await settle();
     expect(pageClicks).toBe(0);
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+    expect((inWidget("textarea") as HTMLTextAreaElement).value).toBe("Keep me");
+  });
+
+  it("leaves a host's own CommentOverlay non-modal after a pick", async () => {
+    let picked: unknown = null;
+    function InlineOverlay({ onPick }: CommentOverlayProps) {
+      return (
+        <button type="button" onClick={() => (picked = onPick(page.querySelector("#buy")!))}>
+          Pick buy
+        </button>
+      );
+    }
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget trigger="manual" components={{ CommentOverlay: InlineOverlay }} />
+        </TellfixProvider>,
+      );
+    });
+    act(() => container.querySelector<HTMLButtonElement>("[data-host]")?.click());
+    await uiReady();
+    act(() => findButton("Pick buy")?.click());
+    await settle();
+    expect(picked).not.toBeNull();
+    expect(document.getElementById("tellfix-widget")?.getAttribute("aria-modal")).toBeNull();
+  });
+
+  it("goes back to picking on a tap outside the popover, without cancelling the tap's click", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    const backdrop = inWidget("[data-tellfix-backdrop]")!;
+    const tap = (type: string) => {
+      const e = new Event(type, { bubbles: true, cancelable: true, composed: true });
+      act(() => backdrop.dispatchEvent(e));
+      return e;
+    };
+    // A cancelled touchend means the browser never fires the click.
+    expect(tap("touchstart").defaultPrevented).toBe(false);
+    expect(tap("touchend").defaultPrevented).toBe(false);
+    act(() => backdrop.click());
+    await settle();
     expect(inWidget('[role="dialog"]')).toBeNull();
-    expect(findButton("Stop commenting")).toBeDefined();
+    expect(pageClicks).toBe(0);
+  });
+
+  it("keeps the popover open through the rest of a double click that picked", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    const backdrop = inWidget("[data-tellfix-backdrop]")!;
+    act(() => {
+      backdrop.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, detail: 2 }));
+    });
+    await settle();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("stops picking on Escape from the page even when the page stops it, and the page never sees it", async () => {
+    const field = document.createElement("input");
+    page.appendChild(field);
+    let pageEscapes = 0;
+    // Like a host modal or menu library: handles Escape and stops it there.
+    field.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape") return;
+      pageEscapes++;
+      e.stopPropagation();
+    });
+    await startCommenting();
+    field.focus();
+    await press(field, "Escape");
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
+    expect(pageEscapes).toBe(0);
+
+    // Not commenting: the page's Escape is the page's again.
+    await press(field, "Escape");
+    expect(pageEscapes).toBe(1);
+  });
+
+  it("closes a pin card left open when a panel opens, so Escape goes to the panel", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Pinned"));
+    act(() => findButton("Send comment")?.click());
+    await settle();
+    act(() => findButton("Stop commenting")?.click());
+    await settle();
+    act(() => findButton("Comment 1:")?.click());
+    await settle();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+
+    await startCommenting();
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    await press(document.body, "Escape");
+    await settle();
+    expect(container.querySelector("output")?.textContent).toBe("closed");
   });
 
   it("dismisses Popover before Comment mode on Escape even when focus is outside, and restores focus on unpick", async () => {

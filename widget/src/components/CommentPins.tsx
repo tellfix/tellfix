@@ -115,7 +115,8 @@ function PinCard({
         prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
       );
     }
-  }, [pin.id, pin.text, pin.comment.quote]);
+    // The card wraps to the viewport's width: measure again when it changes.
+  }, [pin.id, pin.text, pin.comment.quote, viewport.width, viewport.height]);
 
   useDismissLayer(true, () => onCloseRef.current(true), 15);
 

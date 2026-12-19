@@ -157,11 +157,13 @@ export function App({
   }, [open, tellfix]);
 
   // Not a dialog while recording, or while picking a comment target on the
-  // host page. Once a target is picked, the comment popover is modal.
+  // host page. Once a target is picked, the built-in comment popover is modal
+  // (it covers the page with its backdrop). A host's own CommentOverlay keeps
+  // the page usable after a pick, as it always has.
   const modal =
     open &&
     step.name !== "recording" &&
-    (step.name !== "commenting" || commentPicked);
+    (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) draft.captureScreenshot();
@@ -356,8 +358,10 @@ export function App({
         commitKey={`${open}:${modal}:${step.name}:${formHidden}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot. */}
-      {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          Keyed by step, so a card left open closes when a panel opens and
+          never takes that panel's Escape. */}
+      {step.name !== "marking" && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
       {trigger === "floating" && step.name === "idle" && (
         <Launcher
           position={corner}

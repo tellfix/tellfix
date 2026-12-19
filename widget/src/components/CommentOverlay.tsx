@@ -82,8 +82,10 @@ export function CommentOverlay({
   useEffect(() => {
     if (hidden) return;
     if (picked) {
-      // Backstop for programmatic or non-hit-tested clicks on host elements
-      // while the popover is open: absorb them and return to picking.
+      // Backstop for clicks that reach host elements past the backdrop while
+      // the popover is open: absorb them. Only a click the user made goes
+      // back to picking; one the page's own script fires must not throw away
+      // what the user picked and said.
       const hold = (e: Event) => {
         if (isTellfixEvent(e)) return;
         e.preventDefault();
@@ -93,7 +95,7 @@ export function CommentOverlay({
         if (isTellfixEvent(e)) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        handlers.current.unpick();
+        if (e.isTrusted) handlers.current.unpick();
       };
       for (const type of HELD) window.addEventListener(type, hold, true);
       window.addEventListener("click", onClick, true);
@@ -154,7 +156,7 @@ export function CommentOverlay({
     if (!prev) return;
     lastPickedRef.current = null;
     if ("nodeType" in prev && prev instanceof HTMLElement && prev.isConnected) {
-      prev.focus();
+      prev.focus({ preventScroll: true });
       if (deepActiveElement() === prev) return;
     }
     pickBarButtonRef.current?.focus();
@@ -164,6 +166,7 @@ export function CommentOverlay({
 
   return (
     <EnsureDismissLayerProvider>
+      {/* Picking is page-wide, so Escape pressed on the page stops it too. */}
       <CommentDismissLayer active={!hidden} onDismiss={onCancel} priority={10} />
       {outlined && <Outline rect={outlined} />}
       {picked ? (
@@ -196,7 +199,7 @@ function CommentDismissLayer({
   onDismiss: () => void;
   priority: number;
 }) {
-  useDismissLayer(active, onDismiss, priority);
+  useDismissLayer(active, onDismiss, priority, { claimsPage: true });
   return null;
 }
 
@@ -333,11 +336,13 @@ function Popover({
         onPointerUp={absorb}
         onMouseDown={absorb}
         onMouseUp={absorb}
-        onTouchStart={absorb}
-        onTouchEnd={absorb}
+        // Not touchstart/touchend: cancelling touchend cancels the click the
+        // tap makes, and the host element already stops both at its edge.
         onClick={(e) => {
           absorb(e);
-          onBack();
+          // The rest of a double or triple click whose first click picked:
+          // the user meant the word or line, not "go back".
+          if (e.detail <= 1) onBack();
         }}
       />
       <div
