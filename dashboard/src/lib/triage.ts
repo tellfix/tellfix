@@ -82,7 +82,8 @@ export function applyTriage(issue: Issue, patch: IssueTriagePatch): Issue {
       : patch.duplicateOf !== undefined
         ? (patch.duplicateOf ?? undefined)
         : issue.duplicateOf;
-  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf };
+  const duplicateTarget = duplicateOf === issue.duplicateOf ? issue.duplicateTarget : undefined;
+  return { ...issue, status, priority: patch.priority ?? issue.priority, closeReason, duplicateOf, duplicateTarget };
 }
 
 /** Whether `patch` can change the status: a merge closes. */
@@ -102,7 +103,7 @@ function touchesClosing(patch: IssueTriagePatch): boolean {
  *  may have changed while the request was out and is kept. */
 export function revertTriage(
   current: Issue,
-  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf">,
+  before: Pick<Issue, "status" | "priority" | "closeReason" | "duplicateOf" | "duplicateTarget">,
   patch: IssueTriagePatch,
 ): Issue {
   const next = { ...current };
@@ -111,6 +112,7 @@ export function revertTriage(
   if (touchesClosing(patch)) {
     next.closeReason = before.closeReason;
     next.duplicateOf = before.duplicateOf;
+    next.duplicateTarget = before.duplicateTarget;
   }
   return next;
 }
@@ -138,7 +140,7 @@ export function describeEvent(event: IssueEvent): string {
   const who = event.actor ? (event.actor.name ?? "Someone") : "Tellfix";
   if (event.kind === "duplicate_of") {
     if (event.to === null) return `${who} unmerged it`;
-    return `${who} merged it into another report`;
+    return `${who} merged it into ${event.targetTitle ?? "another report"}`;
   }
   if (event.kind === "close_reason") {
     const reason = (v: string) => closeReasonLabel(v as IssueCloseReason);

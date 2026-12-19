@@ -1054,10 +1054,13 @@ function triageTests(get: () => StoreWith<"triage">) {
       (await store.issues.listForProject(project.id, { duplicateOf: kept.id })).map((r) => r.id).sort();
     expect(await into()).toEqual([a.id, b.id].sort());
     expect(await store.issues.countForProject(project.id, { duplicateOf: kept.id })).toBe(2);
+    expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 2]]));
+    expect(await store.issues.mergedCounts(project.id, [])).toEqual(new Map());
 
     const [reopened] = await store.triage.apply([a.id], { status: "open" }, null);
     expect(reopened).toMatchObject({ status: "open", closeReason: null, duplicateOf: null });
     expect(await into()).toEqual([b.id]);
+    expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 1]]));
   });
 
   it("refuses to merge an issue into itself, changing nothing", async () => {

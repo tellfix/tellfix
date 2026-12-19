@@ -1,139 +1,247 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Copy, GitMerge } from "lucide-react";
-import type { Issue, SimilarIssue } from "@tellfix/shared";
+import { Copy } from "lucide-react";
+import { toast } from "sonner";
+import type { Issue, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { issueTitle } from "../lib/issue";
+import { forgetIssue } from "../lib/issue-cache";
 import { reasonsLabel } from "../lib/similar";
+import { undoPatch } from "../lib/triage";
 import { Eyebrow } from "./Eyebrow";
 import { Button } from "./ui/button";
 
 const path = (issue: Pick<Issue, "id" | "projectId">) => `/projects/${issue.projectId}/issues/${issue.id}`;
 
 /**
- * Where this report stands among its look-alikes: the report it was merged
- * into, the open reports that look like the same problem (a suggestion,
- * never acted on by itself), and the ones already merged into it. With
- * `canMerge`, each look-alike can be merged here, or this one into it.
+ * Open reports that look like the same problem (a suggestion, never acted on
+ * by itself) and reports already merged into this one. Lives in the right
+ * sidebar so loading never shifts the media pane.
  */
 export function SimilarReports({
   issue,
   canMerge,
   busy,
   onMergeInto,
+  onActivityChange,
 }: {
   issue: Issue;
   canMerge: boolean;
   busy: boolean;
-  /** Merge this report into `id`: the pane's own triage change. */
-  onMergeInto: (id: string) => void;
+  /** Merge this report into `target`: the pane's own triage change. */
+  onMergeInto: (target: Issue) => void;
+  /** Refresh the parent report's activity log after a child merge or unmerge. */
+  onActivityChange?: () => void;
 }) {
   const [similar, setSimilar] = useState<SimilarIssue[]>([]);
   const [merged, setMerged] = useState<Issue[]>([]);
   const [merging, setMerging] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const { id, projectId } = issue;
+
+  const reload = useCallback(() => {
+    setLoadError(null);
+    setReloadTick((n) => n + 1);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    // both are extras: the report reads the same without them
-    api
-      .getSimilarIssues(id)
-      .then((found) => {
-        if (!cancelled) setSimilar(found);
-      })
-      .catch(() => undefined);
-    api
-      .listMergedIssues(projectId, id)
-      .then((found) => {
-        if (!cancelled) setMerged(found);
-      })
-      .catch(() => undefined);
+    void Promise.allSettled([api.getSimilarIssues(id), api.listMergedIssues(projectId, id)]).then(
+      ([similarRes, mergedRes]) => {
+        if (cancelled) return;
+        let err: string | null = null;
+        if (similarRes.status === "fulfilled") {
+          setSimilar(similarRes.value);
+        } else if (!isAuthRedirect(similarRes.reason)) {
+          err = (similarRes.reason as Error)?.message || "Couldn't load similar reports.";
+        }
+        if (mergedRes.status === "fulfilled") {
+          setMerged(mergedRes.value);
+        } else if (!isAuthRedirect(mergedRes.reason)) {
+          err ??= (mergedRes.reason as Error)?.message || "Couldn't load merged reports.";
+        }
+        setLoadError(err);
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [id, projectId]);
+  }, [id, projectId, reloadTick]);
 
-  async function mergeHere(other: Issue) {
+  async function mergeHere(item: SimilarIssue) {
+    const other = item.issue;
+    const patch: IssueTriagePatch = { duplicateOf: id };
+    const before = {
+      status: other.status,
+      priority: other.priority,
+      closeReason: other.closeReason,
+      duplicateOf: other.duplicateOf,
+    };
+    const title = issueTitle(other);
     setMerging(true);
-    setError(null);
+    setActionError(null);
     try {
-      const saved = await api.triageIssue(other.id, { duplicateOf: id });
+      const saved = await api.triageIssue(other.id, patch);
+      forgetIssue(other.id);
       setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
-      setMerged((list) => [saved, ...list]);
+      setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
+      onActivityChange?.();
+      toast("Merged into this report", {
+        description: title,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void api.triageIssue(other.id, undoPatch(before, patch)).then(
+              () => {
+                forgetIssue(other.id);
+                setMerged((list) => list.filter((m) => m.id !== other.id));
+                setSimilar((list) => (list.some((s) => s.issue.id === other.id) ? list : [item, ...list]));
+                onActivityChange?.();
+              },
+              (e: unknown) => {
+                if (!isAuthRedirect(e)) toast.error("Couldn't undo", { description: (e as Error).message });
+              },
+            );
+          },
+        },
+      });
     } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
+      if (!isAuthRedirect(e)) setActionError((e as Error).message);
     } finally {
       setMerging(false);
     }
   }
 
-  if (!issue.duplicateOf && similar.length === 0 && merged.length === 0) return null;
+  async function unmergeChild(other: Issue) {
+    const patch: IssueTriagePatch = { status: "open" };
+    const before = {
+      status: other.status,
+      priority: other.priority,
+      closeReason: other.closeReason,
+      duplicateOf: other.duplicateOf,
+    };
+    const title = issueTitle(other);
+    setMerging(true);
+    setActionError(null);
+    try {
+      await api.triageIssue(other.id, patch);
+      forgetIssue(other.id);
+      setMerged((list) => list.filter((m) => m.id !== other.id));
+      void api
+        .getSimilarIssues(id)
+        .then(setSimilar)
+        .catch(() => undefined);
+      onActivityChange?.();
+      toast("Unmerged report", {
+        description: title,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            void api.triageIssue(other.id, undoPatch(before, patch)).then(
+              (saved) => {
+                forgetIssue(other.id);
+                setSimilar((list) => list.filter((s) => s.issue.id !== other.id));
+                setMerged((list) => [saved, ...list.filter((m) => m.id !== saved.id)]);
+                onActivityChange?.();
+              },
+              (e: unknown) => {
+                if (!isAuthRedirect(e)) toast.error("Couldn't undo", { description: (e as Error).message });
+              },
+            );
+          },
+        },
+      });
+    } catch (e) {
+      if (!isAuthRedirect(e)) setActionError((e as Error).message);
+    } finally {
+      setMerging(false);
+    }
+  }
+
+  if (similar.length === 0 && merged.length === 0 && !loadError) return null;
   const disabled = busy || merging;
   return (
-    <section className="mt-4 rounded-xl bg-elevated p-3" aria-label="Similar reports">
-      {issue.duplicateOf && (
-        <p className="flex items-center gap-1.5 px-1 text-xs text-default">
-          <GitMerge className="h-3.5 w-3.5 text-muted" aria-hidden />
-          Merged into{" "}
-          <Link to={path({ id: issue.duplicateOf, projectId })} className="text-emphasis underline underline-offset-4">
-            another report
-          </Link>
-        </p>
-      )}
-
+    <section className="mb-6 rounded-xl bg-elevated p-4" aria-label="Similar reports">
       {similar.length > 0 && (
-        <div className={issue.duplicateOf ? "mt-3" : undefined}>
-          <Eyebrow className="flex items-center gap-1.5 px-1 pb-2">
+        <div>
+          <Eyebrow className="flex items-center gap-1.5 pb-3">
             <Copy className="h-3 w-3" aria-hidden />
             {similar.length} similar {similar.length === 1 ? "report" : "reports"}
           </Eyebrow>
-          <ul className="space-y-1">
-            {similar.map(({ issue: other, score, reasons }) => (
-              <li key={other.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1 py-1.5">
-                <Link to={path(other)} className="min-w-0 flex-1 truncate text-sm text-emphasis hover:underline">
-                  {issueTitle(other)}
-                </Link>
-                <span className="shrink-0 text-xs text-muted" title={`${Math.round(score * 100)}% alike`}>
-                  {reasonsLabel(reasons)}
-                </span>
-                {canMerge && (
-                  <span className="flex shrink-0 gap-1">
-                    <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void mergeHere(other)}>
-                      Merge here
-                    </Button>
-                    {!issue.duplicateOf && (
-                      <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onMergeInto(other.id)}>
-                        <GitMerge /> Merge into it
+          <ul className="space-y-4">
+            {similar.map((item) => {
+              const { issue: other, score, reasons } = item;
+              return (
+                <li key={other.id}>
+                  <Link to={path(other)} className="block truncate text-sm text-emphasis hover:underline">
+                    {issueTitle(other)}
+                  </Link>
+                  <p className="mt-0.5 text-xs text-muted" title={`${Math.round(score * 100)}% alike`}>
+                    {reasonsLabel(reasons)}
+                  </p>
+                  {canMerge && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void mergeHere(item)}>
+                        Merge here
                       </Button>
-                    )}
-                  </span>
-                )}
-              </li>
-            ))}
+                      {!issue.duplicateOf && (
+                        <Button size="sm" variant="outline" disabled={disabled} onClick={() => onMergeInto(other)}>
+                          Merge into it
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-          <p className="px-1 pt-1 text-xs text-muted">
-            Found by page, element, console errors and wording. Nothing is merged until you choose.
-          </p>
         </div>
       )}
 
       {merged.length > 0 && (
-        <div className={issue.duplicateOf || similar.length > 0 ? "mt-3" : undefined}>
-          <Eyebrow className="block px-1 pb-2">Merged here · {merged.length}</Eyebrow>
-          <ul className="space-y-1 px-1">
+        <div className={similar.length > 0 ? "mt-5" : undefined}>
+          <Eyebrow className="block pb-2">Merged here · {merged.length}</Eyebrow>
+          <ul className="space-y-2">
             {merged.map((other) => (
-              <li key={other.id} className="truncate text-xs">
-                <Link to={path(other)} className="text-default hover:text-emphasis hover:underline">
+              <li key={other.id} className="flex items-center justify-between gap-2 text-xs">
+                <Link to={path(other)} className="min-w-0 flex-1 truncate text-default hover:text-emphasis hover:underline">
                   {issueTitle(other)}
                 </Link>
+                {canMerge && (
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => void unmergeChild(other)}
+                    className="shrink-0 text-xs text-muted hover:text-emphasis disabled:opacity-50"
+                  >
+                    Unmerge
+                  </button>
+                )}
               </li>
             ))}
           </ul>
         </div>
       )}
-      {error && <p className="px-1 pt-2 text-xs text-error">{error}</p>}
+
+      {loadError && (
+        <div
+          className={
+            similar.length > 0 || merged.length > 0
+              ? "mt-4 flex items-center justify-between gap-3 text-xs"
+              : "flex items-center justify-between gap-3 text-xs"
+          }
+        >
+          <span className="text-error">{loadError}</span>
+          <Button size="sm" variant="ghost" onClick={reload}>
+            Retry
+          </Button>
+        </div>
+      )}
+
+      {actionError && <p className="pt-2 text-xs text-error">{actionError}</p>}
     </section>
   );
 }

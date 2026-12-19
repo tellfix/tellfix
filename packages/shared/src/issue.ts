@@ -50,6 +50,13 @@ export interface SimilarIssue {
   reasons: SimilarityReason[];
 }
 
+/** Summary of the report an issue was merged into (`Issue.duplicateTarget`). */
+export interface DuplicateTarget {
+  id: string;
+  title: string;
+  status: IssueStatus;
+}
+
 /** One change on an issue's activity log. `actor` is absent for changes the
  *  system made. `from`/`to` are the field's values; null is "none" (a close
  *  reason being set or cleared). */
@@ -60,6 +67,8 @@ export interface IssueEvent {
   kind: "status" | "priority" | "close_reason" | "duplicate_of";
   from: string | null;
   to: string | null;
+  /** Display title of `to` on a `duplicate_of` event, when the target still exists. */
+  targetTitle?: string;
   actor?: { id: string; name?: string };
   createdAt: string;
 }
@@ -85,9 +94,14 @@ export interface Issue {
   /** The report this one was merged into: only when it is closed as a
    *  `duplicate`, and only if one was named. */
   duplicateOf?: string;
+  /** Summary of `duplicateOf` (its title and status), when it still exists. */
+  duplicateTarget?: DuplicateTarget;
   /** How many open reports look like the same problem (`SimilarIssue`), when
    *  any do. On the project's issue list, for its newest 200 open reports. */
   similarCount?: number;
+  /** How many reports have been merged into this one, when any have.
+   *  On the project's issue list. */
+  mergedCount?: number;
   /** When `status` last changed; absent until it first does. */
   statusChangedAt?: string;
   /** A bug report or a feature request. */

@@ -86,6 +86,17 @@ export function createMemoryStore(): Store {
         const matches = issueFilter(filter);
         return issues.filter((i) => i.projectId === projectId && matches(i)).length;
       },
+      async mergedCounts(projectId, ids) {
+        const counts = new Map<string, number>();
+        if (ids.length === 0) return counts;
+        const wanted = new Set(ids);
+        for (const row of issues) {
+          if (row.projectId === projectId && row.duplicateOf && wanted.has(row.duplicateOf)) {
+            counts.set(row.duplicateOf, (counts.get(row.duplicateOf) ?? 0) + 1);
+          }
+        }
+        return counts;
+      },
       async get(id) {
         return maybe(
           issues.find((i) => i.id === id),

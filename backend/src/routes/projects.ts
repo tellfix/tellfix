@@ -272,13 +272,25 @@ export const projectsRoute = new Hono<AppEnv>()
       rows.filter((r) => pool.has(r.id)),
       candidates,
     );
+    const merged =
+      rows.length > 0 && !filter.duplicateOf
+        ? await store.issues.mergedCounts(
+            projectId,
+            rows.map((r) => r.id),
+          )
+        : new Map<string, number>();
     const org = access.project.sentryOrg;
     return c.json(
       await Promise.all(
         rows.map(async (r) => {
           const issue = await toIssue(r, storage, undefined, org);
           const n = similar.get(r.id);
-          return n === undefined ? issue : { ...issue, similarCount: n };
+          const m = merged.get(r.id);
+          return {
+            ...issue,
+            ...(n !== undefined && { similarCount: n }),
+            ...(m !== undefined && m > 0 && { mergedCount: m }),
+          };
         }),
       ),
     );

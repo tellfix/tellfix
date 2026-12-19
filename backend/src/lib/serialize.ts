@@ -3,6 +3,7 @@ import type {
   ApiToken,
   Delivery,
   DeviceGrant,
+  DuplicateTarget,
   Feature,
   IntegrationConnection,
   Issue,
@@ -17,6 +18,7 @@ import type {
   TeamRole,
 } from "@tellfix/shared";
 
+import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
@@ -39,6 +41,29 @@ import type {
 } from "../store/types.ts";
 import { inviteUrl } from "./teams.ts";
 
+function pageLabel(url: string): string {
+  try {
+    const u = new URL(url);
+    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
+  } catch {
+    return url;
+  }
+}
+
+/** One-line label for a report, matching `issueTitle` in the dashboard. */
+export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+  const text = row.text?.trim();
+  if (text) return text;
+  if (row.crash) return `${crashKindLabel(row.crash.kind).split(" ")[0]}: ${crashHeadline(row.crash)}`;
+  return row.metadata.title || pageLabel(row.metadata.url) || row.metadata.app?.name || "Untitled report";
+}
+
+export function toDuplicateTarget(
+  row: Pick<IssueRow, "id" | "text" | "metadata" | "crash" | "status">,
+): DuplicateTarget {
+  return { id: row.id, title: issueTitle(row), status: row.status };
+}
+
 /** Map a DB issue row → the shared Issue, minting file URLs via storage.
  *  `sentryOrg` is the project's Sentry organization, for links to the
  *  report's Sentry ids. */
@@ -47,6 +72,7 @@ export async function toIssue(
   storage: Storage,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
+  duplicateTarget?: DuplicateTarget,
 ): Promise<Issue> {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const screenshot = row.screenshotKey
@@ -91,6 +117,7 @@ export async function toIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    ...(duplicateTarget && { duplicateTarget }),
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
@@ -113,15 +140,21 @@ export async function toIssue(
 }
 
 /** `names` maps actor ids to display names; an actor missing from it shows
- *  by id alone. */
-export function toIssueEvent(row: IssueEventRow, names: ReadonlyMap<string, string>): IssueEvent {
+ *  by id alone. `targetTitles` maps merged-target report ids to their titles. */
+export function toIssueEvent(
+  row: IssueEventRow,
+  names: ReadonlyMap<string, string>,
+  targetTitles?: ReadonlyMap<string, string>,
+): IssueEvent {
   const name = row.actorId ? names.get(row.actorId) : undefined;
+  const targetTitle = row.kind === "duplicate_of" && row.to ? targetTitles?.get(row.to) : undefined;
   return {
     id: row.id,
     issueId: row.issueId,
     kind: row.kind,
     from: row.from,
     to: row.to,
+    ...(targetTitle && { targetTitle }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
   };

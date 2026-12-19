@@ -7,7 +7,7 @@ import { pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { toDelivery, toIssue, toIssueEvent } from "../lib/serialize.ts";
+import { issueTitle, toDelivery, toDuplicateTarget, toIssue, toIssueEvent } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
 import { triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
@@ -90,7 +90,10 @@ export const issuesRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const { store, storage } = c.get("deps");
     const sent = store.integrations ? await store.integrations.listDeliveries(access.issue.id) : undefined;
-    return c.json(await toIssue(access.issue, storage, sent, access.project.sentryOrg));
+    const target = access.issue.duplicateOf ? await store.issues.get(access.issue.duplicateOf) : null;
+    const duplicateTarget =
+      target && target.projectId === access.issue.projectId ? toDuplicateTarget(target) : undefined;
+    return c.json(await toIssue(access.issue, storage, sent, access.project.sentryOrg, duplicateTarget));
   })
   // The open reports that look like the same problem, most alike first
   // (lib/similarity.ts), among the project's newest open ones. Only a
@@ -137,7 +140,9 @@ export const triageRoute = new Hono<AppEnv>()
       c,
       sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
     );
-    return c.json(await toIssue(row, deps.storage, undefined, access.project.sentryOrg));
+    const target = row.duplicateOf ? await deps.store.issues.get(row.duplicateOf) : null;
+    const duplicateTarget = target && target.projectId === row.projectId ? toDuplicateTarget(target) : undefined;
+    return c.json(await toIssue(row, deps.storage, undefined, access.project.sentryOrg, duplicateTarget));
   })
   .patch("/", async (c) => {
     const uid = c.get("authUser").token?.sub;
@@ -195,7 +200,12 @@ export const triageRoute = new Hono<AppEnv>()
       const name = user?.name ?? user?.email;
       if (name) names.set(actorId, name);
     }
-    return c.json(events.map((e) => toIssueEvent(e, names)));
+    const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
+    const targetRows = targetIds.length > 0 ? await store.issues.getMany(targetIds) : [];
+    const targetTitles = new Map(
+      targetRows.filter((t) => t.projectId === access.issue.projectId).map((t) => [t.id, issueTitle(t)]),
+    );
+    return c.json(events.map((e) => toIssueEvent(e, names, targetTitles)));
   });
 
 /** Attach a feature request to one of its project's features, or send it

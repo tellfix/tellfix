@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Camera, Copy, Mic, Play, Search, Video } from "lucide-react";
+import { Camera, Copy, GitMerge, Mic, Play, Search, Video } from "lucide-react";
 import type { Issue, IssueTriagePatch } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
@@ -188,6 +188,16 @@ const ReportRow = memo(function ReportRow({
           </Chip>
         )}
       </span>
+      {issue.mergedCount !== undefined && issue.mergedCount > 0 && (
+        <Tip label="Duplicate reports merged into this one">
+          <span className="flex">
+            <Chip>
+              <GitMerge className="h-2.5 w-2.5" aria-hidden />
+              {issue.mergedCount} <span className="sr-only sm:not-sr-only">merged</span>
+            </Chip>
+          </span>
+        </Tip>
+      )}
       {issue.similarCount !== undefined && issue.similarCount > 0 && (
         <Tip label="Open reports that look like the same problem">
           <span className="flex">
