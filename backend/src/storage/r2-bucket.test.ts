@@ -22,7 +22,7 @@ async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> 
 }
 
 /** An in-memory stand-in for a Workers R2 binding. */
-function fakeBucket(opts: { throwOnOutOfBounds?: boolean } = {}) {
+function fakeBucket(opts: { throwOnOutOfBounds?: boolean; throwOnOverlongLength?: boolean } = {}) {
   const objects = new Map<string, { body: Uint8Array; contentType: string | undefined }>();
   const calls: number[] = [];
   const getCalls: Array<{ key: string; range?: R2Range }> = [];
@@ -54,6 +54,9 @@ function fakeBucket(opts: { throwOnOutOfBounds?: boolean } = {}) {
             throw new Error("The requested range is not satisfiable (10039)");
           }
           const end = r.length !== undefined ? start + r.length : object.body.byteLength;
+          if (opts.throwOnOverlongLength && end > object.body.byteLength) {
+            throw new Error("The requested range is not satisfiable (10039)");
+          }
           slice = object.body.subarray(start, Math.min(end, object.body.byteLength));
         }
       }
@@ -139,6 +142,21 @@ describe("R2BucketStorage", () => {
       { key: "p/i/video.mp4", range: { offset: 7 } },
       { key: "p/i/video.mp4", range: { suffix: 3 } },
       { key: "p/i/video.mp4", range: { offset: 8, length: 992 } },
+    ]);
+  });
+
+  it("retries a closed range that runs past EOF clamped, for a binding that rejects it", async () => {
+    const { bucket, getCalls } = fakeBucket({ throwOnOverlongLength: true });
+    const storage = new R2BucketStorage(bucket, { publicUrl: "https://app.example.com" });
+    await storage.put("p/i/video.mp4", new Uint8Array([10, 11, 12, 13, 14]), "video/mp4");
+
+    const clamped = await storage.readStream("p/i/video.mp4", { start: 0, end: 999_999 });
+    expect(clamped.size).toBe(5);
+    expect(clamped.range).toEqual({ start: 0, end: 4 });
+    expect(Array.from(await readAll(clamped.body))).toEqual([10, 11, 12, 13, 14]);
+    expect(getCalls).toEqual([
+      { key: "p/i/video.mp4", range: { offset: 0, length: 1_000_000 } },
+      { key: "p/i/video.mp4", range: { offset: 0, length: 5 } },
     ]);
   });
 

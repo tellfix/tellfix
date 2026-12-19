@@ -21,6 +21,14 @@ describe("parseRangeHeader", () => {
     expect(parseRangeHeader("")).toEqual({ kind: "none" });
     expect(parseRangeHeader("items=0-5")).toEqual({ kind: "none" });
     expect(parseRangeHeader("bytes=0-1, 4-5")).toEqual({ kind: "none" });
+    // No unit at all, as a broken proxy might forward: ignored, not a 416.
+    expect(parseRangeHeader("not-a-range")).toEqual({ kind: "none" });
+    expect(parseRangeHeader("0-100")).toEqual({ kind: "none" });
+  });
+
+  it("reads a huge sentinel end or suffix as the rest or the whole of the object", () => {
+    expect(parseRangeHeader("bytes=0-18446744073709551615")).toEqual({ kind: "range", range: { start: 0 } });
+    expect(parseRangeHeader("bytes=-99999999999999999999")).toEqual({ kind: "range", range: { start: 0 } });
   });
 
   it("parses closed, open-ended, and suffix byte ranges", () => {
@@ -35,7 +43,6 @@ describe("parseRangeHeader", () => {
     expect(parseRangeHeader("bytes=-")).toEqual({ kind: "invalid" });
     expect(parseRangeHeader("bytes=abc-def")).toEqual({ kind: "invalid" });
     expect(parseRangeHeader("bytes=0")).toEqual({ kind: "invalid" });
-    expect(parseRangeHeader("not-a-range")).toEqual({ kind: "invalid" });
   });
 });
 
@@ -60,6 +67,7 @@ describe("fileResponse", () => {
     expect(res.headers.get("content-type")).toBe("video/mp4");
     expect(res.headers.get("accept-ranges")).toBe("bytes");
     expect(res.headers.get("content-length")).toBe("10");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     expect(Array.from(new Uint8Array(await res.arrayBuffer()))).toEqual(Array.from(payload));
   });
 
@@ -69,6 +77,7 @@ describe("fileResponse", () => {
     expect(closed.headers.get("content-range")).toBe("bytes 2-5/10");
     expect(closed.headers.get("content-length")).toBe("4");
     expect(closed.headers.get("accept-ranges")).toBe("bytes");
+    expect(closed.headers.get("x-content-type-options")).toBe("nosniff");
     expect(Array.from(new Uint8Array(await closed.arrayBuffer()))).toEqual([2, 3, 4, 5]);
 
     const open = await fileResponse(storage, "p/i/video.mp4", { rangeHeader: "bytes=7-" });
@@ -97,7 +106,37 @@ describe("fileResponse", () => {
       expect(res.status).toBe(416);
       expect(res.headers.get("content-range")).toBe("bytes */10");
       expect(res.headers.get("accept-ranges")).toBe("bytes");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     }
+  });
+
+  it("answers a malformed range with 416 without leaning on how a driver reads a bad range", async () => {
+    // A custom driver that streams the whole object for any range it is given.
+    const ranges: unknown[] = [];
+    const lax: Storage = {
+      put: async () => undefined,
+      presignGet: async (k) => `https://example.com/${k}`,
+      readStream: async (_k, range) => {
+        ranges.push(range);
+        return {
+          body: new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(payload);
+              controller.close();
+            },
+          }),
+          size: payload.byteLength,
+        };
+      },
+    };
+    const res = await fileResponse(lax, "p/i/video.mp4", { rangeHeader: "bytes=5-2" });
+    expect(res.status).toBe(416);
+    expect(res.headers.get("content-range")).toBe("bytes */10");
+    expect(ranges).toEqual([undefined]);
+  });
+
+  it("answers 404 for a key naming a directory, not a 200 that breaks mid-body", async () => {
+    expect((await fileResponse(storage, "p/i")).status).toBe(404);
   });
 
   it("returns 404 for missing keys even when a Range header is sent", async () => {
@@ -225,6 +264,33 @@ describe("filesRoute and publicFiles routes", () => {
     expect(partial.headers.get("content-length")).toBe("4");
     expect(partial.headers.get("accept-ranges")).toBe("bytes");
     expect(Array.from(new Uint8Array(await partial.arrayBuffer()))).toEqual([30, 40, 50, 60]);
+
+    // Safari probes media with bytes=0-1 and plays only after a 206 for it.
+    const probe = await memberApp.request("/api/files/proj_1/issue_1/clip.mp4", {
+      headers: { Range: "bytes=0-1" },
+    });
+    expect(probe.status).toBe(206);
+    expect(probe.headers.get("content-range")).toBe("bytes 0-1/8");
+    expect(probe.headers.get("content-length")).toBe("2");
+    expect(Array.from(new Uint8Array(await probe.arrayBuffer()))).toEqual([10, 20]);
+
+    // An end past EOF, as players send, is clamped to the last byte.
+    const pastEof = await memberApp.request("/api/files/proj_1/issue_1/clip.mp4", {
+      headers: { Range: "bytes=4-999999" },
+    });
+    expect(pastEof.status).toBe(206);
+    expect(pastEof.headers.get("content-range")).toBe("bytes 4-7/8");
+    expect(Array.from(new Uint8Array(await pastEof.arrayBuffer()))).toEqual([50, 60, 70, 80]);
+
+    // HEAD answers with the GET's headers and no body.
+    const head = await memberApp.request("/api/files/proj_1/issue_1/clip.mp4", { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("content-length")).toBe("8");
+    expect(head.headers.get("accept-ranges")).toBe("bytes");
+    expect(await head.text()).toBe("");
+
+    // A key that could climb out of the store is refused before access checks.
+    expect((await memberApp.request("/api/files/proj_1/..%2F..%2Fsecret")).status).toBe(404);
     expect(arrayBufferSpy).not.toHaveBeenCalled();
   });
 
@@ -255,6 +321,8 @@ describe("filesRoute and publicFiles routes", () => {
     const oob = await app.request(url.pathname, { headers: { Range: "bytes=99-100" } });
     expect(oob.status).toBe(416);
     expect(oob.headers.get("content-range")).toBe("bytes */8");
+    // A 416 is about the request, not the file: it is not cached for a year.
+    expect(oob.headers.get("cache-control")).toBeNull();
     expect(arrayBufferSpy).not.toHaveBeenCalled();
   });
 });

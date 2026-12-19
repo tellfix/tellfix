@@ -67,6 +67,19 @@ export interface Storage {
   delete?(keys: readonly string[]): Promise<void>;
 }
 
+/**
+ * Whether `key` is a safe, canonical relative storage key: non-empty,
+ * forward-slash separated, with no leading slash, backslashes, null bytes,
+ * or empty / `.` / `..` segments.
+ */
+export function isValidStorageKey(key: string): boolean {
+  if (!key || key.startsWith("/") || key.includes("\\") || key.includes("\0")) return false;
+  for (const segment of key.split("/")) {
+    if (segment === "" || segment === "." || segment === "..") return false;
+  }
+  return true;
+}
+
 /** A stored file's bytes from any driver: read() where there is one, else its
  *  presigned URL. For handing a file to a tracker that keeps its own copy. */
 export async function readStored(storage: Storage, key: string): Promise<Uint8Array> {

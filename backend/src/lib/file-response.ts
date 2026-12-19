@@ -16,15 +16,18 @@ export type ParsedRange =
  * Parses a single-range HTTP `Range` header (`bytes=start-end`, `bytes=start-`,
  * or `bytes=-suffix`). Multi-range requests and non-`bytes` units return
  * `{ kind: "none" }` so callers serve the full `200 OK` stream. Malformed
- * `bytes=` ranges return `{ kind: "invalid" }` so callers answer `416`.
+ * `bytes=` ranges return `{ kind: "invalid" }` so callers answer `416`; a
+ * header with no unit at all is ignored.
  */
 export function parseRangeHeader(header: string | null | undefined): ParsedRange {
   if (!header) return { kind: "none" };
   const trimmed = header.trim();
   if (!trimmed) return { kind: "none" };
 
+  // No unit at all: not a byte range this server understands, so it is
+  // ignored like any unknown unit (RFC 9110 lets a server ignore Range).
   const eq = trimmed.indexOf("=");
-  if (eq === -1) return { kind: "invalid" };
+  if (eq === -1) return { kind: "none" };
 
   const unit = trimmed.slice(0, eq).trim().toLowerCase();
   if (unit !== "bytes") return { kind: "none" };
@@ -41,7 +44,9 @@ export function parseRangeHeader(header: string | null | undefined): ParsedRange
 
   if (!startStr) {
     const suffix = Number(endStr);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: "invalid" };
+    if (suffix <= 0) return { kind: "invalid" };
+    // A suffix longer than any object is the whole object.
+    if (!Number.isSafeInteger(suffix)) return { kind: "range", range: { start: 0 } };
     return { kind: "range", range: { suffix } };
   }
 
@@ -51,7 +56,10 @@ export function parseRangeHeader(header: string | null | undefined): ParsedRange
   if (!endStr) return { kind: "range", range: { start } };
 
   const end = Number(endStr);
-  if (!Number.isSafeInteger(end) || end < start) return { kind: "invalid" };
+  // Some clients send a huge sentinel end: it is clamped to EOF like any end
+  // past the object (RFC 9110 14.1.2), so it reads as open-ended.
+  if (!Number.isSafeInteger(end)) return { kind: "range", range: { start } };
+  if (end < start) return { kind: "invalid" };
   return { kind: "range", range: { start, end } };
 }
 
@@ -74,32 +82,34 @@ export async function fileResponse(
 
   let stream: StorageStream;
   try {
+    if (parsed.kind === "invalid") {
+      // A malformed bytes= range: answer 416 with the object's size, which
+      // needs the object to exist. Ask for it whole and drop the body.
+      if (storage.readStream) {
+        const whole = await storage.readStream(key);
+        await whole.body.cancel().catch(() => undefined);
+        return rangeNotSatisfiable(whole.size);
+      }
+      if (storage.read) return rangeNotSatisfiable((await storage.read(key)).byteLength);
+      return notFoundResponse();
+    }
     if (storage.readStream) {
-      stream =
-        parsed.kind === "invalid"
-          ? await storage.readStream(key, { suffix: 0 })
-          : await storage.readStream(key, parsed.kind === "range" ? parsed.range : undefined);
+      stream = await storage.readStream(key, parsed.kind === "range" ? parsed.range : undefined);
     } else if (storage.read) {
       stream = readFallbackStream(await storage.read(key), parsed);
     } else {
       return notFoundResponse();
     }
   } catch (err) {
-    if (err instanceof RangeNotSatisfiableError) {
-      return new Response(null, {
-        status: 416,
-        headers: {
-          "Content-Range": `bytes */${err.size}`,
-          "Accept-Ranges": "bytes",
-        },
-      });
-    }
+    if (err instanceof RangeNotSatisfiableError) return rangeNotSatisfiable(err.size);
     return notFoundResponse();
   }
 
   const baseHeaders: Record<string, string> = {
     "Content-Type": mimeForKey(key),
     "Accept-Ranges": "bytes",
+    // Stored bytes are user uploads: never let a browser sniff them into HTML.
+    "X-Content-Type-Options": "nosniff",
     ...options.headers,
   };
 
@@ -124,9 +134,21 @@ export async function fileResponse(
   });
 }
 
+// Not cached (unlike the routes' success headers): a 416 is about the request,
+// not the file.
+function rangeNotSatisfiable(size: number): Response {
+  return new Response(null, {
+    status: 416,
+    headers: {
+      "Content-Range": `bytes */${size}`,
+      "Accept-Ranges": "bytes",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
 function readFallbackStream(bytes: Uint8Array, parsed: ParsedRange): StorageStream {
   const size = bytes.byteLength;
-  if (parsed.kind === "invalid") throw new RangeNotSatisfiableError(size);
   if (parsed.kind === "range") {
     const resolved = resolveByteRange(size, parsed.range);
     if (!resolved) throw new RangeNotSatisfiableError(size);

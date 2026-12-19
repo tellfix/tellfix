@@ -1,3 +1,4 @@
+import { safeStorageContentType } from "./mime.ts";
 import {
   type ByteRange,
   RangeNotSatisfiableError,
@@ -56,7 +57,7 @@ export class R2BucketStorage implements Storage {
   }
 
   async put(key: string, body: Uint8Array, contentType: string): Promise<void> {
-    await this.bucket.put(key, body, { httpMetadata: { contentType } });
+    await this.bucket.put(key, body, { httpMetadata: { contentType: safeStorageContentType(contentType) } });
   }
 
   async presignGet(key: string): Promise<string> {
@@ -86,13 +87,19 @@ export class R2BucketStorage implements Storage {
     try {
       object = await this.bucket.get(key, { range: r2Range });
     } catch (err) {
-      if (this.bucket.head) {
-        const head = await this.bucket.head(key);
-        if (head && !resolveByteRange(head.size, range)) {
-          throw new RangeNotSatisfiableError(head.size);
-        }
-      }
-      throw err;
+      // R2 throws for a range it won't serve. Find out whether that is a
+      // range past the object (416), or a closed range whose end runs past
+      // EOF, which HTTP clamps to the last byte (RFC 9110 14.1.2): retry it
+      // clamped rather than failing a request a video player makes.
+      if (!this.bucket.head) throw err;
+      const head = await this.bucket.head(key);
+      if (!head) throw err;
+      const resolved = resolveByteRange(head.size, range);
+      if (!resolved) throw new RangeNotSatisfiableError(head.size);
+      if (!("start" in range) || range.end === undefined || range.end <= resolved.end) throw err;
+      object = await this.bucket.get(key, {
+        range: { offset: resolved.start, length: resolved.end - resolved.start + 1 },
+      });
     }
 
     if (!object) throw new Error(`${key} is not in the bucket`);

@@ -1,7 +1,7 @@
 import type { BackendModule } from "@tellfix/shared";
 import { useSession } from "@hono/auth-js/react";
 import { useEffect, useState } from "react";
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router";
 
 import { accountIdFrom, identify } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";

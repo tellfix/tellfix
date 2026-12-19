@@ -116,7 +116,7 @@ export function formatPeriodRange(startIso: string, endIso: string | null): stri
   return `${start} – ${SHORT_DATE.format(new Date(endIso))}`;
 }
 
-export interface UsageSegments {
+interface UsageSegments {
   includedPct: number;
   overagePct: number;
   overageTickets: number;

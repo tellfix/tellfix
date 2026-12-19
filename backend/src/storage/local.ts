@@ -1,10 +1,11 @@
 import { createReadStream } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 
 import {
   type ByteRange,
+  isValidStorageKey,
   RangeNotSatisfiableError,
   resolveByteRange,
   type Storage,
@@ -25,12 +26,26 @@ export class LocalStorage implements Storage {
   private readonly publicUrl: string;
 
   constructor(options: LocalStorageOptions) {
-    this.dir = options.dir ?? join(import.meta.dirname, "../../.storage");
+    this.dir = resolve(options.dir ?? join(import.meta.dirname, "../../.storage"));
     this.publicUrl = options.publicUrl;
   }
 
+  // Confines a key to `dir` by its path text. Symlinks under `dir` are the
+  // operator's own and are followed: no API writes one.
+  private resolveKey(key: string): string {
+    if (!isValidStorageKey(key)) {
+      throw new Error(`Invalid storage key: ${JSON.stringify(key)}`);
+    }
+    const full = resolve(this.dir, key);
+    const prefix = this.dir.endsWith(sep) ? this.dir : `${this.dir}${sep}`;
+    if (!full.startsWith(prefix)) {
+      throw new Error(`Storage key escapes root: ${JSON.stringify(key)}`);
+    }
+    return full;
+  }
+
   async put(key: string, body: Uint8Array, _contentType: string): Promise<void> {
-    const full = join(this.dir, key);
+    const full = this.resolveKey(key);
     await mkdir(dirname(full), { recursive: true });
     await writeFile(full, body);
   }
@@ -42,12 +57,15 @@ export class LocalStorage implements Storage {
   }
 
   async read(key: string): Promise<Uint8Array> {
-    return readFile(join(this.dir, key));
+    return readFile(this.resolveKey(key));
   }
 
   async readStream(key: string, range?: ByteRange): Promise<StorageStream> {
-    const full = join(this.dir, key);
-    const { size } = await stat(full);
+    const full = this.resolveKey(key);
+    const st = await stat(full);
+    // A directory stats fine but fails mid-stream: treat it as missing.
+    if (!st.isFile()) throw new Error(`${key} is not a file`);
+    const { size } = st;
     if (!range) {
       const body =
         size === 0
@@ -67,7 +85,19 @@ export class LocalStorage implements Storage {
     return { body, size, range: resolved };
   }
 
+  // A key put() would refuse has nothing stored under it, so it is skipped
+  // like any missing key: one bad key in a retention or redaction batch must
+  // not stop the rest of the batch from being deleted.
   async delete(keys: readonly string[]): Promise<void> {
-    for (const key of keys) await rm(join(this.dir, key), { force: true });
+    for (const key of keys) {
+      let full: string;
+      try {
+        full = this.resolveKey(key);
+      } catch {
+        console.warn(`[storage] not deleting invalid key ${JSON.stringify(key)}`);
+        continue;
+      }
+      await rm(full, { force: true });
+    }
   }
 }
