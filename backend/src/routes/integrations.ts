@@ -497,7 +497,10 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 /** How a gitlab.com sign-in ended, as the dashboard is told in `?gitlab=`. */
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
-type CallbackResult<P extends InstallProvider> = P extends "github"
+/** The providers whose OAuth callback runs through `oauthCallback`. */
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab">;
+
+type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
   : P extends "slack"
     ? SlackInstallResult
@@ -508,7 +511,7 @@ type CallbackResult<P extends InstallProvider> = P extends "github"
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
  *  `?error=`, requires `code`, and confirms the caller is still a Team admin. */
-async function oauthCallback<P extends InstallProvider, TSettings = true>(
+async function oauthCallback<P extends OauthCallbackProvider, TSettings = true>(
   c: Context<AppEnv>,
   provider: P,
   opts: {

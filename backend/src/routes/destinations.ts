@@ -294,6 +294,8 @@ async function saveValidatedDestination<P extends ValidatedProvider, TSettings>(
     });
     return c.json(rejectedBody(prov), 409);
   }
+  // The cast only bridges TypeScript not narrowing `NewDestination` by a
+  // generic `P`: `prepare`'s type already ties the config to `prov`.
   const row = await integrations.saveDestination({
     ...common,
     provider: prov,
