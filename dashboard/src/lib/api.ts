@@ -305,6 +305,8 @@ export const api = {
       emailCapture?: EmailCaptureMode;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
+      showFixedNotice?: boolean;
+      resolutionMessage?: string | null;
       teamAlertEmails?: string[];
     },
   ) =>

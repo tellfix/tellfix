@@ -80,6 +80,8 @@ export function createMemoryStore(): Store {
           emailCapture: input.emailCapture ?? "off",
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
+          showFixedNotice: input.showFixedNotice ?? false,
+          resolutionMessage: input.resolutionMessage ?? null,
           teamAlertEmails: [...(input.teamAlertEmails ?? [])],
           id: crypto.randomUUID(),
           createdAt: new Date(),
@@ -107,6 +109,8 @@ export function createMemoryStore(): Store {
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.showFixedNotice !== undefined) row.showFixedNotice = patch.showFixedNotice;
+        if (patch.resolutionMessage !== undefined) row.resolutionMessage = patch.resolutionMessage;
         if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
         return copyProject(row);
       },

@@ -69,6 +69,8 @@ export function project(over: Partial<Project> = {}): Project {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     ...over,
   };

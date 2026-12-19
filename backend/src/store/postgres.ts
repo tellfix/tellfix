@@ -387,6 +387,8 @@ export function createPostgresStore(db: DB): FullStore {
             ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
             ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
             ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
+            ...(patch.showFixedNotice !== undefined && { showFixedNotice: patch.showFixedNotice }),
+            ...(patch.resolutionMessage !== undefined && { resolutionMessage: patch.resolutionMessage }),
             ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
           })
           .where(eq(projects.id, id))

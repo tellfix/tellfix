@@ -43,6 +43,8 @@ describe("checkReview", () => {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     createdAt: new Date(),
   };

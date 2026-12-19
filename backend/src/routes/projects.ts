@@ -54,6 +54,9 @@ const alertEmail = z
   .toLowerCase()
   .refine(isValidEmail, "must be a valid email address");
 
+/** The longest `resolutionMessage` a project may set, in characters. */
+export const RESOLUTION_MESSAGE_MAX = 1000;
+
 const updateSchema = z
   .object({
     name: z.string().min(1).max(100).optional(),
@@ -76,6 +79,14 @@ const updateSchema = z
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
+    showFixedNotice: z.boolean().optional(),
+    /** The project's own words for a resolved report; blank or null clears it. */
+    resolutionMessage: z
+      .string()
+      .max(RESOLUTION_MESSAGE_MAX)
+      .nullable()
+      .transform((m) => m?.trim() || null)
+      .optional(),
     teamAlertEmails: z
       .array(alertEmail)
       .max(MAX_TEAM_ALERT_EMAILS)
@@ -92,6 +103,8 @@ const updateSchema = z
       b.emailCapture !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
+      b.showFixedNotice !== undefined ||
+      b.resolutionMessage !== undefined ||
       b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );

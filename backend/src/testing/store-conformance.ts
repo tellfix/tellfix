@@ -345,6 +345,22 @@ function projectTests(get: () => Store) {
     expect(await store.projects.update(project.id, { aiKey: null })).toMatchObject({ name: "Renamed", aiKey: null });
   });
 
+  it("starts with the fixed notice off and no message, and keeps them as set", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project).toMatchObject({ showFixedNotice: false, resolutionMessage: null });
+    const set = await store.projects.update(project.id, { showFixedNotice: true, resolutionMessage: "Fixed, thanks!" });
+    expect(set).toEqual({ ...project, showFixedNotice: true, resolutionMessage: "Fixed, thanks!" });
+    expect(await store.projects.update(project.id, { name: "Renamed" })).toMatchObject({
+      showFixedNotice: true,
+      resolutionMessage: "Fixed, thanks!",
+    });
+    expect(await store.projects.update(project.id, { resolutionMessage: null })).toMatchObject({
+      showFixedNotice: true,
+      resolutionMessage: null,
+    });
+  });
+
   it("lists a set of Teams' projects newest first, with their counts", async () => {
     const store = get();
     const [teamA, teamB, teamC] = [await newTeamId(store), await newTeamId(store), await newTeamId(store)];
