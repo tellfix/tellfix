@@ -1,7 +1,7 @@
 import type { ShortcutGroup, ShortcutLabel, ShortcutStateType, ShortcutWorkflow } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { ShortcutApiError, arrayOf, int, shortcutGet, shortcutRequest, str } from "./client.ts";
 
 export interface ShortcutCatalogOptions {

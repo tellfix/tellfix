@@ -1,7 +1,7 @@
 import type { TrelloLabel, TrelloRef } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { TrelloApiError, arrayOf, seg, str, trelloGet, trelloRequest } from "./client.ts";
 
 export interface TrelloCatalogOptions {

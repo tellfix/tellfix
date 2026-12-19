@@ -1,5 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { CLICKUP_API_URL, CLICKUP_APP_URL, ClickupApiError, clickupRequest, str } from "./client.ts";
 
 export const CLICKUP_AUTHORIZE_URL = `${CLICKUP_APP_URL}/api`;

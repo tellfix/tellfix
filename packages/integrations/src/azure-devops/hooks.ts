@@ -1,5 +1,5 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import {
   AZURE_DEVOPS_URL,
   AzureDevopsApiError,
