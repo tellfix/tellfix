@@ -28,7 +28,7 @@ export interface InstallTab {
   code(projectKey: string, endpoint: string): string;
 }
 
-export const INSTALL_TABS: readonly InstallTab[] = [
+const INSTALL_TABS: readonly InstallTab[] = [
   { platform: "web", label: "Web", file: "index.html", shipped: true, code: snippetFor },
 ];
 
