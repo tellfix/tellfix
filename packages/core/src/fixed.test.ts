@@ -51,6 +51,16 @@ describe("fetchFixedReports", () => {
     expect(kept()).toEqual(["a"]);
   });
 
+  it("asks only about ids the backend takes, whatever storage holds", async () => {
+    const stored = [...Array.from({ length: 25 }, (_, i) => `r${i}`), "x".repeat(101), 7];
+    localStorage.setItem(`tellfix:reports:${KEY}`, JSON.stringify(stored));
+    const fetchMock = answer({ fixed: [], forget: [], message: null });
+    await fetchFixedReports("https://x/ingest", KEY);
+    const { ids } = JSON.parse(String(fetchMock.mock.calls[0]?.[1].body)) as { ids: string[] };
+    expect(ids).toHaveLength(REMEMBERED_REPORTS_MAX);
+    expect(ids.at(-1)).toBe("r24");
+  });
+
   it("keeps only the most recent reports", () => {
     for (let i = 0; i < REMEMBERED_REPORTS_MAX + 5; i++) rememberReport(KEY, `r${i}`);
     expect(kept()).toHaveLength(REMEMBERED_REPORTS_MAX);

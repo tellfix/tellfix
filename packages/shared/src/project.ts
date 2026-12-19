@@ -87,13 +87,14 @@ export interface FixedReportsQuery {
   ids: string[];
 }
 
-/** The answer to `FixedReportsQuery`. Empty unless the project shows the
- *  fixed notice in the widget. */
+/** The answer to `FixedReportsQuery`. While the project doesn't show the
+ *  fixed notice, nothing is fixed and every asked-about id is to forget. */
 export interface FixedReportsAnswer {
   /** Asked-about reports that are resolved now. */
   fixed: string[];
   /** Asked-about reports no longer worth asking about: closed for another
-   *  reason, or not this project's. */
+   *  reason, a feature request, not this project's, or every one while the
+   *  notice is off. */
   forget: string[];
   /** The project's own words (`resolutionMessage`), or null for the
    *  widget's default. */

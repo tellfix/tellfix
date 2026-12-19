@@ -136,11 +136,14 @@ export function TellfixWidget({
 
   const access = useAccess(tellfix);
   // "Fixed since you reported it", asked once per instance, and only on a
-  // page view that gets the widget. The UI dismisses it once it is on
-  // screen, so the next page doesn't repeat it.
-  const [fixed, setFixed] = useState<FixedReports | null>(null);
+  // page view that gets the widget, for a user who hasn't opted out. The UI
+  // dismisses it once it is on screen, so the next page doesn't repeat it.
+  // `widget.js` may have asked already, and hands over what it heard.
+  const tells = !optIn || enabled;
+  const [fixed, setFixed] = useState<FixedReports | null>(handoff?.fixed ?? null);
+  const asked = handoff?.fixed !== undefined;
   useEffect(() => {
-    if (!tellfix || !access.show) return;
+    if (!tellfix || !access.show || !tells || asked) return;
     let live = true;
     void tellfix.fixedReports().then((found) => {
       if (live && found) setFixed(found);
@@ -148,9 +151,11 @@ export function TellfixWidget({
     return () => {
       live = false;
     };
-  }, [tellfix, access.show]);
+  }, [tellfix, access.show, tells, asked]);
+  const clearFixed = useCallback(() => setFixed(null), []);
+  const notice = tells ? fixed : null;
   // The notice is drawn by the UI, so a fixed report loads it too.
-  if (!wanted && (isOpen || ownLauncher || fixed)) setWanted(true);
+  if (!wanted && (isOpen || ownLauncher || notice)) setWanted(true);
 
   if (!tellfix || !host || !access.show) return null;
 
@@ -187,8 +192,8 @@ export function TellfixWidget({
         caption={caption}
         emailCapture={emailCapture ?? access.emailCapture ?? "off"}
         reviewerEmail={access.reviewerEmail}
-        fixed={fixed}
-        onFixedClose={() => setFixed(null)}
+        fixed={notice}
+        onFixedClose={clearFixed}
       />
     </Suspense>,
     host.container,

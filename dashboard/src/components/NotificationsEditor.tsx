@@ -170,14 +170,13 @@ export function NotificationsEditor({
             Message when resolved
           </label>
           <p className="mt-0.5 text-xs text-muted">
-            Added to the resolution email and shown in the fixed notice
+            Added to the resolution email. The fixed notice shows it in place of its own words.
           </p>
           <textarea
             id={`resolution-message-${project.id}`}
             value={message}
             maxLength={RESOLUTION_MESSAGE_MAX}
             rows={3}
-            placeholder="Thanks for reporting it. The team has fixed it."
             disabled={!admin || saving}
             onChange={(e) => {
               setMessage(e.target.value);

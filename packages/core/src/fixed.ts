@@ -16,6 +16,9 @@ export interface FixedReports {
  *  the backend answers about at once. */
 export const REMEMBERED_REPORTS_MAX = 20;
 
+/** The longest id the backend asks about. Report ids are UUIDs. */
+const REPORT_ID_MAX = 100;
+
 /** Where a browser keeps the ids of the bug reports it sent to a project. */
 const storageKey = (projectKey: ProjectKey) => `tellfix:reports:${projectKey}`;
 
@@ -33,7 +36,12 @@ function read(projectKey: ProjectKey): string[] {
   try {
     const raw = local()?.getItem(storageKey(projectKey));
     const ids: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+    // What the backend takes, so one odd entry can't fail every question.
+    return Array.isArray(ids)
+      ? ids
+          .filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= REPORT_ID_MAX)
+          .slice(-REMEMBERED_REPORTS_MAX)
+      : [];
   } catch {
     return [];
   }

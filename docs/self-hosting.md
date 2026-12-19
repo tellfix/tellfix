@@ -542,10 +542,11 @@ status sync.
 - **Show fixed notice in the widget** shows "Fixed since you reported it" the
   next time the browser that sent a bug report loads the widget. The widget
   asks `POST /ingest/fixed` with the ids of the reports it sent, so it hears
-  nothing about anyone else's. A report closed for another reason (won't fix,
-  a duplicate) shows nothing.
+  nothing about anyone else's. It follows the bug reports sent while it is
+  on; a report closed for another reason (won't fix, a duplicate) shows
+  nothing.
 - **Message when resolved** is the project's own words, added to the email and
-  shown in the notice.
+  shown in the notice in place of its default.
 
 ## Keep the dashboard and the API on one site
 

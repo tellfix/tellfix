@@ -202,6 +202,42 @@ describe("TellfixWidget", () => {
     expect(buttons()).toEqual(["Send feedback"]);
   });
 
+  it("doesn't tell a user who opted out that a report was fixed", async () => {
+    const fixedReports = vi.fn(async () => ({ count: 1, message: null, dismiss: vi.fn() }));
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ ...transport, fixedReports }}>
+          <TellfixWidget optIn optInScope="pk_widget_fixed_opted_out" />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(fixedReports).not.toHaveBeenCalled();
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("takes the fixed notice down once the widget opens over it, for the rest of the page view", async () => {
+    const dismiss = vi.fn();
+    act(() => {
+      root.render(
+        <TellfixProvider transport={{ ...transport, fixedReports: async () => ({ count: 1, message: null, dismiss }) }}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await uiReady();
+    expect(shadow()?.querySelector('[role="status"]')?.textContent).toContain("Fixed since you reported it");
+    act(() => findButton("Send feedback")?.click());
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+    act(() => findButton("Close")?.click());
+    expect(buttons()).toContain("Send feedback");
+    expect(shadow()?.querySelector('[role="status"]')).toBeNull();
+    expect(dismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("asks after fixed reports only on a page view that gets the widget", async () => {
     let answer: (show: boolean) => void = () => {};
     const dismiss = vi.fn();

@@ -237,10 +237,11 @@ ingest.post(
     if (!project) return c.json({ error: "Unknown project key" }, 401);
     if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
 
-    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: null };
-    if (!project.showFixedNotice) return c.json(answer);
-    answer.message = project.resolutionMessage;
     const ids = [...new Set(parsed.data.ids)];
+    // Off: the browser can stop asking about these, rather than ask on
+    // every page view for good. The notice follows reports sent while it is on.
+    if (!project.showFixedNotice) return c.json<FixedReportsAnswer>({ fixed: [], forget: ids, message: null });
+    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: project.resolutionMessage };
     const found = new Map((await store.issues.getMany(ids)).map((issue) => [issue.id, issue]));
     for (const id of ids) {
       const issue = found.get(id);

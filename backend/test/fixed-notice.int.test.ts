@@ -135,11 +135,16 @@ describe("POST /ingest/fixed", () => {
     });
   });
 
-  it("answers nothing while the project doesn't show the notice", async () => {
+  it("tells of nothing while the project doesn't show the notice, so the browser stops asking", async () => {
     const { project, cookie } = await setup({ sendResolutionEmail: true, resolutionMessage: "x" });
     const fixed = await makeIssue(project.id);
+    const open = await makeIssue(project.id);
     await patch(`/api/issues/${fixed.id}`, cookie, { status: "resolved" });
-    expect(await (await ask(project.key, [fixed.id])).json()).toEqual({ fixed: [], forget: [], message: null });
+    expect(await (await ask(project.key, [fixed.id, open.id])).json()).toEqual({
+      fixed: [],
+      forget: [fixed.id, open.id],
+      message: null,
+    });
   });
 
   it("keeps to the project's allowed origins, and refuses an unknown key or a bad body", async () => {

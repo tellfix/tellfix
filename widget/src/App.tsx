@@ -306,12 +306,19 @@ export function App({
   }, [draft, dispatch, finishRecording]);
 
   // The fixed notice counts as told once it is on screen, so the next page
-  // view doesn't repeat it. One that never showed (the widget opened first)
-  // is kept for a later visit.
+  // view doesn't repeat it, and it goes once the widget opens over it. One
+  // that never showed (the widget opened first) is kept for a later visit.
   const fixedShown = fixed !== null && step.name === "idle";
+  const fixedWasShown = useRef(false);
   useEffect(() => {
-    if (fixedShown) fixed?.dismiss();
-  }, [fixedShown, fixed]);
+    if (fixedShown) {
+      fixed?.dismiss();
+      fixedWasShown.current = true;
+    } else if (fixed && fixedWasShown.current) {
+      fixedWasShown.current = false;
+      onFixedClose?.();
+    }
+  }, [fixedShown, fixed, onFixedClose]);
 
   // The screen follows the shared open state. `open()` lands on the chooser;
   // a host's `start(mode)` goes straight into a screenshot, a recording or a
