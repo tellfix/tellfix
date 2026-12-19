@@ -1,5 +1,6 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // Trello's REST API (https://developer.atlassian.com/cloud/trello/rest/).
 // Tellfix signs in with OAuth 2.0 through Atlassian (oauth.ts): the access
@@ -9,9 +10,6 @@ import { isRecord } from "../github/client.ts";
 export const TRELLO_API_URL = "https://api.trello.com";
 /** Where people open boards and cards. */
 export const TRELLO_APP_URL = "https://trello.com";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface TrelloRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
@@ -43,30 +41,17 @@ export class TrelloApiError extends Error {
 
 /** Resolves on any status; throws only when fetch itself fails. */
 export async function trelloRequest(req: TrelloRequest): Promise<TrelloResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const form = req.body instanceof FormData;
-  const res = await doFetch(`${req.apiUrl ?? TRELLO_API_URL}${req.path}`, {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? TRELLO_API_URL}${req.path}`,
     headers: {
       accept: "application/json",
       authorization: `Bearer ${req.token}`,
-      // A form sets its own, with the boundary.
-      ...(req.body !== undefined && !form ? { "content-type": "application/json" } : {}),
     },
-    body: req.body === undefined ? undefined : form ? (req.body as FormData) : JSON.stringify(req.body),
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    body: req.body,
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      // Trello answers many errors in plain text ("invalid token").
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 /** GET, throwing `TrelloApiError` on anything but a 200. */
@@ -89,15 +74,4 @@ export function trelloErrorMessage(status: number, body: unknown): string {
   return `Trello answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
-/** A path segment from an id someone else supplied. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, seg, str };

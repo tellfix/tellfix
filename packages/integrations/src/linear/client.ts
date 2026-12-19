@@ -1,9 +1,9 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { DEFAULT_TIMEOUT_MS, readJson } from "../http.ts";
+import { isRecord, nonEmptyStr as str } from "../json.ts";
 
 /** Linear's API: GraphQL at `/graphql`, OAuth at `/oauth/*`. */
 export const LINEAR_API = "https://api.linear.app";
-const TIMEOUT_MS = 15_000;
 
 /**
  * A Linear call that failed. `status` is HTTP-like whatever Linear sent: 401
@@ -50,7 +50,7 @@ export async function linearGraphql(req: LinearGraphqlRequest): Promise<Record<s
         "user-agent": "tellfix-integrations",
       },
       body: JSON.stringify({ query: req.query, ...(req.variables && { variables: req.variables }) }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
   } catch (err) {
     const timedOut = err instanceof Error && err.name === "TimeoutError";
@@ -66,16 +66,6 @@ export async function linearGraphql(req: LinearGraphqlRequest): Promise<Record<s
     throw new LinearApiError(res.ok ? 502 : res.status, `Linear responded ${res.status}`);
   }
   return body.data;
-}
-
-export async function readJson(res: Response): Promise<unknown> {
-  const text = await res.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return text;
-  }
 }
 
 /** Linear's GraphQL errors carry their own status and code in `extensions`;
@@ -101,12 +91,10 @@ function statusOf(httpStatus: number, code: string | undefined, extStatus: unkno
   return Math.max(httpStatus, 400);
 }
 
-/** A string field, or undefined. */
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" && v !== "" ? v : undefined;
-}
-
 /** `connection.nodes`, the records in it. */
 export function nodes(v: unknown): Record<string, unknown>[] {
   return isRecord(v) && Array.isArray(v.nodes) ? v.nodes.filter(isRecord) : [];
 }
+
+/** `str` here is `nonEmptyStr`: Linear's empty fields count as missing. */
+export { readJson, str };

@@ -2,7 +2,7 @@
 
 The Tellfix capture engine. Plain TypeScript, runs in the browser, no React
 and no UI. It takes the screenshot, bakes the user's marks into it, records
-the session, keeps the last console errors, and hands the finished report to
+the session, keeps the last console errors and slow interactions, and hands the finished report to
 a `Transport`. Every Tellfix UI, including our own widget, is built on it.
 
 Use it directly when you are building your own feedback UI. If you want
@@ -145,6 +145,11 @@ createTellfix({
                                         // method, address, status and time, by default; never
                                         // headers or bodies). false keeps neither; or a
                                         // captureTrail() started earlier
+  slowInteractions: false,              // don't time clicks and key presses. By default the
+                                        // last 10 the page took 200 ms or more to answer (click
+                                        // or keypress, the element's CSS path, how long, when)
+                                        // go with bug reports; Safari can't time them and sends
+                                        // none. Or a captureSlowInteractions() log started earlier
   recording: {
     audio: false,                       // record without the mic (no permission prompt)
     rrweb: { recordCanvas: true, sampling: { scroll: 150 } }, // more rrweb record() options
@@ -266,6 +271,7 @@ async function finish() {
 | `createAnnotations()` | Marks drawn into the host page (`show`, `undo`, `remove`, `inView`, `clear`). |
 | `captureErrors({ max? }?)` | A rolling buffer of console errors; `snapshot()`, `stop()`. |
 | `captureTrail({ console?, network?, ignore? }?)` | The page's recent console messages and requests, timed; `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, so later ones can't push them out), `stop()`. |
+| `captureSlowInteractions({ max?, threshold? }?)` | The last 10 (`max`, at most 20) clicks and key presses the page took 200 ms or more to answer (Event Timing, worst moment of each; nothing on Safari); `snapshot(until?)`, `hold(until?)` (keeps them aside and gives a reader, like the trail's), `stop()`. |
 | `captureMetadata(input?)` | URL, title, viewport, browser, plus identity, fields, selector, component, errors. |
 | `elementAt(x, y, exclude?)`, `cssPath(el)` | The element under a point, and a CSS path to it. |
 | `componentPath(el)` | On a React page, the element's component and its owners (`{ stack: ["SettingsPage", "SaveButton"], source? }`), with the file and line in a development build. Undefined elsewhere; never throws. |

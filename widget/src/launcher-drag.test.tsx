@@ -205,6 +205,10 @@ describe("dragging the widget's launcher", () => {
     expect(shadow()?.textContent).not.toContain("Screenshot");
 
     act(() => launcher()?.click());
+    await act(async () => {
+      await import("./widget-ui.tsx");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const panel = shadow()?.querySelector(".w-72");
     for (const c of posClass("top-left").split(" ")) expect(panel?.classList).toContain(c);
   });
@@ -259,6 +263,10 @@ describe("dragging the widget's launcher", () => {
     expect(button.dataset.position).toBe("top-right");
     // no drag: the press is a click, and the chooser opens at the host's corner
     dragTo(button, "top-right", [60, 700]);
+    await act(async () => {
+      await import("./widget-ui.tsx");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const panel = shadow()?.querySelector(".w-72");
     for (const c of posClass("top-right").split(" ")) expect(panel?.classList).toContain(c);
     expect(localStorage.getItem(CORNER_KEY)).toBe("bottom-left");

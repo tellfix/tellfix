@@ -1,5 +1,6 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { int, isRecord, records as arrayOf, str } from "../json.ts";
 
 // Shortcut's REST API v3 (https://developer.shortcut.com/api/rest/v3). One
 // way in: an API token a member makes in their Shortcut settings, sent as
@@ -8,9 +9,6 @@ import { isRecord } from "../github/client.ts";
 export const SHORTCUT_API_URL = "https://api.app.shortcut.com";
 /** Where people open stories. */
 export const SHORTCUT_APP_URL = "https://app.shortcut.com";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface ShortcutRequest {
   method: "GET" | "POST" | "PUT";
@@ -42,29 +40,17 @@ export class ShortcutApiError extends Error {
 
 /** Resolves on any status; throws only when fetch itself fails. */
 export async function shortcutRequest(req: ShortcutRequest): Promise<ShortcutResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const form = req.body instanceof FormData;
-  const res = await doFetch(`${req.apiUrl ?? SHORTCUT_API_URL}${req.path}`, {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? SHORTCUT_API_URL}${req.path}`,
     headers: {
       accept: "application/json",
       "shortcut-token": req.token,
-      // A form sets its own, with the boundary.
-      ...(req.body !== undefined && !form ? { "content-type": "application/json" } : {}),
     },
-    body: req.body === undefined ? undefined : form ? (req.body as FormData) : JSON.stringify(req.body),
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    body: req.body,
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 /** GET, throwing `ShortcutApiError` on anything but a 200. */
@@ -93,14 +79,4 @@ export function shortcutErrorMessage(status: number, body: unknown): string {
   return `Shortcut answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
-export function int(v: unknown): number | undefined {
-  return typeof v === "number" && Number.isInteger(v) ? v : undefined;
-}
-
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, int, str };
