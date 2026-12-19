@@ -115,7 +115,11 @@ export async function parseIngest(request: Request, limits: IngestLimits): Promi
   if (session && session.size > limits.sessionBytes) return reject(413, "session too large");
 
   // --- audio (optional) ---
-  const audio = file(form, "audio");
+  // An empty clip (a recorder that handed over nothing) is no clip: the rest
+  // of the report still goes through, and one with nothing else is refused
+  // below like any report without content.
+  const audioPart = file(form, "audio");
+  const audio = audioPart && audioPart.size > 0 ? audioPart : undefined;
   if (audio) {
     if (!audio.type.startsWith("audio/")) return reject(400, "audio must be an audio file");
     if (audio.size > limits.audioBytes) return reject(413, "audio too large");

@@ -33,7 +33,7 @@ import { noteWebhookReport } from "./webhook-health.ts";
 // failures, another's, or a person) is dropped.
 
 /** Who made a change, as the caller knows it. */
-export type ChangeActor =
+type ChangeActor =
   | { type: "user"; id: string | null }
   | { type: "github" }
   | { type: "linear" }
