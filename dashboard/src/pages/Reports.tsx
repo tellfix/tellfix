@@ -29,7 +29,13 @@ import {
   type ReportFilterKey,
   shownFilters,
 } from "../lib/issue";
-import { parseReportsParams, priorityFilterLabel, updateReportsParams } from "../lib/reports-params";
+import {
+  parseHide,
+  parsePriorities,
+  parseReportsParams,
+  priorityFilterLabel,
+  updateReportsParams,
+} from "../lib/reports-params";
 import {
   byPriority,
   chunkIds,
@@ -360,6 +366,60 @@ function ReportList({
   );
 }
 
+/** How long typing rests before the search lands in `?q=`. */
+const QUERY_WRITE_MS = 300;
+
+/**
+ * The search box's text. Typing goes to local state, so the input never waits
+ * on the router (whose updates are transitions, which can't control an input),
+ * and reaches `?q=` once typing rests (Safari throttles replaceState). A `?q=`
+ * that changes from elsewhere - Back, a link - replaces the text.
+ */
+function useSearchText(urlQuery: string, write: (q: string) => void): [string, (q: string) => void, () => void] {
+  const [text, setText] = useState(urlQuery);
+  const written = useRef(urlQuery);
+  const pending = useRef<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (urlQuery === written.current) return;
+    written.current = urlQuery;
+    pending.current = null;
+    clearTimeout(timer.current);
+    setText(urlQuery);
+  }, [urlQuery]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    const next = pending.current;
+    pending.current = null;
+    if (next === null || next === written.current) return;
+    written.current = next;
+    write(next);
+  }, [write]);
+  const change = useCallback(
+    (next: string) => {
+      setText(next);
+      pending.current = next;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, QUERY_WRITE_MS);
+    },
+    [flush],
+  );
+  return [text, change, flush];
+}
+
+/**
+ * Reports a bulk Undo put back, for every list on screen: the Undo toast
+ * outlives the list it came from, and the list may have been read again since.
+ */
+const restoredListeners = new Set<(restored: ReadonlyMap<string, Issue>) => void>();
+
+function announceRestored(restored: ReadonlyMap<string, Issue>) {
+  if (restored.size === 0) return;
+  for (const id of restored.keys()) forgetIssue(id);
+  for (const listener of restoredListeners) listener(restored);
+}
+
 export function Reports() {
   const { project, projects } = useProject();
   const { has } = useModules();
@@ -370,12 +430,22 @@ export function Reports() {
   const [searchParams, setSearchParams] = useSearchParams();
   const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
   const pickedFilter = params.filter;
-  const sort = params.sort;
-  const query = params.q;
-  const hiddenProjects = params.hide;
-  const activePriorities = triageOn ? params.priorities : EMPTY_PRIORITIES;
+  // the sort control sits in the triage row: without it, a shared ?sort= can't be undone
+  const sort = triageOn ? params.sort : "newest";
+  // Sets keyed on their raw text, so a change to ?q= doesn't refilter by project and priority
+  const rawHide = searchParams.get("hide");
+  const rawPriority = searchParams.get("priority");
+  const hiddenProjects = useMemo(() => parseHide(rawHide), [rawHide]);
+  const urlPriorities = useMemo(() => parsePriorities(rawPriority), [rawPriority]);
+  const activePriorities = triageOn ? urlPriorities : EMPTY_PRIORITIES;
   const location = useLocation();
   const stateTab = readTab(location.state);
+  // A filter change keeps the history entry's state: the tab a report was
+  // opened from stays picked when there is no ?tab= to say so.
+  const stateRef = useRef<unknown>(location.state);
+  useEffect(() => {
+    stateRef.current = location.state;
+  }, [location.state]);
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   // keyed by scope too: another project doesn't inherit this one's error
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(
@@ -397,44 +467,43 @@ export function Reports() {
   const visibleIdsRef = useRef<string[]>([]);
   const hasSelectionRef = useRef(false);
   const bulkBusyRef = useRef(false);
-  const updateParams = useCallback(
-    (patch: Parameters<typeof updateReportsParams>[1]) => {
-      setSearchParams((prev) => updateReportsParams(prev, patch), { replace: true });
+  const editParams = useCallback(
+    (edit: (prev: URLSearchParams) => URLSearchParams) => {
+      setSearchParams(edit, { replace: true, state: stateRef.current });
     },
     [setSearchParams],
+  );
+  const updateParams = useCallback(
+    (patch: Parameters<typeof updateReportsParams>[1]) => editParams((prev) => updateReportsParams(prev, patch)),
+    [editParams],
   );
   const setFilter = useCallback((next: ReportFilterKey) => updateParams({ filter: next }), [updateParams]);
   const setTab = useCallback((next: TriageTabKey) => updateParams({ tab: next }), [updateParams]);
   const setSort = useCallback((next: "newest" | "priority") => updateParams({ sort: next }), [updateParams]);
-  const setQuery = useCallback((next: string) => updateParams({ q: next }), [updateParams]);
+  const writeQuery = useCallback((next: string) => updateParams({ q: next }), [updateParams]);
+  const [query, setQuery, flushQuery] = useSearchText(params.q, writeQuery);
   const togglePriority = useCallback(
     (priority: IssuePriority, checked: boolean) => {
-      setSearchParams(
-        (prev) => {
-          const next = new Set(parseReportsParams(prev).priorities);
-          if (checked) next.add(priority);
-          else next.delete(priority);
-          return updateReportsParams(prev, { priorities: next });
-        },
-        { replace: true },
-      );
+      editParams((prev) => {
+        const next = new Set(parseReportsParams(prev).priorities);
+        if (checked) next.add(priority);
+        else next.delete(priority);
+        return updateReportsParams(prev, { priorities: next });
+      });
     },
-    [setSearchParams],
+    [editParams],
   );
   const clearPriorities = useCallback(() => updateParams({ priorities: EMPTY_PRIORITIES }), [updateParams]);
   const toggleHiddenProject = useCallback(
     (projectId: string, visible: boolean) => {
-      setSearchParams(
-        (prev) => {
-          const next = new Set(parseReportsParams(prev).hide);
-          if (visible) next.delete(projectId);
-          else next.add(projectId);
-          return updateReportsParams(prev, { hide: next });
-        },
-        { replace: true },
-      );
+      editParams((prev) => {
+        const next = new Set(parseReportsParams(prev).hide);
+        if (visible) next.delete(projectId);
+        else next.add(projectId);
+        return updateReportsParams(prev, { hide: next });
+      });
     },
-    [setSearchParams],
+    [editParams],
   );
   const lists = useRef<HTMLDivElement>(null);
   // "/" goes to search, as in most tools that have one; Escape leaves it
@@ -674,6 +743,16 @@ export function Reports() {
   useEffect(() => {
     anchorRef.current = null;
   }, [scope]);
+  useEffect(() => {
+    const onRestored = (restored: ReadonlyMap<string, Issue>) =>
+      setResult((prev) =>
+        prev?.issues ? { ...prev, issues: prev.issues.map((i) => restored.get(i.id) ?? i) } : prev,
+      );
+    restoredListeners.add(onRestored);
+    return () => {
+      restoredListeners.delete(onRestored);
+    };
+  }, []);
   const currentUrl = `${location.pathname}${location.search}`;
   // what a report opened from here steps through: this list, in this order
   const queue = useMemo<Queue>(
@@ -806,58 +885,62 @@ export function Reports() {
       ];
     });
     setBulk({ scope: applyScope, busy: true, error: null });
-    try {
-      const updated = new Map<string, Issue>();
-      for (const chunk of chunkIds(targetIds)) {
-        for (const item of await api.triageIssues(chunk, patch)) {
-          updated.set(item.id, item);
-        }
-      }
+    // Sent 100 at a time; the batches that land show, even when a later one fails.
+    const updated = new Map<string, Issue>();
+    const showUpdated = () => {
       // a report fetched ahead must not open as it was
-      for (const id of targetIds) forgetIssue(id);
+      for (const id of updated.keys()) forgetIssue(id);
       setResult((prev) =>
         prev?.scope === applyScope && prev.issues
           ? { ...prev, issues: prev.issues.map((i) => updated.get(i.id) ?? i) }
           : prev,
       );
-      anchorRef.current = null;
-      setTicks({ scope: applyScope, ids: new Set() });
-      setBulk(null);
-
-      let undone = false;
-      toast(describeBulkPatch(targetIds.length, patch), {
-        action: {
-          label: "Undo",
-          onClick: () => {
-            if (undone) return;
-            undone = true;
-            void (async () => {
-              try {
-                const restored = new Map<string, Issue>();
-                for (const group of groupUndoPatches(snapshots, patch)) {
-                  for (const item of await api.triageIssues(group.ids, group.patch)) {
-                    restored.set(item.id, item);
-                  }
-                }
-                for (const { id } of snapshots) forgetIssue(id);
-                setResult((prev) =>
-                  prev?.scope === applyScope && prev.issues
-                    ? { ...prev, issues: prev.issues.map((i) => restored.get(i.id) ?? i) }
-                    : prev,
-                );
-              } catch (e) {
-                undone = false;
-                if (!isAuthRedirect(e)) {
-                  toast.error("Couldn't undo", { description: (e as Error).message });
-                }
-              }
-            })();
-          },
-        },
-      });
+    };
+    try {
+      for (const chunk of chunkIds(targetIds)) {
+        for (const item of await api.triageIssues(chunk, patch)) {
+          updated.set(item.id, item);
+        }
+      }
     } catch (e) {
+      showUpdated();
       setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+      return;
     }
+    for (const id of targetIds) forgetIssue(id);
+    showUpdated();
+    anchorRef.current = null;
+    setTicks({ scope: applyScope, ids: new Set() });
+    setBulk(null);
+
+    // Puts back each report's own status, priority and close reason, as they
+    // were before this change, on whatever list is on screen by then.
+    let undoing = false;
+    const undo = async () => {
+      if (undoing) return;
+      undoing = true;
+      const restored = new Map<string, Issue>();
+      try {
+        for (const group of groupUndoPatches(snapshots, patch)) {
+          for (const item of await api.triageIssues(group.ids, group.patch)) {
+            restored.set(item.id, item);
+          }
+        }
+      } catch (e) {
+        if (!isAuthRedirect(e)) {
+          toast.error("Couldn't undo", {
+            description: (e as Error).message,
+            action: { label: "Retry", onClick: () => void undo() },
+          });
+        }
+      } finally {
+        undoing = false;
+        announceRestored(restored);
+      }
+    };
+    toast(describeBulkPatch(targetIds.length, patch), {
+      action: { label: "Undo", onClick: () => void undo() },
+    });
   }
 
   return (
@@ -879,7 +962,11 @@ export function Reports() {
                 ref={search}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+                onBlur={flushQuery}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") flushQuery();
+                  if (e.key === "Escape") e.currentTarget.blur();
+                }}
                 placeholder="Search title, reporter, or page…"
                 aria-label="Search reports"
                 aria-keyshortcuts="/"

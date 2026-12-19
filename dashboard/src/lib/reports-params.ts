@@ -27,28 +27,34 @@ export function parseReportsParams(params: URLSearchParams): ReportsQueryState {
   const rawFilter = params.get("filter");
   const filter = rawFilter && VALID_FILTERS.has(rawFilter) ? (rawFilter as ReportFilterKey) : "all";
 
-  const rawPriority = params.get("priority");
-  const priorities = new Set<IssuePriority>();
-  if (rawPriority) {
-    for (const token of rawPriority.split(",")) {
-      const value = token.trim();
-      if (VALID_PRIORITIES.has(value)) priorities.add(value as IssuePriority);
-    }
-  }
+  const priorities = parsePriorities(params.get("priority"));
 
   const sort: ReportSortKey = params.get("sort") === "priority" ? "priority" : "newest";
   const q = params.get("q") ?? "";
 
-  const rawHide = params.get("hide");
-  const hide = new Set<string>();
-  if (rawHide) {
-    for (const token of rawHide.split(",")) {
-      const id = token.trim();
-      if (id) hide.add(id);
-    }
-  }
+  const hide = parseHide(params.get("hide"));
 
   return { tab, filter, priorities, sort, q, hide };
+}
+
+/** `?priority=urgent,high` as a set; unknown values are dropped. */
+export function parsePriorities(raw: string | null): ReadonlySet<IssuePriority> {
+  const priorities = new Set<IssuePriority>();
+  for (const token of raw?.split(",") ?? []) {
+    const value = token.trim();
+    if (VALID_PRIORITIES.has(value)) priorities.add(value as IssuePriority);
+  }
+  return priorities;
+}
+
+/** `?hide=p1,p2`: the projects unticked in the all-projects view. */
+export function parseHide(raw: string | null): ReadonlySet<string> {
+  const hide = new Set<string>();
+  for (const token of raw?.split(",") ?? []) {
+    const id = token.trim();
+    if (id) hide.add(id);
+  }
+  return hide;
 }
 
 /**

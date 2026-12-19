@@ -1,6 +1,6 @@
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Issue, Project } from "@tellfix/shared";
@@ -76,7 +76,8 @@ function makeIssue(index: number, overrides: Partial<Issue> = {}): Issue {
 async function mountReports(
   issues: Issue[],
   project: Project | null = makeProject(),
-  initialEntry?: string,
+  initialEntry?: string | { pathname: string; search?: string; state?: unknown },
+  modules: ReadonlySet<(typeof ALL_MODULES)[number]> = TEST_MODULES,
 ) {
   vi.spyOn(api, "listIssues").mockResolvedValue(issues);
   const projects = project ? [project] : [makeProject("p1", "Alpha"), makeProject("p2", "Beta")];
@@ -89,11 +90,14 @@ async function mountReports(
   };
 
   const locationBox: { current: ReturnType<typeof useLocation> | null } = { current: null };
+  const navigateBox: { current: NavigateFunction | null } = { current: null };
   function LocationSpy() {
     const loc = useLocation();
+    const navigate = useNavigate();
     useEffect(() => {
       locationBox.current = loc;
-    }, [loc]);
+      navigateBox.current = navigate;
+    }, [loc, navigate]);
     return null;
   }
 
@@ -114,7 +118,7 @@ async function mountReports(
 
   await act(async () => {
     root.render(
-      <ModulesContext.Provider value={TEST_MODULES}>
+      <ModulesContext.Provider value={modules}>
         <TooltipProvider>
           <MemoryRouter initialEntries={[entry]}>
             <Routes>
@@ -133,7 +137,15 @@ async function mountReports(
     await Promise.resolve();
   });
 
-  return { host, getLocation: () => locationBox.current! };
+  return {
+    host,
+    getLocation: () => locationBox.current!,
+    navigate: (to: string | number) =>
+      act(async () => {
+        if (typeof to === "number") await navigateBox.current!(to);
+        else await navigateBox.current!(to);
+      }),
+  };
 }
 
 function setInputValue(input: HTMLInputElement, value: string) {
@@ -456,5 +468,184 @@ describe("Reports", () => {
     expect(triageSpy).toHaveBeenNthCalledWith(3, ["b"], { status: "closed", closeReason: "spam" });
     expect(forgetSpy).toHaveBeenCalledWith("a");
     expect(forgetSpy).toHaveBeenCalledWith("b");
+  });
+  it("keeps search typing local and writes ?q= once typing rests", async () => {
+    const issues = [
+      makeIssue(0, { id: "c", text: "Checkout fails" }),
+      makeIssue(1, { id: "t", text: "Typo on the pricing page" }),
+    ];
+    const { host, getLocation } = await mountReports(issues);
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+
+    act(() => {
+      setInputValue(search, "check");
+    });
+    // the list follows at once; the URL waits, so a held key doesn't replaceState per keystroke
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["c"]);
+    expect(search.value).toBe("check");
+    expect(getLocation().search).toBe("");
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+    expect(getLocation().search).toBe("?q=check");
+    expect(search.value).toBe("check");
+
+    // Enter writes at once
+    act(() => {
+      setInputValue(search, "typo");
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getLocation().search).toBe("?q=typo");
+  });
+
+  it("takes a ?q= changed from elsewhere, and from Back, into the search box", async () => {
+    const issues = [
+      makeIssue(0, { id: "c", text: "Checkout fails" }),
+      makeIssue(1, { id: "t", text: "Typo on the pricing page" }),
+    ];
+    const { host, navigate } = await mountReports(issues, makeProject(), "/projects/p1?q=checkout");
+    const search = () => host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    const rows = () => [...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"));
+    expect(search().value).toBe("checkout");
+    expect(rows()).toEqual(["c"]);
+
+    await navigate("/projects/p1?q=typo");
+    expect(search().value).toBe("typo");
+    expect(rows()).toEqual(["t"]);
+
+    await navigate(-1);
+    expect(search().value).toBe("checkout");
+    expect(rows()).toEqual(["c"]);
+
+    await navigate("/projects/p1");
+    expect(search().value).toBe("");
+    expect(rows()).toEqual(["c", "t"]);
+  });
+
+  it("keeps the tab a report was opened from when a filter changes and there is no ?tab=", async () => {
+    // nothing new: with no state the list would follow the data to Open
+    const issues = [makeIssue(0, { id: "a", status: "open", text: "Checkout fails" })];
+    const { host, getLocation } = await mountReports(issues, makeProject(), {
+      pathname: "/projects/p1",
+      state: { tab: "inbox" },
+    });
+    const tab = (label: string) =>
+      [...host.querySelectorAll("button[aria-pressed]")].find((b) => b.textContent.startsWith(label));
+    expect(tab("Inbox")?.getAttribute("aria-pressed")).toBe("true");
+
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    act(() => {
+      setInputValue(search, "checkout");
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(getLocation().search).toBe("?q=checkout");
+    expect(tab("Inbox")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("ignores ?sort=priority without triage, which has no control to undo it", async () => {
+    const issues = [
+      makeIssue(0, { id: "newer", priority: "low" }),
+      makeIssue(1, { id: "older", priority: "urgent" }),
+    ];
+    const noTriage = new Set(ALL_MODULES.filter((m) => m !== "triage"));
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?sort=priority", noTriage);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "newer",
+      "older",
+    ]);
+  });
+
+  it("shows the batches that landed when a later batch of a bulk change fails", async () => {
+    const issues = Array.from({ length: 150 }, (_, i) => makeIssue(i, { id: `iss_${i}`, status: "new" }));
+    const triageSpy = vi
+      .spyOn(api, "triageIssues")
+      .mockImplementationOnce(async (ids, patch) =>
+        issues.filter((i) => ids.includes(i.id)).map((i) => ({ ...i, status: patch.status ?? i.status })),
+      )
+      .mockRejectedValueOnce(new Error("Server unavailable"));
+    const { host } = await mountReports(issues);
+
+    act(() => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    await act(async () => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(triageSpy).toHaveBeenCalledTimes(2);
+    expect(triageSpy.mock.calls[0]![0]).toHaveLength(100);
+    expect(triageSpy.mock.calls[1]![0]).toHaveLength(50);
+    const inbox = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Inbox"));
+    expect(inbox?.textContent).toContain("50");
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(50);
+    expect(host.textContent).toContain("Server unavailable");
+  });
+
+  it("restores the prior status and priority on a list read again after the change", async () => {
+    const issues = [
+      makeIssue(0, { id: "a", status: "new", priority: "urgent" }),
+      makeIssue(1, { id: "b", status: "new", priority: "none" }),
+    ];
+    const applied = issues.map((i) => ({ ...i, status: "resolved" as const }));
+    vi.spyOn(api, "triageIssues")
+      .mockResolvedValueOnce(applied)
+      .mockImplementationOnce(async (ids) => issues.filter((i) => ids.includes(i.id)));
+    const first = await mountReports(issues);
+
+    act(() => {
+      [...first.host.querySelectorAll("button")].find((b) => b.textContent === "Select all")?.click();
+    });
+    const statusBtn = [...first.host.querySelectorAll("button")].find((b) => b.textContent.includes("Set status"));
+    act(() => {
+      statusBtn?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const resolvedItem = [...document.querySelectorAll('[role="menuitem"]')].find((item) =>
+      item.textContent.includes("Resolved"),
+    );
+    await act(async () => {
+      resolvedItem?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await Promise.resolve();
+    });
+    const toasts = toast.getToasts();
+    const undo = (toasts[toasts.length - 1] as { action?: { onClick: () => void } } | undefined)?.action;
+
+    // away and back: the list is a new one, read after the change
+    act(() => {
+      roots.shift()?.unmount();
+    });
+    first.host.remove();
+    const second = await mountReports(applied);
+    const count = (label: string) =>
+      [...second.host.querySelectorAll("button")].find((b) => b.textContent.startsWith(label))?.textContent;
+    expect(count("Inbox")).toContain("0");
+
+    await act(async () => {
+      undo?.onClick();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(count("Inbox")).toContain("2");
+    expect(count("Done")).toContain("0");
+    expect([...second.host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "a",
+      "b",
+    ]);
   });
 });
