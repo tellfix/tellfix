@@ -557,9 +557,14 @@ jobs:
           fi
           echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS)."
 
+  # Both jobs need a status function of their own. Otherwise Actions applies
+  # success() to the whole chain and a skipped frameworks job blocks deployment
+  # even after deploy-gate passed. Require both direct dependencies to succeed.
   deploy-app:
     needs: [deploy-gate, changes]
-    if: needs.changes.outputs.app == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+    if: >-
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.changes.result == 'success'
+      && needs.changes.outputs.app == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -598,7 +603,9 @@ jobs:
   # (packages/cli/scripts/release.mjs). A version already there is left alone.
   release-cli:
     needs: [deploy-gate, changes]
-    if: needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+    if: >-
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.changes.result == 'success'
+      && needs.changes.outputs.cli == 'true' && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

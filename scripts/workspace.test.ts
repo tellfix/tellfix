@@ -395,6 +395,27 @@ describe("steps that can't be taken back", () => {
     );
   });
 
+  it("lets the deploy gate decide whether skipped framework tests allow a release", () => {
+    const jobs = parseWorkflowWiring(read(".github/workflows/ci.yml"));
+    for (const [id, output] of [
+      ["deploy-app", "app"],
+      ["release-cli", "cli"],
+    ] as const) {
+      const job = jobs.find((j) => j.id === id);
+      expect(job?.needs).toEqual(["deploy-gate", "changes"]);
+      // Without an explicit status function, Actions applies success() to the
+      // entire dependency chain, including the optional frameworks job.
+      const condition = job?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+      expect(condition?.split(/\s*&&\s*/)).toEqual([
+        "!cancelled()",
+        "needs.deploy-gate.result == 'success'",
+        "needs.changes.result == 'success'",
+        `needs.changes.outputs.${output} == 'true'`,
+        "vars.CLOUDFLARE_ACCOUNT_ID != ''",
+      ]);
+    }
+  });
+
   it("deploys the app only after its migrations have run", () => {
     const ci = read(".github/workflows/ci.yml");
     const start = ci.indexOf("\n  deploy-app:\n");
