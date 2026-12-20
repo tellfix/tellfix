@@ -1207,8 +1207,29 @@ itself.
 before or with the function app: the Convex functions check every report
 against `convex/validators.ts`, and an older deployment refuses fields newer
 widgets send (a React component, the console and request trail), so those
-reports fail to save. Convex needs no migration for new fields: they are
-optional, and reports stored before them read as they did.
+reports fail to save.
+
+**Report counts and search on existing Convex projects.** Upgrade the API and
+Convex functions together because the internal report queries changed. New
+projects maintain their status counts and substring index from creation.
+For each existing project, run the following from `backend/` against the
+deployment you upgraded, using the project ID from its dashboard URL.
+Use `--prod` for the production deployment of a Convex Cloud project.
+
+```sh
+npx convex run --prod migrations:issueIndex '{"secret":"<TELLFIX_SERVER_SECRET>","projectId":"<PROJECT_ID>"}'
+```
+
+Repeat until the result says `done: true`. Each call commits one batch of up
+to 64 reports and saves its progress. It is safe to interrupt, retry, and
+keep accepting reports or changing their status during the backfill. Budget
+for one additional search document per report plus the Convex search index.
+
+Until a project finishes, counts and searches use bounded pages of reports.
+Afterward, status and kind counts use the project counters. Search checks
+indexed candidates against the full text. Short or common search terms and
+other filters can still require multiple reads across the project. Each page
+runs in its own transaction, so ongoing edits can be visible between pages.
 
 Run it locally first: `func start` in `backend/` after a build, with the same
 settings in a git-ignored `backend/local.settings.json`, against a local Convex
