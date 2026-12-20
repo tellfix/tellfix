@@ -180,6 +180,8 @@ export async function pullStatus(
   sync: StatusSync,
   event: ({ externalId: string; destinationId?: string } | { externalUrls: readonly string[] }) & {
     from: (conn: ConnectionRecord, destination: DestinationRecord) => boolean;
+    /** A scheduled check must not undo a newer report change or a sync opt-out. */
+    recheck?: { done: boolean; updatedAt: number };
   },
 ): Promise<IssueStatusMove | null> {
   const { store } = deps;
@@ -201,13 +203,24 @@ export async function pullStatus(
   if (!delivery || !destinationId) return null;
   const issue = await store.issues.get(delivery.issueId);
   if (!issue) return null;
+  const { recheck } = event;
+  if (recheck) {
+    if (isDone(issue.status) === recheck.done) return null;
+    if (issue.statusChangedAt && issue.statusChangedAt.getTime() >= recheck.updatedAt) return null;
+  }
   const targets = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
   const target = syncing(sync.provider, targets, destinationId);
   if (!target || !event.from(target.connection, target.destination)) return null;
   const now = await sync.read(deps, target, delivery);
   if (!now) return null;
+  if (recheck) {
+    const latest = await store.integrations.deliveryTargets(issue.projectId, { includePaused: true });
+    const kept = syncing(sync.provider, latest, destinationId);
+    if (!kept || !event.from(kept.connection, kept.destination)) return null;
+  }
   // Read again: someone may have changed the report while the tool answered.
   const current = await store.issues.get(issue.id);
+  if (recheck && current?.statusChangedAt?.getTime() !== issue.statusChangedAt?.getTime()) return null;
   const patch = current && triageFor(current.status, now);
   if (!current || !patch) return null;
   const [moved] = await store.triage.apply([issue.id], patch, null);

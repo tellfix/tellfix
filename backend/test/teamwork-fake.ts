@@ -27,6 +27,7 @@ export const TW_LISTS = { bugs: "201", features: "202", done: "203" };
 export interface FakeTask {
   id: string;
   tasklist: string;
+  dateUpdated?: string;
   name: string;
   description: string;
   descriptionContentType?: string;
@@ -205,6 +206,13 @@ export function fakeTeamwork(
           meta: { page: { pageOffset: 0, pageSize: 500, hasMore: false } },
         },
       };
+    }
+    if (method === "GET" && p === `/projects/api/v3/projects/${TW_PROJECT}/tasks.json`) {
+      const rows = [...tasks.values()].map((t) => ({
+        ...taskJson(t),
+        dateUpdated: t.dateUpdated ?? new Date().toISOString(),
+      }));
+      return { status: 200, body: { tasks: rows, meta: { page: { hasMore: false } } } };
     }
     const create = /^\/projects\/api\/v3\/tasklists\/(\d+)\/tasks\.json$/.exec(p);
     if (method === "POST" && create) {

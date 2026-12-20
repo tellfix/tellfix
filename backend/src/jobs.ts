@@ -1,5 +1,6 @@
 import type { Deps } from "./deps.ts";
 import { refreshJiraWebhooks } from "./integrations/jira.ts";
+import { recheckTeamworkTasks } from "./integrations/teamwork-recheck.ts";
 
 // Integration upkeep no request starts, run once a day by each host's
 // scheduler: the Worker's daily Cron Trigger (wrangler.jsonc, src/worker.ts),
@@ -18,6 +19,11 @@ export async function runDailyJobs(deps: Deps): Promise<void> {
       );
     }
   } catch (err) {
-    console.error("[jobs] the daily run failed:", err);
+    console.error("[jobs] Jira webhook refresh failed:", err);
+  }
+  try {
+    await recheckTeamworkTasks(deps);
+  } catch (err) {
+    console.error("[jobs] Teamwork status check failed:", err);
   }
 }
