@@ -114,10 +114,7 @@ export async function subscribeUser(
 }
 
 /** Give an Account a trial record with explicit start/end timestamps. */
-export async function seedTrial(
-  user: { id: string; email: string },
-  opts: { startedAt?: Date; endsAt?: Date } = {},
-) {
+export async function seedTrial(user: { id: string; email: string }, opts: { startedAt?: Date; endsAt?: Date } = {}) {
   const now = Date.now();
   const startedAt = opts.startedAt ?? new Date(now);
   const endsAt = opts.endsAt ?? new Date(startedAt.getTime() + 14 * 24 * 60 * 60 * 1000);

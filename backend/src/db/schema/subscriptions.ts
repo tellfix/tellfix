@@ -80,9 +80,7 @@ export const billingSettings = pgTable("billing_settings", {
     .primaryKey()
     .references(() => users.id, { onDelete: "cascade" }),
   spendCapCents: integer("spend_cap_cents"),
-  updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
-    .notNull()
-    .defaultNow(),
+  updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
 });
 
 // The usage emails already sent: one per Account, billing period and
@@ -95,9 +93,7 @@ export const usageAlerts = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     periodStart: timestamp("period_start", { mode: "date", withTimezone: true }).notNull(),
     threshold: integer("threshold").notNull(),
-    sentAt: timestamp("sent_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    sentAt: timestamp("sent_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.periodStart, t.threshold] })],
 );

@@ -197,12 +197,15 @@ export async function createCustomerPortalSession(
  * applies each product's free threshold, so every billable report is sent,
  * not only the overage.
  */
-export async function ingestUsageEvent(dodo: DodoSettings, event: {
-  eventId: string;
-  customerId: string;
-  timestamp: Date;
-  projectId: string;
-}): Promise<void> {
+export async function ingestUsageEvent(
+  dodo: DodoSettings,
+  event: {
+    eventId: string;
+    customerId: string;
+    timestamp: Date;
+    projectId: string;
+  },
+): Promise<void> {
   await dodoFetch(dodo, "/events/ingest", {
     method: "POST",
     body: JSON.stringify({

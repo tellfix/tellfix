@@ -241,7 +241,13 @@ describe("Billing page", () => {
   });
 
   it("shows Complimentary access without comped jargon for exempt accounts", async () => {
-    getBillingStateMock.mockResolvedValue({ subscription: null, trial: null, exempt: true, coveredByTeam: false, hasAccess: true });
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: null,
+      exempt: true,
+      coveredByTeam: false,
+      hasAccess: true,
+    });
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");

@@ -95,7 +95,7 @@ export const TEAM: Plan = {
   support: "Priority email support",
   features: EVERY_PLAN_INCLUDES,
   // Removing "Powered by Tellfix" from the widget is not built yet.
-  comingSoon: ["Remove \"Powered by Tellfix\""],
+  comingSoon: ['Remove "Powered by Tellfix"'],
   onSale: true,
   public: true,
   featured: true,
@@ -251,11 +251,7 @@ export type UsageAlertThreshold = (typeof USAGE_ALERT_THRESHOLDS)[number];
  * cap: the allowance plus as many extra as the cap pays for. Null cap: no
  * limit. Annual cycles get twelve months of cap.
  */
-export function billableReportLimit(
-  plan: Plan,
-  period: BillingPeriod,
-  spendCapCents: number | null,
-): number | null {
+export function billableReportLimit(plan: Plan, period: BillingPeriod, spendCapCents: number | null): number | null {
   if (spendCapCents === null) return null;
   const months = period === "annual" ? 12 : 1;
   return reportsPerPeriod(plan, period) + Math.floor((spendCapCents * months) / plan.overageCentsPerReport);

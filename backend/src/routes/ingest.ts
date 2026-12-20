@@ -14,7 +14,12 @@ import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, WidgetAccess } f
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
-import { claimTranscriptionSlot, recordBillableReport, releaseTranscriptionSlot, type TranscriptionSlot } from "../lib/billing.ts";
+import {
+  claimTranscriptionSlot,
+  recordBillableReport,
+  releaseTranscriptionSlot,
+  type TranscriptionSlot,
+} from "../lib/billing.ts";
 import { cropRegion } from "../lib/crop.ts";
 import { embedIssue } from "../lib/embeddings.ts";
 import { recordProjectInstallSignal } from "../lib/install-status.ts";

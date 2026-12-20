@@ -78,7 +78,10 @@ describe("createCustomerPortalSession", () => {
 describe("the tier products", () => {
   it("needs all six tier products to sell, but not the Founding or Business ones", () => {
     expect(billingConfigured(DODO)).toBe(true);
-    const tiersOnly: DodoSettings = { ...DODO, products: { ...DODO.products, "pro:monthly": "", "business:annual": undefined } };
+    const tiersOnly: DodoSettings = {
+      ...DODO,
+      products: { ...DODO.products, "pro:monthly": "", "business:annual": undefined },
+    };
     expect(billingConfigured(tiersOnly)).toBe(true);
     const noTeam: DodoSettings = { ...DODO, products: { ...DODO.products, "team:annual": "" } };
     expect(billingConfigured(noTeam)).toBe(false);

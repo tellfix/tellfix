@@ -104,7 +104,9 @@ describe("POST /api/projects and Teams", () => {
     expect(project.team.name).toBe("Test User's team");
 
     // The next one goes into the same Team.
-    const next = (await (await as(me, "/api/projects", { method: "POST", ...json({ name: "Second" }) })).json()) as Project;
+    const next = (await (
+      await as(me, "/api/projects", { method: "POST", ...json({ name: "Second" }) })
+    ).json()) as Project;
     expect(next.team.id).toBe(project.team.id);
   });
 
@@ -182,9 +184,11 @@ describe("invites", () => {
     expect((await (await as(invitee, "/api/invites")).json()) as ReceivedInvite[]).toEqual([]);
 
     // Inviting again replaces it: the old link no longer works.
-    const fresh = ((await (
-      await as(admin, `/api/teams/${teamId}/invites`, { method: "POST", ...json({ email: "late@example.com" }) })
-    ).json()) as CreatedInvite).invite;
+    const fresh = (
+      (await (
+        await as(admin, `/api/teams/${teamId}/invites`, { method: "POST", ...json({ email: "late@example.com" }) })
+      ).json()) as CreatedInvite
+    ).invite;
     expect(fresh.id).not.toBe(expired.id);
     expect((await as(invitee, `/api/invites/${expired.id}`)).status).toBe(404);
 
@@ -218,8 +222,7 @@ describe("invites", () => {
           }),
         ),
       );
-    const send = (email: string) =>
-      as(admin, `/api/teams/${teamId}/invites`, { method: "POST", ...json({ email }) });
+    const send = (email: string) => as(admin, `/api/teams/${teamId}/invites`, { method: "POST", ...json({ email }) });
 
     await seed(MAX_OPEN_INVITES, new Date(Date.now() - 1000));
     expect((await send("new@example.com")).status).toBe(201);
@@ -392,4 +395,3 @@ describe("signInAllowed (AUTH_ALLOWED_EMAIL_DOMAINS)", () => {
     expect(await signInAllowed(store.auth, store.teams, "contractor@gmail.com", domains)).toBe(false);
   });
 });
-

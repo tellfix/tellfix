@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  PLAN_OPTIONS,
-  annualSavingsPercent,
-  displayPriceCents,
-  formatUsd,
-  planOption,
-} from "./plans";
+import { PLAN_OPTIONS, annualSavingsPercent, displayPriceCents, formatUsd, planOption } from "./plans";
 
 const byId = (id: string) => PLAN_OPTIONS.find((p) => p.id === id)!;
 

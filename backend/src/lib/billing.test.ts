@@ -539,7 +539,13 @@ describe("batched team access matches the per-team rule it replaced", () => {
 describe("recordBillableReport", () => {
   const report = { id: "issue_1", projectId: "proj_1", createdAt: new Date("2026-12-20T00:00:00.000Z") };
 
-  function setup(opts: { plan?: SubscriptionRecord["plan"]; used: number; cap?: number | null; email?: string; claimed?: Set<string> }) {
+  function setup(opts: {
+    plan?: SubscriptionRecord["plan"];
+    used: number;
+    cap?: number | null;
+    email?: string;
+    claimed?: Set<string>;
+  }) {
     const claimed = opts.claimed ?? new Set<string>();
     const billing = makeBilling({
       subscriptionsForUsers: vi.fn().mockResolvedValue([makeSubscription({ plan: opts.plan ?? "starter" })]),
@@ -646,7 +652,9 @@ describe("trials", () => {
   it("lets an Account through on a running trial, and not on an ended one", async () => {
     const running = makeBilling({ trialsForEmails: vi.fn().mockResolvedValue([makeTrial("a@acme.test")]) });
     expect(await accountHasAccess(running, "u1", "A@acme.test", { now: NOW })).toBe(true);
-    const ended = makeBilling({ trialsForEmails: vi.fn().mockResolvedValue([makeTrial("a@acme.test", { ended: true })]) });
+    const ended = makeBilling({
+      trialsForEmails: vi.fn().mockResolvedValue([makeTrial("a@acme.test", { ended: true })]),
+    });
     expect(await accountHasAccess(ended, "u1", "a@acme.test", { now: NOW })).toBe(false);
   });
 

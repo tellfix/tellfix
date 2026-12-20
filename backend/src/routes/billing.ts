@@ -29,9 +29,7 @@ export const billing = new Hono<AppEnv>()
     const token = c.get("authUser").token;
     const uid = token?.sub;
     if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    return c.json(
-      await billingStateFor(requireBilling(c), uid, token?.email, c.get("deps"), { ensureTrial: true }),
-    );
+    return c.json(await billingStateFor(requireBilling(c), uid, token?.email, c.get("deps"), { ensureTrial: true }));
   })
 
   // The Owner's monthly cap on overage spend. Past it reports are still

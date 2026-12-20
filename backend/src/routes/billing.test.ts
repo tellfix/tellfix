@@ -255,7 +255,9 @@ describe("PUT /api/billing/spend-cap", () => {
   });
 
   it("returns 404 without a subscription and 401 signed out", async () => {
-    expect((await put(makeApp({ token: { sub: "user_1", email: "u@x.test" } }), { spendCapCents: 100 })).status).toBe(404);
+    expect((await put(makeApp({ token: { sub: "user_1", email: "u@x.test" } }), { spendCapCents: 100 })).status).toBe(
+      404,
+    );
     expect((await put(makeApp({ token: null }), { spendCapCents: 100 })).status).toBe(401);
   });
 });
@@ -275,9 +277,11 @@ describe("POST /api/billing/checkout", () => {
   });
 
   it("starts checkout for Agency with its own product", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ checkout_url: "https://test.dodopayments.com/c/1", session_id: "cs_1" })),
-    );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ checkout_url: "https://test.dodopayments.com/c/1", session_id: "cs_1" })),
+      );
     vi.stubGlobal("fetch", fetchMock);
     const app = makeApp({ token: { sub: "user_1", email: "user@example.com" } });
     const res = await checkout(app, { plan: "agency", period: "annual" });

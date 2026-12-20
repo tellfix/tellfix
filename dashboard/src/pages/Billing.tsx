@@ -140,18 +140,13 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
     subscription.ticketsUsed,
     subscription.ticketsPerPeriod,
   );
-  const periodRange = formatPeriodRange(
-    subscription.currentPeriodStart,
-    subscription.currentPeriodEnd,
-  );
+  const periodRange = formatPeriodRange(subscription.currentPeriodStart, subscription.currentPeriodEnd);
 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-emphasis">Billing</h1>
-        <p className="mt-1 text-sm text-muted">
-          Your plan, current-period ticket usage, and billing portal.
-        </p>
+        <p className="mt-1 text-sm text-muted">Your plan, current-period ticket usage, and billing portal.</p>
       </div>
 
       <div className="mt-8 space-y-8">
@@ -165,13 +160,10 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
                 </h2>
                 {isFounding(subscription.plan) && (
                   <p className="mt-1 text-sm text-default">
-                    Your launch price and unlimited projects stay locked while this subscription stays
-                    active.
+                    Your launch price and unlimited projects stay locked while this subscription stays active.
                   </p>
                 )}
-                <p className="mt-1 text-sm text-muted tabular-nums">
-                  {summaryParts.join(" · ")}
-                </p>
+                <p className="mt-1 text-sm text-muted tabular-nums">{summaryParts.join(" · ")}</p>
               </div>
               <Button className="shrink-0" disabled={portal.busy} onClick={() => void portal.open()}>
                 <span>{portal.busy ? "Opening portal…" : "Manage billing & cancel"}</span>
@@ -184,8 +176,7 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
               </p>
             )}
             <p className="mt-5 text-xs text-muted">
-              Opens the Dodo Payments portal to update your card, download invoices or cancel any
-              time.
+              Opens the Dodo Payments portal to update your card, download invoices or cancel any time.
             </p>
           </div>
         </section>
@@ -209,35 +200,28 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
               aria-valuenow={subscription.ticketsUsed}
               className="flex h-2 w-full overflow-hidden rounded-full bg-interactive-hover"
             >
-              {includedPct > 0 && (
-                <div className="h-full bg-brand" style={{ width: `${includedPct}%` }} />
-              )}
+              {includedPct > 0 && <div className="h-full bg-brand" style={{ width: `${includedPct}%` }} />}
               {overagePct > 0 && (
-                <div
-                  className="h-full"
-                  style={{ width: `${overagePct}%`, backgroundColor: "var(--text-error)" }}
-                />
+                <div className="h-full" style={{ width: `${overagePct}%`, backgroundColor: "var(--text-error)" }} />
               )}
             </div>
 
             <div className="mt-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               {overageTickets > 0 ? (
                 <span className="text-sm text-error tabular-nums">
-                  {overageTickets.toLocaleString("en-US")}{" "}
-                  {overageTickets === 1 ? "ticket" : "tickets"} over allowance
+                  {overageTickets.toLocaleString("en-US")} {overageTickets === 1 ? "ticket" : "tickets"} over allowance
                 </span>
               ) : (
                 <span className="text-sm text-default tabular-nums">
-                  {remainingTickets.toLocaleString("en-US")}{" "}
-                  {remainingTickets === 1 ? "ticket" : "tickets"} remaining
+                  {remainingTickets.toLocaleString("en-US")} {remainingTickets === 1 ? "ticket" : "tickets"} remaining
                 </span>
               )}
             </div>
 
             <p className="mt-5 text-xs text-muted">
               We never drop your users&rsquo; feedback when you pass your{" "}
-              {subscription.period === "annual" ? "annual" : "monthly"} allowance: each report past it
-              costs {formatUsd(subscription.overageCentsPerTicket)}. We email you at 80% and 100%.
+              {subscription.period === "annual" ? "annual" : "monthly"} allowance: each report past it costs{" "}
+              {formatUsd(subscription.overageCentsPerTicket)}. We email you at 80% and 100%.
             </p>
           </div>
         </section>
@@ -566,8 +550,8 @@ export function Billing() {
                   </p>
                 )}
                 <p className="text-xs text-muted">
-                  Opens the Dodo Payments portal to fix your card and resume your plan, or start a new
-                  subscription below.
+                  Opens the Dodo Payments portal to fix your card and resume your plan, or start a new subscription
+                  below.
                 </p>
               </div>
             )}
@@ -594,18 +578,13 @@ export function Billing() {
                     const next = PERIODS[idx];
                     if (!next) return;
                     dispatch({ type: "period", period: next.value });
-                    const radios =
-                      e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                        '[role="radio"]',
-                      );
+                    const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
                     radios?.[idx]?.focus();
                   }}
                   onClick={() => dispatch({ type: "period", period: p.value })}
                   className={cn(
                     "rounded-md px-5 py-1.5 text-sm",
-                    period === p.value
-                      ? "bg-brand text-on-brand"
-                      : "text-muted hover:text-emphasis",
+                    period === p.value ? "bg-brand text-on-brand" : "text-muted hover:text-emphasis",
                   )}
                 >
                   {p.label}
@@ -620,9 +599,7 @@ export function Billing() {
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="text-sm font-bold text-emphasis">{plan.name}</h2>
                   {/* Only a choice between plans has a most popular one. */}
-                  {plan.featured && PLAN_OPTIONS.length > 1 && (
-                    <span className="text-xs text-muted">Most popular</span>
-                  )}
+                  {plan.featured && PLAN_OPTIONS.length > 1 && <span className="text-xs text-muted">Most popular</span>}
                 </div>
                 <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
 

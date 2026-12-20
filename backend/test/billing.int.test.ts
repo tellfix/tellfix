@@ -152,19 +152,22 @@ describe("GET /api/billing/subscription", () => {
 
   // A checkout that leaves a subscription granting nothing (left pending, or
   // a first payment that failed) must not cut a running trial short.
-  it.each(["pending", "on_hold"] as const)("keeps a running trial when a checkout leaves the subscription %s", async (status) => {
-    const me = await unpaidUser();
-    await seedTrial(me);
-    await subscribeUser(me.id, status);
-    const cookie = await authCookie(me.id);
-    const res = await app.request("/api/billing/subscription", { headers: { cookie } });
-    expect(await res.json()).toMatchObject({
-      hasAccess: true,
-      trial: { status: "active" },
-      subscription: { status, hasAccess: false },
-    });
-    expect((await app.request("/api/projects", { headers: { cookie } })).status).toBe(200);
-  });
+  it.each(["pending", "on_hold"] as const)(
+    "keeps a running trial when a checkout leaves the subscription %s",
+    async (status) => {
+      const me = await unpaidUser();
+      await seedTrial(me);
+      await subscribeUser(me.id, status);
+      const cookie = await authCookie(me.id);
+      const res = await app.request("/api/billing/subscription", { headers: { cookie } });
+      expect(await res.json()).toMatchObject({
+        hasAccess: true,
+        trial: { status: "active" },
+        subscription: { status, hasAccess: false },
+      });
+      expect((await app.request("/api/projects", { headers: { cookie } })).status).toBe(200);
+    },
+  );
 
   it("ends access when the trial runs out, whatever the leftover subscription", async () => {
     const me = await unpaidUser();
@@ -272,7 +275,10 @@ describe("the paywall", () => {
         },
       }),
     );
-    fd.append("screenshot", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], "s.png", { type: "image/png" }));
+    fd.append(
+      "screenshot",
+      new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])], "s.png", { type: "image/png" }),
+    );
     const res = await app.request("/ingest", { method: "POST", body: fd });
     expect(res.status).toBe(201);
   });
@@ -421,7 +427,10 @@ describe("a deployment whose payments aren't set up", () => {
   // install that never set Dodo up has none.
   function unconfigured(dodo: Partial<DodoSettings>) {
     const deps = fromEnv();
-    return createApp({ ...deps, billing: { ...deps.billing!, dodo: { ...deps.billing!.dodo, ...dodo }, disabled: false } });
+    return createApp({
+      ...deps,
+      billing: { ...deps.billing!, dodo: { ...deps.billing!.dodo, ...dodo }, disabled: false },
+    });
   }
 
   it("has no paywall without a Dodo key", async () => {
@@ -437,7 +446,9 @@ describe("a deployment whose payments aren't set up", () => {
     const me = await unpaidUser("selfhost@tellfix.test");
     const deps = fromEnv();
     const selfHosted = unconfigured({ products: { ...deps.billing!.dodo.products, "agency:annual": "" } });
-    const res = await selfHosted.request("/api/projects", { headers: { cookie: await authCookie(me.id, "selfhost@tellfix.test") } });
+    const res = await selfHosted.request("/api/projects", {
+      headers: { cookie: await authCookie(me.id, "selfhost@tellfix.test") },
+    });
     expect(res.status).toBe(200);
   });
 

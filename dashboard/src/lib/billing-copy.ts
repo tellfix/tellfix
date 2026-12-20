@@ -74,7 +74,10 @@ export function planPitchCopy(): string {
  * The nudge shown when an Account has more projects than its plan includes:
  * never a block, only a suggestion. Null when within the cap.
  */
-export function projectNudge(sub: Pick<Subscription, "plan" | "projectsUsed" | "projectLimit">, nextTier: { name: string; projectLimit: number | null } | null): string | null {
+export function projectNudge(
+  sub: Pick<Subscription, "plan" | "projectsUsed" | "projectLimit">,
+  nextTier: { name: string; projectLimit: number | null } | null,
+): string | null {
   if (sub.projectLimit === null || sub.projectsUsed <= sub.projectLimit) return null;
   const have = `You have ${sub.projectsUsed} projects; ${planDisplayName(sub.plan)} includes ${sub.projectLimit}.`;
   const keep = "Everything keeps working and no report is ever blocked.";

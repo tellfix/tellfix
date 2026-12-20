@@ -43,7 +43,13 @@ const expiredTrial: BillingState = {
   hasAccess: false,
 };
 const paying: BillingState = { subscription: null, trial: null, exempt: true, coveredByTeam: false, hasAccess: true };
-const teamCovered: BillingState = { subscription: null, trial: null, exempt: false, coveredByTeam: true, hasAccess: true };
+const teamCovered: BillingState = {
+  subscription: null,
+  trial: null,
+  exempt: false,
+  coveredByTeam: true,
+  hasAccess: true,
+};
 
 const run = (page: BillingPage, ...actions: BillingAction[]) => actions.reduce(billingReducer, page);
 

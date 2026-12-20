@@ -1,10 +1,4 @@
-import {
-  billableReportLimit,
-  formatUsd,
-  planFor,
-  reportsPerPeriod,
-  USAGE_ALERT_THRESHOLDS,
-} from "@tellfix/pricing";
+import { billableReportLimit, formatUsd, planFor, reportsPerPeriod, USAGE_ALERT_THRESHOLDS } from "@tellfix/pricing";
 import type { BillingPeriod, BillingState, Subscription, SubscriptionStatus, Trial } from "@tellfix/shared";
 
 import type { Context } from "hono";
@@ -65,12 +59,8 @@ export function subtractBillingCycle(end: Date, period: BillingPeriod): Date {
  * column: `currentPeriodEnd` minus one cycle, falling back to `createdAt`
  * before Dodo reports a renewal date.
  */
-export function periodStartFor(
-  row: Pick<SubscriptionRecord, "period" | "currentPeriodEnd" | "createdAt">,
-): Date {
-  return row.currentPeriodEnd
-    ? subtractBillingCycle(row.currentPeriodEnd, row.period)
-    : row.createdAt;
+export function periodStartFor(row: Pick<SubscriptionRecord, "period" | "currentPeriodEnd" | "createdAt">): Date {
+  return row.currentPeriodEnd ? subtractBillingCycle(row.currentPeriodEnd, row.period) : row.createdAt;
 }
 
 /** Accounts allowed past the paywall without paying: ours, the reviewers'
@@ -408,9 +398,7 @@ export async function userCoveredByTeam(deps: Deps, userId: string, lookups?: Te
   const { billing, store } = deps;
   const { teams } = store;
   if (!billing || billing.disabled || !teams) return false;
-  const teamIds = lookups
-    ? await lookups.teamIdsOf(userId)
-    : (await teams.listForUser(userId)).map((t) => t.id);
+  const teamIds = lookups ? await lookups.teamIdsOf(userId) : (await teams.listForUser(userId)).map((t) => t.id);
   if (teamIds.length === 0) return false;
   const granted = lookups ? await lookups.teamsWithAccess(teamIds) : await teamsWithAccess(deps, teamIds);
   return granted.size > 0;
