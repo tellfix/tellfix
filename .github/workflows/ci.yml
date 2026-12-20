@@ -135,8 +135,10 @@ jobs:
             cli:
               - e2e/tests/cli.spec.ts
             # the backend's tests check the self-hosted Caddyfile sends the
-            # API's paths to the API, as the Worker's config does
+            # API's paths to the API, as the Worker's config does, and run
+            # the Swift upload against the local API on macOS
             backend:
+              - mobile/ios/**
               - deploy/Caddyfile
             # what the self-hosted Docker images package and how they build
             docker:

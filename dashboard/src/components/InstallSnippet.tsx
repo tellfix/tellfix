@@ -117,7 +117,17 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
 
       {showOptions && <WidgetOptionsPanel options={options} onChange={setOptions} />}
 
-      {allowedOrigins !== undefined && (
+      {tab.platform === "ios" && (
+        <p className="text-sm text-muted">
+          Add the Tellfix library to your app target (iOS 15+). If you restrict apps in Settings, include your bundle
+          ID. For voice notes, add NSMicrophoneUsageDescription to Info.plist.{" "}
+          <a className="underline" href="/install/ios">
+            iOS install guide
+          </a>
+        </p>
+      )}
+
+      {tab.platform !== "ios" && allowedOrigins !== undefined && (
         <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
       )}
 
