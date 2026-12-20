@@ -65,7 +65,7 @@ export function DismissLayerProvider({ hostEl, children }: { hostEl?: HTMLElemen
     };
   }, [hostEl]);
 
-  return <DismissContext.Provider value={registry}>{children}</DismissContext.Provider>;
+  return <DismissContext value={registry}>{children}</DismissContext>;
 }
 
 /**

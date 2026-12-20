@@ -125,7 +125,7 @@ function mountSettings({
 
   act(() => {
     root.render(
-      <ModulesContext.Provider value={modules}>
+      <ModulesContext value={modules}>
         <MemoryRouter initialEntries={[initialEntry]}>
           <LocationProbe onLocation={(s) => (latestSearch = s)} onNavigate={(n) => (navigate = n)} />
           <Routes>
@@ -134,7 +134,7 @@ function mountSettings({
             </Route>
           </Routes>
         </MemoryRouter>
-      </ModulesContext.Provider>,
+      </ModulesContext>,
     );
   });
 
