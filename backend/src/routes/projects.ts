@@ -1,8 +1,14 @@
-import type { CapturedMetadata, ProjectTeam } from "@tellfix/shared";
+import type { CapturedMetadata, IssueCounts, ProjectTeam } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 
+import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
 import { projectWebhookRemover } from "../integrations/clickup.ts";
+import { projectWebhookRemover as mondayWebhookRemover } from "../integrations/monday.ts";
+import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
+import { projectWebhookRemover as basecampWebhookRemover } from "../integrations/basecamp.ts";
+import { projectWebhookRemover as wrikeWebhookRemover } from "../integrations/wrike.ts";
+import { projectWebhookRemover as teamworkWebhookRemover } from "../integrations/teamwork.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -48,11 +54,10 @@ const createSchema = z.object({
   allowedApps: z.array(appId).max(20).optional(),
 });
 
-const alertEmail = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .refine(isValidEmail, "must be a valid email address");
+const alertEmail = z.string().trim().toLowerCase().refine(isValidEmail, "must be a valid email address");
+
+/** The longest `resolutionMessage` a project may set, in characters. */
+export const RESOLUTION_MESSAGE_MAX = 1000;
 
 const updateSchema = z
   .object({
@@ -76,6 +81,14 @@ const updateSchema = z
     emailCapture: z.enum(["off", "optional", "required"]).optional(),
     sendReceiptEmail: z.boolean().optional(),
     sendResolutionEmail: z.boolean().optional(),
+    showFixedNotice: z.boolean().optional(),
+    /** The project's own words for a resolved report; blank or null clears it. */
+    resolutionMessage: z
+      .string()
+      .max(RESOLUTION_MESSAGE_MAX)
+      .nullable()
+      .transform((m) => m?.trim() || null)
+      .optional(),
     teamAlertEmails: z
       .array(alertEmail)
       .max(MAX_TEAM_ALERT_EMAILS)
@@ -92,6 +105,8 @@ const updateSchema = z
       b.emailCapture !== undefined ||
       b.sendReceiptEmail !== undefined ||
       b.sendResolutionEmail !== undefined ||
+      b.showFixedNotice !== undefined ||
+      b.resolutionMessage !== undefined ||
       b.teamAlertEmails !== undefined,
     { message: "nothing to update" },
   );
@@ -186,8 +201,7 @@ export async function createProject(
   const deps = c.get("deps");
   const { store } = deps;
   const teamId =
-    input.teamId ??
-    (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
+    input.teamId ?? (store.teams ? (await teamsOf(c, uid)).find((t) => t.role === "owner")?.id : EVERYONE_TEAM.id);
   let team: ProjectTeam;
   if (teamId || !store.teams) {
     const access = await teamAccess(c, teamId ?? EVERYONE_TEAM.id, "admin");
@@ -252,7 +266,10 @@ export const projectsRoute = new Hono<AppEnv>()
     const { aiKey, ...rest } = parsed.data;
     const { ai } = c.get("deps");
     if (aiKey && !ai) {
-      return c.json({ error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" }, 409);
+      return c.json(
+        { error: "This server can't keep AI keys: set INTEGRATIONS_ENCRYPTION_KEY", code: "ai_unavailable" },
+        409,
+      );
     }
     const patch = {
       ...rest,
@@ -286,7 +303,8 @@ export const projectsRoute = new Hono<AppEnv>()
       title: `Checkout - ${access.project.name}`,
       viewport: { width: 1280, height: 800 },
       devicePixelRatio: 2,
-      userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      userAgent:
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
       language: "en-US",
       timezone: "UTC",
       consoleErrors: [
@@ -328,12 +346,61 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp webhook is removed in ClickUp.
+    // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday, Basecamp,
+    // Wrike and Teamwork webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
+    const removeAsanaWebhook = await asanaWebhookRemover(
+      deps.store,
+      deps.integrations.asana,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
+    const removeMondayWebhook = await mondayWebhookRemover(
+      deps.store,
+      deps.integrations.monday,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeBasecampWebhook = await basecampWebhookRemover(
+      deps.store,
+      deps.integrations.basecamp,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeWrikeWebhook = await wrikeWebhookRemover(
+      deps.store,
+      deps.integrations.wrike,
+      deps.options.publicUrl,
+      access.project.id,
+    );
+    const removeTeamworkWebhook = await teamworkWebhookRemover(
+      deps.store,
+      deps.integrations.teamwork,
+      access.project.id,
+    );
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
+    await removeAsanaWebhook();
+    await removeZendeskWebhook();
+    await removeMondayWebhook();
+    await removeBasecampWebhook();
+    await removeWrikeWebhook();
+    await removeTeamworkWebhook();
     return c.json({ ok: true });
+  })
+  // How many of the project's issues match the list's filters, in each status
+  // (the Reports tabs) and in all: one grouped read, the same filters as
+  // GET /:id/issues, so a tab's count is what it lists.
+  .get("/:id/issues/counts", async (c) => {
+    const access = await projectAccess(c, c.req.param("id"), "member");
+    if (access instanceof Response) return access;
+    const query = issueQuerySchema.omit({ limit: true, cursor: true }).safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
+    const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, query.data);
+    const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
+    return c.json({ byStatus, total } satisfies IssueCounts);
   })
   .get("/:id/issues", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
@@ -369,7 +436,10 @@ export const projectsRoute = new Hono<AppEnv>()
     const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
     const [candidates, deliveriesByIssue] = await Promise.all([
       listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
-      deliveriesForIssues(store, rows.map((r) => r.id)),
+      deliveriesForIssues(
+        store,
+        rows.map((r) => r.id),
+      ),
     ]);
     const pool = new Set(candidates.map((r) => r.id));
     const similar = similarCounts(

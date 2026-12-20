@@ -109,7 +109,8 @@ export function discordMessages(options: DiscordOptions): Destination {
       } catch (err) {
         return { ok: false, status: sent.status, error: `Discord's answer wasn't a message: ${errorMessage(err)}` };
       }
-      if (typeof message.id !== "string") return { ok: false, status: sent.status, error: "Discord didn't say what it posted" };
+      if (typeof message.id !== "string")
+        return { ok: false, status: sent.status, error: "Discord didn't say what it posted" };
       const channel = typeof message.channel_id === "string" ? message.channel_id : null;
       return {
         ok: true,
@@ -124,7 +125,9 @@ export function discordMessages(options: DiscordOptions): Destination {
 function needsThread(text: string | undefined): boolean {
   try {
     const parsed = JSON.parse(text ?? "") as { code?: unknown; message?: unknown };
-    return parsed.code === NEEDS_THREAD || (typeof parsed.message === "string" && parsed.message.includes("thread_name"));
+    return (
+      parsed.code === NEEDS_THREAD || (typeof parsed.message === "string" && parsed.message.includes("thread_name"))
+    );
   } catch {
     return false;
   }
@@ -161,7 +164,11 @@ export async function discordWebhookInfo(
   }
   const text = await res.text().catch(() => "");
   if (res.status === 401 || res.status === 404) {
-    return { ok: false, gone: true, error: "Discord doesn't know this webhook: it was deleted, or its URL was reset. Copy its URL again." };
+    return {
+      ok: false,
+      gone: true,
+      error: "Discord doesn't know this webhook: it was deleted, or its URL was reset. Copy its URL again.",
+    };
   }
   if (!res.ok) return { ok: false, gone: false, error: `Discord answered HTTP ${res.status}` };
   try {

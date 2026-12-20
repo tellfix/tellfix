@@ -92,7 +92,10 @@ export interface SlowInteractionLog {
 export function captureSlowInteractions({
   max: asked = MAX_SLOW,
   threshold = SLOW_MS,
-}: { max?: number; threshold?: number } = {}): SlowInteractionLog {
+}: {
+  max?: number;
+  threshold?: number;
+} = {}): SlowInteractionLog {
   const max = Math.max(1, Math.min(asked, MAX_SLOW_SENT));
   const buffer: { id: number; entry: SlowInteraction }[] = [];
   const record = (e: PerformanceEventTiming) => {

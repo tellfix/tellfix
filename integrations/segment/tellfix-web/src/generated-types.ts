@@ -5,37 +5,37 @@ export interface Settings {
   /**
    * Your Tellfix project key, from the dashboard. It starts with `pk_`.
    */
-  projectKey: string
+  projectKey: string;
   /**
    * Where the widget sends reports. Change it only for a Tellfix you host yourself.
    */
-  endpoint?: string
+  endpoint?: string;
   /**
    * Our floating button, or only your own element.
    */
-  mode?: string
+  mode?: string;
   /**
    * The CSS selector of your own element, such as `#report-bug`.
    */
-  mount?: string
+  mount?: string;
   /**
    * Which corner the floating button sits in.
    */
-  position?: string
+  position?: string;
   /**
    * Dark, light, or following the visitor's system setting.
    */
-  theme?: string
+  theme?: string;
   /**
    * Offer "Suggest a feature" beside bug reports.
    */
-  featureRequests?: boolean
+  featureRequests?: boolean;
   /**
    * Keep the page's recent requests in bug reports.
    */
-  network?: boolean
+  network?: boolean;
   /**
    * Which console messages bug reports keep.
    */
-  console?: string
+  console?: string;
 }

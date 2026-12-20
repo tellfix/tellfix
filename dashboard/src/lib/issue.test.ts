@@ -11,6 +11,8 @@ import {
   placeLine,
   issueTitle,
   matchesIssue,
+  matchesSearch,
+  narrowsSearch,
   newestFirst,
   pageLabel,
   importanceLabel,
@@ -41,7 +43,16 @@ describe("shownFilters", () => {
   });
 
   it("has a Crashes pill for a list with a crash in it", () => {
-    const crash = { kind: "crash" as const, at: 1, reason: "r", appVersion: "1", build: "2", stackHead: "", stackLines: 0, key: "k" };
+    const crash = {
+      kind: "crash" as const,
+      at: 1,
+      reason: "r",
+      appVersion: "1",
+      build: "2",
+      stackHead: "",
+      stackLines: 0,
+      key: "k",
+    };
     const withCrash = [...issues, issue({ id: "5", projectId: "p1", crash })];
     expect(shownFilters(withCrash).map((f) => f.key)).toContain("crash");
   });
@@ -57,7 +68,14 @@ describe("shownFilters", () => {
       createdAt: "2026-07-24T10:00:00.000Z",
       updatedAt: "2026-07-24T10:00:00.000Z",
     };
-    const failed = { ...sent, id: "d2", issueId: "7", provider: "github" as const, status: "failed" as const, error: "403" };
+    const failed = {
+      ...sent,
+      id: "d2",
+      issueId: "7",
+      provider: "github" as const,
+      status: "failed" as const,
+      error: "403",
+    };
     const pending = { ...sent, id: "d3", issueId: "8", provider: "linear" as const, status: "pending" as const };
 
     expect(hasFailedDelivery(issue({ id: "6", projectId: "p1" }))).toBe(false);
@@ -109,9 +127,7 @@ function meta(overrides: Partial<CapturedMetadata> = {}): CapturedMetadata {
 
 describe("issueTitle", () => {
   it("prefers the end-user's note", () => {
-    expect(issueTitle({ text: "  The save button is dead  ", metadata: meta() })).toBe(
-      "The save button is dead",
-    );
+    expect(issueTitle({ text: "  The save button is dead  ", metadata: meta() })).toBe("The save button is dead");
   });
 
   it("names a wordless crash after the crash, and still prefers the note", () => {
@@ -158,9 +174,7 @@ describe("pagePath", () => {
 
 describe("pageLabel", () => {
   it("strips scheme and keeps host + path", () => {
-    expect(pageLabel("https://app.example.com/settings?tab=team")).toBe(
-      "app.example.com/settings",
-    );
+    expect(pageLabel("https://app.example.com/settings?tab=team")).toBe("app.example.com/settings");
   });
 
   it("drops the trailing slash for the root path", () => {
@@ -169,6 +183,18 @@ describe("pageLabel", () => {
 
   it("returns the input when unparseable", () => {
     expect(pageLabel("not a url")).toBe("not a url");
+  });
+});
+
+describe("narrowsSearch", () => {
+  it("is true only when every word of the earlier search sits inside one of the later", () => {
+    expect(narrowsSearch("", "anything")).toBe(true);
+    expect(narrowsSearch("check", "checkout")).toBe(true);
+    expect(narrowsSearch("check", "checkout error")).toBe(true);
+    expect(narrowsSearch("Check ERR", "checkout error")).toBe(true);
+    expect(narrowsSearch("checkout", "check")).toBe(false);
+    expect(narrowsSearch("checkout", "")).toBe(false);
+    expect(narrowsSearch("checkout error", "checkout")).toBe(false);
   });
 });
 
@@ -202,6 +228,12 @@ describe("matchesIssue", () => {
     expect(matchesIssue(fromClinic, "201 8842")).toBe(true);
     expect(matchesIssue(fromClinic, "acme vet")).toBe(true);
     expect(matchesIssue(fromClinic, "clinic")).toBe(false);
+  });
+
+  it("matches every word in any order, as the API searches", () => {
+    expect(matchesIssue(issue, "dead save")).toBe(true);
+    expect(matchesIssue(issue, "  save   DANA777 ")).toBe(true);
+    expect(matchesIssue(issue, "save checkout")).toBe(false);
   });
 
   it("matches everything on an empty or whitespace query", () => {
@@ -355,9 +387,7 @@ describe("indexIssue", () => {
     for (const sample of samples) {
       const indexed = indexIssue(sample);
       for (const query of queries) {
-        const q = query.trim().toLowerCase();
-        const indexedMatch = !q || indexed.searchHaystack.includes(q);
-        expect(indexedMatch).toBe(matchesIssue(sample, query));
+        expect(matchesSearch(indexed.searchHaystack, query)).toBe(matchesIssue(sample, query));
       }
     }
   });

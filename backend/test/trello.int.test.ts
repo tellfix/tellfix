@@ -79,7 +79,9 @@ describe("Trello availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { trello: unknown; connections: unknown[] };
     expect(body.trello).toEqual({ available: true });
-    expect(body.connections).toMatchObject([{ provider: "trello", externalId: TR_MEMBER.id, auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "trello", externalId: TR_MEMBER.id, auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain(TR_TOKEN);
     expect(raw).not.toContain("tr-refresh-1");
   });
@@ -106,7 +108,9 @@ describe("connecting Trello", () => {
     expect(url.origin + url.pathname).toBe("https://auth.atlassian.com/authorize");
     expect(url.searchParams.get("client_id")).toBe(testEnv.TRELLO_CLIENT_ID);
     expect(url.searchParams.get("redirect_uri")).toBe(CALLBACK);
-    expect(url.searchParams.get("scope")).toBe("read:board:trello write:board:trello read:member:trello offline_access");
+    expect(url.searchParams.get("scope")).toBe(
+      "read:board:trello write:board:trello read:member:trello offline_access",
+    );
     expect(url.searchParams.get("prompt")).toBe("consent");
     expect(url.searchParams.get("code_challenge_method")).toBe("S256");
     expect(url.toString()).not.toContain(testEnv.TRELLO_CLIENT_SECRET);
@@ -132,7 +136,13 @@ describe("connecting Trello", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?trello=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "trello", externalId: TR_MEMBER.id, label: "Ada Lovelace", auth: "oauth", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "trello",
+      externalId: TR_MEMBER.id,
+      label: "Ada Lovelace",
+      auth: "oauth",
+      status: "active",
+    });
     expect(String(conn?.credentials)).not.toContain("tr-access");
     const tokens = await openStoredTokens<OAuthTokenSet>(KEY, conn!);
     expect(tokens).toMatchObject({ accessToken: "tr-access-2", refreshToken: "tr-refresh-2" });
@@ -209,7 +219,10 @@ describe("refreshing Trello tokens", () => {
     expect(tr.refreshes()).toHaveLength(1);
     expect(tr.refreshes()[0]?.body).toMatchObject({ grant_type: "refresh_token", refresh_token: "tr-refresh-1" });
     const now = (await getStore().integrations.getConnection(conn.id))!;
-    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({ accessToken: "tr-access-2", refreshToken: "tr-refresh-2" });
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, now)).toMatchObject({
+      accessToken: "tr-access-2",
+      refreshToken: "tr-refresh-2",
+    });
     expect(now.status).toBe("active");
 
     // Fresh now: no second refresh.
@@ -238,7 +251,9 @@ describe("refreshing Trello tokens", () => {
     const store = getStore().integrations;
     // Another process refreshed first and stored its pair; this record still holds the old one.
     await trelloAccess(testDeps.integrations.trello!, store, { ...stale }).then((a) => a.token);
-    expect(await trelloAccess(testDeps.integrations.trello!, store, { ...stale }).then((a) => a.token)).toBe("tr-access-2");
+    expect(await trelloAccess(testDeps.integrations.trello!, store, { ...stale }).then((a) => a.token)).toBe(
+      "tr-access-2",
+    );
     expect((await getStore().integrations.getConnection(stale.id))?.status).toBe("active");
     expect(tr.refreshes()).toHaveLength(2);
   });
@@ -370,7 +385,12 @@ describe("saving a Trello destination", () => {
     const tr = fakeTrello();
     const { me, project, headers } = await setup();
     const conn = await makeTrelloConnection(me.id);
-    for (const bad of [{ boardId: "../members/me" }, { listId: "l-todo?x=1" }, { doneListId: "a/b" }, { labelIds: ["lb bug"] }]) {
+    for (const bad of [
+      { boardId: "../members/me" },
+      { listId: "l-todo?x=1" },
+      { doneListId: "a/b" },
+      { labelIds: ["lb bug"] },
+    ]) {
       expect((await put(headers, project.id, conn.id, { ...input, ...bad })).status, JSON.stringify(bad)).toBe(400);
     }
     expect(tr.calls).toEqual([]);
@@ -418,7 +438,12 @@ describe("delivering to Trello", () => {
     const { id } = (await res.json()) as { id: string };
 
     const [delivery] = await settled(id);
-    expect(delivery).toMatchObject({ status: "sent", provider: "trello", externalId: "card1", externalUrl: "https://trello.com/c/Sh1rt" });
+    expect(delivery).toMatchObject({
+      status: "sent",
+      provider: "trello",
+      externalId: "card1",
+      externalUrl: "https://trello.com/c/Sh1rt",
+    });
     const [card] = tr.created();
     expect(card).toMatchObject({ idList: "l-todo", name: "Invoice total is wrong", idLabels: "lb-bug", pos: "top" });
     expect(String(card?.desc)).toContain("TypeError: total is undefined");
@@ -428,7 +453,9 @@ describe("delivering to Trello", () => {
     expect(desc).toContain("https://trello.com/1/cards/card1/attachments/att1/download/screenshot.png");
     expect(desc).not.toContain("/f/");
     // Trello's HEAD check passed, so the card has its webhook.
-    expect([...tr.hooks.values()]).toEqual([{ id: "wh1", idModel: "card1", callbackURL: `${testEnv.PUBLIC_API_URL}/webhooks/trello/${conn.id}` }]);
+    expect([...tr.hooks.values()]).toEqual([
+      { id: "wh1", idModel: "card1", callbackURL: `${testEnv.PUBLIC_API_URL}/webhooks/trello/${conn.id}` },
+    ]);
   });
 
   it("adds no webhook without a done list, or with sync off", async () => {
@@ -462,7 +489,10 @@ describe("delivering to Trello", () => {
     await makeTrelloDestination(project.id, conn);
 
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Trello rejected the token. Connect Trello again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Trello rejected the token. Connect Trello again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = tr.calls.length;
@@ -477,7 +507,10 @@ describe("delivering to Trello", () => {
     const conn = await makeTrelloConnection(me.id, { expiresAt: Date.now() - 1000 });
     await makeTrelloDestination(project.id, conn);
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({ status: "failed", error: "Trello rejected the token. Connect Trello again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Trello rejected the token. Connect Trello again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
   });
 
@@ -501,7 +534,9 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const me = await makeUser();
   const project = await makeProject(me.id);
   const conn = await makeTrelloConnection(me.id);
-  await makeTrelloDestination(project.id, conn, { config: opts.syncStatus !== undefined ? { syncStatus: opts.syncStatus } : {} });
+  await makeTrelloDestination(project.id, conn, {
+    config: opts.syncStatus !== undefined ? { syncStatus: opts.syncStatus } : {},
+  });
   const issue = await makeIssue(project.id, { screenshotKey: null });
   const [delivery] = await deliverIssue(testDeps, issue.id);
   const card = [...tr.cards.values()].find((c) => c.id === delivery!.externalId)!;
@@ -521,7 +556,8 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToTrello = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, trelloSync, before, issue);
+const pushToTrello = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, trelloSync, before, issue);
 
 describe("Tellfix to Trello", () => {
   it("moves the card to the done list when the report is resolved, and back when it is reopened", async () => {
@@ -589,7 +625,9 @@ describe("Trello to Tellfix", () => {
     const res = await sendTrelloEvent(conn.id, cardMoved(card, "l-todo", "l-done"));
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
+      { kind: "status", from: "new", to: "resolved", actorId: null },
+    ]);
 
     card.idList = "l-doing";
     await sendTrelloEvent(conn.id, cardMoved(card, "l-done", "l-doing"));
@@ -627,7 +665,11 @@ describe("Trello to Tellfix", () => {
     const { conn, card } = await filed();
     const event = cardMoved(card, "l-todo", "l-done");
     expect((await sendTrelloEvent(conn.id, event, "wrong-secret")).status).toBe(400);
-    const unsigned = await app.request(`/webhooks/trello/${conn.id}`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(event) });
+    const unsigned = await app.request(`/webhooks/trello/${conn.id}`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(event),
+    });
     expect(unsigned.status).toBe(400);
     // Signed over another address: the URL is part of what is signed.
     const raw = JSON.stringify(event);
@@ -665,14 +707,26 @@ describe("Trello to Tellfix", () => {
 
   it("takes and ignores other actions and cards Tellfix didn't file", async () => {
     const { conn, issue, card } = await filed();
-    const comment = { action: { type: "commentCard", data: { card: { id: card.id, shortLink: card.shortLink }, text: "hi" } } };
+    const comment = {
+      action: { type: "commentCard", data: { card: { id: card.id, shortLink: card.shortLink }, text: "hi" } },
+    };
     expect((await sendTrelloEvent(conn.id, comment)).status).toBe(200);
     // Unknown, and new enough that its delivery may still be being recorded: kept.
-    const fresh = Math.floor(Date.now() / 1000).toString(16).padStart(8, "0") + "0".repeat(16);
-    expect((await sendTrelloEvent(conn.id, cardMoved({ id: fresh, shortLink: "Unknown1" }, "l-todo", "l-done"))).status).toBe(200);
+    const fresh =
+      Math.floor(Date.now() / 1000)
+        .toString(16)
+        .padStart(8, "0") + "0".repeat(16);
+    expect(
+      (await sendTrelloEvent(conn.id, cardMoved({ id: fresh, shortLink: "Unknown1" }, "l-todo", "l-done"))).status,
+    ).toBe(200);
     // Unknown and old (a test card, or one a resend replaced): Trello drops its webhook.
-    const old = Math.floor(Date.now() / 1000 - 3600).toString(16).padStart(8, "0") + "0".repeat(16);
-    expect((await sendTrelloEvent(conn.id, cardMoved({ id: old, shortLink: "Unknown2" }, "l-todo", "l-done"))).status).toBe(410);
+    const old =
+      Math.floor(Date.now() / 1000 - 3600)
+        .toString(16)
+        .padStart(8, "0") + "0".repeat(16);
+    expect(
+      (await sendTrelloEvent(conn.id, cardMoved({ id: old, shortLink: "Unknown2" }, "l-todo", "l-done"))).status,
+    ).toBe(410);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
 
@@ -702,9 +756,12 @@ describe("Trello and Linear together", () => {
       ["linear", "sent"],
       ["trello", "sent"],
     ]);
-    const card = [...tr.cards.values()].find((c) => c.id === deliveries.find((d) => d.provider === "trello")!.externalId)!;
+    const card = [...tr.cards.values()].find(
+      (c) => c.id === deliveries.find((d) => d.provider === "trello")!.externalId,
+    )!;
     const linearId = deliveries.find((d) => d.provider === "linear")!.externalId!;
-    const cardReads = () => tr.calls.filter((c) => c.method === "GET" && c.path.startsWith(`/1/cards/${card.shortLink}`)).length;
+    const cardReads = () =>
+      tr.calls.filter((c) => c.method === "GET" && c.path.startsWith(`/1/cards/${card.shortLink}`)).length;
 
     // Moved to Done in Trello: the report resolves and the Linear issue moves
     // to done. The card is read once, for the event, and not moved.

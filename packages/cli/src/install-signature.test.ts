@@ -222,7 +222,9 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
   it("installs a release from before signing on its checksum alone, unless a signature is required", async () => {
     const setup = release({ signed: false });
     stubCosign(setup, false);
-    expect((await installPs1(setup)).stdout).toContain(`tellfix ${VERSION} has no signature, so only its checksum is checked.`);
+    expect((await installPs1(setup)).stdout).toContain(
+      `tellfix ${VERSION} has no signature, so only its checksum is checked.`,
+    );
     const required = await installPs1(setup, { TELLFIX_REQUIRE_SIGNATURE: "1" });
     expect(required.status).not.toBe(0);
     expect(`${required.stdout}${required.stderr}`).toContain("has no signature to check");

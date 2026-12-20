@@ -1,9 +1,10 @@
-import { issueFilter } from "../lib/issue-search.ts";
+import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   IdempotencyKey,
   IssueCommentRecord,
   IssueCursor,
+  IssueFilter,
   IssueRecord,
   IssueShareRecord,
   ProjectRecord,
@@ -35,6 +36,23 @@ export function createMemoryStore(): Store {
     const used = keys.get(keyOf(projectId, once.key));
     return used && used.at >= once.since && issues.some((i) => i.id === used.issueId) ? used.issueId : null;
   };
+  // the project's issues that match the filter, as counted
+  const matchingIssues = (projectId: string, filter?: IssueFilter) => {
+    const matches = issueFilter(filter);
+    return issues.filter((i) => {
+      if (i.projectId !== projectId || !matches(i)) return false;
+      if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+        return false;
+      }
+      if (
+        filter?.unresolved &&
+        !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  };
 
   return {
     projects: {
@@ -62,6 +80,8 @@ export function createMemoryStore(): Store {
           emailCapture: input.emailCapture ?? "off",
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
+          showFixedNotice: input.showFixedNotice ?? false,
+          resolutionMessage: input.resolutionMessage ?? null,
           teamAlertEmails: [...(input.teamAlertEmails ?? [])],
           id: crypto.randomUUID(),
           createdAt: new Date(),
@@ -70,7 +90,10 @@ export function createMemoryStore(): Store {
         return copyProject(row);
       },
       async get(id) {
-        return maybe(projects.find((p) => p.id === id), copyProject);
+        return maybe(
+          projects.find((p) => p.id === id),
+          copyProject,
+        );
       },
       async getByKey(key) {
         return maybe(
@@ -89,6 +112,8 @@ export function createMemoryStore(): Store {
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.showFixedNotice !== undefined) row.showFixedNotice = patch.showFixedNotice;
+        if (patch.resolutionMessage !== undefined) row.resolutionMessage = patch.resolutionMessage;
         if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
         return copyProject(row);
       },
@@ -130,7 +155,10 @@ export function createMemoryStore(): Store {
           .filter((i) => {
             if (i.projectId !== projectId || !matches(i)) return false;
             if (after && newerFirst(after, i) >= 0) return false;
-            if (filter.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+            if (
+              filter.tagId !== undefined &&
+              !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)
+            ) {
               return false;
             }
             if (
@@ -144,21 +172,13 @@ export function createMemoryStore(): Store {
           .slice(0, limit)
           .map(copyIssue);
       },
+      async countByStatus(projectId, filter) {
+        const counts = noStatusCounts();
+        for (const row of matchingIssues(projectId, filter)) counts[row.status] += 1;
+        return counts;
+      },
       async countForProject(projectId, filter) {
-        const matches = issueFilter(filter);
-        return issues.filter((i) => {
-          if (i.projectId !== projectId || !matches(i)) return false;
-          if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
-            return false;
-          }
-          if (
-            filter?.unresolved &&
-            !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
-          ) {
-            return false;
-          }
-          return true;
-        }).length;
+        return matchingIssues(projectId, filter).length;
       },
       async mergedCounts(projectId, ids) {
         const counts = new Map<string, number>();
@@ -196,7 +216,9 @@ export function createMemoryStore(): Store {
         if (issues.some((i) => i.id === input.id)) throw new Error(`issue ${input.id} already exists`);
         if (
           importSource != null &&
-          issues.some((i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId)
+          issues.some(
+            (i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId,
+          )
         ) {
           throw new Error(`issue ${importSource}:${importId} already imported`);
         }
@@ -306,7 +328,10 @@ export function createMemoryStore(): Store {
           .map(copyTag);
       },
       async getTag(id) {
-        return maybe(projectTags.find((t) => t.id === id), copyTag);
+        return maybe(
+          projectTags.find((t) => t.id === id),
+          copyTag,
+        );
       },
       async createTag(input) {
         if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
@@ -393,7 +418,10 @@ export function createMemoryStore(): Store {
           .map(copyComment);
       },
       async getComment(id) {
-        return maybe(issueComments.find((c) => c.id === id), copyComment);
+        return maybe(
+          issueComments.find((c) => c.id === id),
+          copyComment,
+        );
       },
       async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
         if (parentCommentId !== null) {

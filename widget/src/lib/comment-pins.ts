@@ -26,8 +26,7 @@ export interface CommentPin {
 
 /** The page a pin belongs to: its address without the query or hash, so a
  *  pin stays on a page whose filters or tab changed. */
-export const pageOf = (loc: Pick<Location, "origin" | "pathname"> = location): string =>
-  loc.origin + loc.pathname;
+export const pageOf = (loc: Pick<Location, "origin" | "pathname"> = location): string => loc.origin + loc.pathname;
 
 /** The element a pin points at now: the one it was left on while that is
  *  still in the page, else whatever its CSS path finds. */

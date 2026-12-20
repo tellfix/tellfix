@@ -1,6 +1,6 @@
 import { v, type ObjectType } from "convex/values";
 
-import { issueFilter } from "../src/lib/issue-search.ts";
+import { issueFilter, noStatusCounts } from "../src/lib/issue-search.ts";
 import { planTriageWrite } from "../src/store/issue-triage.ts";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -134,6 +134,17 @@ export const countForProject = serverQuery({
   },
 });
 
+/** One read of the matching issues, counted by status (a missing one is
+ *  "open"): a scan, as `countForProject` is. */
+export const countByStatus = serverQuery({
+  args: issueFilterArgs,
+  handler: async (ctx, filter) => {
+    const counts = noStatusCounts();
+    for await (const row of matching(ctx, filter)) counts[row.status ?? "open"] += 1;
+    return counts;
+  },
+});
+
 export const mergedCounts = serverQuery({
   args: { projectId: v.string(), ids: v.array(v.string()) },
   handler: async (ctx, { projectId, ids }) => {
@@ -251,7 +262,10 @@ export const create = serverMutation({
       const taken = await ctx.db
         .query("issues")
         .withIndex("by_project_import", (q) =>
-          q.eq("projectId", input.projectId).eq("importSource", importSource).eq("importId", importId ?? null),
+          q
+            .eq("projectId", input.projectId)
+            .eq("importSource", importSource)
+            .eq("importId", importId ?? null),
         )
         .first();
       if (taken) throw new Error(`issue ${importSource}:${importId} already imported`);
@@ -261,7 +275,13 @@ export const create = serverMutation({
       if (used.issueId) return used.issueId;
       const now = Date.now();
       if (used.row) await ctx.db.patch(used.row._id, { issueId: input.id, createdAt: now });
-      else await ctx.db.insert("ingestKeys", { projectId: input.projectId, key: once.key, issueId: input.id, createdAt: now });
+      else
+        await ctx.db.insert("ingestKeys", {
+          projectId: input.projectId,
+          key: once.key,
+          issueId: input.id,
+          createdAt: now,
+        });
     }
     await ctx.db.insert("issues", {
       ...input,
@@ -462,9 +482,7 @@ export const setFeatureMany = serverMutation({
           .unique(),
       ),
     );
-    await Promise.all(
-      rows.filter((row) => row !== null).map((row) => ctx.db.patch(row._id, { featureId })),
-    );
+    await Promise.all(rows.filter((row) => row !== null).map((row) => ctx.db.patch(row._id, { featureId })));
   },
 });
 

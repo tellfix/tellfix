@@ -1,8 +1,8 @@
-import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { clsx, type ClassValue } from "clsx";
+import { twMerge } from "tailwind-merge";
 
 export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
+  return twMerge(clsx(inputs));
 }
 
 /** "2m ago" / "3h ago" / "5d ago" - falls back to "Jul 5" (with the year once
@@ -28,11 +28,7 @@ export function timeAgo(iso: string): string {
  *  from 11pm yesterday is "Earlier" even if it's less than 24h old. */
 export function isToday(iso: string, now: Date = new Date()): boolean {
   const d = new Date(iso);
-  return (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  );
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
 }
 
 /** Single-letter avatar fallback: first letter of the name, else of the email,
@@ -47,7 +43,23 @@ export const LOCALHOST_ORIGIN = "http://localhost:*";
 
 /** Second-level labels countries sell under: `*.co.uk` is as wide as `*.com`.
  *  The same rule as the backend's (backend/src/lib/origins.ts). */
-const PUBLIC_SECOND_LEVELS = new Set(["ac", "co", "com", "edu", "gob", "go", "gov", "ltd", "mil", "ne", "net", "nic", "or", "org", "plc"]);
+const PUBLIC_SECOND_LEVELS = new Set([
+  "ac",
+  "co",
+  "com",
+  "edu",
+  "gob",
+  "go",
+  "gov",
+  "ltd",
+  "mil",
+  "ne",
+  "net",
+  "nic",
+  "or",
+  "org",
+  "plc",
+]);
 
 function isSafeWildcardDomain(domain: string): boolean {
   const labels = domain.toLowerCase().split(".");
@@ -73,9 +85,7 @@ export function normalizeOrigin(input: string): string | null {
   const withScheme = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
   const authority = withScheme.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0] ?? "";
   if (authority.includes("*")) {
-    const match = withScheme.match(
-      /^(https?):\/\/\*\.([a-z0-9-]+(?:\.[a-z0-9-]+)+)(:\d+)?(?:[/?#].*)?$/i,
-    );
+    const match = withScheme.match(/^(https?):\/\/\*\.([a-z0-9-]+(?:\.[a-z0-9-]+)+)(:\d+)?(?:[/?#].*)?$/i);
     const [, scheme, domain, port] = match ?? [];
     if (!scheme || !domain || !isSafeWildcardDomain(domain)) return null;
     return `${scheme.toLowerCase()}://*.${domain.toLowerCase()}${port ?? ""}`;

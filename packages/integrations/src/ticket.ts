@@ -10,7 +10,13 @@ import type {
 import { environmentRows, isAppReport, placeName } from "@tellfix/cli/src/environment.ts";
 import { agoText, crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
 import { frameLine, sentryRows } from "@tellfix/cli/src/sentry.ts";
-import { componentText, failedRequests, requestLine, slowInteractionLine, timelineLines } from "@tellfix/cli/src/timeline.ts";
+import {
+  componentText,
+  failedRequests,
+  requestLine,
+  slowInteractionLine,
+  timelineLines,
+} from "@tellfix/cli/src/timeline.ts";
 
 /** A report as a destination needs it. `links` must work without a session. */
 export interface Ticket {
@@ -220,6 +226,16 @@ const IMPORTANCE_LABEL: Record<Importance, string> = {
   important: "Important",
   critical: "Blocking them",
 };
+/** What a report is, as a tracker's own field shows it: "Bug" or "Feature request". */
+export function kindLabel(kind: IssueKind | undefined): string {
+  return kind === "feature" ? "Feature request" : "Bug";
+}
+
+/** A feature request's importance, as the ticket words it. */
+export function importanceLabel(importance: Importance): string {
+  return IMPORTANCE_LABEL[importance];
+}
+
 const CONSOLE_ERRORS_MAX = 20;
 /** Failed requests a ticket lists; the rest, and every request that went
  *  fine, are in Tellfix. */
@@ -490,7 +506,9 @@ function detailRows(t: Ticket): Row[] {
     const c = t.crash;
     rows.push([
       "Crashed",
-      { text: `${crashKindLabel(c.kind).split(" ")[0]}: ${crashHeadline(c)}, ${agoText(c.at)} before the report, in ${c.appVersion} (${c.build})` },
+      {
+        text: `${crashKindLabel(c.kind).split(" ")[0]}: ${crashHeadline(c)}, ${agoText(c.at)} before the report, in ${c.appVersion} (${c.build})`,
+      },
     ]);
   }
   rows.push(["User", { text: reporter(m.identity) }]);
@@ -547,15 +565,14 @@ function markdownBody(c: Content): string {
   if (c.transcript) parts.push(`**Voice note**\n\n${quote(c.transcript)}`);
   else if (c.audio) parts.push(`**Voice note**\n\n[Listen to the voice note](${c.audio})`);
   if (c.video) parts.push(`**Screen recording**\n\n[Watch the recording](${c.video})`);
-  parts.push(
-    ["| | |", "|---|---|", ...c.details.map(([k, v]) => `| ${cell(k)} | ${markdownCell(v)} |`)].join("\n"),
-  );
+  parts.push(["| | |", "|---|---|", ...c.details.map(([k, v]) => `| ${cell(k)} | ${markdownCell(v)} |`)].join("\n"));
   if (c.stack) parts.push(markdownBlock(c.stack.label, c.stack.lines, true));
   if (c.sentryEvent) parts.push(markdownSentryEvent(c.sentryEvent));
   if (c.failedRequests.total > 0) parts.push(markdownFailedRequests(c.failedRequests));
   if (c.consoleErrors.total > 0) parts.push(markdownConsoleErrors(c.consoleErrors));
   if (c.steps.total > 0) {
-    const rest = c.steps.shown.length < c.steps.total ? [`[All ${c.steps.total} steps in Tellfix](${c.steps.dashboard})`] : [];
+    const rest =
+      c.steps.shown.length < c.steps.total ? [`[All ${c.steps.total} steps in Tellfix](${c.steps.dashboard})`] : [];
     parts.push([markdownBlock(stepsLabel(c.steps), c.steps.shown, true), ...rest].join("\n\n"));
   }
   if (c.slowInteractions.total > 0) parts.push(markdownSlowInteractions(c.slowInteractions));
@@ -674,7 +691,9 @@ function htmlBody(c: Content): string {
   if (c.video) parts.push(`<p><strong>Screen recording</strong></p>\n<p>${link(c.video, "Watch the recording")}</p>`);
   parts.push(htmlTable(c.details));
   if (c.stack) {
-    parts.push(`<p><strong>${escapeHtml(c.stack.label)}</strong></p>\n<pre>${escapeHtml(c.stack.lines.join("\n"))}</pre>`);
+    parts.push(
+      `<p><strong>${escapeHtml(c.stack.label)}</strong></p>\n<pre>${escapeHtml(c.stack.lines.join("\n"))}</pre>`,
+    );
   }
   if (c.sentryEvent) {
     const text = sentryEventLines(c.sentryEvent).join("\n");
@@ -692,8 +711,12 @@ function htmlBody(c: Content): string {
   }
   if (c.steps.total > 0) {
     const rest =
-      c.steps.shown.length < c.steps.total ? `\n<p>${link(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>` : "";
-    parts.push(`<p><strong>${escapeHtml(stepsLabel(c.steps))}</strong></p>\n<pre>${escapeHtml(c.steps.shown.join("\n"))}</pre>${rest}`);
+      c.steps.shown.length < c.steps.total
+        ? `\n<p>${link(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>`
+        : "";
+    parts.push(
+      `<p><strong>${escapeHtml(stepsLabel(c.steps))}</strong></p>\n<pre>${escapeHtml(c.steps.shown.join("\n"))}</pre>${rest}`,
+    );
   }
   if (c.slowInteractions.total > 0) {
     const more = c.slowInteractions.total - c.slowInteractions.shown.length;
@@ -705,9 +728,7 @@ function htmlBody(c: Content): string {
 }
 
 function htmlTable(rows: Row[]): string {
-  const body = rows
-    .map(([k, v]) => `<tr><th align="left">${escapeHtml(k)}</th><td>${htmlCell(v)}</td></tr>`)
-    .join("");
+  const body = rows.map(([k, v]) => `<tr><th align="left">${escapeHtml(k)}</th><td>${htmlCell(v)}</td></tr>`).join("");
   return `<table>${body}</table>`;
 }
 
@@ -770,7 +791,8 @@ function adfBody(c: Content, attached: AdfRenderOptions): AdfNode[] {
   else if (c.audio) nodes.push(adfHeading("Voice note"), adfParagraph([adfLink(c.audio, "Listen to the voice note")]));
   else if (attached.audio) nodes.push(adfHeading("Voice note"), adfParagraph([adfText(`Attached: ${attached.audio}`)]));
   if (c.video) nodes.push(adfHeading("Screen recording"), adfParagraph([adfLink(c.video, "Watch the recording")]));
-  else if (attached.video) nodes.push(adfHeading("Screen recording"), adfParagraph([adfText(`Attached: ${attached.video}`)]));
+  else if (attached.video)
+    nodes.push(adfHeading("Screen recording"), adfParagraph([adfText(`Attached: ${attached.video}`)]));
   nodes.push(adfHeading("Details"), adfDetails(c.details));
   if (c.stack) nodes.push(adfHeading(c.stack.label), adfCode(c.stack.lines.join("\n")));
   if (c.sentryEvent) nodes.push(adfHeading("Sentry event"), adfCode(sentryEventLines(c.sentryEvent).join("\n")));
@@ -864,6 +886,585 @@ function adfLink(href: string, text: string): AdfText {
   return isWebUrl(href) ? adfText(label, [{ type: "link", attrs: { href } }]) : adfText(label);
 }
 
+// Asana rich text
+
+/**
+ * The same ticket as Asana rich text, for a task's `html_notes`: Asana takes
+ * a small set of tags (https://developers.asana.com/docs/rich-text) in one
+ * `<body>`, as well-formed XML, and turns literal line breaks into lines;
+ * there is no `<p>`, `<br>` or `<img src>`. So the details are a list, not a
+ * table, and the screenshot is shown only once it is one of the task's own
+ * attachments (`imageGid`, its gid), else linked. Every value from the
+ * report is escaped, and characters XML can't hold are dropped.
+ */
+export function renderTicketAsana(
+  ticket: Ticket,
+  options: { uploaded?: UploadedFiles; imageGid?: string } = {},
+): RenderedTicket {
+  const c = contentOf(withUploaded(ticket, options.uploaded ?? {}));
+  const parts: string[] = [];
+  if (options.imageGid) parts.push(`<img data-asana-gid="${xml(options.imageGid)}"/>`);
+  else if (c.image) parts.push(asanaLink(c.image.url, c.image.alt));
+  if (c.text) parts.push(xml(truncate(c.text, ASANA_TEXT_MAX)));
+  if (c.transcript)
+    parts.push(`<strong>Voice note</strong>\n<blockquote>${xml(truncate(c.transcript, ASANA_TEXT_MAX))}</blockquote>`);
+  else if (c.audio) parts.push(`<strong>Voice note</strong>\n${asanaLink(c.audio, "Listen to the voice note")}`);
+  if (c.video) parts.push(`<strong>Screen recording</strong>\n${asanaLink(c.video, "Watch the recording")}`);
+  parts.push(`<ul>${c.details.map(([k, v]) => `<li><strong>${xml(k)}:</strong> ${asanaCell(v)}</li>`).join("")}</ul>`);
+  if (c.stack) parts.push(`<strong>${xml(c.stack.label)}</strong>\n<pre>${xml(c.stack.lines.join("\n"))}</pre>`);
+  if (c.sentryEvent)
+    parts.push(`<strong>Sentry event</strong>\n<pre>${xml(sentryEventLines(c.sentryEvent).join("\n"))}</pre>`);
+  if (c.failedRequests.total > 0) {
+    const more = c.failedRequests.total - c.failedRequests.shown.length;
+    const text = [...c.failedRequests.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+    parts.push(`<strong>${failedRequestsLabel(c.failedRequests)}</strong>\n<pre>${xml(text)}</pre>`);
+  }
+  if (c.consoleErrors.total > 0) {
+    const more = c.consoleErrors.total - c.consoleErrors.shown.length;
+    const text = [...c.consoleErrors.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+    parts.push(`<strong>${consoleErrorsLabel(c.consoleErrors)}</strong>\n<pre>${xml(text)}</pre>`);
+  }
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total
+        ? `\n${asanaLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}`
+        : "";
+    parts.push(`<strong>${xml(stepsLabel(c.steps))}</strong>\n<pre>${xml(c.steps.shown.join("\n"))}</pre>${rest}`);
+  }
+  parts.push(c.links.map((l) => asanaLink(l.url, l.label)).join(" · "));
+  return { title: titleFor(ticket), body: `<body>${parts.join("\n\n")}</body>` };
+}
+
+/** What a report's own words may take of a task's description. */
+const ASANA_TEXT_MAX = 20_000;
+
+function asanaCell(v: Cell): string {
+  if (v.href) return asanaLink(v.href, v.text);
+  if (v.code) return `<code>${xml(v.text)}</code>`;
+  return xml(v.text);
+}
+
+/** A link, or its text alone for anything but a web link. */
+function asanaLink(href: string, text: string): string {
+  if (!/^https?:\/\//i.test(href)) return xml(text);
+  return `<a href="${xml(href)}">${xml(text)}</a>`;
+}
+
+/** Escaped for XML, without the characters XML 1.0 can't hold: control
+ *  characters, and half an emoji (a lone surrogate, which a cut can leave). */
+function xml(s: string): string {
+  return escapeHtml(
+    s
+      // eslint-disable-next-line no-control-regex -- these are exactly the control characters XML 1.0 forbids
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ""),
+  );
+}
+
+// Notion blocks
+
+/** One rich text item, as Notion's API takes it. */
+export interface NotionRichText {
+  type: "text";
+  text: { content: string; link?: { url: string } };
+  annotations?: { bold?: boolean; code?: boolean };
+}
+
+/** The block types `renderTicketNotion()` writes. */
+export type NotionBlock =
+  | { object: "block"; type: "paragraph"; paragraph: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "heading_3"; heading_3: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "quote"; quote: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "bulleted_list_item"; bulleted_list_item: { rich_text: NotionRichText[] } }
+  | { object: "block"; type: "code"; code: { rich_text: NotionRichText[]; language: "plain text" } }
+  | {
+      object: "block";
+      type: "image";
+      image: { type: "file_upload"; file_upload: { id: string } } | { type: "external"; external: { url: string } };
+    };
+
+export interface RenderedNotionTicket {
+  title: string;
+  /** The page's body, in order. A request takes 100 at most: send the rest after. */
+  blocks: NotionBlock[];
+}
+
+/** Notion's limits: characters in one rich text item and in a link, rich
+ *  text items in one block. https://developers.notion.com/reference/request-limits */
+const NOTION_TEXT_MAX = 2000;
+const NOTION_URL_MAX = 2000;
+const NOTION_RICH_TEXT_ITEMS = 100;
+/** What a report's own words may take of the page, as Asana's description. */
+const NOTION_WORDS_MAX = 20_000;
+
+/**
+ * The same ticket as Notion blocks, for a page's body. The screenshot (or
+ * the crop) is an image block: Notion's own copy when it went up first
+ * (`imageUpload`, a file upload's id), else the public link. Text is cut
+ * into rich text items Notion takes, links are web links only, and the
+ * details are a bulleted list.
+ */
+export function renderTicketNotion(
+  ticket: Ticket,
+  options: { uploaded?: UploadedFiles; imageUpload?: string } = {},
+): RenderedNotionTicket {
+  const c = contentOf(withUploaded(ticket, options.uploaded ?? {}));
+  const blocks: NotionBlock[] = [];
+  if (options.imageUpload) {
+    blocks.push({
+      object: "block",
+      type: "image",
+      image: { type: "file_upload", file_upload: { id: options.imageUpload } },
+    });
+  } else if (c.image && isWebUrl(c.image.url) && c.image.url.length <= NOTION_URL_MAX) {
+    blocks.push({ object: "block", type: "image", image: { type: "external", external: { url: c.image.url } } });
+  }
+  if (c.text) {
+    for (const p of truncate(c.text, NOTION_WORDS_MAX).split(/\n\s*\n/)) {
+      if (p.trim()) blocks.push(notionBlock("paragraph", notionText(p.trim())));
+    }
+  }
+  if (c.transcript) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Voice note")),
+      notionBlock("quote", notionText(truncate(c.transcript, NOTION_WORDS_MAX))),
+    );
+  } else if (c.audio) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Voice note")),
+      notionBlock("paragraph", [notionLink(c.audio, "Listen to the voice note")]),
+    );
+  }
+  if (c.video) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Screen recording")),
+      notionBlock("paragraph", [notionLink(c.video, "Watch the recording")]),
+    );
+  }
+  blocks.push(notionBlock("heading_3", notionText("Details")));
+  for (const [label, value] of c.details) {
+    const cellText = value.href
+      ? [notionLink(value.href, value.text)]
+      : notionText(value.text, value.code ? { code: true } : undefined);
+    const name: NotionRichText = { type: "text", text: { content: `${label}: ` }, annotations: { bold: true } };
+    blocks.push(notionBlock("bulleted_list_item", [name, ...cellText].slice(0, NOTION_RICH_TEXT_ITEMS)));
+  }
+  if (c.stack) blocks.push(notionBlock("heading_3", notionText(c.stack.label)), notionCode(c.stack.lines.join("\n")));
+  if (c.sentryEvent) {
+    blocks.push(
+      notionBlock("heading_3", notionText("Sentry event")),
+      notionCode(sentryEventLines(c.sentryEvent).join("\n")),
+    );
+  }
+  if (c.failedRequests.total > 0) {
+    const more = c.failedRequests.total - c.failedRequests.shown.length;
+    blocks.push(
+      notionBlock("heading_3", notionText(failedRequestsLabel(c.failedRequests))),
+      notionCode([...c.failedRequests.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
+    );
+  }
+  if (c.consoleErrors.total > 0) {
+    const more = c.consoleErrors.total - c.consoleErrors.shown.length;
+    blocks.push(
+      notionBlock("heading_3", notionText(consoleErrorsLabel(c.consoleErrors))),
+      notionCode([...c.consoleErrors.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n")),
+    );
+  }
+  if (c.steps.total > 0) {
+    blocks.push(notionBlock("heading_3", notionText(stepsLabel(c.steps))), notionCode(c.steps.shown.join("\n")));
+    if (c.steps.shown.length < c.steps.total) {
+      blocks.push(notionBlock("paragraph", [notionLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)]));
+    }
+  }
+  const footer: NotionRichText[] = [];
+  for (const l of c.links) {
+    if (footer.length > 0) footer.push({ type: "text", text: { content: " · " } });
+    footer.push(notionLink(l.url, l.label));
+  }
+  blocks.push(notionBlock("paragraph", footer));
+  return { title: notionClean(titleFor(ticket)), blocks };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut can leave): Notion refuses
+ *  both. */
+function notionClean(raw: string): string {
+  return (
+    raw
+      // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  );
+}
+
+/** At most `max` characters, never between the two halves of a surrogate pair. */
+function notionCut(s: string, max: number): string {
+  if (s.length <= max) return s;
+  return s.slice(0, /[\uD800-\uDBFF]/.test(s.charAt(max - 1)) ? max - 1 : max);
+}
+
+function notionBlock(
+  type: "paragraph" | "heading_3" | "quote" | "bulleted_list_item",
+  richText: NotionRichText[],
+): NotionBlock {
+  return { object: "block", type, [type]: { rich_text: richText } } as NotionBlock;
+}
+
+function notionCode(text: string): NotionBlock {
+  return { object: "block", type: "code", code: { rich_text: notionText(text), language: "plain text" } };
+}
+
+/** Text as rich text items of at most 2000 characters each, and at most 100
+ *  of them; what doesn't fit is cut. Characters Notion can't hold are dropped. */
+function notionText(raw: string, annotations?: NotionRichText["annotations"]): NotionRichText[] {
+  const s = notionClean(raw);
+  const items: NotionRichText[] = [];
+  let at = 0;
+  while (at < s.length && items.length < NOTION_RICH_TEXT_ITEMS) {
+    const content = notionCut(s.slice(at), NOTION_TEXT_MAX);
+    items.push({ type: "text", text: { content }, ...(annotations && { annotations }) });
+    at += content.length;
+  }
+  return items.length > 0 ? items : [{ type: "text", text: { content: "" } }];
+}
+
+/** A link, or its text alone for anything but a web link Notion will take. */
+function notionLink(href: string, text: string): NotionRichText {
+  const content = notionCut(notionClean(text), NOTION_TEXT_MAX);
+  if (!isWebUrl(href) || href.length > NOTION_URL_MAX) return { type: "text", text: { content } };
+  return { type: "text", text: { content, link: { url: href } } };
+}
+
+// monday.com updates
+
+/**
+ * The same ticket as the body of a monday.com update, the item's first
+ * comment: items have no description field. monday stores an update's body
+ * as HTML but documents no list of the tags it keeps, so this uses only the
+ * plainest (`p`, `br`, `strong`, `a`, `ul`, `li`): no table, no `img`, no
+ * `pre`. The files go to the update itself (`add_file_to_update`), at its
+ * bottom, so the files in `attached` are named as attached there in place
+ * of their public links; any other file keeps its link. Every value from the
+ * report is escaped, and links are web links only.
+ */
+export function renderTicketMonday(
+  ticket: Ticket,
+  options: { attached?: ReadonlyArray<keyof TicketFiles> } = {},
+): RenderedTicket {
+  const c = contentOf(ticket);
+  // The public links of the files the update holds: each is named, not linked.
+  const attached = new Set(
+    FILE_KEYS.filter((k) => options.attached?.includes(k)).flatMap((k) => ticket.links[k] ?? []),
+  );
+  const a = (href: string, text: string) =>
+    attached.has(href) ? `${escapeHtml(text)} (attached below)` : mondayLink(href, text);
+  const parts: string[] = [];
+  if (c.image) {
+    const shown = attached.has(c.image.url)
+      ? "attached below"
+      : mondayLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`);
+    parts.push(`<p><strong>${escapeHtml(c.image.alt)}:</strong> ${shown}</p>`);
+  }
+  if (c.text) parts.push(mondayParagraphs(truncate(c.text, MONDAY_TEXT_MAX)));
+  if (c.transcript)
+    parts.push(`<p><strong>Voice note</strong></p>\n${mondayParagraphs(truncate(c.transcript, MONDAY_TEXT_MAX))}`);
+  else if (c.audio) parts.push(`<p><strong>Voice note:</strong> ${a(c.audio, "Listen to the voice note")}</p>`);
+  if (c.video) parts.push(`<p><strong>Screen recording:</strong> ${a(c.video, "Watch the recording")}</p>`);
+  parts.push(
+    `<ul>${c.details.map(([k, v]) => `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? mondayLink(v.href, v.text) : escapeHtml(v.text)}</li>`).join("")}</ul>`,
+  );
+  // No `pre` here, so a stack, a Sentry event and the steps are lists too, a line each.
+  if (c.stack) parts.push(mondayList(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(mondayList("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(mondayList(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(mondayList(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total
+        ? `\n<p>${mondayLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>`
+        : "";
+    parts.push(`${mondayList(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(`<p>${c.links.map((l) => a(l.url, l.label)).join(" · ")}</p>`);
+  return { title: mondayClean(titleFor(ticket)), body: mondayClean(parts.join("\n")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut can leave). */
+function mondayClean(raw: string): string {
+  return (
+    raw
+      // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  );
+}
+
+/** What a report's own words may take of the update, as Asana's description. */
+const MONDAY_TEXT_MAX = 20_000;
+
+function mondayParagraphs(s: string): string {
+  return s
+    .split(/\n\s*\n/)
+    .filter((p) => p.trim())
+    .map((p) => `<p>${lines(p.trim())}</p>`)
+    .join("\n");
+}
+
+function mondayList(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const rows = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])];
+  return `<p><strong>${escapeHtml(label)}</strong></p>\n<ul>${rows.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function mondayLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+}
+
+// Basecamp rich text
+
+/**
+ * The same ticket as Basecamp rich text, for a to-do's `description`.
+ * Basecamp keeps a set of HTML tags
+ * (https://github.com/basecamp/bc3-api/blob/master/sections/rich_text.md)
+ * and drops the rest; this uses `div`, `br`, `strong`, `a`, `ul`, `li`,
+ * `blockquote` and `pre`, and `<bc-attachment>` for the screenshot once it
+ * is uploaded (`imageSgid`, its `attachable_sgid`), else a link to it. Every
+ * value from the report is escaped, and links are web links only.
+ */
+export function renderTicketBasecamp(ticket: Ticket, options: { imageSgid?: string } = {}): RenderedTicket {
+  const c = contentOf(ticket);
+  const parts: string[] = [];
+  if (options.imageSgid && c.image) {
+    parts.push(
+      `<bc-attachment sgid="${escapeHtml(options.imageSgid)}" caption="${escapeHtml(c.image.alt)}"></bc-attachment>`,
+    );
+  } else if (c.image) {
+    parts.push(`<div>${basecampLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`)}</div>`);
+  }
+  if (c.text) parts.push(basecampParagraphs(truncate(c.text, BASECAMP_TEXT_MAX)));
+  if (c.transcript) {
+    parts.push(
+      `<div><strong>Voice note</strong></div><blockquote>${lines(truncate(c.transcript, BASECAMP_TEXT_MAX))}</blockquote>`,
+    );
+  } else if (c.audio) {
+    parts.push(`<div><strong>Voice note:</strong> ${basecampLink(c.audio, "Listen to the voice note")}</div>`);
+  }
+  if (c.video)
+    parts.push(`<div><strong>Screen recording:</strong> ${basecampLink(c.video, "Watch the recording")}</div>`);
+  parts.push(
+    `<ul>${c.details
+      .map(
+        ([k, v]) =>
+          `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? basecampLink(v.href, v.text) : escapeHtml(v.text)}</li>`,
+      )
+      .join("")}</ul>`,
+  );
+  if (c.stack) parts.push(basecampPre(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(basecampPre("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(basecampPre(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(basecampPre(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total
+        ? `<div>${basecampLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</div>`
+        : "";
+    parts.push(`${basecampPre(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(`<div>${c.links.map((l) => basecampLink(l.url, l.label)).join(" · ")}</div>`);
+  return { title: basecampClean(titleFor(ticket)), body: basecampClean(parts.join("\n")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut at 72 or 20,000 characters
+ *  can leave), as monday.com's are. */
+const basecampClean = mondayClean;
+
+/** What a report's own words may take of a to-do's description. */
+const BASECAMP_TEXT_MAX = 20_000;
+
+function basecampParagraphs(s: string): string {
+  return s
+    .split(/\n\s*\n/)
+    .filter((p) => p.trim())
+    .map((p) => `<div>${lines(p.trim())}</div>`)
+    .join("<br>");
+}
+
+function basecampPre(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const text = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+  return `<div><strong>${escapeHtml(label)}</strong></div><pre>${escapeHtml(text)}</pre>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function basecampLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+}
+
+// Wrike HTML
+
+/**
+ * The same ticket as the HTML Wrike keeps in a task's `description`
+ * (https://developers.wrike.com/docs/special-syntax.md lists the tags a
+ * description takes: line breaks, headings, bold, italic, links, lists and
+ * tables; no paragraphs, `pre` or `blockquote`). So this uses only `br`,
+ * `h3`, `strong`, `em`, `a` (with `rel="nofollow"`, as Wrike asks for links
+ * out), `ul` and `li`; code and console output are escaped lines. Wrike
+ * shows only a task's own attachments as images, and the screenshot is
+ * attached once the task exists, so the description always links it too.
+ * Every value from the report is escaped, and links are web links only.
+ */
+export function renderTicketWrike(ticket: Ticket): RenderedTicket {
+  const c = contentOf(ticket);
+  const parts: string[] = [];
+  if (c.image)
+    parts.push(
+      `<strong>${escapeHtml(c.image.alt)}:</strong> ${wrikeLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`)}`,
+    );
+  if (c.text) parts.push(wrikeParagraphs(truncate(c.text, WRIKE_TEXT_MAX)));
+  if (c.transcript) {
+    parts.push(`<h3>Voice note</h3><em>${lines(truncate(c.transcript, WRIKE_TEXT_MAX))}</em>`);
+  } else if (c.audio) {
+    parts.push(`<strong>Voice note:</strong> ${wrikeLink(c.audio, "Listen to the voice note")}`);
+  }
+  if (c.video) parts.push(`<strong>Screen recording:</strong> ${wrikeLink(c.video, "Watch the recording")}`);
+  parts.push(
+    `<ul>${c.details
+      .map(
+        ([k, v]) =>
+          `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? wrikeLink(v.href, v.text) : escapeHtml(v.text)}</li>`,
+      )
+      .join("")}</ul>`,
+  );
+  // No `pre` here, so a stack, a Sentry event and the steps are lists too, a line each.
+  if (c.stack) parts.push(wrikeList(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(wrikeList("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(wrikeList(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(wrikeList(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total
+        ? `<br>${wrikeLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}`
+        : "";
+    parts.push(`${wrikeList(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(c.links.map((l) => wrikeLink(l.url, l.label)).join(" · "));
+  return { title: wrikeClean(titleFor(ticket)), body: wrikeClean(parts.join("<br><br>")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut at 72 or 20,000 characters
+ *  can leave), as monday.com's are. */
+const wrikeClean = mondayClean;
+
+/** What a report's own words may take of a task's description. */
+const WRIKE_TEXT_MAX = 20_000;
+
+function wrikeParagraphs(s: string): string {
+  return s
+    .split(/\n\s*\n/)
+    .filter((p) => p.trim())
+    .map((p) => lines(p.trim()))
+    .join("<br><br>");
+}
+
+function wrikeList(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const rows = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])];
+  return `<h3>${escapeHtml(label)}</h3><ul>${rows.map((r) => `<li>${lines(r)}</li>`).join("")}</ul>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function wrikeLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}" rel="nofollow">${escapeHtml(text)}</a>`;
+}
+
+// Teamwork HTML
+
+/**
+ * The same ticket as the HTML a Teamwork task's description is kept in
+ * (sent with `descriptionContentType: "HTML"`; Teamwork's editor writes and
+ * shows plain HTML: paragraphs, line breaks, headings, bold, italic, links,
+ * lists and preformatted text). This keeps to those: `p`, `br`, `h3`,
+ * `strong`, `em`, `a`, `ul`, `li` and `pre`; no tables or inline images.
+ * The screenshot is attached once the task exists, so the description links
+ * it too, which is what the task has if the upload fails. Every value from
+ * the report is escaped, and links are web links only.
+ */
+export function renderTicketTeamwork(ticket: Ticket): RenderedTicket {
+  const c = contentOf(ticket);
+  const parts: string[] = [];
+  if (c.image)
+    parts.push(
+      `<p><strong>${escapeHtml(c.image.alt)}:</strong> ${teamworkLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`)}</p>`,
+    );
+  if (c.text) parts.push(paragraphs(truncate(c.text, TEAMWORK_TEXT_MAX)));
+  if (c.transcript) {
+    parts.push(`<h3>Voice note</h3><p><em>${lines(truncate(c.transcript, TEAMWORK_TEXT_MAX))}</em></p>`);
+  } else if (c.audio) {
+    parts.push(`<p><strong>Voice note:</strong> ${teamworkLink(c.audio, "Listen to the voice note")}</p>`);
+  }
+  if (c.video) parts.push(`<p><strong>Screen recording:</strong> ${teamworkLink(c.video, "Watch the recording")}</p>`);
+  parts.push(
+    `<ul>${c.details
+      .map(
+        ([k, v]) =>
+          `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? teamworkLink(v.href, v.text) : escapeHtml(v.text)}</li>`,
+      )
+      .join("")}</ul>`,
+  );
+  if (c.stack) parts.push(teamworkPre(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(teamworkPre("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(teamworkPre(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(teamworkPre(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total
+        ? `<p>${teamworkLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>`
+        : "";
+    parts.push(`${teamworkPre(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(`<p>${c.links.map((l) => teamworkLink(l.url, l.label)).join(" · ")}</p>`);
+  return { title: teamworkClean(titleFor(ticket)), body: teamworkClean(parts.join("\n")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut at 72 or 20,000 characters
+ *  can leave), as monday.com's are. */
+const teamworkClean = mondayClean;
+
+/** What a report's own words may take of a task's description. */
+const TEAMWORK_TEXT_MAX = 20_000;
+
+function teamworkPre(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const text = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+  return `<h3>${escapeHtml(label)}</h3><pre>${escapeHtml(text)}</pre>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function teamworkLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(text)}</a>`;
+}
+
 // Slack blocks
 
 /** Block Kit's limits: characters in a header, in a section's text and in
@@ -902,7 +1503,9 @@ function slackBlocks(title: string, c: Content, dashboard: string): SlackBlock[]
 
   const context = (text: string) => blocks.push({ type: "context", elements: [mrkdwn(text)] });
   if (c.stack?.lines[0]) {
-    context(`*${escapeSlack(c.stack.label)}* · \`${slackCut(c.stack.lines[0].trim().replace(/`/g, "'"), SLACK_ERROR_PREVIEW_MAX)}\``);
+    context(
+      `*${escapeSlack(c.stack.label)}* · \`${slackCut(c.stack.lines[0].trim().replace(/`/g, "'"), SLACK_ERROR_PREVIEW_MAX)}\``,
+    );
   }
   if (c.sentryEvent) context(slackSentryEvent(c.sentryEvent));
   if (c.failedRequests.total > 0) context(slackFailedRequests(c.failedRequests));
@@ -1125,13 +1728,23 @@ function adaptiveCard(title: string, c: Content, dashboard: string, b: TeamsBudg
       ...teamsLines(c.transcript, b, dashboard, { isSubtle: true }),
     );
   } else if (c.audio) {
-    body.push(richText([run("Voice note ", { weight: "Bolder" }), linkRun("Listen to the voice note", c.audio)], "Medium"));
+    body.push(
+      richText([run("Voice note ", { weight: "Bolder" }), linkRun("Listen to the voice note", c.audio)], "Medium"),
+    );
   }
   if (c.video) {
-    body.push(richText([run("Screen recording ", { weight: "Bolder" }), linkRun("Watch the recording", c.video)], "Medium"));
+    body.push(
+      richText([run("Screen recording ", { weight: "Bolder" }), linkRun("Watch the recording", c.video)], "Medium"),
+    );
   }
   if (c.image && isWebUrl(c.image.url)) {
-    body.push({ type: "Image", url: c.image.url, altText: c.image.alt, size: "Auto", selectAction: openUrl(c.image.url) });
+    body.push({
+      type: "Image",
+      url: c.image.url,
+      altText: c.image.alt,
+      size: "Auto",
+      selectAction: openUrl(c.image.url),
+    });
   }
   c.details.slice(0, b.rows).forEach(([label, value], i) => {
     const text = cutEscaped(value.text, b.value, plain);
@@ -1257,7 +1870,8 @@ function discordEmbed(title: string, c: Content, t: Ticket): DiscordEmbed {
     const lines = sentryEventLines(c.sentryEvent);
     extras.push(discordCodeField("Sentry event", { shown: lines, total: lines.length }));
   }
-  if (c.failedRequests.total > 0) extras.push(discordCodeField(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.failedRequests.total > 0)
+    extras.push(discordCodeField(failedRequestsLabel(c.failedRequests), c.failedRequests));
   if (c.consoleErrors.total > 0) extras.push(discordCodeField(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
   const links = discordLinks(c.links);
   if (links) extras.push({ name: "Links", value: links });
@@ -1281,9 +1895,7 @@ function discordEmbed(title: string, c: Content, t: Ticket): DiscordEmbed {
     ...(description && { description }),
     color: t.kind === "feature" ? DISCORD_FEATURE_COLOR : DISCORD_BUG_COLOR,
     fields,
-    ...(c.image &&
-      isWebUrl(c.image.url) &&
-      c.image.url.length <= DISCORD_URL_MAX && { image: { url: c.image.url } }),
+    ...(c.image && isWebUrl(c.image.url) && c.image.url.length <= DISCORD_URL_MAX && { image: { url: c.image.url } }),
     footer,
     ...(isIsoDate(t.createdAt) && { timestamp: t.createdAt }),
   };

@@ -10,7 +10,7 @@ import {
   type IngestResult,
   type RasterImageMime,
 } from "@tellfix/server";
-import type { CapturedMetadata, ProjectKey, WidgetAccess } from "@tellfix/shared";
+import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, WidgetAccess } from "@tellfix/shared";
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
@@ -23,7 +23,13 @@ import { checkRateLimit, clientIp, createRateLimit, type RateCheck } from "../li
 import { checkReview, reportReviewLink, stripReviewToken, touchLink, widgetAccess } from "../lib/review-links.ts";
 import { runInBackground } from "../runtime/background.ts";
 import type { Storage } from "../storage/types.ts";
-import { IDEMPOTENCY_WINDOW_MS, type IdempotencyKey, type NewIssue, type ProjectRecord, type Store } from "../store/types.ts";
+import {
+  IDEMPOTENCY_WINDOW_MS,
+  type IdempotencyKey,
+  type NewIssue,
+  type ProjectRecord,
+  type Store,
+} from "../store/types.ts";
 import type { Transcriber } from "../transcription/index.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -108,10 +114,7 @@ export const ingest = new Hono<AppEnv>();
 // Public: called cross-origin from arbitrary customer sites, no cookies. The
 // per-project origin allowlist is enforced in the handler (not via CORS).
 // Retry-After is exposed so the widget can say when to try again after a 429.
-ingest.use(
-  "*",
-  cors({ origin: (origin) => origin ?? "*", credentials: false, exposeHeaders: ["Retry-After"] }),
-);
+ingest.use("*", cors({ origin: (origin) => origin ?? "*", credentials: false, exposeHeaders: ["Retry-After"] }));
 
 const accessSchema = z.object({
   projectKey: z.string().max(200),
@@ -168,33 +171,100 @@ ingest.post(
   // The question is a project key and a token: a few hundred bytes.
   bodyLimit({ maxSize: 4096, onError: (c) => c.json({ error: "Body too large" }, 413) }),
   async (c) => {
-  c.header("Cache-Control", "no-store");
-  // No known IP (no proxy header) is everyone at once: it skips the limit.
-  const ip = clientIp(c);
-  if (ip !== "unknown" && accessLimit.limited(ip, Date.now())) {
-    c.header("Retry-After", "60");
-    return c.json({ error: "Too many requests" }, 429);
-  }
-  const raw: unknown = await c.req.text().then(JSON.parse).catch(() => null);
-  const parsed = accessSchema.safeParse(raw);
-  if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
-  const { store } = c.get("deps");
-  const project = parsed.data.projectKey.startsWith("pk_")
-    ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
-    : null;
-  if (!project) return c.json({ error: "Unknown project key" }, 401);
-  const now = new Date();
-  const originHeader = c.req.header("origin");
-  // Kept for the dashboard's "Verify install" panel, at most once a minute
-  // per project and outcome, and after the response: never on the page's
-  // load path.
-  const allowed = originAllowed(project, originHeader);
-  runInBackground(c, recordProjectInstallSignal(store, project, originHeader, allowed ? "ok" : "origin_blocked", now));
-  if (!allowed) return c.json({ error: "Origin not allowed" }, 403);
+    c.header("Cache-Control", "no-store");
+    // No known IP (no proxy header) is everyone at once: it skips the limit.
+    const ip = clientIp(c);
+    if (ip !== "unknown" && accessLimit.limited(ip, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests" }, 429);
+    }
+    const raw: unknown = await c.req
+      .text()
+      .then(JSON.parse)
+      .catch(() => null);
+    const parsed = accessSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    const { store } = c.get("deps");
+    const project = parsed.data.projectKey.startsWith("pk_")
+      ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
+      : null;
+    if (!project) return c.json({ error: "Unknown project key" }, 401);
+    const now = new Date();
+    const originHeader = c.req.header("origin");
+    // Kept for the dashboard's "Verify install" panel, at most once a minute
+    // per project and outcome, and after the response: never on the page's
+    // load path.
+    const allowed = originAllowed(project, originHeader);
+    runInBackground(
+      c,
+      recordProjectInstallSignal(store, project, originHeader, allowed ? "ok" : "origin_blocked", now),
+    );
+    if (!allowed) return c.json({ error: "Origin not allowed" }, 403);
 
-  const review = await checkReview(store, project, parsed.data.reviewToken, now);
-  if (review.link) await touchLink(store, review.link, now);
-  return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
+    const review = await checkReview(store, project, parsed.data.reviewToken, now);
+    if (review.link) await touchLink(store, review.link, now);
+    return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
+  },
+);
+
+/** The most report ids one fixed check asks about; the widget keeps no more. */
+export const FIXED_QUERY_MAX = 20;
+
+const fixedSchema = z.object({
+  projectKey: z.string().max(200),
+  ids: z.array(z.string().min(1).max(100)).max(FIXED_QUERY_MAX),
+});
+
+const fixedLimit = createRateLimit(ACCESS_PER_IP_PER_MINUTE, 60_000);
+
+/**
+ * The widget, on load, asking which of the bug reports its browser sent have
+ * been fixed since, for its "Fixed since you reported it" notice. It asks by
+ * the ids `/ingest` answered with, which only that browser has, and hears
+ * nothing but which of them are resolved: never a report's contents, and
+ * nothing at all unless the project shows the notice. JSON sent as
+ * text/plain, as `/access` is, so there is no preflight.
+ */
+ingest.post(
+  "/fixed",
+  // The question is a project key and at most twenty ids.
+  bodyLimit({ maxSize: 8192, onError: (c) => c.json({ error: "Body too large" }, 413) }),
+  async (c) => {
+    c.header("Cache-Control", "no-store");
+    const ip = clientIp(c);
+    if (ip !== "unknown" && fixedLimit.limited(ip, Date.now())) {
+      c.header("Retry-After", "60");
+      return c.json({ error: "Too many requests" }, 429);
+    }
+    const raw: unknown = await c.req
+      .text()
+      .then(JSON.parse)
+      .catch(() => null);
+    const parsed = fixedSchema.safeParse(raw);
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    const { store } = c.get("deps");
+    const project = parsed.data.projectKey.startsWith("pk_")
+      ? await store.projects.getByKey(parsed.data.projectKey as ProjectKey)
+      : null;
+    if (!project) return c.json({ error: "Unknown project key" }, 401);
+    if (!originAllowed(project, c.req.header("origin"))) return c.json({ error: "Origin not allowed" }, 403);
+
+    const ids = [...new Set(parsed.data.ids)];
+    // Off: the browser can stop asking about these, rather than ask on
+    // every page view for good. The notice follows reports sent while it is on.
+    if (!project.showFixedNotice) return c.json<FixedReportsAnswer>({ fixed: [], forget: ids, message: null });
+    const answer: FixedReportsAnswer = { fixed: [], forget: [], message: project.resolutionMessage };
+    const found = new Map((await store.issues.getMany(ids)).map((issue) => [issue.id, issue]));
+    for (const id of ids) {
+      const issue = found.get(id);
+      // Feature requests are answered by their Feature, not one by one.
+      if (!issue || issue.projectId !== project.id || issue.kind === "feature" || issue.status === "closed") {
+        answer.forget.push(id);
+      } else if (issue.status === "resolved") {
+        answer.fixed.push(id);
+      }
+    }
+    return c.json(answer);
   },
 );
 
@@ -561,10 +631,7 @@ function uploadSet(storage: Storage) {
 /** 429, with when to try again in `Retry-After` and in the body. */
 function tooMany(c: Context<AppEnv>, check: RateCheck & { limited: true }): Response {
   c.header("Retry-After", String(check.retryAfterSeconds));
-  return c.json(
-    { error: "Too many reports. Try again later.", retryAfter: check.retryAfterSeconds },
-    429,
-  );
+  return c.json({ error: "Too many reports. Try again later.", retryAfter: check.retryAfterSeconds }, 429);
 }
 
 /** Transcribes one recording and records the outcome. Never throws, and gives
@@ -585,11 +652,9 @@ async function transcribeAndStore(
     await store.issues.setTranscript(issueId, kind, { status: "done", text });
   } catch (err) {
     console.error(`[ingest] ${kind} transcription failed for issue ${issueId}:`, err);
-    await store.issues
-      .setTranscript(issueId, kind, { status: "failed" })
-      .catch((dbErr: unknown) => {
-        console.error(`[ingest] failed to mark transcription failed for ${issueId}:`, dbErr);
-      });
+    await store.issues.setTranscript(issueId, kind, { status: "failed" }).catch((dbErr: unknown) => {
+      console.error(`[ingest] failed to mark transcription failed for ${issueId}:`, dbErr);
+    });
   }
 }
 

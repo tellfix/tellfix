@@ -26,7 +26,10 @@ const issue: Issue = {
 
 describe("issueText", () => {
   it("says which review link a report came through", () => {
-    const text = issueText({ ...issue, metadata: { ...issue.metadata, reviewLink: { id: "l1", name: "Dana at Client" } } }, "https://app.test/i");
+    const text = issueText(
+      { ...issue, metadata: { ...issue.metadata, reviewLink: { id: "l1", name: "Dana at Client" } } },
+      "https://app.test/i",
+    );
     expect(text).toMatch(/^Review link: +Dana at Client$/m);
     expect(issueText(issue, "https://app.test/i")).not.toContain("Review link");
   });

@@ -2,12 +2,7 @@ import { useEffect, useState } from "react";
 import type { ApiToken, CreatedApiToken } from "@tellfix/shared";
 
 import { CopyButton } from "../components/CopyButton";
-import {
-  SettingsListCard,
-  SettingsPage,
-  SettingsSection,
-  StandaloneSettingsShell,
-} from "../components/SettingsLayout";
+import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -64,7 +59,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
           disabled={busy}
           aria-label="Expires"
           align="end"
-          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36"
+          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36"
           options={EXPIRY_OPTIONS}
         />
         <Button type="submit" disabled={busy || !name.trim()}>

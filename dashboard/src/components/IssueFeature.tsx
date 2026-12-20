@@ -8,7 +8,7 @@ import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
 const selectClass =
-  "h-8 min-w-0 max-w-72 rounded-md border border-interactive px-2 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-8 min-w-0 max-w-72 rounded-md border border-interactive px-2 text-xs text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 /** Which feature a feature request counts toward, and the way to change it. */
 export function IssueFeature({
@@ -69,7 +69,10 @@ export function IssueFeature({
         ]}
       />
       {current ? (
-        <Link to={`/projects/${projectId}/features/${current.id}`} className="text-emphasis underline underline-offset-4">
+        <Link
+          to={`/projects/${projectId}/features/${current.id}`}
+          className="text-emphasis underline underline-offset-4"
+        >
           Open feature
         </Link>
       ) : (

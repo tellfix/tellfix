@@ -13,7 +13,9 @@ describe("verifyGithubSignature", () => {
   });
 
   it("accepts upper-case hex", async () => {
-    expect(await verifyGithubSignature(body, sign(secret, body).toUpperCase().replace("SHA256=", "sha256="), secret)).toBe(true);
+    expect(
+      await verifyGithubSignature(body, sign(secret, body).toUpperCase().replace("SHA256=", "sha256="), secret),
+    ).toBe(true);
   });
 
   it("rejects a wrong secret, a tampered body, and a missing or malformed header", async () => {

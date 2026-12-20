@@ -58,8 +58,28 @@ const BUNDLED: readonly { dep: string; name: string }[] = [
   { dep: "esbuild", name: "esbuild" },
 ];
 
-const REACT_ENTRIES = ["src/main.tsx", "src/main.jsx", "src/index.tsx", "src/index.jsx", "src/main.ts", "src/main.js", "src/index.ts", "src/index.js"];
-const ENTRIES = ["src/main.ts", "src/main.js", "src/index.ts", "src/index.js", "src/main.tsx", "src/main.jsx", "main.ts", "main.js", "index.ts", "index.js"];
+const REACT_ENTRIES = [
+  "src/main.tsx",
+  "src/main.jsx",
+  "src/index.tsx",
+  "src/index.jsx",
+  "src/main.ts",
+  "src/main.js",
+  "src/index.ts",
+  "src/index.js",
+];
+const ENTRIES = [
+  "src/main.ts",
+  "src/main.js",
+  "src/index.ts",
+  "src/index.js",
+  "src/main.tsx",
+  "src/main.jsx",
+  "main.ts",
+  "main.js",
+  "index.ts",
+  "index.js",
+];
 const EXTENSIONS = ["tsx", "jsx", "ts", "js"];
 
 const LOCKFILES: readonly [string, PackageManager][] = [
@@ -126,17 +146,30 @@ async function reactEntry(io: Io, cwd: string): Promise<string | null> {
 async function next(io: Io, cwd: string): Promise<Setup> {
   const name = "Next.js";
   for (const base of ["app", "src/app"]) {
-    const layout = await first(io, cwd, EXTENSIONS.map((ext) => `${base}/layout.${ext}`));
+    const layout = await first(
+      io,
+      cwd,
+      EXTENSIONS.map((ext) => `${base}/layout.${ext}`),
+    );
     if (layout) return { kind: "next-app", name: `${name} (App Router)`, file: layout };
   }
   for (const base of ["pages", "src/pages"]) {
-    const app = await first(io, cwd, EXTENSIONS.map((ext) => `${base}/_app.${ext}`));
+    const app = await first(
+      io,
+      cwd,
+      EXTENSIONS.map((ext) => `${base}/_app.${ext}`),
+    );
     if (app) return { kind: "next-pages", name: `${name} (Pages Router)`, file: app, typescript: /\.tsx?$/.test(app) };
   }
   const typescript = await io.files.exists(io.join(cwd, "tsconfig.json"));
   for (const base of ["pages", "src/pages"]) {
     if (await io.files.exists(io.join(cwd, base))) {
-      return { kind: "next-pages", name: `${name} (Pages Router)`, file: `${base}/_app.${typescript ? "tsx" : "jsx"}`, typescript };
+      return {
+        kind: "next-pages",
+        name: `${name} (Pages Router)`,
+        file: `${base}/_app.${typescript ? "tsx" : "jsx"}`,
+        typescript,
+      };
     }
   }
   return { kind: "manual", name, snippet: "component", guide: `${GUIDES}/nextjs` };

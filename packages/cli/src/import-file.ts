@@ -1,11 +1,4 @@
-import type {
-  ImportField,
-  ImportItem,
-  IssueCloseReason,
-  IssueKind,
-  IssuePriority,
-  IssueStatus,
-} from "@tellfix/shared";
+import type { ImportField, ImportItem, IssueCloseReason, IssueKind, IssuePriority, IssueStatus } from "@tellfix/shared";
 
 // Reading an export from another tool into the items `issue import` sends.
 // Pure: text in, items out, so every mapping is tested without a server.
@@ -121,12 +114,32 @@ const COMMON: Record<Target, readonly string[]> = {
   status: ["status", "state", "column", "stage", "taskstatus", "issuestatus"],
   priority: ["priority", "severity", "importance", "prioritylevel"],
   pageUrl: ["pageurl", "url", "websiteurl", "siteurl", "page", "pagelink", "website", "pageaddress"],
-  reporterName: ["reportername", "requestername", "requester", "reporter", "reportedby", "createdby", "author", "submittedby", "username"],
+  reporterName: [
+    "reportername",
+    "requestername",
+    "requester",
+    "reporter",
+    "reportedby",
+    "createdby",
+    "author",
+    "submittedby",
+    "username",
+  ],
   reporterEmail: ["reporteremail", "requesteremail", "email", "authoremail", "useremail", "createdbyemail"],
   createdAt: ["createdat", "created", "datecreated", "createddate", "reportedat", "submittedat", "date", "createdon"],
   screenshotUrl: ["screenshot", "screenshoturl", "screenshotlink", "image", "imageurl"],
   attachmentUrls: ["attachments", "attachment", "attachmenturls", "files", "fileurls"],
-  sourceUrl: ["issueurl", "taskurl", "link", "permalink", "bugherdurl", "markerurl", "markeriourl", "adminurl", "viewurl"],
+  sourceUrl: [
+    "issueurl",
+    "taskurl",
+    "link",
+    "permalink",
+    "bugherdurl",
+    "markerurl",
+    "markeriourl",
+    "adminurl",
+    "viewurl",
+  ],
   browser: ["browser", "browsername", "useragent", "browserversion"],
   os: ["os", "operatingsystem", "platform"],
 };
@@ -168,8 +181,12 @@ function mapColumns(headers: readonly string[], format: ImportFormat): Map<Targe
 /** Whose export a CSV is, from its columns: null when it can't tell. */
 export function detectCsv(headers: readonly string[]): "bugherd" | "markerio" | null {
   const keys = new Set(headers.map(key));
-  const bugherd = ["localtaskid", "requester", "requesteremail", "bugherdurl", "site"].filter((k) => keys.has(k)).length;
-  const marker = ["issueid", "websiteurl", "reportername", "markerurl", "markeriourl", "issueurl"].filter((k) => keys.has(k)).length;
+  const bugherd = ["localtaskid", "requester", "requesteremail", "bugherdurl", "site"].filter((k) =>
+    keys.has(k),
+  ).length;
+  const marker = ["issueid", "websiteurl", "reportername", "markerurl", "markeriourl", "issueurl"].filter((k) =>
+    keys.has(k),
+  ).length;
   if (bugherd > marker) return "bugherd";
   if (marker > bugherd) return "markerio";
   return null;
@@ -181,7 +198,11 @@ const STATUS_WORDS: ReadonlyArray<[IssueStatus, IssueCloseReason | null, readonl
   ["new", null, ["new", "backlog", "feedback", "triage", "inbox", "untriaged", "unassigned", "pending"]],
   ["open", null, ["open", "todo", "reopened", "accepted", "confirmed", "assigned", "ready"]],
   ["in_progress", null, ["inprogress", "doing", "started", "inreview", "review", "qa", "testing", "working"]],
-  ["resolved", null, ["done", "resolved", "fixed", "complete", "completed", "closed", "archived", "shipped", "released", "verified"]],
+  [
+    "resolved",
+    null,
+    ["done", "resolved", "fixed", "complete", "completed", "closed", "archived", "shipped", "released", "verified"],
+  ],
   ["closed", "wont_fix", ["wontfix", "wontdo", "rejected", "declined", "invalid"]],
   ["closed", "duplicate", ["duplicate", "dupe"]],
   ["closed", "not_reproducible", ["notreproducible", "cannotreproduce", "cantreproduce", "worksforme"]],
@@ -214,7 +235,16 @@ export function priorityFrom(word: string): IssuePriority | null {
   return PRIORITY_WORDS.find(([, words]) => words.includes(k))?.[0] ?? null;
 }
 
-const FEATURE_WORDS = ["feature", "featurerequest", "suggestion", "improvement", "idea", "enhancement", "request", "wish"];
+const FEATURE_WORDS = [
+  "feature",
+  "featurerequest",
+  "suggestion",
+  "improvement",
+  "idea",
+  "enhancement",
+  "request",
+  "wish",
+];
 
 export function kindFrom(word: string): IssueKind {
   return FEATURE_WORDS.includes(key(word)) ? "feature" : "bug";
@@ -228,7 +258,9 @@ export function dateFrom(value: string): string | null {
   if (v === "") return null;
   if (!/^\d{4}-\d{2}-\d{2}/.test(v)) return null;
   const zoneless = /^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?$/.test(v);
-  const at = Date.parse(zoneless ? `${v.replace(" ", "T")}${v.length > 10 ? "Z" : ""}` : v.replace(" UTC", "Z").replace(" ", "T"));
+  const at = Date.parse(
+    zoneless ? `${v.replace(" ", "T")}${v.length > 10 ? "Z" : ""}` : v.replace(" UTC", "Z").replace(" ", "T"),
+  );
   return Number.isNaN(at) ? null : new Date(at).toISOString();
 }
 
@@ -342,7 +374,8 @@ function jsonItems(text: string, fallbackSource: string | undefined): ParsedFile
   } catch (error) {
     throw new ImportFileError(`Not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const top = typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
+  const top =
+    typeof data === "object" && data !== null && !Array.isArray(data) ? (data as Record<string, unknown>) : null;
   const list = Array.isArray(data) ? data : top?.items;
   if (!Array.isArray(list)) {
     throw new ImportFileError('Expected { "source": "...", "items": [ ... ] } or an array of items.');
@@ -393,7 +426,9 @@ export function parseImportFile(
   if (!headers) throw new ImportFileError("The file is empty.");
   const csvFormat = format ?? detectCsv(headers);
   if (!csvFormat) {
-    throw new ImportFileError("Can't tell whose export this CSV is: pass --from bugherd, --from markerio, or --from csv --source <name>.");
+    throw new ImportFileError(
+      "Can't tell whose export this CSV is: pass --from bugherd, --from markerio, or --from csv --source <name>.",
+    );
   }
   if (csvFormat === "csv" && !opts.source) {
     throw new ImportFileError("A CSV from another tool needs --source <name>, such as --source jira.");

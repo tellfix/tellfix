@@ -6,7 +6,7 @@ import type { IssueKind, Recording } from "@tellfix/core";
 type Step =
   | { name: "idle" }
   | { name: "choosing" }
-  | { name: "marking" }
+  | { name: "marking"; fromComposing?: boolean }
   | { name: "recording"; recording: Recording }
   /** Stop was pressed: the recorder is handing over the session and the
    *  last frame, which can take seconds on a big page. */
@@ -45,6 +45,8 @@ export type FlowAction =
   | { type: "open" }
   /** Start marking up a screenshot. */
   | { type: "mark" }
+  /** Cancel re-editing a bug screenshot's markup: back to Composer. */
+  | { type: "cancelMark" }
   /** The marks are done: on to the form. */
   | { type: "marked" }
   /** Start a feature request. */
@@ -72,8 +74,7 @@ export const initialFlow = (open: boolean): Flow => ({
 
 /** Whether a new report may start: a host's `start()` must not restart one
  *  under way. */
-export const canStart = (flow: Flow): boolean =>
-  flow.step.name === "idle" || flow.step.name === "choosing";
+export const canStart = (flow: Flow): boolean => flow.step.name === "idle" || flow.step.name === "choosing";
 
 /** The form a report is written in, kept mounted (hidden) through the steps
  *  that come back to it, so what the user typed or said survives them. */
@@ -82,6 +83,7 @@ export function formMounted(flow: Flow): boolean {
   if (step.name === "submitting") return true;
   if (step.name === "error") return step.retry;
   if (flow.kind === "feature") return step.name === "requesting" || step.name === "marking";
+  if (step.name === "marking" && step.fromComposing) return true;
   return step.name === form(flow).name;
 }
 
@@ -105,7 +107,10 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
     case "open":
       return step.name === "idle" ? to({ name: "choosing" }) : flow;
     case "mark":
+      if (step.name === "composing") return to({ name: "marking", fromComposing: true });
       return canStart(flow) || step.name === "requesting" ? to({ name: "marking" }) : flow;
+    case "cancelMark":
+      return step.name === "marking" && step.fromComposing ? to({ name: "composing" }) : flow;
     case "marked":
       return step.name === "marking" ? to(form(flow)) : flow;
     case "feature":
@@ -119,9 +124,7 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
     case "record":
       return canStart(flow) ? to({ name: "recording", recording: action.recording }, "bug") : flow;
     case "stop":
-      return step.name === "recording" && step.recording === action.recording
-        ? to({ name: "stopping" })
-        : flow;
+      return step.name === "recording" && step.recording === action.recording ? to({ name: "stopping" }) : flow;
     case "stopped":
       return step.name === "stopping" ? to({ name: "composing" }) : flow;
     case "submit":

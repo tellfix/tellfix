@@ -62,6 +62,14 @@ accounts let past the paywall without a subscription).
 | Shortcut destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | ClickUp destinations | `CLICKUP_CLIENT_ID`, `CLICKUP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Zendesk destinations | `ZENDESK_CLIENT_ID`, `ZENDESK_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Intercom destinations | `INTERCOM_CLIENT_ID`, `INTERCOM_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
+| Monday.com destinations | `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET`, `MONDAY_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Basecamp destinations | `BASECAMP_CLIENT_ID`, `BASECAMP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Wrike destinations | `WRIKE_CLIENT_ID`, `WRIKE_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Teamwork destinations | `TEAMWORK_CLIENT_ID`, `TEAMWORK_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -249,6 +257,536 @@ the API). Development uses it for the local fake:
 `TRELLO_CLIENT_SECRET=fake-trello-secret`. Its "Revoke access" page is at
 `http://localhost:8786/apps`, and `FAKE_TRELLO_TOKEN_TTL=30` makes every call
 refresh the token first.
+
+## Asana
+
+A Team connects Asana by approving your Asana app (Settings → Destinations →
+Connect Asana), and each project then files every new report as a task in the
+project it picks, optionally in a section (and feature requests in another),
+with the screenshot uploaded as an attachment and shown in the task's
+description. Tellfix asks only for granular scopes, never Full permissions:
+`tasks:read`, `tasks:write`, `attachments:write`, `workspaces:read`,
+`projects:read`, `users:read`, `webhooks:read`, `webhooks:write` and
+`webhooks:delete`, and signs in with PKCE. Asana's access tokens last an hour:
+Tellfix keeps the access and refresh tokens sealed together with
+`INTEGRATIONS_ENCRYPTION_KEY` (above) and refreshes them when they run out.
+Without `ASANA_CLIENT_ID` and `ASANA_CLIENT_SECRET` the dashboard says Asana
+isn't set up. When Asana rejects the token or the refresh (the app was
+revoked), deliveries stop and the dashboard asks to connect again.
+
+To set it up:
+
+1. At <https://app.asana.com/0/my-apps>, create an app. Under **OAuth**, add
+   the redirect URL `<PUBLIC_API_URL>/api/integrations/asana/callback`, and
+   pick the scopes above in its permission scopes.
+2. Set `ASANA_CLIENT_ID` and `ASANA_CLIENT_SECRET` on the backend to the app's
+   client id and secret, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on: resolving or closing a report marks its task complete, and
+reopening it marks the task incomplete. Marking the task complete resolves the
+report; marking it incomplete reopens it. Saving the destination adds one
+webhook to the Asana project (for tasks whose `completed` changed), sent to
+`<publicUrl>/webhooks/asana/<connection id>/<project id>/<key>`, so
+`publicUrl` must be reachable from Asana over HTTPS. Asana checks the address
+with a handshake (`X-Hook-Secret`, which Tellfix echoes back and keeps sealed)
+and signs every event with it (`X-Hook-Signature`, an HMAC-SHA256 of the
+body). It also sends a heartbeat (an empty list of events) every 8 hours, and
+deletes a webhook whose address has failed for 24 hours; save the destination
+again to add a new one. Turning sync off, changing or removing the
+destination, deleting the project or disconnecting Asana deletes the webhook;
+one Tellfix could not delete is answered `410 Gone`, and Asana deletes it.
+
+`ASANA_URL` points the backend at another Asana (default
+`https://app.asana.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:asana`, then
+`ASANA_URL=http://localhost:8802`, `ASANA_CLIENT_ID=fake-asana-client` and
+`ASANA_CLIENT_SECRET=fake-asana-secret`. Its "Revoke access" page is at
+`http://localhost:8802/apps`, and `FAKE_ASANA_TOKEN_TTL=30` makes every call
+refresh the token first.
+
+## Zendesk
+
+A Team connects a Zendesk account by typing its address and allowing your
+Zendesk OAuth client on that account's own sign-in (Settings → Destinations →
+Connect Zendesk), and each project then files every new report as a ticket,
+assigned to the group it picks (or Zendesk's default) and tagged `tellfix`
+plus any tags it adds. The report goes in as an internal note in HTML, with
+the screenshot, the highlighted region and any recording uploaded and
+attached. The person who connected Zendesk is the requester, never the
+person the site says sent the report: nothing proves who that is (a visitor
+can call `Tellfix.identify()` with anyone's email), and Zendesk would add
+them as an end user and email them. Who the site said sent it is in the
+note. Tellfix asks for the `read` and `write` scopes and signs in with
+PKCE. Zendesk's tokens don't expire: Tellfix keeps the token sealed with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). Without `ZENDESK_CLIENT_ID` and
+`ZENDESK_CLIENT_SECRET` the dashboard says Zendesk isn't set up. When Zendesk
+rejects the token (the client was revoked in the account), deliveries stop
+and the dashboard asks to connect again.
+
+An OAuth client that other companies' Zendesk accounts sign in to has to be a
+**global** OAuth client, which Zendesk grants to Marketplace developers:
+
+1. Get a Zendesk developer account (a sponsored `d3v-` subdomain) through
+   the Zendesk Marketplace developer programme.
+2. In that account, open Admin Center → Apps and integrations → APIs → OAuth
+   Clients and add a client. Its **Identifier** must start with `zdg-` (for
+   example `zdg-tellfix`), its kind **Confidential**, and its redirect URL
+   `<PUBLIC_API_URL>/api/integrations/zendesk/callback`.
+3. Request global OAuth for it in the Zendesk Marketplace portal
+   (apps.zendesk.com). Until Zendesk approves it, only the developer account
+   itself can connect.
+4. Set `ZENDESK_CLIENT_ID` to the identifier and `ZENDESK_CLIENT_SECRET` to
+   the client's secret on the backend, and deploy.
+
+Status syncs both ways while "Solve tickets and resolve reports together" is
+on: resolving or closing a report solves its ticket (assigning it to the
+person who connected Zendesk when nobody is, since Zendesk won't solve an
+unassigned ticket), and reopening the report opens the ticket again. A ticket
+being solved or closed resolves the report; one reopened (new, open, pending
+or on hold) reopens it. A closed ticket can't change in Zendesk any more, so
+it stays closed. Saving the destination with sync on makes a webhook and a
+trigger in the account, which takes a Zendesk admin's sign-in (an agent's
+saves the destination without sync): the trigger fires when the status of a
+ticket tagged `tellfix` changes, and calls
+`<publicUrl>/webhooks/zendesk/<connection id>/<project id>` with the ticket's
+id. Zendesk signs each call (`X-Zendesk-Webhook-Signature`, over the
+timestamp and the body) with the webhook's own secret, which Tellfix keeps
+sealed in the destination; a call more than ten minutes old is refused, and
+one from an older webhook of the project (`X-Zendesk-Webhook-Id`) is taken
+and dropped. Tellfix reads the ticket from Zendesk before it changes the
+report. The webhook and trigger are removed when sync is turned off, the
+destination is removed, its project is deleted, or Zendesk is disconnected,
+each on its own, so one Zendesk refuses doesn't keep the rest. Connecting
+Zendesk again checks each syncing destination's webhook and trigger, and
+makes them again if an admin removed or turned them off meanwhile.
+
+`ZENDESK_URL` points the backend at another Zendesk for every account
+(default `https://<subdomain>.zendesk.com`). Development uses it for the
+local fake: `pnpm -F @tellfix/backend fake:zendesk`, then
+`ZENDESK_URL=http://localhost:8784`, `ZENDESK_CLIENT_ID=zdg-fake-client` and
+`ZENDESK_CLIENT_SECRET=fake-zendesk-secret`. Its "Revoke access" page is at
+`http://localhost:8784/admin/oauth`.
+
+## Intercom
+
+A Team connects an Intercom workspace by installing your Intercom app
+(Settings → Destinations → Connect Intercom), and each project then files
+every new report as a conversation, as though its sender had written in:
+the first message is what they typed (or said), from a new lead with the
+name the site passed `Tellfix.identify()`. It is never matched to a contact
+the workspace already has: nothing proves who a report is from (a visitor
+can call `identify()` with anyone's email), and a report mustn't read as a
+known customer's message. For the same reason the lead gets the reporter's
+email, so Intercom's auto-replies and a teammate's answer reach them, only
+while the project sends reporter emails (a receipt or a resolution email,
+Settings → General → Notifications), where a project already accepts
+emailing that address. Otherwise teammates still see the email in the note
+below, and nothing is sent to it.
+The whole report (the page, the browser,
+console errors, failed requests and links) follows as an internal note from
+the teammate who connected Intercom, with the screenshot and the highlighted
+region attached from their public links, so only teammates see it. The
+conversation is then assigned to the team inbox the project picks, if any.
+Intercom's tokens don't expire: Tellfix keeps the token sealed with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). Without `INTERCOM_CLIENT_ID` and
+`INTERCOM_CLIENT_SECRET` the dashboard says Intercom isn't set up. When
+Intercom rejects the token (the app was uninstalled), deliveries stop and the
+dashboard asks to connect again. Only workspaces hosted in Intercom's US
+region are supported: EU and Australian workspaces have their own API
+address.
+
+To set it up:
+
+1. In the Intercom Developer Hub (<https://app.intercom.com/a/apps/_/developer-hub>),
+   create an app in your developer workspace.
+2. Under **Authentication**, turn on OAuth and add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/intercom/callback`. Under its
+   permissions, tick **Read and list users and companies**, **Write users and
+   companies**, **Read conversations**, **Write conversations** and **Read
+   admins** (Tellfix reads the teammate who connected, and the teams).
+3. Under **Webhooks**, set the endpoint URL to `<PUBLIC_API_URL>/webhooks/intercom`
+   and subscribe to `conversation.admin.closed`, `conversation.admin.opened`
+   and `conversation.user.replied`.
+4. Copy the **Client ID** and **Client secret** from Basic information into
+   `INTERCOM_CLIENT_ID` and `INTERCOM_CLIENT_SECRET` on the backend, and
+   deploy. Other workspaces can install the app once it is listed (or
+   shared) in the Intercom App Store.
+
+Status syncs both ways while "Close conversations and resolve reports
+together" is on: resolving or closing a report closes its conversation, as the
+teammate who connected Intercom, and reopening the report opens it again. A
+teammate closing the conversation resolves the report, and reopening it, or
+the customer replying (which reopens it), opens the report again; snoozed
+counts as still to do. Intercom sends every workspace's events to the one
+webhook address, signed with your client secret (`X-Hub-Signature`), and
+Tellfix reads the conversation from Intercom before it changes the report, so
+there is nothing to make or remove per destination. Intercom signs no
+timestamp, so a notification whose own `created_at` is over an hour old is
+dropped as a replay.
+
+`INTERCOM_URL` points the backend at another Intercom (default
+`https://app.intercom.com` for the install and `https://api.intercom.io` for
+the API). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:intercom`, then
+`INTERCOM_URL=http://localhost:8785`, `INTERCOM_CLIENT_ID=fake-intercom-client`
+and `INTERCOM_CLIENT_SECRET=fake-intercom-secret`. Its "Uninstall" page is at
+`http://localhost:8785/apps`.
+
+## Notion
+
+A Team connects Notion by approving your public integration (Settings →
+Destinations → Connect Notion) and sharing a database with it on Notion's
+screen. Each project then picks a database and maps its properties: the title
+(required), optionally a status, select or checkbox property with the value
+that means done and the one a new page starts as, and optionally select or
+multi-select properties for the kind (Bug or Feature request) and the
+importance. Every new report is filed as a page in that database, its body made
+of blocks: the screenshot (sent through Notion's File Upload API, or linked as
+an external image when the upload is refused, such as a free workspace's 5 MiB
+cap), the user's words, the details, failed requests and console errors.
+Tellfix keeps properties and options by id, so renames are fine; a deleted or
+retyped property, or a deleted option, fails the delivery with a message naming
+it. Tellfix talks to Notion's API version `2026-12-01`, pinned in one constant
+(`NOTION_VERSION` in `packages/integrations/src/notion/client.ts`).
+
+Notion's tokens carry no expiry: Tellfix keeps the access and refresh tokens
+sealed together with `INTEGRATIONS_ENCRYPTION_KEY` (above), refreshes them
+daily, and stores the new pair each time (Notion rotates both). A grant that
+comes with no refresh token is kept as it is, and used until Notion rejects it. Without
+`NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` the dashboard says Notion isn't
+set up. When Notion rejects the token or the refresh (the connection was
+removed in Notion), deliveries stop and the dashboard asks to connect again.
+Notion documents no way to revoke a token, so disconnecting in Tellfix forgets
+it; remove the connection in Notion's settings too.
+
+To set it up:
+
+1. At <https://www.notion.so/profile/integrations>, create a **public**
+   integration for any workspace. Add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/notion/callback`, and give it the
+   capabilities Read content, Update content and Insert content, with no user
+   information.
+2. Set `NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` on the backend to its
+   OAuth client id and secret, and deploy.
+3. For status synced back from Notion, add a webhook subscription in the
+   integration's **Webhooks** tab to `<PUBLIC_API_URL>/webhooks/notion`, with
+   the event `page.properties_updated`. Notion sends a verification token to
+   that address; while `NOTION_WEBHOOK_TOKEN` is unset, Tellfix writes it to
+   the backend's log (`Notion sent a webhook subscription's verification
+   token`). Anyone can post to that address, so expect exactly one such line
+   right after you add the subscription; if there are more, delete the
+   subscription and add it again. Paste the token into Notion's **Verify**
+   dialog first: Notion takes only the token it sent, so a token someone else
+   posted is caught there. Then set `NOTION_WEBHOOK_TOKEN` to it and deploy
+   (Notion retries the events it sent in between). Until it is set, the
+   Notion card in Settings says changes made in Notion don't come back yet.
+   To make a new subscription later, unset `NOTION_WEBHOOK_TOKEN` first.
+
+Status syncs both ways while "Mark pages and reports done, and not done, on
+both sides" is on and a status property is mapped: resolving or closing a
+report sets the page's property to the done value, and reopening it sets the
+starting value (or empties a select with none, or unchecks a checkbox).
+Changing the property in Notion resolves or reopens the report. Notion signs
+every event with the verification token (`X-Notion-Signature`, an HMAC-SHA256
+of the body); Tellfix checks it, then reads the page back, so only the mapped
+property counts and late or batched events are harmless. Notion gathers a
+page's edits for about a minute before sending one event (and within five
+minutes at most), so a change made in Notion shows in Tellfix after a minute or
+two. Notion retries failed events for about a day. A page moved to the trash
+leaves its report as it is.
+
+`NOTION_URL` points the backend at another Notion (default: Notion's own
+`https://api.notion.com` and `https://www.notion.so`). Development uses it for
+the local fake: `pnpm -F @tellfix/backend fake:notion`, then
+`NOTION_URL=http://localhost:8803`, `NOTION_CLIENT_ID=fake-notion-client`,
+`NOTION_CLIENT_SECRET=fake-notion-secret` and
+`NOTION_WEBHOOK_TOKEN=secret_fake-notion-webhook`. Its "Remove connection" page
+is at `http://localhost:8803/connections`, and `FAKE_NOTION_TOKEN_TTL=30` makes
+every call refresh the token first.
+
+## Monday.com
+
+A Team connects monday.com by approving your monday app (Settings →
+Destinations → Connect Monday.com), and each project then files every new
+report as an item on the board it picks: in the group it picks (else the
+board's top group), with feature requests in another group if you like. If a
+status column is picked, with the label that means done and optionally one new
+items start as, new items get that label. The report becomes the item's first
+update (monday's rich text: paragraphs, bold, links and lists), and the
+screenshot and other files are uploaded to that update through monday's file
+endpoint; a file monday won't take is linked in a reply instead. Subitem
+boards aren't offered. Tellfix talks to monday's GraphQL API version
+`2026-10`, pinned in one constant (`MONDAY_API_VERSION` in
+`packages/integrations/src/monday/client.ts`), and sends it as the
+`API-Version` header on every call.
+
+New monday apps sign in with OAuth 2.1, so Tellfix uses PKCE (S256) on every
+sign-in and keeps the access and refresh tokens sealed together with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). monday's refresh tokens work once: each
+refresh stores the new pair. The app asks for `me:read`, `account:read`,
+`boards:read`, `boards:write`, `updates:write`, `webhooks:read` and
+`webhooks:write`. Without all three of `MONDAY_CLIENT_ID`,
+`MONDAY_CLIENT_SECRET` and `MONDAY_SIGNING_SECRET` the dashboard says
+Monday.com isn't set up. When monday rejects the token or the refresh (the app
+was uninstalled or its access revoked), deliveries stop and the dashboard asks
+to connect again; reconnecting keeps the board and what was picked on it.
+
+To set it up:
+
+1. In monday's Developer Center (your avatar → Developers), create an app.
+   Under **OAuth & Permissions**, add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/monday/callback` and the scopes above.
+2. From **Basic Information**, copy the Client ID, the Client Secret and the
+   Signing Secret into `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET` and
+   `MONDAY_SIGNING_SECRET` on the backend, and deploy.
+3. Before accounts other than yours can install it, make the app available
+   to them from the Developer Center (a share link, or a listing; Tellfix
+   needs no marketplace features).
+
+Status syncs both ways while a status column is picked and "Mark items and
+reports done, and not done, on both sides" is on: resolving or closing a report
+sets the item's status to the done label, and reopening it sets the starting
+label (or empties the status if none was picked). For the way back, saving the
+destination adds one webhook to the board, for changes to that status column
+(`change_status_column_value`), sent to
+`<publicUrl>/webhooks/monday/<connection id>/<project id>`, so `publicUrl` must
+be reachable from monday over HTTPS. monday checks the address with a
+challenge when the webhook is made, and signs every event with a JWT in the
+`Authorization` header, keyed with the app's Signing Secret; Tellfix checks it,
+then reads the item's status back, so only the picked column counts and late
+or repeated events are harmless. A status change Tellfix made itself isn't
+bounced back. Changing the board or column, turning sync off, removing the
+destination, deleting the project or disconnecting monday deletes the webhook.
+monday retries a failed event every minute for 30 minutes.
+
+`MONDAY_URL` points the backend at another monday (default: monday's own
+`https://auth.monday.com`, `https://api.monday.com` and each account's
+`https://<slug>.monday.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:monday`, then
+`MONDAY_URL=http://localhost:8804`, `MONDAY_CLIENT_ID=fake-monday-client`,
+`MONDAY_CLIENT_SECRET=fake-monday-secret` and
+`MONDAY_SIGNING_SECRET=fake-monday-signing-secret`. Its board pages change an
+item's status (and send the signed event), its "Revoke access" page is at
+`http://localhost:8804/apps`, and `FAKE_MONDAY_TOKEN_TTL=30` makes every call
+refresh the token first.
+
+## Basecamp
+
+A Team connects Basecamp by approving your Launchpad app (Settings →
+Destinations → Connect Basecamp), and each project then files every new report
+as a to-do in the Basecamp 4 account, project and to-do list it picks, with
+feature requests in another list if you like. Only Basecamp 4 accounts
+(Launchpad's product `bc3`) are offered: Basecamp 2 and Basecamp Classic
+aren't supported. The to-do's title is the report's, and its description is
+the report in Basecamp's rich text (`div`, `br`, `strong`, links, lists,
+`blockquote` and `pre`). The screenshot (or the highlighted crop) is uploaded
+to the account first (`POST /attachments.json`) and placed in the description
+with `<bc-attachment sgid="…">`; if it won't upload, or Basecamp won't take the
+to-do with it, the description links the screenshot instead.
+
+Launchpad's OAuth 2.0 has no scopes and no PKCE. Tellfix keeps the access and
+refresh tokens sealed together with `INTEGRATIONS_ENCRYPTION_KEY` (above).
+Access tokens last two weeks and are refreshed when they run out
+(`grant_type=refresh_token`; Launchpad still takes the older `type=refresh` but
+no longer recommends it). Refresh tokens can lapse or be revoked: when
+Launchpad refuses one, or Basecamp rejects the token, deliveries stop and the
+dashboard asks to connect again; reconnecting keeps what was picked. Every
+request sends `User-Agent: Tellfix (https://tellfix.app)`, as Basecamp
+requires. Basecamp allows about 50 requests per 10 seconds per account; a 429
+with a short `Retry-After` is waited out and retried, twice at most.
+Without both `BASECAMP_CLIENT_ID` and `BASECAMP_CLIENT_SECRET` the dashboard
+says Basecamp isn't set up.
+
+To set it up:
+
+1. Register an integration at <https://launchpad.37signals.com/integrations>
+   with the redirect URI `<PUBLIC_API_URL>/api/integrations/basecamp/callback`.
+2. Copy its client id and client secret into `BASECAMP_CLIENT_ID` and
+   `BASECAMP_CLIENT_SECRET` on the backend, and deploy.
+
+Status syncs both ways while "Mark to-dos and reports done, and not done, on
+both sides" is on: resolving or closing a report completes its to-do, and
+reopening it uncompletes the to-do. For the way back, saving the destination
+adds one webhook to the Basecamp project, for to-dos (`types: ["Todo"]`), and
+`todo_completed` and `todo_uncompleted` events move the report. Basecamp signs
+nothing, so the webhook's address,
+`<PUBLIC_API_URL>/webhooks/basecamp/<connection id>/<project id>/<key>`, ends
+in 32 random bytes made for it, of which Tellfix keeps only the SHA-256; any
+other address is answered 404. Tellfix also reads the to-do back from
+Basecamp before it changes a report, so a forged, late or repeated event
+changes nothing, and a change Tellfix made isn't bounced back. Basecamp only
+delivers to HTTPS addresses and follows no redirects, so `PUBLIC_API_URL` must
+be reachable from Basecamp over HTTPS; without that the destination still
+saves, without the webhook, and its card says so. Basecamp retries a failed
+delivery up to ten times, then turns the webhook off; saving the destination
+again, or connecting Basecamp again, makes a new one. Pausing the destination
+keeps sync running. Changing the project, turning sync off, removing the destination,
+deleting the project or disconnecting Basecamp deletes the webhook.
+
+`BASECAMP_URL` points the backend at another Basecamp (default: Launchpad at
+`https://launchpad.37signals.com`, the API at `https://3.basecampapi.com` and
+to-dos at `https://3.basecamp.com`). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:basecamp`, then
+`BASECAMP_URL=http://localhost:8807`, `BASECAMP_CLIENT_ID=fake-basecamp-client`
+and `BASECAMP_CLIENT_SECRET=fake-basecamp-secret`. Its to-do pages complete
+and uncomplete a to-do (and send the event), its "Revoke access" page is at
+`http://localhost:8807/apps`, and `FAKE_BASECAMP_TOKEN_TTL=30` makes every call
+refresh the token first.
+
+## Wrike
+
+A Team connects Wrike by approving your App Console app (Settings →
+Destinations → Connect Wrike), choosing the Wrike account on Wrike's screen,
+and each project then files every new report as a task in the space's folder
+or project it picks, with feature requests in another if you like. The task's
+title is the report's, and its description is the report in the HTML Wrike
+keeps in descriptions (line breaks, headings, bold, italic, links with
+`rel="nofollow"` and lists; Wrike has no paragraphs, `pre` or `blockquote`).
+The screenshot (or the highlighted crop) is attached to the task once it
+exists (`POST /tasks/<id>/attachments`, the file as the body, its name in
+`X-File-Name`); if Wrike won't take the file, it is asked to fetch the public
+copy (`url`), and the description links the screenshot either way. Wrike
+shows only a task's own attachments as images, so the screenshot is not put
+inline in the description. The report links the task's permalink.
+
+Wrike's OAuth 2.0 asks for the `Default` scope; there is no PKCE. The token
+response names the `host` of the account's data centre (`www.wrike.com`,
+`app-eu.wrike.com`, …): Tellfix keeps it with the access and refresh tokens,
+sealed together with `INTEGRATIONS_ENCRYPTION_KEY`, calls the API at
+`https://<host>/api/v4`, and refreshes there. Only Wrike's data-centre hosts
+are taken (`www.wrike.com` and `app-<region>.wrike.com`), so a token, a
+refresh token or the client secret never goes anywhere else. Access tokens last an hour; every refresh hands back a new refresh
+token and voids the old one, so a connection's refreshes are made one at a
+time in each process, and a refresh is stored only while the connection
+still holds the tokens it started from (a process that loses the race uses
+the winner's). When Wrike refuses a refresh, or answers 401, deliveries stop
+and the dashboard asks to connect again; reconnecting keeps what was picked.
+A 429 (Wrike allows 400 requests a minute) is waited out and retried twice.
+Without both `WRIKE_CLIENT_ID` and `WRIKE_CLIENT_SECRET` the dashboard says
+Wrike isn't set up.
+
+To set it up:
+
+1. Create an app in the Wrike App Console with the redirect URI
+   `<PUBLIC_API_URL>/api/integrations/wrike/callback`.
+2. Copy its client id and client secret into `WRIKE_CLIENT_ID` and
+   `WRIKE_CLIENT_SECRET` on the backend, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on. A task is done when its status is in Wrike's Completed or
+Cancelled group, whatever its workflow calls it. Resolving or closing a
+report moves its task to its own workflow's standard Completed status (the
+legacy `status=Completed` when the workflow can't be found), and reopening it
+moves the task to the workflow's standard Active status. For the way back,
+saving the destination adds a webhook (`events=[TaskStatusChanged]`,
+`recursive`) to each folder it files into (only the outer one when one is
+inside the other, as a recursive webhook covers both), all at one address,
+`<PUBLIC_API_URL>/webhooks/wrike/<connection id>/<project id>/<key>`, with a
+secret: HMAC-SHA256 of the address's parts keyed with
+`INTEGRATIONS_ENCRYPTION_KEY`. Wrike checks the secret with a handshake while
+the webhook is made (a challenge in `X-Hook-Secret`, answered with its
+HMAC-SHA256 as hex), and signs every delivery (`X-Hook-Signature`,
+HMAC-SHA256 of the body, checked in constant time); an unsigned or wrongly
+signed one is refused. An event's task is found by its id among the
+destination's reports, and read back from Wrike before it changes a report,
+so a late or repeated event changes nothing, and a change Tellfix made isn't
+bounced back. A paused destination still syncs, and a task completed in
+Wrike sends the reporter the resolution email, once, as a dashboard Resolve
+does. Wrike only delivers to ports 80 and 443, so `PUBLIC_API_URL` must be
+reachable from Wrike there; without that the destination still saves, without
+webhooks (they are all made or none are), and the card says sync back from Wrike isn't working yet. Wrike
+suspends a webhook after three failed deliveries (or one 4xx answer other
+than 408 and 429); saving the destination again, or connecting Wrike again,
+turns it back on, or makes a new one if Wrike deleted it. Changing folders, turning sync
+off, removing the destination, deleting the project or disconnecting Wrike
+deletes the webhooks.
+
+`WRIKE_URL` points the backend at another Wrike (default: sign-in at
+`https://login.wrike.com`, the API at the host each token names). Development
+uses it for the local fake: `pnpm -F @tellfix/backend fake:wrike`, then
+`WRIKE_URL=http://localhost:8808`, `WRIKE_CLIENT_ID=fake-wrike-client` and
+`WRIKE_CLIENT_SECRET=fake-wrike-secret`. Its task pages move a task between
+its workflow's statuses (and send the signed event), its "Revoke access" and
+"Suspend webhooks" page is at `http://localhost:8808/apps`, and `FAKE_WRIKE_TOKEN_TTL=30` makes every
+call refresh (and rotate) the token first.
+
+## Teamwork
+
+A Team connects Teamwork.com (Projects) by signing in through your Developer
+Portal app (Settings → Destinations → Connect Teamwork), choosing its site on
+Teamwork's screen, and each project then files every new report as a task in
+the task list it picks in one Teamwork project, with feature requests in
+another list if you like
+(`POST /projects/api/v3/tasklists/<id>/tasks.json`). The task's name is the
+report's title, and its description is the report as HTML
+(`descriptionContentType: "HTML"`: paragraphs, line breaks, headings, bold,
+italic, links, lists and `pre`). The screenshot (or the highlighted crop) is
+uploaded the way Teamwork's guide prefers: a presigned URL and a reference
+(`GET /projects/api/v1/pendingfiles/presignedurl.json`), the file PUT there
+(`X-Amz-Acl: public-read`, no token), and the reference attached to the task
+(`POST /tasks/<id>/files.json`, `pendingFileAttachments`). If any step fails,
+the description's link to the screenshot is what the task has. The report
+links the task's page, `<site>/app/tasks/<id>`.
+
+Teamwork's App Login Flow sends people to
+`https://www.teamwork.com/launchpad/login` and exchanges the code at
+`https://www.teamwork.com/launchpad/v1/token.json` (JSON; no scopes, no
+PKCE). The token doesn't expire and there is no refresh token. The answer
+names the installation and its `apiEndPoint` (`https://<site>.teamwork.com/`,
+for an EU site `https://<site>.eu.teamwork.com/`, or an older site's
+`https://<site>.teamworkpm.net/`): Tellfix seals the
+token with that site with `INTEGRATIONS_ENCRYPTION_KEY`, and sends the token
+only there, over HTTPS. A site on any other host (a custom domain, or
+anything that only looks like Teamwork's, such as
+`acme.teamwork.com.example`) is refused, and that sign-in fails. When Teamwork
+answers 401, deliveries stop and the dashboard asks to connect again;
+reconnecting keeps what was picked. A 429 (Teamwork allows a site 150 or 300
+requests a minute) is waited out and retried twice when the wait is a few
+seconds. Without both `TEAMWORK_CLIENT_ID` and `TEAMWORK_CLIENT_SECRET` the
+dashboard says Teamwork isn't set up.
+
+To set it up:
+
+1. Create an app in the Teamwork Developer Portal with the redirect URI
+   `<PUBLIC_API_URL>/api/integrations/teamwork/callback`.
+2. Copy its client id and client secret into `TEAMWORK_CLIENT_ID` and
+   `TEAMWORK_CLIENT_SECRET` on the backend, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on. Resolving or closing a report completes its task
+(`PUT /tasks/<id>/complete.json`), and reopening it reopens the task
+(`uncomplete.json`), both with `fireWebhook=false`. For the way back, saving
+the destination adds two version 2 webhooks to its Teamwork project
+(`POST /projects/<id>/webhooks`, events `TASK.COMPLETED` and `TASK.REOPENED`)
+at one address, `<PUBLIC_API_URL>/webhooks/teamwork/<connection id>/<project id>/<key>`,
+with a token made for that address (HMAC-SHA256 of its parts, keyed with
+`INTEGRATIONS_ENCRYPTION_KEY`; never stored). Teamwork signs every delivery
+with it (`X-Projects-Signature`, HMAC-SHA256 of the body as hex); an unsigned
+or wrongly signed one is refused. Tellfix finds the report by the task's id
+among that destination's deliveries, and reads the task back from Teamwork
+before it changes a report, so a late or repeated event changes nothing.
+Webhooks need a paid Teamwork plan, turned on for the site: when Teamwork
+refuses them, the destination is saved without them, Tellfix still completes
+and reopens tasks, and the dashboard's card says the way back is off until
+the destination is saved again. Teamwork counts only a 200 within 5 seconds
+as delivered, retries a failed delivery hourly three times, then drops it,
+and turns off a webhook that drops several; saving the destination again, or
+connecting Teamwork again, resumes it, or makes new ones if they were
+deleted. Tellfix has no scheduler, so an
+event Teamwork dropped is not re-checked later. Changing project, turning
+sync off, removing the destination, deleting the project or disconnecting
+Teamwork deletes the webhooks.
+
+`TEAMWORK_URL` points the backend at another Teamwork (default: sign-in at
+`https://www.teamwork.com`, the API at the site each installation names).
+Development uses it for the local fake: `pnpm -F @tellfix/backend fake:teamwork`,
+then `TEAMWORK_URL=http://localhost:8809`,
+`TEAMWORK_CLIENT_ID=fake-teamwork-client` and
+`TEAMWORK_CLIENT_SECRET=fake-teamwork-secret`. Its task pages complete and
+reopen a task (and send the signed event), its "Revoke access" page is at
+`http://localhost:8809/apps`, and `FAKE_TEAMWORK_FREE_PLAN=1` refuses
+webhooks as a plan without them does.
 
 ## Slack
 
@@ -526,6 +1064,27 @@ of the deploy, saving a destination can fail, because the old code's
 `ON CONFLICT (project_id, provider)` no longer matches a unique index once
 the partial one replaces it. Reports keep flowing, so save it again once the
 deploy has finished.
+
+## Telling reporters their bug was fixed
+
+A project's **Notifications** settings, all off until an admin turns them on,
+can tell the person who sent a report that it was resolved, whichever way it
+got there: the dashboard, `tellfix`, an agent over MCP, or a tracker with
+status sync.
+
+- **Email reporter when resolved** emails the address `identify()` gave or
+  the widget's email field asked for, once per report, through the
+  deployment's emailer (`EMAIL_DRIVER`). Each email ends with an unsubscribe
+  link to `/unsubscribe/...` on the API: a proxy of your own in front of it
+  must forward that path, as it does `/f/*`.
+- **Show fixed notice in the widget** shows "Fixed since you reported it" the
+  next time the browser that sent a bug report loads the widget. The widget
+  asks `POST /ingest/fixed` with the ids of the reports it sent, so it hears
+  nothing about anyone else's. It follows the bug reports sent while it is
+  on; a report closed for another reason (won't fix, a duplicate) shows
+  nothing.
+- **Message when resolved** is the project's own words, added to the email and
+  shown in the notice in place of its default.
 
 ## Keep the dashboard and the API on one site
 

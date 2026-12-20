@@ -5,6 +5,7 @@ import type {
   AzureDevopsIterationConfig,
   AzureDevopsWorkItemType,
   Delivery,
+  MondayStatusColumn,
   GithubDestinationConfig,
   GitlabProject,
   IntegrationProvider,
@@ -15,6 +16,7 @@ import type {
   LinearRef,
   LinearTeam,
   ProjectDestination,
+  NotionSchema,
   ShortcutGroup,
   ShortcutWorkflow,
   ShortcutWorkflowState,
@@ -47,6 +49,14 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   shortcut: "Shortcut",
   clickup: "ClickUp",
   trello: "Trello",
+  asana: "Asana",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
+  notion: "Notion",
+  monday: "Monday.com",
+  basecamp: "Basecamp",
+  wrike: "Wrike",
+  teamwork: "Teamwork",
 };
 
 /** The destinations a report can still be sent to by hand: each one set up
@@ -60,9 +70,7 @@ export function unsentDestinations<D extends ProjectDestination>(
 ): D[] {
   const sent = new Set(deliveries.map((d) => d.destinationId));
   return destinations.filter(
-    (d) =>
-      !sent.has(d.id) &&
-      (d.provider !== "webhook" || webhookEventsOf(d.config).includes("issue.created")),
+    (d) => !sent.has(d.id) && (d.provider !== "webhook" || webhookEventsOf(d.config).includes("issue.created")),
   );
 }
 
@@ -95,7 +103,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       // A Slack message's id is a channel and a timestamp: nothing to read.
       if (d.provider === "slack") return { text: "Slack message", tone: "ok", href: d.url };
       // A webhook keeps no page: the message id is for the receiver's logs.
-      if (d.provider === "webhook") return { text: endpoint ? `Sent to webhook ${endpoint}` : "Sent to webhook", tone: "ok" };
+      if (d.provider === "webhook")
+        return { text: endpoint ? `Sent to webhook ${endpoint}` : "Sent to webhook", tone: "ok" };
       // Workflows keeps no message id or link.
       if (d.provider === "teams") return { text: "Sent to Microsoft Teams", tone: "ok" };
       if (d.provider === "discord") return { text: "Discord message", tone: "ok", href: d.url };
@@ -115,10 +124,25 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "clickup") return { text: "Sent to ClickUp", tone: "ok", href: d.url };
       // So is a Trello card's.
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
+      // So is an Asana task's.
+      if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
+      // An Intercom conversation's id is a long number nobody cites.
+      if (d.provider === "intercom") return { text: "Sent to Intercom", tone: "ok", href: d.url };
+      // So is a Notion page's.
+      if (d.provider === "notion") return { text: "Sent to Notion", tone: "ok", href: d.url };
+      // And a monday item's: its board is in the link.
+      if (d.provider === "monday") return { text: "Sent to Monday.com", tone: "ok", href: d.url };
+      // And a Basecamp to-do's.
+      if (d.provider === "basecamp") return { text: "Sent to Basecamp", tone: "ok", href: d.url };
+      // And a Wrike task's permalink.
+      if (d.provider === "wrike") return { text: "Sent to Wrike", tone: "ok", href: d.url };
+      // And a Teamwork task's page.
+      if (d.provider === "teamwork") return { text: "Sent to Teamwork", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
-      if (d.nextAttemptAt) return { text: `${name}: ${error}. Trying again ${retryIn(d.nextAttemptAt, now)}.`, tone: "error" };
+      if (d.nextAttemptAt)
+        return { text: `${name}: ${error}. Trying again ${retryIn(d.nextAttemptAt, now)}.`, tone: "error" };
       if (d.attempts > 1) return { text: `${name} failed after ${d.attempts} tries: ${error}`, tone: "error" };
       return { text: `${name}: ${error}`, tone: "error" };
     }
@@ -219,13 +243,232 @@ export const TRELLO_INSTALL_NOTICE: Record<TrelloInstallResult, { text: string; 
   error: { text: "Trello didn't connect. Try again.", error: true },
 };
 
+export type AsanaInstallResult = "connected" | "cancelled" | "error";
+
+const ASANA_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Asana sign-in round-trip, from the `?asana=` the backend redirects with. */
+export function asanaInstallResult(search: URLSearchParams): AsanaInstallResult | null {
+  const v = search.get("asana");
+  return v !== null && ASANA_INSTALL_RESULTS.includes(v) ? (v as AsanaInstallResult) : null;
+}
+
+/** What to tell someone who came back from Asana. */
+export const ASANA_INSTALL_NOTICE: Record<AsanaInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Asana connected. Pick a project below.", error: false },
+  cancelled: { text: "Asana wasn't connected: the request was denied on Asana's screen.", error: false },
+  error: { text: "Asana didn't connect. Try again.", error: true },
+};
+
+/** The section feature requests go to unless someone picks: one whose name
+ *  says so, if the project has one. */
+export function asanaFeatureSection<T extends { id: string; name: string }>(sections: readonly T[]): T | undefined {
+  return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
+}
+
+export type MondayInstallResult = "connected" | "cancelled" | "error";
+
+const MONDAY_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the monday.com sign-in round-trip, from the `?monday=` the backend redirects with. */
+export function mondayInstallResult(search: URLSearchParams): MondayInstallResult | null {
+  const v = search.get("monday");
+  return v !== null && MONDAY_INSTALL_RESULTS.includes(v) ? (v as MondayInstallResult) : null;
+}
+
+/** What to tell someone who came back from monday.com. */
+export const MONDAY_INSTALL_NOTICE: Record<MondayInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Monday.com connected. Pick a board below.", error: false },
+  cancelled: { text: "Monday.com wasn't connected: the request was declined on monday's screen.", error: false },
+  error: { text: "Monday.com didn't connect. Try again.", error: true },
+};
+
+/** The group feature requests go to unless someone picks: one named for
+ *  them, as Asana's sections are. */
+export const mondayFeatureGroup = asanaFeatureSection;
+
+/** What the status step starts from for a column no one has mapped yet: the
+ *  label monday marks done (else one named like it) for done, and the first
+ *  label that isn't it for new items. */
+export function mondaySuggestedStatus(column: MondayStatusColumn | undefined): {
+  doneId: number | null;
+  openId: number | null;
+} {
+  const labels = column?.labels ?? [];
+  const done = labels.find((l) => l.isDone) ?? labels.find((l) => /\b(done|complete|closed|fixed)\b/i.test(l.name));
+  const open = labels.find((l) => l.id !== done?.id);
+  return { doneId: done?.id ?? null, openId: open?.id ?? null };
+}
+
+export type ZendeskInstallResult = "connected" | "cancelled" | "error";
+export type IntercomInstallResult = ZendeskInstallResult;
+
+const SUPPORT_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Zendesk sign-in round-trip, from the `?zendesk=` the backend redirects with. */
+export function zendeskInstallResult(search: URLSearchParams): ZendeskInstallResult | null {
+  const v = search.get("zendesk");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as ZendeskInstallResult) : null;
+}
+
+/** What to tell someone who came back from Zendesk. */
+export const ZENDESK_INSTALL_NOTICE: Record<ZendeskInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Zendesk connected. Pick where tickets go below.", error: false },
+  cancelled: { text: "Zendesk wasn't connected: the request was cancelled in Zendesk.", error: false },
+  error: { text: "Zendesk didn't connect. Check the subdomain and try again.", error: true },
+};
+
+/** Outcome of the Intercom install round-trip, from the `?intercom=` the backend redirects with. */
+export function intercomInstallResult(search: URLSearchParams): IntercomInstallResult | null {
+  const v = search.get("intercom");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as IntercomInstallResult) : null;
+}
+
+/** What to tell someone who came back from Intercom. */
+export const INTERCOM_INSTALL_NOTICE: Record<IntercomInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Intercom connected. Pick a team inbox below, or leave conversations unassigned.", error: false },
+  cancelled: { text: "Intercom wasn't connected: the install was cancelled in Intercom.", error: false },
+  error: { text: "Intercom didn't connect. Try again.", error: true },
+};
+
+/** What someone typed for their Zendesk account, as its subdomain: `acme`,
+ *  `acme.zendesk.com` and `https://acme.zendesk.com/agent` are all `acme`.
+ *  Null for anything that can't be one; the backend checks it the same way. */
+export function zendeskSubdomain(input: string): string | null {
+  const host = input
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/[/?#].*$/, "");
+  const s = host.endsWith(".zendesk.com") ? host.slice(0, -".zendesk.com".length) : host;
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : null;
+}
+
+/** Zendesk tags as typed: split on spaces and commas (a tag is one word), lower-cased, once each. */
+export function zendeskTags(input: string): string[] {
+  return [
+    ...new Set(
+      input
+        .split(/[\s,]+/)
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+export type BasecampInstallResult = "connected" | "cancelled" | "no_account" | "error";
+
+const BASECAMP_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "no_account", "error"];
+
+/** Outcome of the Basecamp sign-in round-trip, from the `?basecamp=` the backend redirects with. */
+export function basecampInstallResult(search: URLSearchParams): BasecampInstallResult | null {
+  const v = search.get("basecamp");
+  return v !== null && BASECAMP_INSTALL_RESULTS.includes(v) ? (v as BasecampInstallResult) : null;
+}
+
+/** What to tell someone who came back from Basecamp's sign-in. */
+export const BASECAMP_INSTALL_NOTICE: Record<BasecampInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Basecamp connected. Pick a project below.", error: false },
+  cancelled: { text: "Basecamp wasn't connected: the request was declined on Basecamp's screen.", error: false },
+  no_account: {
+    text: "Basecamp wasn't connected: that sign-in has no Basecamp 4 account. Basecamp 2 and Classic aren't supported.",
+    error: true,
+  },
+  error: { text: "Basecamp didn't connect. Try again.", error: true },
+};
+
+/** The to-do list feature requests go to unless someone picks: one named
+ *  for them, as Asana's sections are. */
+export const basecampFeatureTodolist = asanaFeatureSection;
+
+export type WrikeInstallResult = "connected" | "cancelled" | "error";
+
+const WRIKE_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Wrike sign-in round-trip, from the `?wrike=` the backend redirects with. */
+export function wrikeInstallResult(search: URLSearchParams): WrikeInstallResult | null {
+  const v = search.get("wrike");
+  return v !== null && WRIKE_INSTALL_RESULTS.includes(v) ? (v as WrikeInstallResult) : null;
+}
+
+/** What to tell someone who came back from Wrike's sign-in. */
+export const WRIKE_INSTALL_NOTICE: Record<WrikeInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Wrike connected. Pick a space below.", error: false },
+  cancelled: { text: "Wrike wasn't connected: the request was declined on Wrike's screen.", error: false },
+  error: { text: "Wrike didn't connect. Try again.", error: true },
+};
+
+/** The folder or project feature requests go to unless someone picks: one
+ *  named for them, as Asana's sections are. */
+export const wrikeFeatureFolder = asanaFeatureSection;
+
+/** A folder as the pickers show it: its path, and whether it is a project. */
+export function wrikeFolderLabel(folder: { name: string; project: boolean }): string {
+  return folder.project ? `${folder.name} (project)` : folder.name;
+}
+
+export type NotionInstallResult = "connected" | "cancelled" | "error";
+
+const NOTION_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Notion sign-in round-trip, from the `?notion=` the backend redirects with. */
+export function notionInstallResult(search: URLSearchParams): NotionInstallResult | null {
+  const v = search.get("notion");
+  return v !== null && NOTION_INSTALL_RESULTS.includes(v) ? (v as NotionInstallResult) : null;
+}
+
+/** What to tell someone who came back from Notion. */
+export const NOTION_INSTALL_NOTICE: Record<NotionInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Notion connected. Pick a database below.", error: false },
+  cancelled: { text: "Notion wasn't connected: the request was cancelled on Notion's screen.", error: false },
+  error: { text: "Notion didn't connect. Try again.", error: true },
+};
+
+/** What the Notion mapping step starts from for a data source no one has
+ *  mapped yet: its title property; its first status property, with the
+ *  option Notion groups as Complete for done and its To-do option (or the
+ *  first) for new pages; and properties named like a kind and an importance
+ *  when they are selects. */
+export function notionSuggestedMapping(schema: NotionSchema): {
+  titleId: string;
+  statusId: string;
+  doneId: string;
+  openId: string;
+  kindId: string;
+  importanceId: string;
+} {
+  const props = schema.properties;
+  const title = props.find((p) => p.type === "title");
+  const status = props.find((p) => p.type === "status");
+  const options = status?.options ?? [];
+  const done =
+    options.find((o) => o.group === "Complete") ??
+    options.find((o) => /\b(done|complete|closed|fixed)\b/i.test(o.name));
+  const open = options.find((o) => o.group === "To-do") ?? options.find((o) => o.id !== done?.id);
+  const select = (re: RegExp) =>
+    props.find((p) => (p.type === "select" || p.type === "multi_select") && re.test(p.name));
+  const kind = select(/\b(kind|type|category)\b/i);
+  const importance = select(/\b(importance|priority|severity)\b/i);
+  return {
+    titleId: title?.id ?? "",
+    statusId: status?.id ?? "",
+    doneId: done?.id ?? "",
+    openId: open?.id ?? "",
+    kindId: kind?.id ?? "",
+    importanceId: importance && importance.id !== kind?.id ? importance.id : "",
+  };
+}
+
 /** A Trello label as a picker shows it: by name, or its colour for one with none. */
 export function trelloLabelName(label: { name: string; color?: string }): string {
   return label.name || (label.color ? `${label.color} (no name)` : "(no name)");
 }
 
 /** The list resolved reports go to unless someone picks: one called Done, if the board has one. */
-export function trelloDoneList<T extends { id: string; name: string }>(lists: readonly T[], startId: string): T | undefined {
+export function trelloDoneList<T extends { id: string; name: string }>(
+  lists: readonly T[],
+  startId: string,
+): T | undefined {
   return lists.find((l) => l.id !== startId && /^(done|closed|complete(d)?|shipped|resolved)$/i.test(l.name.trim()));
 }
 
@@ -275,7 +518,9 @@ export function gitlabCanSync(project: Pick<GitlabProject, "accessLevel">): bool
 
 /** How the project picker lists one project. */
 export function gitlabProjectLabel(project: Pick<GitlabProject, "pathWithNamespace" | "accessLevel">): string {
-  return gitlabCanSync(project) ? project.pathWithNamespace : `${project.pathWithNamespace} (no sync: not a Maintainer)`;
+  return gitlabCanSync(project)
+    ? project.pathWithNamespace
+    : `${project.pathWithNamespace} (no sync: not a Maintainer)`;
 }
 
 /** `ENG-123` from a Linear issue's link (`https://linear.app/acme/issue/ENG-123/title`). */
@@ -399,7 +644,14 @@ export function pickConnectionId(
 
 /** "bug, feedback ,," → ["bug", "feedback"], de-duplicated. */
 export function parseLabels(input: string): string[] {
-  return [...new Set(input.split(",").map((l) => l.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      input
+        .split(",")
+        .map((l) => l.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /** Whether a GitHub destination closes and reopens issues both ways. A new
@@ -414,7 +666,9 @@ export function syncsStatus(config: Pick<GithubDestinationConfig, "syncStatus"> 
  *  default for it, unless that is a done state; then its first to-do state. */
 export function shortcutStartState(workflow: ShortcutWorkflow): ShortcutWorkflowState | undefined {
   const notDone = workflow.states.filter((s) => s.type !== "done");
-  return notDone.find((s) => s.id === workflow.defaultStateId) ?? notDone.find((s) => s.type === "unstarted") ?? notDone[0];
+  return (
+    notDone.find((s) => s.id === workflow.defaultStateId) ?? notDone.find((s) => s.type === "unstarted") ?? notDone[0]
+  );
 }
 
 /** Where a resolved report's story goes unless someone picks: the
@@ -504,7 +758,14 @@ export function defaultJiraFeatureType(types: readonly JiraIssueType[]): JiraIss
 
 /** "bug, needs triage" → ["bug", "needs-triage"]: Jira labels can't hold spaces. */
 export function parseJiraLabels(input: string): string[] {
-  return [...new Set(input.split(",").map((l) => l.trim().replace(/\s+/g, "-")).filter(Boolean))];
+  return [
+    ...new Set(
+      input
+        .split(",")
+        .map((l) => l.trim().replace(/\s+/g, "-"))
+        .filter(Boolean),
+    ),
+  ];
 }
 
 /** Whether a labels input has a label with a space in it, which is saved with a dash. */
@@ -540,6 +801,27 @@ export function missingJiraFields(required: readonly JiraField[], values: Record
 export function isDeliveryInFlight(err: unknown): boolean {
   return err instanceof ApiError && err.status === 409 && err.body.code === "delivery_in_flight";
 }
+
+export type TeamworkInstallResult = "connected" | "cancelled" | "error";
+
+const TEAMWORK_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Teamwork sign-in round-trip, from the `?teamwork=` the backend redirects with. */
+export function teamworkInstallResult(search: URLSearchParams): TeamworkInstallResult | null {
+  const v = search.get("teamwork");
+  return v !== null && TEAMWORK_INSTALL_RESULTS.includes(v) ? (v as TeamworkInstallResult) : null;
+}
+
+/** What to tell someone who came back from Teamwork's sign-in. */
+export const TEAMWORK_INSTALL_NOTICE: Record<TeamworkInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Teamwork connected. Pick a project below.", error: false },
+  cancelled: { text: "Teamwork wasn't connected: the request was declined on Teamwork's screen.", error: false },
+  error: { text: "Teamwork didn't connect. Try again.", error: true },
+};
+
+/** The task list feature requests go to unless someone picks: one named
+ *  for them, as Asana's sections are. */
+export const teamworkFeatureTasklist = asanaFeatureSection;
 
 /** Confirmation copy for disconnecting a team-level integration connection. */
 export function disconnectConfirmationText({
@@ -590,12 +872,6 @@ export function stopSendingConfirmationText({
 }
 
 /** Confirmation copy for permanently removing a project's webhook endpoint. */
-export function removeWebhookConfirmationText({
-  label,
-  projectName,
-}: {
-  label: string;
-  projectName: string;
-}): string {
+export function removeWebhookConfirmationText({ label, projectName }: { label: string; projectName: string }): string {
   return `Remove webhook ${label} from ${projectName}? Reports will stop being sent, and the endpoint URL and signing secret are permanently deleted and cannot be recovered.`;
 }

@@ -1,7 +1,13 @@
 import {
+  AsanaApiError,
   type DeliveryResult,
   GitlabApiError,
   LinearApiError,
+  BasecampApiError,
+  TeamworkApiError,
+  WrikeApiError,
+  MondayApiError,
+  NotionApiError,
   TrelloApiError,
   type Ticket,
   type WebhookMessage,
@@ -18,6 +24,7 @@ import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { nextAttemptAt } from "../store/delivery-rules.ts";
 import type { ConnectionRecord, DeliveryRecord, DestinationRecord } from "../store/types.ts";
 import { PROVIDER_NAME, reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import type { ReporterEmails } from "./intercom.ts";
 import { noteWebhookReport } from "./webhook-health.ts";
 
 /**
@@ -56,6 +63,7 @@ export async function deliverIssue(
 
   let targets: Array<{ destination: DestinationRecord; connection: ConnectionRecord }>;
   let ticket: Ticket;
+  let project: ReporterEmails | null;
   try {
     const issue = await store.issues.get(issueId);
     if (!issue) return [];
@@ -68,7 +76,8 @@ export async function deliverIssue(
     if (targets.length === 0) return [];
     const { eventsKey } = issue;
     const steps = eventsKey ? await eventSteps(() => readStored(storage, eventsKey), issue.crash) : null;
-    const project = await store.projects.get(issue.projectId);
+    const found = await store.projects.get(issue.projectId);
+    project = found ?? null;
     ticket = toTicket(
       issue,
       {
@@ -77,7 +86,7 @@ export async function deliverIssue(
         loadFile: (key) => readStored(storage, key),
         ...(steps && { steps }),
       },
-      project?.sentryOrg,
+      found?.sentryOrg,
     );
   } catch (err) {
     console.error(`[integrations] could not look up where to deliver issue ${issueId}:`, err);
@@ -96,7 +105,7 @@ export async function deliverIssue(
       });
       if (!row) return null;
 
-      const result = await sendTicket(deps, dest, conn, ticket);
+      const result = await sendTicket(deps, dest, conn, ticket, project);
       const retryAt = result.ok ? null : nextAttemptAt(row.autoAttempts, result, now());
       if (!result.ok) {
         const next = retryAt ? `; trying again at ${retryAt.toISOString()}` : "";
@@ -190,12 +199,14 @@ export function sendTicket(
   dest: DestinationRecord,
   conn: ConnectionRecord,
   ticket: Ticket,
+  /** The destination's project, for its reporter-email opt-in (Intercom). */
+  project: ReporterEmails | null,
 ): Promise<DeliveryResult> {
   return sendThrough(deps, dest, conn, async () => {
     // Linear's and Jira's tokens are refreshed on the way, and the new pair kept here.
     const store = deps.store.integrations;
     if (!store) return { ok: false, error: "Integrations are not available on this deployment" };
-    return (await deps.integrations.destinationFor(dest, conn, store)).deliver(ticket);
+    return (await deps.integrations.destinationFor(dest, conn, store, project)).deliver(ticket);
   });
 }
 
@@ -233,9 +244,25 @@ async function sendThrough(
       reportUnreadableToken(conn, err);
       return { ok: false, error: unreadableToken(conn.provider) };
     }
-    // A refresh token Linear, GitLab or Trello won't take is a rejected token like any other.
-    const status = err instanceof LinearApiError || err instanceof GitlabApiError || err instanceof TrelloApiError ? err.status : undefined;
-    result = { ok: false, ...(status !== undefined && { status }), error: err instanceof Error ? err.message : String(err) };
+    // A refresh token Linear, GitLab, Trello, Asana, Notion, Monday.com, Basecamp or Wrike won't take is a rejected token like any other,
+    // and so is a Teamwork site this server won't send a token to.
+    const status =
+      err instanceof LinearApiError ||
+      err instanceof GitlabApiError ||
+      err instanceof TrelloApiError ||
+      err instanceof AsanaApiError ||
+      err instanceof NotionApiError ||
+      err instanceof MondayApiError ||
+      err instanceof BasecampApiError ||
+      err instanceof WrikeApiError ||
+      err instanceof TeamworkApiError
+        ? err.status
+        : undefined;
+    result = {
+      ok: false,
+      ...(status !== undefined && { status }),
+      error: err instanceof Error ? err.message : String(err),
+    };
   }
   if (result.ok || result.status === undefined || !stopStatuses.includes(result.status) || conn.auth === "app") {
     return result;

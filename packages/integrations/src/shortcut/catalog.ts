@@ -1,7 +1,7 @@
 import type { ShortcutGroup, ShortcutLabel, ShortcutStateType, ShortcutWorkflow } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { ShortcutApiError, arrayOf, int, shortcutGet, shortcutRequest, str } from "./client.ts";
 
 export interface ShortcutCatalogOptions {
@@ -50,7 +50,8 @@ export function shortcut(options: ShortcutCatalogOptions): ShortcutCatalog {
       const ws = isRecord(body) && isRecord(body.workspace2) ? body.workspace2 : null;
       const id = str(ws?.id);
       const slug = str(ws?.url_slug);
-      if (!isRecord(body) || !ws || !id || !slug) throw new ShortcutApiError(502, { message: "Shortcut returned an unexpected member body" });
+      if (!isRecord(body) || !ws || !id || !slug)
+        throw new ShortcutApiError(502, { message: "Shortcut returned an unexpected member body" });
       return {
         id,
         name: str(ws.name) ?? slug,

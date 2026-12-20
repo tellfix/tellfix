@@ -39,10 +39,7 @@ function appWith(ingestRateLimit: Partial<IngestRateLimit>, proxyTrust: ProxyTru
   return createApp({ ...deps, options: { ...deps.options, ingestRateLimit, proxyTrust } });
 }
 
-async function withHttpServer<T>(
-  app: ReturnType<typeof createApp>,
-  run: (baseUrl: string) => Promise<T>,
-): Promise<T> {
+async function withHttpServer<T>(app: ReturnType<typeof createApp>, run: (baseUrl: string) => Promise<T>): Promise<T> {
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise<void>((resolve) => {
     if (server.listening) resolve();
@@ -149,7 +146,11 @@ describe("POST /ingest rate limits", () => {
     });
     const project = await makeProject((await makeUser()).id);
     const send = () =>
-      app.request("/ingest", { method: "POST", body: form(project.key), headers: { "cf-connecting-ip": "192.0.2.10" } });
+      app.request("/ingest", {
+        method: "POST",
+        body: form(project.key),
+        headers: { "cf-connecting-ip": "192.0.2.10" },
+      });
     expect((await send()).status).toBe(201);
     expect((await send()).status).toBe(429);
   });

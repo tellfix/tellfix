@@ -14,21 +14,14 @@ export const DEFAULT_MAX_RATE_LIMIT_ENTRIES = 10_000;
  *  - `none` (default): ignore proxy headers and use the socket peer address.
  *  - `cloudflare`: trust `CF-Connecting-IP` (set by Cloudflare's edge).
  *  - `forwarded`: trust the rightmost `hops` reverse proxies in `X-Forwarded-For`. */
-export type ProxyTrust =
-  | { mode: "none" }
-  | { mode: "cloudflare" }
-  | { mode: "forwarded"; hops: number };
+export type ProxyTrust = { mode: "none" } | { mode: "cloudflare" } | { mode: "forwarded"; hops: number };
 
 export interface RateLimit {
   /** Counts a request from `ip` at `now`; true when it is one too many. */
   limited(ip: string, now: number): boolean;
 }
 
-export function createRateLimit(
-  max: number,
-  windowMs: number,
-  maxEntries = DEFAULT_MAX_RATE_LIMIT_ENTRIES,
-): RateLimit {
+export function createRateLimit(max: number, windowMs: number, maxEntries = DEFAULT_MAX_RATE_LIMIT_ENTRIES): RateLimit {
   const cap = Math.max(1, Math.floor(maxEntries));
   const hits = new Map<string, { count: number; resetAt: number }>();
   return {
@@ -94,12 +87,7 @@ export type RateCheck = { limited: false } | { limited: true; retryAfterSeconds:
  *  more than `rule.max`; `retryAfterSeconds` is when it ends, for a
  *  `Retry-After` header. A counter that fails lets the hit through (and logs
  *  it): a broken counter must not turn every report away. */
-export async function checkRateLimit(
-  counter: HitCounter,
-  key: string,
-  rule: RateRule,
-  now: Date,
-): Promise<RateCheck> {
+export async function checkRateLimit(counter: HitCounter, key: string, rule: RateRule, now: Date): Promise<RateCheck> {
   let window: { count: number; resetAt: Date };
   try {
     window = await counter.hit(key, rule.windowMs, now);
@@ -141,9 +129,7 @@ function socketRemoteAddress(env: unknown): string | undefined {
   if (typeof env !== "object" || env === null) return undefined;
   const record = env as Record<string, unknown>;
   const bindings =
-    typeof record.server === "object" && record.server !== null
-      ? (record.server as Record<string, unknown>)
-      : record;
+    typeof record.server === "object" && record.server !== null ? (record.server as Record<string, unknown>) : record;
   const incoming = bindings.incoming;
   if (typeof incoming !== "object" || incoming === null) return undefined;
   const socket = (incoming as Record<string, unknown>).socket;

@@ -1,5 +1,16 @@
 import { useCallback, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Minus, OctagonAlert, SignalHigh, SignalLow, SignalMedium, Tag, User, UserX } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Minus,
+  OctagonAlert,
+  SignalHigh,
+  SignalLow,
+  SignalMedium,
+  Tag,
+  User,
+  UserX,
+} from "lucide-react";
 import type {
   IssueCloseReason,
   IssuePriority,
@@ -9,7 +20,7 @@ import type {
   TeamMember,
 } from "@tellfix/shared";
 
-import { menuDigit, useShortcut } from "../lib/keys";
+import { formatAriaKeyShortcuts, menuDigit, useShortcut, useShortcutMode } from "../lib/keys";
 import { CLOSE_REASONS, PRIORITIES, STATUSES, priorityLabel, statusLabel } from "../lib/triage";
 import { cn } from "../lib/utils";
 import {
@@ -68,6 +79,7 @@ function TriageMenu({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const shortcutMode = useShortcutMode();
   const show = useCallback(() => setOpen(true), []);
   useShortcut(shortcut, show, !disabled);
 
@@ -98,7 +110,11 @@ function TriageMenu({
         open={tipOpen && !open}
         onOpenChange={(next) => setTipOpen(next && performance.now() - closedAt.current > 300)}
       >
-        <DropdownMenuTrigger className={trigger} disabled={disabled}>
+        <DropdownMenuTrigger
+          className={trigger}
+          disabled={disabled}
+          aria-keyshortcuts={shortcut ? formatAriaKeyShortcuts(shortcut.toUpperCase(), shortcutMode) : undefined}
+        >
           {triggerContent}
           <ChevronDown className="size-3 text-muted" />
         </DropdownMenuTrigger>

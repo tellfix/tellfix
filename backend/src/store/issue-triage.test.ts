@@ -3,9 +3,30 @@ import { describe, expect, it } from "vitest";
 import { planTriageWrite, triageError } from "./issue-triage.ts";
 
 const now = new Date("2026-10-13T12:00:00Z");
-const fresh = { id: "a", status: "new", priority: "none", closeReason: null, duplicateOf: null, assigneeId: null } as const;
-const closed = { id: "a", status: "closed", priority: "none", closeReason: "wont_fix", duplicateOf: null, assigneeId: null } as const;
-const merged = { id: "a", status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "b", assigneeId: null } as const;
+const fresh = {
+  id: "a",
+  status: "new",
+  priority: "none",
+  closeReason: null,
+  duplicateOf: null,
+  assigneeId: null,
+} as const;
+const closed = {
+  id: "a",
+  status: "closed",
+  priority: "none",
+  closeReason: "wont_fix",
+  duplicateOf: null,
+  assigneeId: null,
+} as const;
+const merged = {
+  id: "a",
+  status: "closed",
+  priority: "none",
+  closeReason: "duplicate",
+  duplicateOf: "b",
+  assigneeId: null,
+} as const;
 
 describe("triageError", () => {
   it("accepts ordinary status and priority changes", () => {
@@ -45,7 +66,14 @@ describe("triageError", () => {
 describe("planTriageWrite", () => {
   it("writes the new status with an event and stamps when it changed", () => {
     expect(planTriageWrite(fresh, { status: "open" }, now)).toEqual({
-      values: { status: "open", priority: "none", closeReason: null, duplicateOf: null, assigneeId: null, statusChangedAt: now },
+      values: {
+        status: "open",
+        priority: "none",
+        closeReason: null,
+        duplicateOf: null,
+        assigneeId: null,
+        statusChangedAt: now,
+      },
       events: [{ kind: "status", from: "new", to: "open" }],
     });
   });

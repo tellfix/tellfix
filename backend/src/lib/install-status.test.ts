@@ -24,6 +24,8 @@ function makeProject(overrides: Partial<ProjectRecord> = {}): ProjectRecord {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     createdAt: new Date("2026-01-01T00:00:00Z"),
     ...overrides,
@@ -60,8 +62,12 @@ describe("install-status", () => {
     // A new origin is no way around it: a script can send any.
     expect(await recordProjectInstallSignal(store, project, "https://x1.example.com", "ok", at(6_000))).toBe(false);
     // The other outcome has its own window.
-    expect(await recordProjectInstallSignal(store, project, "https://x2.example.com", "origin_blocked", at(7_000))).toBe(true);
-    expect(await recordProjectInstallSignal(store, project, "https://x3.example.com", "origin_blocked", at(8_000))).toBe(false);
+    expect(
+      await recordProjectInstallSignal(store, project, "https://x2.example.com", "origin_blocked", at(7_000)),
+    ).toBe(true);
+    expect(
+      await recordProjectInstallSignal(store, project, "https://x3.example.com", "origin_blocked", at(8_000)),
+    ).toBe(false);
     expect(spy).toHaveBeenCalledTimes(2);
 
     expect(

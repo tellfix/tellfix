@@ -21,12 +21,7 @@ export function normalizeDb(value: number): number {
  * tracks its own slice of frequency, so they move independently instead of
  * showing one overall level duplicated across the row.
  */
-export function bandLevels(
-  data: Readonly<Float32Array>,
-  bands: number,
-  loPass: number,
-  hiPass: number,
-): number[] {
+export function bandLevels(data: Readonly<Float32Array>, bands: number, loPass: number, hiPass: number): number[] {
   if (bands <= 0) return [];
   const lo = Math.max(0, Math.min(loPass, data.length));
   const hi = Math.max(lo, Math.min(hiPass, data.length));
@@ -50,11 +45,7 @@ export function bandLevels(
 
 /** True when any band moved enough to be worth a re-render. Called every frame,
  *  so this is what keeps the meter off the render path while the room is quiet. */
-export function bandsChanged(
-  next: readonly number[],
-  prev: readonly number[],
-  threshold = 0.01,
-): boolean {
+export function bandsChanged(next: readonly number[], prev: readonly number[], threshold = 0.01): boolean {
   if (next.length !== prev.length) return true;
   return next.some((v, i) => Math.abs(v - (prev[i] ?? 0)) > threshold);
 }
@@ -102,4 +93,28 @@ export function downsample(levels: readonly number[], count: number): number[] {
     }
     return n === 0 ? 0 : sum / n;
   });
+}
+
+/** The quietest peak a clip is scaled against, so a clip of near silence (a
+ *  mic muted throughout) stays near the floor instead of filling the row. */
+const QUIET_PEAK = 0.02;
+
+/** A decoded clip's samples as `count` 0..1 levels, for a clip recorded
+ *  elsewhere (a session recording's voice) that has no live envelope: each
+ *  bucket's peak, against the loudest one, lifted by a sqrt as `normalizeDb`
+ *  lifts quiet speech. Silence stays at the floor. */
+export function sampleLevels(samples: Readonly<Float32Array>, count: number): number[] {
+  if (count <= 0) return [];
+  const peaks = Array.from({ length: count }, (_, i) => {
+    const from = Math.floor((i * samples.length) / count);
+    const to = Math.floor(((i + 1) * samples.length) / count);
+    let peak = 0;
+    for (let j = from; j < to; j += 1) {
+      const v = Math.abs(samples[j] ?? 0);
+      if (v > peak) peak = v;
+    }
+    return peak;
+  });
+  const scale = Math.max(peakLevel(peaks), QUIET_PEAK);
+  return peaks.map((p) => Math.sqrt(p / scale));
 }

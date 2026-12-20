@@ -188,7 +188,13 @@ function tellfix(args: string[], configDir: string, onStderr?: (soFar: string) =
     // tsx is the backend's, so it is run from there, as the seed scripts are.
     const child = spawn("pnpm", ["exec", "tsx", CLI, ...args], {
       cwd: BACKEND,
-      env: { ...process.env, TELLFIX_URL: API_URL, TELLFIX_CONFIG_DIR: configDir, TELLFIX_TOKEN: "", TELLFIX_PROJECT: "" },
+      env: {
+        ...process.env,
+        TELLFIX_URL: API_URL,
+        TELLFIX_CONFIG_DIR: configDir,
+        TELLFIX_TOKEN: "",
+        TELLFIX_PROJECT: "",
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
@@ -293,7 +299,10 @@ test("the CLI itself logs in, reads and updates a report, and logs out", async (
     expect(shown.stdout).toContain("https://shop.acme.test/orders (Orders)");
 
     // and a change made from the terminal is the one the dashboard shows
-    const moved = await tellfix(["issue", "update", id, "--status", "in_progress", "--priority", "high", "--json"], configDir);
+    const moved = await tellfix(
+      ["issue", "update", id, "--status", "in_progress", "--priority", "high", "--json"],
+      configDir,
+    );
     expect(moved.code).toBe(0);
     expect(JSON.parse(moved.stdout)).toMatchObject([{ id, status: "in_progress", priority: "high" }]);
     await page.goto(`/projects/${project.id}/issues/${id}`);

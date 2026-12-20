@@ -10,7 +10,15 @@ export type IntegrationProvider =
   | "gitlab"
   | "jira"
   | "clickup"
-  | "trello";
+  | "trello"
+  | "asana"
+  | "notion"
+  | "zendesk"
+  | "intercom"
+  | "monday"
+  | "basecamp"
+  | "wrike"
+  | "teamwork";
 
 /** The trackers with two-way status sync: a report and the item it was sent
  *  as move between done and not done together. The backend's syncs
@@ -18,13 +26,29 @@ export type IntegrationProvider =
  *  dashboard's plan copy says which tools sync from this list. */
 export type StatusSyncProvider = Extract<
   IntegrationProvider,
-  "github" | "azure-devops" | "linear" | "shortcut" | "gitlab" | "jira" | "clickup" | "trello"
+  | "github"
+  | "azure-devops"
+  | "linear"
+  | "shortcut"
+  | "gitlab"
+  | "jira"
+  | "clickup"
+  | "trello"
+  | "asana"
+  | "notion"
+  | "zendesk"
+  | "intercom"
+  | "monday"
+  | "basecamp"
+  | "wrike"
+  | "teamwork"
 >;
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello), or, for a webhook,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Zendesk,
+ *  Intercom, Monday.com, Basecamp, Wrike, Teamwork), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -353,6 +377,289 @@ export interface TrelloDestinationConfig {
   syncStatus?: boolean;
 }
 
+/** Something in Asana a destination names: Asana is called with the id (its
+ *  gid); the name is what it was called when picked, for showing. */
+export interface AsanaRef {
+  id: string;
+  name: string;
+}
+
+/** The webhook Asana tells Tellfix about the project's tasks through. The
+ *  backend keeps its signing secret, sealed, beside the id, and the key in
+ *  its address; the dashboard is only ever sent the id. */
+export interface AsanaWebhookRef {
+  id: string;
+  secret?: string;
+  key?: string;
+}
+
+export interface AsanaDestinationConfig {
+  workspace: AsanaRef;
+  project: AsanaRef;
+  /** The section new tasks go in. Absent: the project's first. */
+  section?: AsanaRef;
+  /** The section feature requests go in instead. Absent: `section`. */
+  featureSection?: AsanaRef;
+  /** Whether a task being marked complete or incomplete does the same to
+   *  the report (resolved, or open again), and the other way round. Absent
+   *  means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Asana wouldn't add it. */
+  webhook?: AsanaWebhookRef;
+}
+
+/** Something in Zendesk or Intercom a destination names: called with the
+ *  id; the name is what it was called when picked, for showing. */
+export interface SupportRef {
+  id: string;
+  name: string;
+}
+
+/** A Zendesk destination's status-sync webhook and the trigger that calls
+ *  it, both made in the Zendesk account when the destination is saved with
+ *  sync on. `secret` is Zendesk's signing secret, sealed; it never leaves
+ *  the backend. */
+export interface ZendeskWebhookRef {
+  id: string;
+  triggerId?: string;
+  secret?: string;
+}
+
+export interface ZendeskDestinationConfig {
+  /** The account's subdomain: `<subdomain>.zendesk.com`. The connection's. */
+  subdomain: string;
+  /** The group new tickets are assigned to. Absent: Zendesk's default. */
+  group?: SupportRef;
+  /** Put on every ticket, besides `tellfix`. */
+  tags: string[];
+  /** Whether a ticket being solved (or reopened) does the same to the
+   *  report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Zendesk wouldn't make it. */
+  webhook?: ZendeskWebhookRef;
+}
+
+export interface IntercomDestinationConfig {
+  /** The Intercom workspace: its app id (`id_code`) and name. The connection's. */
+  workspace: SupportRef;
+  /** The teammate who connected Intercom: the report's note is theirs, and
+   *  so are the closes and reopens Tellfix makes. */
+  admin: SupportRef;
+  /** The team inbox new conversations are assigned to. Absent: unassigned. */
+  team?: SupportRef;
+  /** Whether a conversation being closed (or reopened) does the same to
+   *  the report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+}
+
+/** A Notion data source (a database's table of pages) or workspace, as a
+ *  destination keeps it: Notion is called with the id; the name is what it
+ *  was called when picked, for showing. */
+export interface NotionRef {
+  id: string;
+  name: string;
+}
+
+/** The kinds of database property a destination can map. */
+export type NotionPropertyType = "title" | "status" | "select" | "multi_select" | "checkbox" | "rich_text";
+
+/** One of the data source's properties. Notion is called with its id, so a
+ *  property renamed in Notion keeps working; one deleted is a delivery error. */
+export interface NotionPropertyRef {
+  id: string;
+  name: string;
+  type: NotionPropertyType;
+}
+
+/** An option of a status or select property. Sent and compared by id, so a
+ *  renamed option keeps working. */
+export interface NotionOptionRef {
+  id: string;
+  name: string;
+}
+
+/**
+ * Which property says a page is done, and how. A status or select property:
+ * the page is done while it holds `done`; a new page starts with `open`, and
+ * a reopened report's page goes back to it (a select with no `open` is
+ * cleared). A checkbox: done while checked.
+ */
+export type NotionStatusMapping =
+  | { property: NotionPropertyRef & { type: "status" }; done: NotionOptionRef; open: NotionOptionRef }
+  | { property: NotionPropertyRef & { type: "select" }; done: NotionOptionRef; open?: NotionOptionRef }
+  | { property: NotionPropertyRef & { type: "checkbox" } };
+
+export interface NotionDestinationConfig {
+  /** The Notion workspace the connection is to, for showing. */
+  workspace: NotionRef;
+  /** The data source new pages are made in. */
+  dataSource: NotionRef;
+  /** Where the report's title goes: the data source's title property. */
+  title: NotionPropertyRef;
+  /** Absent: pages are made without one, and status doesn't sync. */
+  status?: NotionStatusMapping;
+  /** A select or multi-select set to "Bug" or "Feature request". */
+  kind?: NotionPropertyRef;
+  /** A select or multi-select set to a feature request's importance. */
+  importance?: NotionPropertyRef;
+  /** Whether the page moving in or out of done does the same to the report,
+   *  and the other way round. Absent means on, once there is a status. */
+  syncStatus?: boolean;
+}
+
+/** Something on monday.com a destination names (an account, a board, a
+ *  group or a column): monday is called with the id; the name is what it was
+ *  called when picked, for showing. */
+export interface MondayRef {
+  id: string;
+  name: string;
+}
+
+/** A label of a status column, by its id: what monday's API reads and writes
+ *  as the value's `index` (not where the label sits in the list). The id
+ *  stays when the label is renamed or moved. */
+export interface MondayLabelRef {
+  id: number;
+  name: string;
+}
+
+/**
+ * Which status column says an item is done, and with which label. The item
+ * is done while the column holds `done`. A new item starts with `open`, and
+ * a reopened report's item goes back to it; without `open` a reopened item's
+ * status is cleared.
+ */
+export interface MondayStatusMapping {
+  column: MondayRef;
+  done: MondayLabelRef;
+  open?: MondayLabelRef;
+}
+
+export interface MondayDestinationConfig {
+  /** The monday.com account the board is in; `slug` is its subdomain, part
+   *  of every item's link. */
+  account: MondayRef & { slug: string };
+  board: MondayRef;
+  /** The group new items go in. Absent: the board's top group. */
+  group?: MondayRef;
+  /** The group feature requests go in instead. Absent: `group`. */
+  featureGroup?: MondayRef;
+  /** Absent: items are made without a status, and status doesn't sync. */
+  status?: MondayStatusMapping;
+  /** Whether the item's status moving in or out of `done` does the same to
+   *  the report, and the other way round. Absent means on, once there is a
+   *  status column. */
+  syncStatus?: boolean;
+  /** The board webhook monday tells Tellfix about status changes through.
+   *  Absent with sync off, or when monday wouldn't add it. */
+  webhook?: { id: string };
+}
+
+/** Something in Basecamp a destination names (an account, a project or a
+ *  to-do list): Basecamp is called with the id; the name is what it was
+ *  called when picked, for showing. */
+export interface BasecampRef {
+  id: string;
+  name: string;
+}
+
+/** The project webhook Basecamp tells Tellfix about to-dos through. Its
+ *  address ends in a key no one can guess, as Basecamp signs nothing; the
+ *  backend keeps only the key's SHA-256 (`keyHash`), and the dashboard is
+ *  only ever sent the id. */
+export interface BasecampWebhookRef {
+  id: string;
+  keyHash?: string;
+}
+
+export interface BasecampDestinationConfig {
+  /** The Basecamp 4 account the project is in. */
+  account: BasecampRef;
+  project: BasecampRef;
+  /** The to-do list new to-dos go in. */
+  todolist: BasecampRef;
+  /** The to-do list feature requests go in instead. Absent: `todolist`. */
+  featureTodolist?: BasecampRef;
+  /** Whether a to-do being completed or uncompleted does the same to the
+   *  report (resolved, or open again), and the other way round. Absent
+   *  means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Basecamp wouldn't add it. */
+  webhook?: BasecampWebhookRef;
+}
+
+/** Something in Wrike a destination names (a space, a folder or a
+ *  project): Wrike is called with the id; the name is what it was called
+ *  when picked, for showing. */
+export interface WrikeRef {
+  id: string;
+  name: string;
+}
+
+/** A folder or project in a space, named by its path below the space. */
+export interface WrikeFolderRef extends WrikeRef {
+  /** A Wrike project rather than a plain folder. */
+  project: boolean;
+  /** The folder or project it is in; absent at the top of the space. */
+  parentId?: string;
+}
+
+/** The webhooks Wrike tells Tellfix about status changes through: one on
+ *  each folder the destination files into. They share one address, which
+ *  ends in a key the webhooks' signing secret is made from; the backend
+ *  keeps only the key's SHA-256 (`keyHash`), and the dashboard is only ever
+ *  sent the ids. */
+export interface WrikeWebhookRef {
+  hooks: { id: string; folderId: string }[];
+  keyHash?: string;
+}
+
+export interface WrikeDestinationConfig {
+  space: WrikeRef;
+  /** The folder or project new tasks go in. */
+  folder: WrikeRef;
+  /** The folder or project feature requests go in instead. Absent: `folder`. */
+  featureFolder?: WrikeRef;
+  /** Whether a task moving into or out of a Completed or Cancelled status
+   *  does the same to the report (resolved, or open again), and the other
+   *  way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Wrike wouldn't add one. */
+  webhook?: WrikeWebhookRef;
+}
+
+/** Something in Teamwork a destination names (a project or a task list):
+ *  Teamwork is called with the id (a number, kept as a string); the name is
+ *  what it was called when picked, for showing. */
+export interface TeamworkRef {
+  id: string;
+  name: string;
+}
+
+/** The webhooks Teamwork tells Tellfix about the project's tasks through:
+ *  one per event (a task completed, a task reopened). They share one
+ *  address, which ends in a key the webhooks' signing token is made from;
+ *  the backend keeps only the key's SHA-256 (`keyHash`), and the dashboard
+ *  is only ever sent the ids. */
+export interface TeamworkWebhookRef {
+  ids: string[];
+  keyHash?: string;
+}
+
+export interface TeamworkDestinationConfig {
+  project: TeamworkRef;
+  /** The task list new tasks go in. */
+  tasklist: TeamworkRef;
+  /** The task list feature requests go in instead. Absent: `tasklist`. */
+  featureTasklist?: TeamworkRef;
+  /** Whether completing or reopening a task does the same to the report
+   *  (resolved, or open again), and the other way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Teamwork wouldn't add them (webhooks
+   *  need a paid Teamwork plan). */
+  webhook?: TeamworkWebhookRef;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -367,6 +674,14 @@ export interface DestinationConfigs {
   jira: JiraDestinationConfig;
   clickup: ClickupDestinationConfig;
   trello: TrelloDestinationConfig;
+  asana: AsanaDestinationConfig;
+  zendesk: ZendeskDestinationConfig;
+  intercom: IntercomDestinationConfig;
+  notion: NotionDestinationConfig;
+  monday: MondayDestinationConfig;
+  basecamp: BasecampDestinationConfig;
+  wrike: WrikeDestinationConfig;
+  teamwork: TeamworkDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -431,6 +746,68 @@ export interface DestinationInputs {
     listId: string;
     doneListId?: string;
     labelIds: string[];
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Asana, and checks the
+   *  project is the workspace's and the sections the project's. */
+  asana: {
+    workspaceId: string;
+    projectId: string;
+    sectionId?: string;
+    featureSectionId?: string;
+    syncStatus?: boolean;
+  };
+  /** The group by id: the backend checks it and keeps its name. The
+   *  subdomain comes from the connection, the webhook from the backend. */
+  zendesk: { groupId?: string; tags: string[]; syncStatus?: boolean };
+  /** The team by id: the backend checks it and keeps its name. The
+   *  workspace and the admin come from the connection. */
+  intercom: { teamId?: string; syncStatus?: boolean };
+  /** Ids only: the backend reads the data source's schema from Notion, names
+   *  each pick, and checks each property has the right type and each option
+   *  is the property's. */
+  notion: {
+    dataSourceId: string;
+    titlePropertyId: string;
+    status?: { propertyId: string; doneOptionId?: string; openOptionId?: string };
+    kindPropertyId?: string;
+    importancePropertyId?: string;
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads the board from monday, names each pick, and
+   *  checks the groups and the status column are the board's and the labels
+   *  the column's. */
+  monday: {
+    boardId: string;
+    groupId?: string;
+    featureGroupId?: string;
+    status?: { columnId: string; doneLabelId: number; openLabelId?: number };
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Basecamp, and checks
+   *  the account is one the connection reaches, the project the account's,
+   *  and the to-do lists the project's. */
+  basecamp: {
+    accountId: string;
+    projectId: string;
+    todolistId: string;
+    featureTodolistId?: string;
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Wrike, and checks the
+   *  folders are the space's. */
+  wrike: {
+    spaceId: string;
+    folderId: string;
+    featureFolderId?: string;
+    syncStatus?: boolean;
+  };
+  /** Ids only: the backend reads each one's name from Teamwork, and checks
+   *  the task lists are the project's. */
+  teamwork: {
+    projectId: string;
+    tasklistId: string;
+    featureTasklistId?: string;
     syncStatus?: boolean;
   };
 }
@@ -498,6 +875,32 @@ export interface IntegrationsState {
   /** False without our Trello OAuth 2.0 client (TRELLO_CLIENT_ID and
    *  TRELLO_CLIENT_SECRET). Absent from a backend older than Trello. */
   trello?: { available: boolean };
+  /** False without our Asana OAuth app (ASANA_CLIENT_ID and
+   *  ASANA_CLIENT_SECRET). Absent from a backend older than Asana. */
+  asana?: { available: boolean };
+  /** False without our Zendesk OAuth client (ZENDESK_CLIENT_ID and
+   *  ZENDESK_CLIENT_SECRET). Absent from a backend older than Zendesk. */
+  zendesk?: { available: boolean };
+  /** False without our Intercom app (INTERCOM_CLIENT_ID and
+   *  INTERCOM_CLIENT_SECRET). Absent from a backend older than Intercom. */
+  intercom?: { available: boolean };
+  /** `available`: false without our Notion public integration
+   *  (NOTION_CLIENT_ID and NOTION_CLIENT_SECRET). `webhooks`: whether its
+   *  webhook subscription is verified here (NOTION_WEBHOOK_TOKEN), so a page
+   *  changed in Notion moves its report. Absent from a backend older than Notion. */
+  notion?: { available: boolean; webhooks?: boolean };
+  /** False without our monday.com app (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET
+   *  and MONDAY_SIGNING_SECRET). Absent from a backend older than monday. */
+  monday?: { available: boolean };
+  /** False without our Basecamp (Launchpad) app (BASECAMP_CLIENT_ID and
+   *  BASECAMP_CLIENT_SECRET). Absent from a backend older than Basecamp. */
+  basecamp?: { available: boolean };
+  /** False without our Wrike app (WRIKE_CLIENT_ID and WRIKE_CLIENT_SECRET).
+   *  Absent from a backend older than Wrike. */
+  wrike?: { available: boolean };
+  /** False without our Teamwork app (TEAMWORK_CLIENT_ID and
+   *  TEAMWORK_CLIENT_SECRET). Absent from a backend older than Teamwork. */
+  teamwork?: { available: boolean };
   connections: IntegrationConnection[];
 }
 
@@ -744,6 +1147,25 @@ export interface ClickupTag {
 // What a Trello connection offers the destination pickers: its boards,
 // a board's lists (each a `TrelloRef`) and labels (`TrelloLabel`).
 
+// What an Asana connection offers the destination pickers: its workspaces,
+// a workspace's projects and a project's sections, each an `AsanaRef`.
+
+// What a Notion connection offers the destination pickers.
+
+/** A data source the person shared with the integration. */
+export type NotionDataSource = NotionRef;
+
+/** One property of a data source, with its options for a status or select. */
+export interface NotionProperty extends NotionPropertyRef {
+  /** A status's or select's options, in Notion's order. */
+  options?: Array<NotionOptionRef & { color?: string; group?: string }>;
+}
+
+/** A data source's schema: what the mapping step picks from. */
+export interface NotionSchema extends NotionDataSource {
+  properties: NotionProperty[];
+}
+
 export type DeliveryStatus = "pending" | "sent" | "failed";
 
 export interface Delivery {
@@ -764,3 +1186,21 @@ export interface Delivery {
   createdAt: string;
   updatedAt: string;
 }
+
+// What a monday.com connection offers the destination pickers: its boards
+// (each a `MondayRef`), and one board's groups and status columns.
+
+export interface MondayStatusColumn extends MondayRef {
+  /** The column's labels, in monday's order. */
+  labels: Array<MondayLabelRef & { color?: string; isDone?: boolean }>;
+}
+
+/** One board: what the destination step picks from. */
+export interface MondayBoardDetail extends MondayRef {
+  groups: MondayRef[];
+  statusColumns: MondayStatusColumn[];
+}
+
+// What a Basecamp connection offers the destination pickers: its Basecamp 4
+// accounts, an account's projects and a project's to-do lists, each a
+// `BasecampRef`.

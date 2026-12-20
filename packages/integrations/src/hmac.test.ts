@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { verifyHmacSha256Hex } from "./hmac.ts";
+import { verifyHmacSha1Hex, verifyHmacSha256Base64, verifyHmacSha256Hex } from "./hmac.ts";
 
 const secret = "hmac-test-secret";
 const payload = '{"event":"updated","id":"123"}';
@@ -32,5 +32,34 @@ describe("verifyHmacSha256Hex", () => {
 
   it("rejects everything when the secret is empty", async () => {
     expect(await verifyHmacSha256Hex("", payload, sign("", payload))).toBe(false);
+  });
+});
+
+describe("verifyHmacSha256Base64", () => {
+  const sign64 = (s: string, body: string) => createHmac("sha256", s).update(body).digest("base64");
+
+  it("accepts the base64 HMAC-SHA256 and refuses another secret, body or shape", async () => {
+    const b64 = sign64(secret, payload);
+    expect(await verifyHmacSha256Base64(secret, payload, b64)).toBe(true);
+    expect(await verifyHmacSha256Base64("other", payload, b64)).toBe(false);
+    expect(await verifyHmacSha256Base64(secret, `${payload} `, b64)).toBe(false);
+    expect(await verifyHmacSha256Base64(secret, payload, b64.slice(0, 40))).toBe(false);
+    expect(await verifyHmacSha256Base64(secret, payload, ` ${b64}`)).toBe(false);
+    expect(await verifyHmacSha256Base64("", payload, sign64("", payload))).toBe(false);
+  });
+});
+
+describe("verifyHmacSha1Hex", () => {
+  const sign1 = (s: string, body: string) => createHmac("sha1", s).update(body).digest("hex");
+
+  it("accepts the hex HMAC-SHA1 and refuses another secret, body or shape", async () => {
+    const hex = sign1(secret, payload);
+    expect(await verifyHmacSha1Hex(secret, payload, hex)).toBe(true);
+    expect(await verifyHmacSha1Hex(secret, payload, hex.toUpperCase())).toBe(true);
+    expect(await verifyHmacSha1Hex("other", payload, hex)).toBe(false);
+    expect(await verifyHmacSha1Hex(secret, `${payload} `, hex)).toBe(false);
+    expect(await verifyHmacSha1Hex(secret, payload, `sha1=${hex}`)).toBe(false);
+    expect(await verifyHmacSha1Hex(secret, payload, hex.slice(0, 38))).toBe(false);
+    expect(await verifyHmacSha1Hex("", payload, sign1("", payload))).toBe(false);
   });
 });

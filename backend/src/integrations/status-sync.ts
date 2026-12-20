@@ -1,7 +1,13 @@
 import type { IntegrationProvider, IssueStatus, IssueTriagePatch, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
-import type { ConnectionRecord, DeliveryRecord, DestinationRecord, IntegrationStore, IssueRecord } from "../store/types.ts";
+import type {
+  ConnectionRecord,
+  DeliveryRecord,
+  DestinationRecord,
+  IntegrationStore,
+  IssueRecord,
+} from "../store/types.ts";
 import { PROVIDER_NAME } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -17,7 +23,9 @@ import type { IssueStatusMove } from "./webhook-events.ts";
 //
 // Each tool supplies how to read and set where its item is (a `StatusSync`):
 // github-sync.ts, azure-devops-sync.ts, linear-sync.ts, shortcut-sync.ts,
-// gitlab-sync.ts, jira-sync.ts, clickup-sync.ts and trello-sync.ts. syncs.ts lists them,
+// gitlab-sync.ts, jira-sync.ts, clickup-sync.ts, trello-sync.ts, asana-sync.ts,
+// notion-sync.ts, zendesk-sync.ts, intercom-sync.ts, monday-sync.ts,
+// basecamp-sync.ts, wrike-sync.ts and teamwork-sync.ts. syncs.ts lists them,
 // and is the one way a report's change reaches every tracker it was sent to.
 
 /** Resolved and closed are done; the rest are still to do. */
@@ -154,7 +162,11 @@ export async function pullStatus(
   if (!store.integrations || !store.triage) return null;
   let delivery: DeliveryRecord | null = null;
   if ("externalId" in event) {
-    delivery = await store.integrations.findSentDeliveryByExternalId(sync.provider, event.externalId, event.destinationId);
+    delivery = await store.integrations.findSentDeliveryByExternalId(
+      sync.provider,
+      event.externalId,
+      event.destinationId,
+    );
   } else {
     for (const externalUrl of new Set(event.externalUrls)) {
       delivery = await store.integrations.findSentDelivery(sync.provider, externalUrl);

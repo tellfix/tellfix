@@ -43,12 +43,7 @@ function insideShare(r: Rect, box: Rect): number {
 
 /** Whether `r` covers all of `box`. */
 function covers(r: Rect, box: Rect): boolean {
-  return (
-    r.x <= box.x &&
-    r.y <= box.y &&
-    r.x + r.width >= box.x + box.width &&
-    r.y + r.height >= box.y + box.height
-  );
+  return r.x <= box.x && r.y <= box.y && r.x + r.width >= box.x + box.width && r.y + r.height >= box.y + box.height;
 }
 
 function rectOf(el: Element): Rect {
@@ -102,8 +97,7 @@ export function elementIn(box: Rect, exclude?: HTMLElement): Element | null {
   const root = document.body ?? document.documentElement;
   const enclosed: Element[] = [];
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
-    acceptNode: (node) =>
-      node === exclude ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+    acceptNode: (node) => (node === exclude ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node as Element;
@@ -137,9 +131,7 @@ export function cssPath(el: Element | null): string | undefined {
     }
     const parent: HTMLElement | null = current.parentElement;
     if (parent) {
-      const siblings = Array.from(parent.children).filter(
-        (c) => c.nodeName === current.nodeName,
-      );
+      const siblings = Array.from(parent.children).filter((c) => c.nodeName === current.nodeName);
       if (siblings.length > 1) {
         sel += `:nth-of-type(${siblings.indexOf(current) + 1})`;
       }
@@ -231,7 +223,12 @@ function cleanFile(raw: string): string {
     .replaceAll("\\", "/");
   const root = file.search(/\/(?:src|app|pages)\//);
   if (root >= 0) file = file.slice(root + 1);
-  else file = file.split("/").filter((part) => part && part !== ".").slice(-3).join("/");
+  else
+    file = file
+      .split("/")
+      .filter((part) => part && part !== ".")
+      .slice(-3)
+      .join("/");
   return file.replace(/^\.\//, "").slice(0, 300);
 }
 

@@ -2,7 +2,7 @@ import { dataUrlToBlob, EXTENSION_GLOBAL, type ExtensionOpenConfig } from "@tell
 import { ApiError, type Account, type Api, type ProjectSummary } from "./api.ts";
 import type { ExtensionApi, MessageSender, Tab } from "./browser-api.ts";
 import { startLogin, waitForApproval, type PendingLogin } from "./login.ts";
-import type { ContentMessage, PopupMessage, Status, WireReport } from "./messages.ts";
+import type { ContentMessage, OpenTarget, PopupMessage, Status, WireReport } from "./messages.ts";
 import { EMPTY_MEMORY, originOf, pickProject, rememberPick, reportable, type ProjectMemory } from "./projects.ts";
 
 // The extension's background: the one part that holds the token and talks to
@@ -17,6 +17,11 @@ interface Saved {
   account?: Account;
   projects?: ProjectSummary[];
   memory?: ProjectMemory;
+  /** Per site origin: where the person chose to report, when the page has
+   *  its own Tellfix widget. Cleared on sign-out. */
+  destinations?: Record<string, OpenTarget>;
+  /** The dashboard's origin, as the last sign-in's approval page gave it. */
+  dashboard?: string;
 }
 
 /** Kept until the browser closes: a sign-in in progress, and the tabs the
@@ -44,6 +49,12 @@ export interface BackgroundDeps {
   /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
    *  dashboard's list. */
   clientName: string;
+  /** The Tellfix dashboard, for zero-project onboarding, until a sign-in
+   *  says where it is (a self-hosted API and dashboard can differ). */
+  dashboardUrl?: string;
+  /** How long the popup's status waits on the page to say whether it has its
+   *  own widget: a busy or still-loading page must not hold the popup up. */
+  probeTimeoutMs?: number;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
@@ -62,12 +73,15 @@ export function createBackground({
   ext,
   api,
   clientName,
+  dashboardUrl = "https://app.tellfix.app",
+  probeTimeoutMs = 300,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
 }: BackgroundDeps) {
   const local = ext.storage.local;
   const session = ext.storage.session;
-  const saved = async (): Promise<Saved> => (await local.get(["token", "account", "projects", "memory"])) as Saved;
+  const saved = async (): Promise<Saved> =>
+    (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
   const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
@@ -84,7 +98,7 @@ export function createBackground({
   const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
   async function signOutLocally(): Promise<void> {
-    await local.remove(["token", "account", "projects"]);
+    await local.remove(["token", "account", "projects", "destinations"]);
     await session.remove(["opened"]);
   }
 
@@ -145,7 +159,7 @@ export function createBackground({
       if (outcome.kind === "token") {
         // Kept before anything else can fail: a token made and then dropped
         // would sit unused under API tokens.
-        await local.set({ token: outcome.token });
+        await local.set({ token: outcome.token, ...dashboardOf(login.verificationUrl) });
         await loadAccount();
         return;
       }
@@ -179,6 +193,8 @@ export function createBackground({
     const [{ token: t, account, projects = [] }, { login, loginError }] = await Promise.all([saved(), current()]);
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
+    const embedded = page.ok && (await probePageWidget(tabId));
+    const { destinations = {}, dashboard } = await saved();
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
@@ -186,7 +202,28 @@ export function createBackground({
       projects,
       projectId: t ? ((await projectFor(origin))?.id ?? null) : null,
       page: page.ok ? { ok: true, origin } : page,
+      hasPageWidget: embedded,
+      destination: t && origin ? (destinations[origin] ?? null) : null,
+      dashboardUrl: dashboard ?? dashboardUrl,
     };
+  }
+
+  /** Whether the tab has its own Tellfix widget; false when the page can't
+   *  be scripted or doesn't answer in time. */
+  async function probePageWidget(tabId: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), probeTimeoutMs);
+    });
+    const probe = ext.scripting
+      .executeScript({ target: { tabId }, world: "MAIN", func: hasPageWidget, args: [EXTENSION_GLOBAL] })
+      .then(([probed]) => probed?.result === true)
+      .catch(() => false);
+    try {
+      return await Promise.race([probe, late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function signIn(): Promise<void> {
@@ -207,14 +244,25 @@ export function createBackground({
 
   async function chooseProject(tabId: number, projectId: string): Promise<void> {
     const { projects = [], memory = EMPTY_MEMORY } = await saved();
-    if (!projects.some((p) => p.id === projectId)) throw new Error("That project isn't in your list. Reopen the popup.");
+    if (!projects.some((p) => p.id === projectId))
+      throw new Error("That project isn't in your list. Reopen the popup.");
     const { origin } = await tabOrigin(tabId);
     await local.set({ memory: rememberPick(memory, origin, projectId) });
   }
 
-  /** Put the widget on the tab and open it; or, when the page has its own
-   *  Tellfix widget, open that one. */
-  async function open(tabId: number): Promise<{ opened: "extension" | "page" }> {
+  async function chooseDestination(tabId: number, target: OpenTarget): Promise<void> {
+    if (target !== "page" && target !== "extension") throw new Error("Unknown destination");
+    await token();
+    const { origin } = await tabOrigin(tabId);
+    if (!origin) return;
+    const { destinations = {} } = await saved();
+    await local.set({ destinations: { ...destinations, [origin]: target } });
+  }
+
+  /** Put the widget on the tab and open it; or, when requested (or when no
+   *  target is specified and the page has its own widget), open the page's
+   *  Tellfix widget instead. */
+  async function open(tabId: number, destination?: OpenTarget): Promise<{ opened: OpenTarget }> {
     const { url, origin } = await tabOrigin(tabId);
     const page = reportable(url);
     if (!page.ok) throw new Error(page.reason);
@@ -229,11 +277,21 @@ export function createBackground({
       }
     };
 
-    // A page with its own widget reports to its own project, signed in or not.
-    const [own] = await inject(() =>
-      ext.scripting.executeScript({ target, world: "MAIN", func: pageWidgetOpened, args: [EXTENSION_GLOBAL] }),
-    );
-    if (own?.result === true) return { opened: "page" };
+    if (destination !== "extension") {
+      // A page with its own widget reports to its own project, signed in or not.
+      const [own] = await inject(() =>
+        ext.scripting.executeScript({ target, world: "MAIN", func: pageWidgetOpened, args: [EXTENSION_GLOBAL] }),
+      );
+      if (own?.result === true) return { opened: "page" };
+      if (destination === "page") {
+        const { token: t } = await saved();
+        throw new Error(
+          t
+            ? "This page's Tellfix widget isn't available anymore. Refresh the page or report to your project."
+            : "This page's Tellfix widget isn't available anymore. Refresh the page and try again.",
+        );
+      }
+    }
 
     await token();
     const project = await projectFor(origin);
@@ -250,16 +308,25 @@ export function createBackground({
         func: hasExtensionWidget,
         args: [EXTENSION_GLOBAL],
       });
-      if (loaded?.result !== true) await ext.scripting.executeScript({ target, world: "MAIN", files: ["widget-ext.js"] });
+      if (loaded?.result !== true)
+        await ext.scripting.executeScript({ target, world: "MAIN", files: ["widget-ext.js"] });
       const config: ExtensionOpenConfig = { projectId: project.id, projectName: project.name, key };
-      await ext.scripting.executeScript({ target, world: "MAIN", func: openExtensionWidget, args: [EXTENSION_GLOBAL, config] });
+      await ext.scripting.executeScript({
+        target,
+        world: "MAIN",
+        func: openExtensionWidget,
+        args: [EXTENSION_GLOBAL, config],
+      });
     });
     return { opened: "extension" };
   }
 
   /** The project a tab's widget reports to, for a request from that tab
    *  that carries the key the widget was opened with. */
-  async function openedOn(sender: MessageSender, key: string): Promise<{ tab: Tab & { id: number }; projectId: string }> {
+  async function openedOn(
+    sender: MessageSender,
+    key: string,
+  ): Promise<{ tab: Tab & { id: number }; projectId: string }> {
     const tab = sender.tab;
     const opened = tab?.id === undefined ? undefined : (await current()).opened?.[String(tab.id)];
     if (!tab || tab.id === undefined || !opened || opened.key !== key) {
@@ -272,7 +339,8 @@ export function createBackground({
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
     const recent = (captures.get(tab.id) ?? []).filter((at) => now() - at < 60_000);
-    if (recent.length >= CAPTURES_PER_MINUTE) throw new Error("That's a lot of screenshots: wait a minute and try again.");
+    if (recent.length >= CAPTURES_PER_MINUTE)
+      throw new Error("That's a lot of screenshots: wait a minute and try again.");
     captures.set(tab.id, [...recent, now()]);
     try {
       return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
@@ -291,9 +359,12 @@ export function createBackground({
       return await withToken((t) => api.sendReport(t, reportForm(project.key, wire)));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
-        throw new Error(`You can no longer report to ${project.name}. Click the Tellfix button to choose another project.`, {
-          cause: err,
-        });
+        throw new Error(
+          `You can no longer report to ${project.name}. Click the Tellfix button to choose another project.`,
+          {
+            cause: err,
+          },
+        );
       }
       throw err;
     }
@@ -324,8 +395,10 @@ export function createBackground({
           return refreshProjects();
         case "choose-project":
           return chooseProject(m.tabId, m.projectId);
+        case "choose-destination":
+          return chooseDestination(m.tabId, m.target);
         case "open":
-          return open(m.tabId);
+          return open(m.tabId, m.target);
         default:
           throw new Error("Unknown message");
       }
@@ -337,6 +410,12 @@ export function createBackground({
       if (login) await finishLogin(login);
     },
   };
+}
+
+/** The dashboard origin from a sign-in's approval page, to keep. */
+function dashboardOf(verificationUrl: string): { dashboard?: string } {
+  const origin = originOf(verificationUrl);
+  return origin ? { dashboard: origin } : {};
 }
 
 /** The upload, as /ingest takes it, for the project with `projectKey`. */
@@ -364,6 +443,14 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
 
 // Run in the page's own world by scripting.executeScript, which sends each as
 // source text: they can use nothing from this file, only their arguments.
+
+/** Checks whether the page has its own mounted Tellfix widget (that isn't
+ *  ours) without opening it. */
+function hasPageWidget(key: string): boolean {
+  const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
+  if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
+  return Boolean(document.getElementById("tellfix-widget"));
+}
 
 /** Opens the page's own Tellfix widget, when it has one that isn't ours and
  *  that is on the page (a snippet missing its settings publishes

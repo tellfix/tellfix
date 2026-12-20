@@ -31,6 +31,14 @@ const SYNCS_STATUS: Record<StatusSyncProvider, true> = {
   shortcut: true,
   clickup: true,
   trello: true,
+  asana: true,
+  zendesk: true,
+  intercom: true,
+  notion: true,
+  monday: true,
+  basecamp: true,
+  wrike: true,
+  teamwork: true,
 };
 
 /** Where the plan copy names a tool other than the destination picker does. */

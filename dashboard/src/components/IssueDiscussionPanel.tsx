@@ -88,10 +88,7 @@ export function IssueDiscussionPanel({
     }));
   }, [comments]);
 
-  const unresolvedCount = useMemo(
-    () => threads.filter((t) => !t.root.resolvedAt).length,
-    [threads],
-  );
+  const unresolvedCount = useMemo(() => threads.filter((t) => !t.root.resolvedAt).length, [threads]);
 
   const mentionQuery = activeMentionQuery(draft);
   const mentionCandidates = useMemo(() => {
@@ -231,9 +228,7 @@ export function IssueDiscussionPanel({
           Activity <span className="text-xs tabular-nums">{events.length + 1}</span>
         </button>
         {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
-          <span className="ml-auto text-xs text-muted tabular-nums">
-            {unresolvedCount} open
-          </span>
+          <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
         )}
       </div>
 
@@ -324,7 +319,7 @@ export function IssueDiscussionPanel({
                           value={editBody}
                           onChange={(e) => setEditBody(e.target.value)}
                           rows={2}
-                          className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+                          className="w-full rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring"
                         />
                         <div className="flex items-center gap-1.5">
                           <Button size="sm" disabled={busy || !editBody.trim()} onClick={() => void saveEdit(root.id)}>
@@ -391,7 +386,7 @@ export function IssueDiscussionPanel({
                                     value={editBody}
                                     onChange={(e) => setEditBody(e.target.value)}
                                     rows={2}
-                                    className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+                                    className="w-full rounded-lg border border-interactive bg-elevated p-2 text-xs text-emphasis focus-ring"
                                   />
                                   <div className="flex items-center gap-1.5">
                                     <Button
@@ -428,7 +423,7 @@ export function IssueDiscussionPanel({
                         placeholder="Reply to thread…"
                         aria-label="Reply to thread"
                         disabled={busy}
-                        className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis outline-none placeholder:text-muted focus:ring-[3px] focus:ring-focus"
+                        className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
                       />
                       <button
                         type="submit"
@@ -459,7 +454,7 @@ export function IssueDiscussionPanel({
               disabled={busy}
               placeholder="New comment… Use @ to mention teammates"
               aria-label="New comment"
-              className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis outline-none placeholder:text-muted focus:ring-[3px] focus:ring-focus"
+              className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
             {mentionCandidates.length > 0 && (
               <ul

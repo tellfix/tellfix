@@ -107,9 +107,9 @@ function TokenForm({
     <form onSubmit={(e) => void connect(e)} className="space-y-3">
       <p className="text-sm text-muted">
         Paste an API token from Shortcut (<span className="text-default">Settings → API Tokens</span>). Stories are
-        created as the token's member, so a shared account's token keeps working when people leave. A workspace
-        admin's token also lets Tellfix add the webhook that brings status changes back. The token is stored encrypted
-        and never shown again.
+        created as the token's member, so a shared account's token keeps working when people leave. A workspace admin's
+        token also lets Tellfix add the webhook that brings status changes back. The token is stored encrypted and never
+        shown again.
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="block min-w-0 flex-1 text-xs text-muted">
@@ -185,7 +185,10 @@ function StorySettings({
   const doneStates = workflow?.states.filter((s) => s.type === "done") ?? [];
   const start = startStates.find((s) => s.id === stateId) ?? (workflow && shortcutStartState(workflow));
   const done = doneStates.find((s) => s.id === doneStateId) ?? (workflow && shortcutDoneState(workflow));
-  const teams = useMemo(() => (workflow && groups.data ? shortcutTeamsFor(groups.data, workflow.id) : []), [workflow, groups.data]);
+  const teams = useMemo(
+    () => (workflow && groups.data ? shortcutTeamsFor(groups.data, workflow.id) : []),
+    [workflow, groups.data],
+  );
   const picked = parseLabels(labels);
   const ready = !!(workflow && start && done);
   const loadError = workflows.error ?? groups.error;

@@ -21,6 +21,7 @@ import {
 } from "@tellfix/core";
 import type { MountOptions, WidgetHandle } from "@tellfix/widget";
 import { NO_DESTINATION, transportFor, type Destination } from "./destination.ts";
+import { onPage } from "./on-page.ts";
 
 /** Everything `init()` takes: where reports go, then what `mount()` and the
  *  engine take, all optional. */
@@ -59,9 +60,6 @@ const NO_HANDLE: TellfixHandle = {
   destroy: () => {},
 };
 
-/** The widget the last `init()` put on this page. A page holds one. */
-let onPage: TellfixHandle | null = null;
-
 /**
  * Put Tellfix on the page. Call it once, when your app starts:
  *
@@ -85,7 +83,7 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
     console.error(NO_DESTINATION);
     return NO_HANDLE;
   }
-  onPage?.destroy();
+  onPage.get()?.destroy();
 
   // The user's opt-in is answered now, not when the widget's code arrives: a
   // host's "Help improve this app" toggle renders with the right value, and a
@@ -137,10 +135,10 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
       }
       widget?.destroy();
       widget = null;
-      if (onPage === handle) onPage = null;
+      onPage.release(handle);
     },
   };
-  onPage = handle;
+  onPage.set(handle);
 
   import("@tellfix/widget").then(
     ({ mount }) => {
@@ -167,7 +165,12 @@ export function init({ projectKey, endpoint, transport: given, ...options }: Ini
   return handle;
 }
 
-export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
+export {
+  TELLFIX_CLOUD_ENDPOINT,
+  type CustomDestination,
+  type Destination,
+  type ProjectDestination,
+} from "./destination.ts";
 export type {
   CaptureMode,
   ChooserProps,

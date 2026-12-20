@@ -151,7 +151,8 @@ export function activate(context: vscode.ExtensionContext): void {
                   "Copy Code",
                 )
                 .then(async (choice) => {
-                  if (choice === "Open Browser") await vscode.env.openExternal(vscode.Uri.parse(login.verification_uri_complete));
+                  if (choice === "Open Browser")
+                    await vscode.env.openExternal(vscode.Uri.parse(login.verification_uri_complete));
                   if (choice === "Copy Code") await vscode.env.clipboard.writeText(login.user_code);
                 });
             },
@@ -170,7 +171,9 @@ export function activate(context: vscode.ExtensionContext): void {
     if (typeof arg === "object" && arg !== null && "kind" in arg && arg.kind === "report" && "issue" in arg) {
       return (arg as { issue: Issue }).issue;
     }
-    return view.selection.find((node): node is Extract<Node, { kind: "report" }> => node.kind === "report")?.issue ?? null;
+    return (
+      view.selection.find((node): node is Extract<Node, { kind: "report" }> => node.kind === "report")?.issue ?? null
+    );
   }
 
   const host: AgentHost = {
@@ -305,7 +308,9 @@ export function activate(context: vscode.ExtensionContext): void {
       vscode.lm.registerMcpServerDefinitionProvider(MCP_PROVIDER_ID, {
         onDidChangeMcpServerDefinitions: mcpChanged.event,
         // Listed eagerly, so no sign-in here: only the address.
-        provideMcpServerDefinitions: () => [new vscode.McpHttpServerDefinition(MCP_LABEL, vscode.Uri.parse(mcpUrl(auth.url)))],
+        provideMcpServerDefinitions: () => [
+          new vscode.McpHttpServerDefinition(MCP_LABEL, vscode.Uri.parse(mcpUrl(auth.url))),
+        ],
         // Started: now a sign-in may be asked for. Without one the editor
         // runs MCP's own OAuth against the server.
         resolveMcpServerDefinition: async (server) => {

@@ -72,10 +72,14 @@ export function fakeLinear(
       return json(...token(body, authorization));
     }
     const body = JSON.parse(raw) as { query: string; variables?: Record<string, unknown> };
-    const op = /^\s*(?:query|mutation)\s+(\w+)/.exec(body.query)?.[1] ?? (body.query.includes("organization") ? "Organization" : "?");
+    const op =
+      /^\s*(?:query|mutation)\s+(\w+)/.exec(body.query)?.[1] ??
+      (body.query.includes("organization") ? "Organization" : "?");
     calls.push({ op, authorization, body: body.variables ?? {} });
     if (opts.rejectAll || !valid.has(authorization.replace(/^Bearer /, ""))) {
-      return json(400, { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] });
+      return json(400, {
+        errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }],
+      });
     }
     return json(200, graphql(op, body.variables ?? {}));
   });
@@ -85,13 +89,32 @@ export function fakeLinear(
       return [401, { error: "invalid_client" }];
     }
     if (form.grant_type === "authorization_code" && form.code === "good-code") {
-      return [200, { access_token: LINEAR_TOKEN, token_type: "Bearer", expires_in: 86399, scope: "read issues:create", refresh_token: LINEAR_REFRESH, ...opts.tokens }];
+      return [
+        200,
+        {
+          access_token: LINEAR_TOKEN,
+          token_type: "Bearer",
+          expires_in: 86399,
+          scope: "read issues:create",
+          refresh_token: LINEAR_REFRESH,
+          ...opts.tokens,
+        },
+      ];
     }
     if (form.grant_type === "refresh_token" && !opts.rejectRefresh) {
       const n = calls.filter((c) => c.op === "oauth/token").length;
       const access = `lin_oauth_refreshed_${n}`;
       valid.add(access);
-      return [200, { access_token: access, token_type: "Bearer", expires_in: 86399, scope: "read issues:create", refresh_token: `lin_refresh_${n}` }];
+      return [
+        200,
+        {
+          access_token: access,
+          token_type: "Bearer",
+          expires_in: 86399,
+          scope: "read issues:create",
+          refresh_token: `lin_refresh_${n}`,
+        },
+      ];
     }
     return [400, { error: "invalid_grant", error_description: "The refresh token is invalid" }];
   }
@@ -120,12 +143,22 @@ export function fakeLinear(
           },
         };
       case "Create": {
-        if (opts.refuseCreate) return { data: null, errors: [{ message: opts.refuseCreate, extensions: { code: "INVALID_INPUT" } }] };
+        if (opts.refuseCreate)
+          return { data: null, errors: [{ message: opts.refuseCreate, extensions: { code: "INVALID_INPUT" } }] };
         const input = vars.input as Record<string, unknown>;
         made++;
-        const issue = { id: `issue-${made}`, identifier: `WEB-${made}`, stateId: (input.stateId as string) ?? "st-triage", input };
+        const issue = {
+          id: `issue-${made}`,
+          identifier: `WEB-${made}`,
+          stateId: (input.stateId as string) ?? "st-triage",
+          input,
+        };
         issues.set(issue.id, issue);
-        return { data: { issueCreate: { success: true, issue: { id: issue.id, identifier: issue.identifier, url: urlOf(issue) } } } };
+        return {
+          data: {
+            issueCreate: { success: true, issue: { id: issue.id, identifier: issue.identifier, url: urlOf(issue) } },
+          },
+        };
       }
       case "Issue": {
         const issue = issues.get(vars.id as string);
@@ -180,8 +213,14 @@ export function sendLinearEvent(
   payload: Record<string, unknown>,
   opts: { secret?: string; timestamp?: number; delivery?: string; to?: Pick<typeof app, "request"> } = {},
 ) {
-  const raw = JSON.stringify({ organizationId: LINEAR_ORG.id, webhookTimestamp: opts.timestamp ?? Date.now(), ...payload });
-  const signature = createHmac("sha256", opts.secret ?? testEnv.LINEAR_WEBHOOK_SECRET!).update(raw).digest("hex");
+  const raw = JSON.stringify({
+    organizationId: LINEAR_ORG.id,
+    webhookTimestamp: opts.timestamp ?? Date.now(),
+    ...payload,
+  });
+  const signature = createHmac("sha256", opts.secret ?? testEnv.LINEAR_WEBHOOK_SECRET!)
+    .update(raw)
+    .digest("hex");
   return (opts.to ?? app).request("/webhooks/linear", {
     method: "POST",
     headers: {

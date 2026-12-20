@@ -29,13 +29,7 @@ import {
   subscriptionStatusMessage,
 } from "../lib/billing-copy";
 import { usePageRestore } from "../lib/use-page-restore";
-import {
-  PLAN_OPTIONS,
-  annualSavingsPercent,
-  displayPriceCents,
-  formatUsd,
-  type PlanOption,
-} from "../lib/plans";
+import { PLAN_OPTIONS, annualSavingsPercent, displayPriceCents, formatUsd, type PlanOption } from "../lib/plans";
 import { cn } from "../lib/utils";
 
 const PERIODS: { value: BillingPeriod; label: string }[] = [
@@ -133,18 +127,13 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
     subscription.ticketsUsed,
     subscription.ticketsPerPeriod,
   );
-  const periodRange = formatPeriodRange(
-    subscription.currentPeriodStart,
-    subscription.currentPeriodEnd,
-  );
+  const periodRange = formatPeriodRange(subscription.currentPeriodStart, subscription.currentPeriodEnd);
 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-emphasis">Billing</h1>
-        <p className="mt-1 text-sm text-muted">
-          Your plan, current-period ticket usage, and billing portal.
-        </p>
+        <p className="mt-1 text-sm text-muted">Your plan, current-period ticket usage, and billing portal.</p>
       </div>
 
       <div className="mt-8 space-y-8">
@@ -156,9 +145,7 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
                 <h2 className="text-lg font-bold tracking-tight text-emphasis">
                   {planDisplayName(subscription.plan)} · {periodLabel}
                 </h2>
-                <p className="mt-1 text-sm text-muted tabular-nums">
-                  {summaryParts.join(" · ")}
-                </p>
+                <p className="mt-1 text-sm text-muted tabular-nums">{summaryParts.join(" · ")}</p>
               </div>
               <Button className="shrink-0" disabled={portal.busy} onClick={() => void portal.open()}>
                 <span>{portal.busy ? "Opening portal…" : "Manage billing & cancel"}</span>
@@ -171,8 +158,7 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
               </p>
             )}
             <p className="mt-5 text-xs text-muted">
-              Opens the Dodo Payments portal to update your card, download invoices or cancel any
-              time.
+              Opens the Dodo Payments portal to update your card, download invoices or cancel any time.
             </p>
           </div>
         </section>
@@ -196,27 +182,20 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
               aria-valuenow={subscription.ticketsUsed}
               className="flex h-2 w-full overflow-hidden rounded-full bg-interactive-hover"
             >
-              {includedPct > 0 && (
-                <div className="h-full bg-brand" style={{ width: `${includedPct}%` }} />
-              )}
+              {includedPct > 0 && <div className="h-full bg-brand" style={{ width: `${includedPct}%` }} />}
               {overagePct > 0 && (
-                <div
-                  className="h-full"
-                  style={{ width: `${overagePct}%`, backgroundColor: "var(--text-error)" }}
-                />
+                <div className="h-full" style={{ width: `${overagePct}%`, backgroundColor: "var(--text-error)" }} />
               )}
             </div>
 
             <div className="mt-4 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
               {overageTickets > 0 ? (
                 <span className="text-sm text-error tabular-nums">
-                  {overageTickets.toLocaleString("en-US")}{" "}
-                  {overageTickets === 1 ? "ticket" : "tickets"} over allowance
+                  {overageTickets.toLocaleString("en-US")} {overageTickets === 1 ? "ticket" : "tickets"} over allowance
                 </span>
               ) : (
                 <span className="text-sm text-default tabular-nums">
-                  {remainingTickets.toLocaleString("en-US")}{" "}
-                  {remainingTickets === 1 ? "ticket" : "tickets"} remaining
+                  {remainingTickets.toLocaleString("en-US")} {remainingTickets === 1 ? "ticket" : "tickets"} remaining
                 </span>
               )}
             </div>
@@ -421,11 +400,8 @@ export function Billing() {
               {lapsedSub ? lapsedHeading(lapsedSub.status) : "Choose a plan"}
             </h1>
             <p className="mx-auto mt-3 max-w-lg text-sm text-muted">
-              {lapsedSub
-                ? subscriptionStatusMessage(lapsedSub.status)
-                : planPitchCopy(PLAN_OPTIONS.length)}{" "}
-              60-day money-back guarantee. We never drop your users&rsquo; feedback to enforce a
-              limit.
+              {lapsedSub ? subscriptionStatusMessage(lapsedSub.status) : planPitchCopy(PLAN_OPTIONS.length)} 60-day
+              money-back guarantee. We never drop your users&rsquo; feedback to enforce a limit.
             </p>
             {lapsedSub?.status === "on_hold" && (
               <div className="mt-6 flex flex-col items-center gap-2">
@@ -439,8 +415,8 @@ export function Billing() {
                   </p>
                 )}
                 <p className="text-xs text-muted">
-                  Opens the Dodo Payments portal to fix your card and resume your plan, or start a new
-                  subscription below.
+                  Opens the Dodo Payments portal to fix your card and resume your plan, or start a new subscription
+                  below.
                 </p>
               </div>
             )}
@@ -467,18 +443,13 @@ export function Billing() {
                     const next = PERIODS[idx];
                     if (!next) return;
                     dispatch({ type: "period", period: next.value });
-                    const radios =
-                      e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
-                        '[role="radio"]',
-                      );
+                    const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
                     radios?.[idx]?.focus();
                   }}
                   onClick={() => dispatch({ type: "period", period: p.value })}
                   className={cn(
                     "rounded-md px-5 py-1.5 text-sm",
-                    period === p.value
-                      ? "bg-brand text-on-brand"
-                      : "text-muted hover:text-emphasis",
+                    period === p.value ? "bg-brand text-on-brand" : "text-muted hover:text-emphasis",
                   )}
                 >
                   {p.label}
@@ -489,20 +460,13 @@ export function Billing() {
 
           {/* One plan for launch: one card, centred like the page, at the width
               one of two had. */}
-          <div
-            className={cn(
-              "mt-8 grid gap-5",
-              PLAN_OPTIONS.length > 1 ? "md:grid-cols-2" : "mx-auto max-w-md",
-            )}
-          >
+          <div className={cn("mt-8 grid gap-5", PLAN_OPTIONS.length > 1 ? "md:grid-cols-2" : "mx-auto max-w-md")}>
             {PLAN_OPTIONS.map((plan) => (
               <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
                 <div className="flex items-center justify-between gap-3">
                   <h2 className="text-sm font-bold text-emphasis">{plan.name}</h2>
                   {/* Only a choice between plans has a most popular one. */}
-                  {plan.featured && PLAN_OPTIONS.length > 1 && (
-                    <span className="text-xs text-muted">Most popular</span>
-                  )}
+                  {plan.featured && PLAN_OPTIONS.length > 1 && <span className="text-xs text-muted">Most popular</span>}
                 </div>
                 <p className="mt-1 text-sm text-muted">{plan.tagline}</p>
 

@@ -2,7 +2,19 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
 
 /** Paths the API owns. The dashboard never answers them, even when unknown. */
-const API_PATHS = ["/api", "/ingest", "/f", "/auth-error", "/health", "/waitlist", "/webhooks", "/mcp", "/.well-known", "/shopify", "/unsubscribe"];
+const API_PATHS = [
+  "/api",
+  "/ingest",
+  "/f",
+  "/auth-error",
+  "/health",
+  "/waitlist",
+  "/webhooks",
+  "/mcp",
+  "/.well-known",
+  "/shopify",
+  "/unsubscribe",
+];
 
 function isApiPath(path: string): boolean {
   return API_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));

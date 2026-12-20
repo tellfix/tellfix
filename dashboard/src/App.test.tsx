@@ -31,6 +31,8 @@ const PROJECT_1: Project = {
   emailCapture: "off",
   sendReceiptEmail: false,
   sendResolutionEmail: false,
+  showFixedNotice: false,
+  resolutionMessage: null,
   teamAlertEmails: [],
   issueCount: 1,
   featureRequestCount: 0,
@@ -196,7 +198,9 @@ describe("lazy page routes", () => {
     stubApi();
     const reload = stubReload();
     const { host } = await render(
-      withPages(() => Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/Reports-abc.js"))),
+      withPages(() =>
+        Promise.reject(new TypeError("Failed to fetch dynamically imported module: /assets/Reports-abc.js")),
+      ),
       "/projects/p1",
     );
 

@@ -215,11 +215,7 @@ describe("filesRoute and publicFiles routes", () => {
     return { storage: new R2BucketStorage(bucket, { publicUrl: "https://app.example.com" }), arrayBufferSpy };
   }
 
-  function makeTestApp(opts: {
-    storage: Storage;
-    uid?: string | null;
-    member?: boolean;
-  }) {
+  function makeTestApp(opts: { storage: Storage; uid?: string | null; member?: boolean }) {
     const app = new Hono<AppEnv>();
     app.use("*", async (c, next) => {
       c.set("deps", {
@@ -300,9 +296,7 @@ describe("filesRoute and publicFiles routes", () => {
 
     expect((await app.request("/f/invalid-token")).status).toBe(404);
 
-    const url = new URL(
-      publicFileUrl({ publicUrl: "https://app.example.com", secret }, "proj_1/issue_1/clip.mp4"),
-    );
+    const url = new URL(publicFileUrl({ publicUrl: "https://app.example.com", secret }, "proj_1/issue_1/clip.mp4"));
     const full = await app.request(url.pathname);
     expect(full.status).toBe(200);
     expect(full.headers.get("content-type")).toBe("video/mp4");

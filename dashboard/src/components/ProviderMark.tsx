@@ -6,9 +6,7 @@ import { GithubMark } from "./GithubMark";
 export function AzureDevopsMark({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 18 18" fill="currentColor" className={className} aria-hidden>
-      <path
-        d="M17 4v9.74l-4 3.28-6.2-2.26V17l-3.51-4.59 10.23.8V4.44zm-3.41.49L7.85 1v2.29L2.58 4.84 1 6.87v4.61l2.26 1V6.57z"
-      />
+      <path d="M17 4v9.74l-4 3.28-6.2-2.26V17l-3.51-4.59 10.23.8V4.44zm-3.41.49L7.85 1v2.29L2.58 4.84 1 6.87v4.61l2.26 1V6.57z" />
     </svg>
   );
 }
@@ -107,6 +105,90 @@ export function TrelloMark({ className }: { className?: string }) {
   );
 }
 
+/** Asana's mark, three dots, in one colour like the others here. */
+export function AsanaMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <circle cx="12" cy="6.2" r="5.2" />
+      <circle cx="5.2" cy="17.8" r="5.2" />
+      <circle cx="18.8" cy="17.8" r="5.2" />
+    </svg>
+  );
+}
+
+/** Zendesk's mark (Simple Icons, CC0) in one colour, like the others here. */
+export function ZendeskMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M12.914 2.904V16.29L24 2.905H12.914zM0 2.906C0 5.966 2.483 8.45 5.543 8.45s5.542-2.484 5.543-5.544H0zm11.086 4.807L0 21.096h11.086V7.713zm7.37 7.84c-3.063 0-5.542 2.48-5.542 5.543H24c0-3.06-2.48-5.543-5.543-5.543z" />
+    </svg>
+  );
+}
+
+/** Intercom's mark (Simple Icons, CC0) in one colour, like the others here. */
+export function IntercomMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M21 0H3C1.343 0 0 1.343 0 3v18c0 1.658 1.343 3 3 3h18c1.658 0 3-1.342 3-3V3c0-1.657-1.342-3-3-3zm-5.801 4.399c0-.44.36-.8.802-.8.44 0 .8.36.8.8v10.688c0 .442-.36.801-.8.801-.443 0-.802-.359-.802-.801V4.399zM11.2 3.994c0-.44.357-.799.8-.799s.8.359.8.799v11.602c0 .44-.357.8-.8.8s-.8-.36-.8-.8V3.994zm-4 .405c0-.44.359-.8.799-.8.443 0 .802.36.802.8v10.688c0 .442-.36.801-.802.801-.44 0-.799-.359-.799-.801V4.399zM3.199 6c0-.442.36-.8.802-.8.44 0 .799.358.799.8v7.195c0 .441-.359.8-.799.8-.443 0-.802-.36-.802-.8V6zM20.52 18.202c-.123.105-3.086 2.593-8.52 2.593-5.433 0-8.397-2.486-8.521-2.593-.335-.288-.375-.792-.086-1.128.285-.334.79-.375 1.125-.09.047.041 2.693 2.211 7.481 2.211 4.848 0 7.456-2.186 7.479-2.207.334-.289.839-.25 1.128.086.289.336.25.84-.086 1.128zm.281-5.007c0 .441-.36.8-.801.8-.441 0-.801-.36-.801-.8V6c0-.442.361-.8.801-.8.441 0 .801.357.801.8v7.195z" />
+    </svg>
+  );
+}
+
+/** Notion's mark, drawn as an N in a page, in one colour like the others here. */
+export function NotionMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M5 2h11.5L21 6.2V19a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zm0 2a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1V7.1L15.7 4zm2.5 3.5h2.1l4.4 6.4V7.5h2v9h-2.1L9.5 10.1v6.4h-2z" />
+    </svg>
+  );
+}
+
+/** monday.com's mark, drawn as two slanted strokes and a dot, in one colour like the others here. */
+export function MondayMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M2.6 18.6a2.3 2.3 0 0 1-2-3.5l4.3-6.8a2.3 2.3 0 1 1 3.9 2.5l-4.3 6.8a2.3 2.3 0 0 1-1.9 1z" />
+      <path d="M9.9 18.6a2.3 2.3 0 0 1-2-3.5l4.3-6.8a2.3 2.3 0 1 1 3.9 2.5l-4.3 6.8a2.3 2.3 0 0 1-1.9 1z" />
+      <circle cx="20.6" cy="16.3" r="2.4" />
+    </svg>
+  );
+}
+
+/** Wrike's mark, a check mark drawn as a bold tick, in one colour like the others here. */
+export function WrikeMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path fill="currentColor" d="M2.5 11.2 6 7.8l4.4 4.4L18 4.6l3.5 3.5-11.1 11.1z" />
+    </svg>
+  );
+}
+
+/** Basecamp's mark, a circle with a hill rising across its lower half, in one colour like the others here. */
+export function BasecampMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path
+        fill="currentColor"
+        d="M2.6 13.2c2-1.4 3.4-2.3 4.7-2.3 2.2 0 2.9 2.4 4.6 2.4 1.6 0 2.6-4.3 4.4-4.3 1.7 0 3.2 2.3 5.1 4.1A9.5 9.5 0 0 1 2.6 13.2z"
+      />
+    </svg>
+  );
+}
+
+/** Teamwork's mark, a lowercase t with a dot beside it, in one colour like the others here. */
+export function TeamworkMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path
+        fill="currentColor"
+        d="M7.5 3h3.2v4.3H15v3.1h-4.3v5.3c0 1.3.6 1.9 1.8 1.9.9 0 1.7-.3 2.4-.7l.9 2.9c-1.1.7-2.5 1.2-4 1.2-3 0-4.3-1.8-4.3-4.8v-5.8H5.3V7.3h2.2z"
+      />
+      <circle fill="currentColor" cx="18.6" cy="17.6" r="2.2" />
+    </svg>
+  );
+}
+
 /** The logo of the tool a delivery or destination belongs to. */
 export function ProviderMark({ provider, className }: { provider: IntegrationProvider; className?: string }) {
   switch (provider) {
@@ -134,5 +216,21 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <ClickupMark className={className} />;
     case "trello":
       return <TrelloMark className={className} />;
+    case "asana":
+      return <AsanaMark className={className} />;
+    case "zendesk":
+      return <ZendeskMark className={className} />;
+    case "intercom":
+      return <IntercomMark className={className} />;
+    case "notion":
+      return <NotionMark className={className} />;
+    case "monday":
+      return <MondayMark className={className} />;
+    case "basecamp":
+      return <BasecampMark className={className} />;
+    case "wrike":
+      return <WrikeMark className={className} />;
+    case "teamwork":
+      return <TeamworkMark className={className} />;
   }
 }

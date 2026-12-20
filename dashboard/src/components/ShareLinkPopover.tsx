@@ -206,9 +206,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
           <div className="space-y-4">
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-emphasis">Guest share link</h3>
-              <p className="text-xs text-muted">
-                Anyone with this link can view this report without signing in.
-              </p>
+              <p className="text-xs text-muted">Anyone with this link can view this report without signing in.</p>
             </div>
 
             {!loaded ? (
@@ -223,7 +221,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                       value={url}
                       aria-label="Guest share link URL"
                       onFocus={(e) => e.currentTarget.select()}
-                      className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+                      className="h-8 min-w-0 flex-1 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
                     />
                     <Button size="sm" onClick={() => copyUrl(url)}>
                       {copied ? (
@@ -255,7 +253,9 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs text-emphasis">Include reporter details</p>
-                <p className="text-xs text-muted">Their identity, custom fields, and request headers and bodies. Hidden by default.</p>
+                <p className="text-xs text-muted">
+                  Their identity, custom fields, and request headers and bodies. Hidden by default.
+                </p>
               </div>
               <button
                 type="button"
@@ -283,7 +283,7 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                 disabled={busy}
                 aria-label="Link expires"
                 align="end"
-                className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+                className="h-8 w-28 rounded-md border border-default bg-background px-2.5 text-xs text-emphasis focus-ring"
                 options={[...EXPIRY_OPTIONS]}
               />
             </div>

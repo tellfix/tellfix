@@ -1,14 +1,8 @@
 import type { AzureDevopsStateCategory, AzureDevopsWorkItemState, Importance } from "@tellfix/shared";
 
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
-import {
-  renderTicketHtml,
-  type HtmlRenderOptions,
-  type Ticket,
-  type TicketFile,
-  type TicketFiles,
-} from "../ticket.ts";
+import { isRecord } from "../json.ts";
+import { renderTicketHtml, type HtmlRenderOptions, type Ticket, type TicketFile, type TicketFiles } from "../ticket.ts";
 import {
   AZURE_DEVOPS_URL,
   UPLOAD_TIMEOUT_MS,
@@ -299,11 +293,9 @@ export function pickAzureDevopsSyncStates(states: readonly AzureDevopsWorkItemSt
   const stateCategories: Record<string, AzureDevopsStateCategory> = {};
   for (const s of states) stateCategories[s.name] = s.category;
   const doneState =
-    states.find((s) => s.category === "Completed")?.name ??
-    states.find((s) => s.category === "Resolved")?.name;
+    states.find((s) => s.category === "Completed")?.name ?? states.find((s) => s.category === "Resolved")?.name;
   const reopenState =
-    states.find((s) => s.category === "Proposed")?.name ??
-    states.find((s) => s.category === "InProgress")?.name;
+    states.find((s) => s.category === "Proposed")?.name ?? states.find((s) => s.category === "InProgress")?.name;
   return {
     ...(doneState && { doneState }),
     ...(reopenState && { reopenState }),

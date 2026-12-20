@@ -78,9 +78,7 @@ describe("RecordOverlay", () => {
       vi.advanceTimersByTime(1_000);
     });
     expect(container.textContent).toContain("0:50 / 1:00");
-    const warning = Array.from(container.querySelectorAll("span")).find(
-      (el) => el.textContent === "Ending soon",
-    );
+    const warning = Array.from(container.querySelectorAll("span")).find((el) => el.textContent === "Ending soon");
     expect(warning?.className).toContain("text-error");
     expect(warning?.parentElement?.className).toContain("text-error");
     // Spoken through the overlay's always-mounted status region, which a
@@ -93,6 +91,44 @@ describe("RecordOverlay", () => {
       vi.advanceTimersByTime(20_000);
     });
     expect(container.textContent).toContain("1:00 / 1:00");
+  });
+
+  it("keeps the part-second before each pause, so the clock stays with the recording's cap", () => {
+    const render = (paused: boolean) =>
+      root.render(
+        <RecordOverlay
+          annotations={makeAnnotations()}
+          onStop={() => {}}
+          maxMs={60_000}
+          micActive={() => true}
+          onMuteChange={() => {}}
+          paused={paused}
+          onPauseToggle={() => {}}
+        />,
+      );
+    act(() => render(false));
+    // Ten stretches of 0.9 s, each followed by a pause: 9 s recorded in all,
+    // though no stretch alone reaches a whole second.
+    for (let i = 0; i < 10; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(900);
+      });
+      act(() => render(true));
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      act(() => render(false));
+    }
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(container.textContent).toContain("0:09 / 1:00");
+    // and stands still while paused
+    act(() => render(true));
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(container.textContent).toContain("0:09 / 1:00");
   });
 
   it("only counts up when it isn't told the recording's cap", () => {
@@ -168,9 +204,8 @@ describe("RecordOverlay", () => {
     const buttons = Array.from(container.querySelectorAll("button"));
     expect(buttons.length).toBeGreaterThanOrEqual(11);
     for (const btn of buttons) {
-      expect(btn.className).toContain("outline-none");
-      expect(btn.className).toContain("focus-visible:ring-[3px]");
-      expect(btn.className).toContain("focus-visible:ring-focus");
+      expect(btn.className.split(/\s+/)).toContain("focus-ring");
+      expect(btn.className).not.toContain("outline-none");
     }
   });
 });

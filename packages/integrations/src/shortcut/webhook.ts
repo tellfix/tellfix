@@ -1,5 +1,5 @@
-import { isRecord } from "../github/client.ts";
 import { verifyHmacSha256Hex } from "../hmac.ts";
+import { isRecord } from "../json.ts";
 
 /**
  * Checks Shortcut's `Payload-Signature` against the raw body: the hex

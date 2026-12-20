@@ -170,7 +170,7 @@ export function IssuePropertiesCard({
                 aria-label="Manage issue tags"
                 className="mt-2 rounded-lg border border-default bg-background p-2.5 shadow-lg"
               >
-                <label className="flex items-center gap-1.5 rounded-md border border-interactive px-2 py-1 text-muted focus-within:ring-[3px] focus-within:ring-focus">
+                <label className="flex items-center gap-1.5 rounded-md border border-interactive px-2 py-1 text-muted focus-ring-within">
                   <Search className="size-3.5 shrink-0" aria-hidden />
                   <input
                     ref={inputRef}
@@ -185,7 +185,7 @@ export function IssuePropertiesCard({
                     }}
                     placeholder={canManageTags ? "Search or create tag…" : "Search tags…"}
                     aria-label={canManageTags ? "Search or create project tag" : "Search project tags"}
-                    className="w-full min-w-0 bg-transparent text-xs text-emphasis outline-none placeholder:text-muted"
+                    className="w-full min-w-0 bg-transparent text-xs text-emphasis focus-ring-none placeholder:text-muted"
                   />
                 </label>
 

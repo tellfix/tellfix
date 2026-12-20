@@ -1,14 +1,24 @@
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Transport } from "@tellfix/core";
+import { MARK_COLOR_NAMES, type Annotations, type Mark, type Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
+import { Chooser } from "./components/Chooser.tsx";
+import { CommentOverlay } from "./components/CommentOverlay.tsx";
+import { CommentPins } from "./components/CommentPins.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { FeatureComposer } from "./components/FeatureComposer.tsx";
+import { Launcher } from "./components/Launcher.tsx";
+import { MarkTextInput } from "./components/MarkShape.tsx";
+import { MarkupOverlay } from "./components/MarkupOverlay.tsx";
+import { MarkupToolbar } from "./components/MarkupToolbar.tsx";
+import { RecordOverlay } from "./components/RecordOverlay.tsx";
 import { Result } from "./components/Result.tsx";
 import { VoiceNote } from "./components/VoiceNote.tsx";
+import { pageOf, type CommentPin } from "./lib/comment-pins.ts";
+import type { Position } from "./lib/position.ts";
 
 vi.mock("../../packages/core/src/audio.ts", () => ({
   startAudioRecording: async () => {
@@ -35,6 +45,19 @@ function typeInto(el: HTMLTextAreaElement, value: string) {
 function HostButton() {
   const { open } = useTellfixWidget();
   return <button onClick={open}>Open feedback</button>;
+}
+
+/** Pins as App renders them: gone with the last one. */
+function PinsHarness({ initialPins }: { initialPins: CommentPin[] }) {
+  const [pins, setPins] = useState(initialPins);
+  return (
+    <div>
+      {pins.length > 0 && (
+        <CommentPins pins={pins} onRemove={(id) => setPins((prev) => prev.filter((p) => p.id !== id))} />
+      )}
+      <Launcher position="bottom-right" onClick={() => {}} />
+    </div>
+  );
 }
 
 let container: HTMLDivElement;
@@ -68,6 +91,7 @@ describe("widget keyboard accessibility and live regions", () => {
       launcher.focus();
       launcher.click();
     });
+    await uiReady();
 
     // the panel's first tabbable element (modal-focus.ts)
     expect(shadow()?.activeElement).toBe(findButton("Close"));
@@ -129,6 +153,7 @@ describe("widget keyboard accessibility and live regions", () => {
 
     // Open Chooser -> Suggest a feature -> Escape dismisses FeatureComposer
     act(() => findButton("Send feedback")!.click());
+    await uiReady();
     act(() => findButton("Suggest a feature")!.click());
     expect(shadow()?.querySelector("textarea")).not.toBeNull();
 
@@ -210,5 +235,437 @@ describe("widget keyboard accessibility and live regions", () => {
     const alertsAfterMic = Array.from(container.querySelectorAll('[role="alert"]'));
     expect(alertsAfterMic.length).toBeGreaterThanOrEqual(4);
     expect(alertsAfterMic.some((el) => el.textContent?.includes("Mic blocked"))).toBe(true);
+  });
+
+  it("exposes accessible names on inputs, readable colour names, semantic h2 headings, and step-specific dialog labels", async () => {
+    expect(MARK_COLOR_NAMES).toEqual({
+      "#ff4d4f": "Red",
+      "#faad14": "Yellow",
+      "#52c41a": "Green",
+      "#1677ff": "Blue",
+      "#ffffff": "White",
+    });
+
+    // Composer textarea accessible name (bug typing & voiceCaptured) + h2 heading
+    act(() => {
+      root.render(
+        <div>
+          <Chooser position="bottom-right" canRecord onScreenshot={() => {}} onRecord={() => {}} onCancel={() => {}} />
+          <Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
+          <Composer voiceCaptured position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
+          <FeatureComposer
+            position="bottom-right"
+            onScreenshot={() => {}}
+            onRemoveScreenshot={() => {}}
+            onCancel={() => {}}
+            onSubmit={() => {}}
+          />
+          <MarkTextInput
+            at={{ x: 10, y: 20, value: "" }}
+            color="#ff4d4f"
+            onChange={() => {}}
+            onCommit={() => {}}
+            onCancel={() => {}}
+          />
+        </div>,
+      );
+    });
+
+    // Click "Prefer to type?" in the first Composer so its textarea mounts
+    const preferToType = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Prefer to type?"),
+    );
+    act(() => preferToType?.click());
+
+    const textareas = Array.from(container.querySelectorAll("textarea"));
+    expect(textareas).toHaveLength(3);
+    for (const ta of textareas) {
+      expect(ta.getAttribute("aria-label")?.trim().length).toBeGreaterThan(0);
+    }
+
+    const noteInput = container.querySelector("input");
+    expect(noteInput?.getAttribute("aria-label")).toBe("Annotation note");
+
+    const headings = Array.from(container.querySelectorAll("h2")).map((h) => h.textContent?.trim());
+    expect(headings).toEqual(["Send feedback", "Send feedback", "Send feedback", "Suggest a feature"]);
+
+    // MarkupToolbar colour names (no raw hex codes)
+    let currentColor = "#ff4d4f";
+    const renderToolbar = () =>
+      act(() => {
+        root.render(
+          <MarkupToolbar
+            tool="box"
+            color={currentColor}
+            canUndo={false}
+            canDelete={false}
+            onTool={() => {}}
+            onColor={(c) => {
+              currentColor = c;
+            }}
+            onUndo={() => {}}
+            onDelete={() => {}}
+            onCancel={() => {}}
+            onDone={() => {}}
+          />,
+        );
+      });
+    renderToolbar();
+    const colorToggle = container.querySelector<HTMLButtonElement>('button[aria-label="Colour: Red"]');
+    expect(colorToggle).not.toBeNull();
+    act(() => colorToggle?.click());
+    const swatchLabels = Array.from(container.querySelectorAll("button[aria-pressed]"))
+      .map((b) => b.getAttribute("aria-label") ?? "")
+      .filter((label) => Object.values(MARK_COLOR_NAMES).includes(label));
+    expect(swatchLabels).toEqual(["Red", "Yellow", "Green", "Blue", "White"]);
+    expect(
+      Array.from(container.querySelectorAll("button")).some((b) => (b.getAttribute("aria-label") ?? "").includes("#")),
+    ).toBe(false);
+
+    // RecordOverlay colour name updates when cycled
+    const annotations: Annotations = {
+      show: () => {},
+      undo: () => false,
+      count: () => 0,
+      inView: () => [],
+      clear: () => {},
+    };
+    act(() => {
+      root.render(
+        <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
+      );
+    });
+    const recColour = container.querySelector<HTMLButtonElement>('button[aria-label="Colour: Red"]');
+    expect(recColour).not.toBeNull();
+    act(() => recColour?.click());
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label="Colour: Yellow"]')).not.toBeNull();
+
+    // Step-specific DialogMark aria-label across widget steps
+    const transport: Transport = { send: async () => ({ id: "r1" }) };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    const host = document.getElementById("tellfix-widget")!;
+
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+    expect(host.getAttribute("aria-label")).toBe("Send feedback");
+
+    act(() => findButton("Screenshot")?.click());
+    expect(host.getAttribute("aria-label")).toBe("Markup screenshot");
+
+    act(() => findButton("Cancel (Esc)")?.click());
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Suggest a feature")?.click());
+    expect(host.getAttribute("aria-label")).toBe("Suggest a feature");
+
+    const featureTa = shadow()?.querySelector("textarea") as HTMLTextAreaElement;
+    act(() => typeInto(featureTa, "Step labels"));
+    await act(async () => {
+      findButton("Send idea")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(host.getAttribute("aria-label")).toBe("Idea sent");
+  });
+
+  it("heads the CommentOverlay Popover with an h2 and restores focus to the picked element or PickBar on close", () => {
+    const pageEl = document.createElement("div");
+    pageEl.innerHTML = `<button id="focusable-target">Buy now</button><p id="text-target">Plain paragraph</p>`;
+    document.body.appendChild(pageEl);
+    const buy = pageEl.querySelector<HTMLButtonElement>("#focusable-target")!;
+    const para = pageEl.querySelector<HTMLParagraphElement>("#text-target")!;
+    buy.getBoundingClientRect = () =>
+      ({ left: 40, top: 40, width: 100, height: 32, right: 140, bottom: 72, x: 40, y: 40 }) as DOMRect;
+    para.getBoundingClientRect = () =>
+      ({ left: 40, top: 100, width: 200, height: 24, right: 240, bottom: 124, x: 40, y: 100 }) as DOMRect;
+
+    try {
+      act(() => {
+        root.render(
+          <div data-tellfix-host="">
+            <CommentOverlay
+              onPick={() => ({ element: 'button "Buy now"' })}
+              onUnpick={() => {}}
+              onSubmit={() => {}}
+              onCancel={() => {}}
+            />
+          </div>,
+        );
+      });
+
+      // Pick focusable button
+      act(() => buy.click());
+      // The widget's own modal trap holds Tab here (comment.test.tsx); the
+      // popover adds no second one.
+      const dialog = container.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog?.querySelector("h2")?.textContent?.trim()).toBe("Comment");
+
+      // Escape restores focus to the focusable picked element (#focusable-target)
+      act(() => {
+        dialog!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(document.activeElement).toBe(buy);
+
+      // Pick non-focusable paragraph -> closing via button restores focus to PickBar button
+      act(() => para.click());
+      const closeBtn2 = container.querySelector<HTMLButtonElement>('button[aria-label="Pick something else"]')!;
+      act(() => closeBtn2.click());
+      const stopBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Stop commenting"]')!;
+      expect(document.activeElement).toBe(stopBtn);
+    } finally {
+      pageEl.remove();
+    }
+  });
+
+  it("traps focus inside CommentPins PinCard and restores focus on close and pin removal", () => {
+    const a = document.createElement("button");
+    a.id = "pin-el-a";
+    a.textContent = "Alpha";
+    const b = document.createElement("button");
+    b.id = "pin-el-b";
+    b.textContent = "Beta";
+    document.body.append(a, b);
+    a.getBoundingClientRect = () =>
+      ({ left: 50, top: 50, width: 80, height: 30, right: 130, bottom: 80, x: 50, y: 50 }) as DOMRect;
+    b.getBoundingClientRect = () =>
+      ({ left: 50, top: 150, width: 80, height: 30, right: 130, bottom: 180, x: 50, y: 150 }) as DOMRect;
+
+    const here = pageOf();
+    const initialPins: CommentPin[] = [
+      {
+        id: "p1",
+        text: "First note",
+        comment: { element: 'button "Alpha"' },
+        element: a,
+        selector: "#pin-el-a",
+        page: here,
+      },
+      {
+        id: "p2",
+        text: "Second note",
+        comment: { element: 'button "Beta"' },
+        element: b,
+        selector: "#pin-el-b",
+        page: here,
+      },
+    ];
+
+    // Inside a shadow root, as the widget renders pins.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const shadowRoot = host.attachShadow({ mode: "open" });
+    const pinsRoot = createRoot(shadowRoot);
+    const buttonNamed = (label: string) =>
+      Array.from(shadowRoot.querySelectorAll("button")).find((btn) =>
+        (btn.getAttribute("aria-label") ?? btn.textContent?.trim() ?? "").startsWith(label),
+      )!;
+    const tab = (from: HTMLElement) =>
+      act(() => {
+        from.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }),
+        );
+      });
+
+    try {
+      act(() => pinsRoot.render(<PinsHarness initialPins={initialPins} />));
+      const pin1 = buttonNamed("Comment 1");
+      act(() => pin1.click());
+
+      const card = shadowRoot.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(card.getAttribute("aria-modal")).toBe("true");
+      expect(card.querySelector("h2")?.textContent?.trim()).toBe("Comment 1");
+
+      const closeBtn = buttonNamed("Close comment");
+      const removeBtn = buttonNamed("Remove pin");
+      expect(shadowRoot.activeElement).toBe(closeBtn);
+
+      // Tab wraps between closeBtn and removeBtn
+      act(() => removeBtn.focus());
+      tab(removeBtn);
+      expect(shadowRoot.activeElement).toBe(closeBtn);
+
+      // Focus that strays outside the card is pulled back in
+      act(() => buttonNamed("Send feedback").focus());
+      expect(shadowRoot.activeElement).toBe(closeBtn);
+
+      // Escape restores focus to trigger pin 1
+      act(() => {
+        card.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }),
+        );
+      });
+      expect(shadowRoot.activeElement).toBe(pin1);
+
+      // Clicking the open card's own pin closes it with focus on that pin. The
+      // press focuses the pin first, and the trap pulls that back to the card.
+      act(() => pin1.click());
+      expect(shadowRoot.activeElement).toBe(buttonNamed("Close comment"));
+      act(() => pin1.focus());
+      act(() => pin1.click());
+      expect(shadowRoot.querySelector('[role="dialog"]')).toBeNull();
+      expect(shadowRoot.activeElement).toBe(pin1);
+
+      // Re-open pin 1 and remove it -> focus moves to remaining pin (pin 2)
+      act(() => pin1.click());
+      act(() => buttonNamed("Remove pin").click());
+      const remainingPin = buttonNamed("Comment 1");
+      expect(remainingPin.getAttribute("aria-label")).toContain("Second note");
+      expect(shadowRoot.activeElement).toBe(remainingPin);
+
+      // Remove the last pin -> focus moves to Launcher instead of document.body
+      act(() => remainingPin.click());
+      act(() => buttonNamed("Remove pin").click());
+      expect(shadowRoot.activeElement).toBe(buttonNamed("Send feedback"));
+    } finally {
+      act(() => pinsRoot.unmount());
+      host.remove();
+      a.remove();
+      b.remove();
+    }
+  });
+
+  it("moves Launcher with arrow keys and announces each corner it moves to", () => {
+    let pos: Position = "bottom-right";
+    const onMove = vi.fn((next: Position) => {
+      pos = next;
+    });
+    const renderLauncher = () =>
+      act(() => {
+        root.render(<Launcher position={pos} onClick={() => {}} onMove={onMove} />);
+      });
+    renderLauncher();
+
+    const btn = container.querySelector<HTMLButtonElement>('button[aria-label="Send feedback"]')!;
+    act(() => btn.focus());
+    act(() => {
+      btn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    });
+    expect(onMove).toHaveBeenCalledWith("bottom-left");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Bottom left");
+
+    renderLauncher();
+    act(() => {
+      btn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, cancelable: true }));
+    });
+    expect(onMove).toHaveBeenCalledWith("top-left");
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Top left");
+
+    // Already at the left edge: ArrowLeft goes nowhere and says nothing new.
+    renderLauncher();
+    onMove.mockClear();
+    act(() => {
+      btn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    });
+    expect(onMove).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Feedback button moved to Top left");
+  });
+
+  it("supports keyboard annotation in MarkupOverlay and RecordOverlay without pointer events", () => {
+    const onDone = vi.fn<(marks: Mark[]) => void>();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+
+    const surface = container.querySelector<HTMLElement>('[role="application"]')!;
+    expect(surface.tabIndex).toBe(0);
+    act(() => surface.focus());
+    expect(surface.querySelector('[data-tellfix-reticle="true"]')).not.toBeNull();
+
+    const pressSurface = (key: string, shiftKey = false) =>
+      act(() => {
+        surface.dispatchEvent(new KeyboardEvent("keydown", { key, shiftKey, bubbles: true, cancelable: true }));
+      });
+
+    // Place a box mark with Enter -> Shift+ArrowRight -> Shift+ArrowDown -> Enter
+    pressSurface("Enter");
+    pressSurface("ArrowRight", true);
+    pressSurface("ArrowDown", true);
+    pressSurface("Enter");
+
+    // Switch to arrow tool and place an arrow mark
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a" }));
+    });
+    pressSurface(" ");
+    pressSurface("ArrowRight", true);
+    pressSurface(" ");
+
+    // Switch to blur tool and place a blur mark
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "b" }));
+    });
+    pressSurface("Enter");
+    pressSurface("ArrowLeft", true);
+    pressSurface("ArrowUp", true);
+    pressSurface("Enter");
+
+    // Switch to text tool, open MarkTextInput at reticle with Enter, type and commit
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "t" }));
+    });
+    pressSurface("Enter");
+    const textInput = container.querySelector<HTMLInputElement>('input[aria-label="Annotation note"]')!;
+    expect(textInput).not.toBeNull();
+    const setInputVal = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    act(() => {
+      setInputVal?.call(textInput, "Keyboard note");
+      textInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      textInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+
+    // Select the committed Box 1 mark button, verify live announcement, and delete with Delete
+    const boxMarkBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box 1"]')!;
+    expect(boxMarkBtn).not.toBeNull();
+    act(() => boxMarkBtn.click());
+    const liveStatus = container.querySelector('[role="status"]');
+    expect(liveStatus?.textContent).toContain("Box 1 selected");
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true, cancelable: true }));
+    });
+    expect(liveStatus?.textContent).toContain("Box 1 deleted");
+
+    const nextBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Next")!;
+    act(() => nextBtn.click());
+    expect(onDone).toHaveBeenCalledTimes(1);
+    const kinds = onDone.mock.calls[0]?.[0].map((m) => m.kind);
+    expect(kinds).toEqual(["arrow", "blur", "text"]);
+
+    // RecordOverlay keyboard annotation
+    const recordedMarks: Mark[] = [];
+    const annotations: Annotations = {
+      show: (m) => void recordedMarks.push(m),
+      undo: () => recordedMarks.pop() !== undefined,
+      count: () => recordedMarks.length,
+      inView: () => [...recordedMarks],
+      clear: () => void recordedMarks.splice(0),
+    };
+    act(() => {
+      root.render(
+        <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
+      );
+    });
+    const boxToolBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box"]')!;
+    act(() => boxToolBtn.click());
+    const recSurface = container.querySelector<HTMLElement>('[role="application"]')!;
+    act(() => recSurface.focus());
+    act(() => {
+      recSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      recSurface.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }),
+      );
+      recSurface.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }),
+      );
+      recSurface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(recordedMarks).toHaveLength(1);
+    expect(recordedMarks[0]?.kind).toBe("box");
   });
 });

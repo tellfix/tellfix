@@ -47,7 +47,11 @@ function renderAt(path: string) {
       createElement(
         MemoryRouter,
         { initialEntries: [path] },
-        createElement(Routes, null, createElement(Route, { path: "/share/:token", element: createElement(SharedReport) })),
+        createElement(
+          Routes,
+          null,
+          createElement(Route, { path: "/share/:token", element: createElement(SharedReport) }),
+        ),
       ),
     );
   });

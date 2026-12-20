@@ -148,9 +148,7 @@ describe("relativeClock, buildCurl, and formatPayload", () => {
     ).toBe(
       `curl -X POST 'https://shop.test/api/checkout?token=redacted' -H 'content-type: application/json' -H 'authorization: redacted' --data-raw '{"note":"it'\\''s broken"}'`,
     );
-    expect(buildCurl({ method: "GET", url: "https://shop.test/api/cart" })).toBe(
-      "curl 'https://shop.test/api/cart'",
-    );
+    expect(buildCurl({ method: "GET", url: "https://shop.test/api/cart" })).toBe("curl 'https://shop.test/api/cart'");
   });
 
   it("pretty-prints valid JSON and leaves plain text intact", () => {

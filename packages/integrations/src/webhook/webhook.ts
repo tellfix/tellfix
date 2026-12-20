@@ -53,10 +53,27 @@ export interface WebhookPayload {
 
 /** Who made a change. `user`: a member of the Team, in the dashboard, the
  *  CLI or through MCP. A tracker (`github`, `azure-devops`, `linear`, `shortcut`, `gitlab`,
- *  `jira`, `clickup`, `trello`): the item the report was filed as was closed or reopened there,
+ *  `jira`, `clickup`, `trello`, `asana`, `notion`, `zendesk`, `intercom`, `monday`, `basecamp`, `wrike`, `teamwork`): the item the report was filed as was closed or reopened there,
  *  and two-way sync followed it. */
 export interface WebhookActor {
-  type: "user" | "github" | "azure-devops" | "linear" | "shortcut" | "gitlab" | "jira" | "clickup" | "trello";
+  type:
+    | "user"
+    | "github"
+    | "azure-devops"
+    | "linear"
+    | "shortcut"
+    | "gitlab"
+    | "jira"
+    | "clickup"
+    | "trello"
+    | "asana"
+    | "notion"
+    | "zendesk"
+    | "intercom"
+    | "monday"
+    | "basecamp"
+    | "wrike"
+    | "teamwork";
   /** The member's Tellfix id; null for a tracker, or an Account since deleted. */
   id: string | null;
   name: string | null;
@@ -583,7 +600,8 @@ export function isPrivateAddress(address: string): boolean {
  */
 export function checkWebhookUrl(raw: string, opts: { allowPrivate?: boolean } = {}): WebhookUrlCheck {
   const value = raw.trim();
-  if (value.length > WEBHOOK_URL_MAX) return { ok: false, error: `The URL is longer than ${WEBHOOK_URL_MAX} characters.` };
+  if (value.length > WEBHOOK_URL_MAX)
+    return { ok: false, error: `The URL is longer than ${WEBHOOK_URL_MAX} characters.` };
   let url: URL;
   try {
     url = new URL(value);

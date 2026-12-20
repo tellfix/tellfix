@@ -3,7 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { BUN_SHASUMS, BUN_VERSION, TARGETS, bunArchiveForHost, bunArchiveForTarget, extractFileFromZip, verifySha256 } from "../scripts/binaries.ts";
+import {
+  BUN_SHASUMS,
+  BUN_VERSION,
+  TARGETS,
+  bunArchiveForHost,
+  bunArchiveForTarget,
+  extractFileFromZip,
+  verifySha256,
+} from "../scripts/binaries.ts";
 
 /** Builds a minimal valid ZIP archive containing a single file (stored or deflated). */
 function makeZip(name: string, content: Buffer, method: 0 | 8): Buffer {
@@ -54,12 +62,21 @@ describe("binaries.ts pinned Bun compiler", () => {
 
   it("selects the pinned archive for each supported host platform", () => {
     expect(bunArchiveForHost("linux", "x64", false)).toEqual({ archive: "bun-linux-x64-baseline.zip", binary: "bun" });
-    expect(bunArchiveForHost("linux", "x64", true)).toEqual({ archive: "bun-linux-x64-musl-baseline.zip", binary: "bun" });
+    expect(bunArchiveForHost("linux", "x64", true)).toEqual({
+      archive: "bun-linux-x64-musl-baseline.zip",
+      binary: "bun",
+    });
     expect(bunArchiveForHost("linux", "arm64", false)).toEqual({ archive: "bun-linux-aarch64.zip", binary: "bun" });
     expect(bunArchiveForHost("linux", "arm64", true)).toEqual({ archive: "bun-linux-aarch64-musl.zip", binary: "bun" });
     expect(bunArchiveForHost("darwin", "arm64", false)).toEqual({ archive: "bun-darwin-aarch64.zip", binary: "bun" });
-    expect(bunArchiveForHost("darwin", "x64", false)).toEqual({ archive: "bun-darwin-x64-baseline.zip", binary: "bun" });
-    expect(bunArchiveForHost("win32", "x64", false)).toEqual({ archive: "bun-windows-x64-baseline.zip", binary: "bun.exe" });
+    expect(bunArchiveForHost("darwin", "x64", false)).toEqual({
+      archive: "bun-darwin-x64-baseline.zip",
+      binary: "bun",
+    });
+    expect(bunArchiveForHost("win32", "x64", false)).toEqual({
+      archive: "bun-windows-x64-baseline.zip",
+      binary: "bun.exe",
+    });
   });
 
   it("takes the runtime inside every build from a pinned, checked archive", () => {

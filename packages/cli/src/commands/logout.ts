@@ -32,7 +32,9 @@ export const logout: Command = {
     );
     io.err(`Logged out of ${session.url}`);
     if (!revoked) {
-      io.err("The server could not be told, so the token still works there: revoke it in the dashboard, under API tokens.");
+      io.err(
+        "The server could not be told, so the token still works there: revoke it in the dashboard, under API tokens.",
+      );
     }
     if (invocation.json) io.out(json({ url: session.url, loggedOut: true, revoked }));
   },

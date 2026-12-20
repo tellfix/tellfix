@@ -88,10 +88,7 @@ export interface TeamInviteRecord {
  *  (`mayManage` in `store/team-rules.ts`) is refused as `forbidden`. */
 export type MembershipChange = "done" | "not_found" | "last_owner" | "forbidden";
 
-export type InviteAcceptance =
-  | { status: "accepted"; teamId: string }
-  | { status: "not_found" }
-  | { status: "expired" };
+export type InviteAcceptance = { status: "accepted"; teamId: string } | { status: "not_found" } | { status: "expired" };
 
 export interface ProjectRecord {
   id: string;
@@ -117,6 +114,12 @@ export interface ProjectRecord {
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
   sendResolutionEmail: boolean;
+  /** Show "Fixed since you reported it" in the widget, on the reporter's next
+   *  visit after a bug report their browser sent is resolved. */
+  showFixedNotice: boolean;
+  /** The project's own words for a resolved report, in the resolution email
+   *  and the widget's fixed notice. Plain text; null for none. */
+  resolutionMessage: string | null;
   /** Team email addresses alerted when a new report arrives (max 20). */
   teamAlertEmails: string[];
   createdAt: Date;
@@ -151,6 +154,8 @@ export type NewProject = Omit<
   | "emailCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
+  | "showFixedNotice"
+  | "resolutionMessage"
   | "teamAlertEmails"
   | "installOkOrigin"
   | "installOkAt"
@@ -161,6 +166,8 @@ export type NewProject = Omit<
   emailCapture?: EmailCaptureMode;
   sendReceiptEmail?: boolean;
   sendResolutionEmail?: boolean;
+  showFixedNotice?: boolean;
+  resolutionMessage?: string | null;
   teamAlertEmails?: string[];
 };
 
@@ -243,7 +250,10 @@ export type NewIssue = Omit<
   | "resolutionEmailSentAt"
 > &
   Partial<
-    Pick<IssueRecord, "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash">
+    Pick<
+      IssueRecord,
+      "status" | "priority" | "closeReason" | "importSource" | "importId" | "eventsKey" | "crashKey" | "crash"
+    >
   > & {
     createdAt?: Date;
   };
@@ -454,9 +464,7 @@ export type WebhookResult = "applied" | "duplicate";
 export interface ProjectStore {
   /** Newest first, each with its issue count and how many of those are
    *  feature requests. */
-  listForTeams(
-    teamIds: string[],
-  ): Promise<Array<ProjectRecord & { issueCount: number; featureRequestCount: number }>>;
+  listForTeams(teamIds: string[]): Promise<Array<ProjectRecord & { issueCount: number; featureRequestCount: number }>>;
   create(input: NewProject): Promise<ProjectRecord>;
   get(id: string): Promise<ProjectRecord | null>;
   getByKey(key: ProjectKey): Promise<ProjectRecord | null>;
@@ -472,6 +480,9 @@ export interface ProjectStore {
       emailCapture?: EmailCaptureMode;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
+      showFixedNotice?: boolean;
+      /** null clears it. */
+      resolutionMessage?: string | null;
       teamAlertEmails?: string[];
     },
   ): Promise<ProjectRecord | null>;
@@ -543,6 +554,9 @@ export interface IssueStore {
   listForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueRecord[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
+  /** How many of the project's issues that match the filter are in each
+   *  status (every status listed, 0 for none): one read, not one per status. */
+  countByStatus(projectId: string, filter?: IssueFilter): Promise<Record<IssueStatus, number>>;
   /** How many of the project's issues are merged into each of `ids`
    *  (`duplicateOf`). Ids with zero merged duplicates may be omitted. */
   mergedCounts(projectId: string, ids: readonly string[]): Promise<Map<string, number>>;
@@ -705,11 +719,7 @@ export interface IntegrationStore {
    * reconnect leaves the new credentials alone. Status is left as it is. True
    * when it swapped.
    */
-  replaceCredentials(
-    id: string,
-    expected: SealedCredentials | null,
-    next: SealedCredentials,
-  ): Promise<boolean>;
+  replaceCredentials(id: string, expected: SealedCredentials | null, next: SealedCredentials): Promise<boolean>;
   /** Every Team's connections to one tool, for the jobs that look after them
    *  (refreshing Jira's webhooks). Oldest first. */
   listConnectionsByProvider(provider: IntegrationProvider): Promise<ConnectionRecord[]>;
@@ -872,10 +882,7 @@ export interface DeviceGrantRecord {
   lastPolledAt: Date | null;
 }
 
-export type NewDeviceGrant = Pick<
-  DeviceGrantRecord,
-  "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt"
->;
+export type NewDeviceGrant = Pick<DeviceGrantRecord, "deviceCodeHash" | "userCode" | "clientName" | "ip" | "expiresAt">;
 
 export type GrantDecision = { status: "approved"; userId: string } | { status: "denied" };
 
@@ -953,7 +960,12 @@ export interface ShopifyStore {
   /** Insert, or replace the grant of the same shop: installing again keeps
    *  the shop's link to Tellfix and its project. Either way it is installed
    *  as of `installedAt`. */
-  install(input: { shop: string; credentials: SealedCredentials; scopes: string; installedAt: Date }): Promise<ShopifyShopRecord>;
+  install(input: {
+    shop: string;
+    credentials: SealedCredentials;
+    scopes: string;
+    installedAt: Date;
+  }): Promise<ShopifyShopRecord>;
   /** Changes what is given. Null when there is no such shop. */
   update(
     shop: string,
@@ -990,7 +1002,10 @@ export interface ReviewLinkRecord {
   lastUsedAt: Date | null;
 }
 
-export type NewReviewLink = Pick<ReviewLinkRecord, "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt">;
+export type NewReviewLink = Pick<
+  ReviewLinkRecord,
+  "projectId" | "name" | "email" | "tokenHash" | "createdBy" | "expiresAt"
+>;
 
 /** Review links and the project setting that shows the widget only to
  *  visitors who came through one. Whether a link still works is decided
@@ -1168,11 +1183,7 @@ export interface CollaborationStore {
     mentionedUserIds: readonly string[];
   }): Promise<IssueCommentRecord>;
   /** Updates body, updatedAt, and replaces comment mentions. Null when missing. */
-  updateComment(
-    id: string,
-    body: string,
-    mentionedUserIds: readonly string[],
-  ): Promise<IssueCommentRecord | null>;
+  updateComment(id: string, body: string, mentionedUserIds: readonly string[]): Promise<IssueCommentRecord | null>;
   /** Deletes a comment, its replies (if root), and their mentions. */
   deleteComment(id: string): Promise<boolean>;
   /** Sets or clears resolvedAt/resolvedBy on a root comment. Throws on a reply. Null when missing. */

@@ -40,6 +40,11 @@ function badTokens(pattern: RegExp, allowed: (token: string) => boolean): string
   );
 }
 
+// Focus hidden, or drawn as a box-shadow, both of which forced colors erase.
+// (`focus-visible:ring-0` only clears a state ring so the focus outline shows.)
+const FOCUS_HIDDEN =
+  /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/;
+
 describe("the widget's design rules", () => {
   it("finds the source it checks", () => {
     expect(FILES.map((f) => f.name)).toContain("components/Composer.tsx");
@@ -65,7 +70,8 @@ describe("the widget's design rules", () => {
   });
 
   it("has no colour besides the neutrals and red", () => {
-    const hue = /(?<![\w-])(?:[a-z]+:)*(text|bg|border|ring|fill|stroke|outline|decoration|from|via|to|accent|caret)-(blue|green|amber|yellow|info|success|warning|link)\b/;
+    const hue =
+      /(?<![\w-])(?:[a-z]+:)*(text|bg|border|ring|fill|stroke|outline|decoration|from|via|to|accent|caret)-(blue|green|amber|yellow|info|success|warning|link)\b/;
     expect(offenders(hue)).toEqual([]);
   });
 
@@ -98,5 +104,22 @@ describe("the widget's design rules", () => {
 
   it("sets type in the system face: no monospace, Inter, Geist or Instrument Serif", () => {
     expect(offenders(/\bfont-mono\b|monospace|\bInter\b|Geist|Instrument Serif/)).toEqual([]);
+  });
+
+  it("draws keyboard focus as a focus-ring outline, which forced-colors mode keeps", () => {
+    // Hide the outline only with a focus-ring utility (styles/tokens.css), never
+    // the bare class; a box-shadow focus ring vanishes under forced colors.
+    expect(offenders(FOCUS_HIDDEN)).toEqual([]);
+  });
+
+  it("keeps every focus outline in forced-colors mode, in the Highlight colour", () => {
+    const text = (name: string) => FILES.find((f) => f.name === name)!.lines.join("\n");
+    const forced = /@media \(forced-colors: ?active\) ?\{[^@]*outline(?:-color)?: ?[^;]*Highlight/;
+    const tokens = text("styles/tokens.css");
+    for (const utility of ["focus-ring", "focus-ring-within", "forced-focus-ring"]) {
+      const block = tokens.match(new RegExp(`@utility ${utility} \\{[\\s\\S]*?\\n\\}`))?.[0];
+      expect(block, utility).toMatch(forced);
+    }
+    expect(text("lib/launcher-css.ts")).toMatch(forced);
   });
 });

@@ -7,7 +7,22 @@ import { useDestinationData } from "./use-destination-data";
 import { usePageRestore } from "./use-page-restore";
 
 /** The tools connected by leaving for their own screen and coming back. */
-export type InstallProvider = "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello";
+export type InstallProvider =
+  | "github"
+  | "slack"
+  | "linear"
+  | "gitlab"
+  | "jira"
+  | "clickup"
+  | "trello"
+  | "asana"
+  | "notion"
+  | "zendesk"
+  | "intercom"
+  | "monday"
+  | "basecamp"
+  | "wrike"
+  | "teamwork";
 
 interface InstallCard<P extends InstallProvider, N> {
   /** The install round-trip's outcome, until something is done about it. */
@@ -69,9 +84,8 @@ export function useInstallCard<P extends InstallProvider, N>(opts: {
         state: data.state,
         connections: data.state.connections.filter((c) => c.provider === provider),
         destination:
-          data.destinations.find(
-            (d): d is Extract<ProjectDestination, { provider: P }> => d.provider === provider,
-          ) ?? null,
+          data.destinations.find((d): d is Extract<ProjectDestination, { provider: P }> => d.provider === provider) ??
+          null,
       }
     : null;
 

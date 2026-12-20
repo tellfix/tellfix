@@ -39,14 +39,15 @@ describe("/api/projects", () => {
       }),
     });
     expect(res.status).toBe(201);
-    const project = (await res.json()) as { key: string; name: string; allowedOrigins: string[]; allowedApps: string[] };
+    const project = (await res.json()) as {
+      key: string;
+      name: string;
+      allowedOrigins: string[];
+      allowedApps: string[];
+    };
     expect(project.key).toMatch(/^pk_/);
     expect(project.name).toBe("My App");
-    expect(project.allowedOrigins).toEqual([
-      "https://app.example",
-      "https://*.app.example",
-      "http://localhost:*",
-    ]);
+    expect(project.allowedOrigins).toEqual(["https://app.example", "https://*.app.example", "http://localhost:*"]);
     expect(project.allowedApps).toEqual([]);
   });
 
@@ -89,8 +90,7 @@ describe("/api/projects", () => {
       body: JSON.stringify({ status: "resolved" }),
     });
     expect(resolved.status).toBe(200);
-    const get = (query: string) =>
-      app.request(`/api/projects/${project.id}/issues?${query}`, { headers: { cookie } });
+    const get = (query: string) => app.request(`/api/projects/${project.id}/issues?${query}`, { headers: { cookie } });
 
     const page = await get("kind=bug&status=new,open&limit=1");
     expect(page.status).toBe(200);
@@ -132,6 +132,40 @@ describe("/api/projects", () => {
     expect((await get("forAgent=maybe")).status).toBe(400);
     expect((await get("limit=0")).status).toBe(400);
     expect((await get("status=lost")).status).toBe(400);
+  });
+
+  it("counts a project's issues by status with the list's filters, for members only", async () => {
+    const me = await makeUser();
+    const other = await makeUser();
+    const project = await makeProject(me.id);
+    await makeIssue(project.id, { text: "checkout broken" });
+    await makeIssue(project.id, { text: "checkout slow" });
+    await makeIssue(project.id, { text: "idea", kind: "feature" });
+    const done = await makeIssue(project.id, { text: "checkout fixed" });
+    const cookie = await authCookie(me.id);
+    await app.request(`/api/issues/${done.id}`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ status: "resolved" }),
+    });
+    const counts = async (query = "", as = cookie) => {
+      const res = await app.request(`/api/projects/${project.id}/issues/counts?${query}`, { headers: { cookie: as } });
+      return { status: res.status, body: res.status === 200 ? await res.json() : null };
+    };
+
+    expect(await counts("kind=bug")).toEqual({
+      status: 200,
+      body: { byStatus: { new: 2, open: 0, in_progress: 0, resolved: 1, closed: 0 }, total: 3 },
+    });
+    expect((await counts()).body).toMatchObject({ byStatus: { new: 3 }, total: 4 });
+    expect((await counts(`q=${encodeURIComponent("CHECKOUT")}`)).body).toMatchObject({
+      byStatus: { new: 2, resolved: 1 },
+      total: 3,
+    });
+    expect((await counts("status=resolved")).body).toMatchObject({ byStatus: { new: 0, resolved: 1 }, total: 1 });
+    expect((await counts("status=lost")).status).toBe(400);
+    // no existence leak for someone else's project
+    expect((await counts("", await authCookie(other.id))).status).toBe(404);
   });
 
   it("pages through the issues with the cursor each page gives", async () => {
@@ -473,7 +507,11 @@ describe("GET /api/projects/:id/install-status", () => {
     const cookie = await authCookie(me.id);
 
     const initial = await app.request(`/api/projects/${p.id}/install-status`, { headers: { cookie } });
-    expect(await initial.json()).toEqual({ allowedOrigins: ["https://allowed.example.com"], lastOk: null, lastBlocked: null });
+    expect(await initial.json()).toEqual({
+      allowedOrigins: ["https://allowed.example.com"],
+      lastOk: null,
+      lastBlocked: null,
+    });
 
     expect((await ping(p.key, "https://allowed.example.com")).status).toBe(200);
     const afterOk = await statusWhen(p.id, cookie, (s) => s.lastOk !== null);

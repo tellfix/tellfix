@@ -5,5 +5,5 @@ export interface Payload {
   /**
    * Details shown on every report the user sends, each under its label.
    */
-  fields?: Record<string, unknown>
+  fields?: Record<string, unknown>;
 }

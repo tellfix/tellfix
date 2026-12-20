@@ -5,13 +5,7 @@ import { useMemo, useState } from "react";
 import type { Draft, Mark, Report, Transport } from "@tellfix/core";
 import { TellfixProvider, useTellfix, useDraft } from "@tellfix/react";
 import { TellfixWidget, useTellfixWidget, type ComposerProps } from "../index.ts";
-import {
-  TellfixShadow,
-  createShadowHost,
-  DraftMarkup,
-  MarkupOverlay,
-  type ShadowHost,
-} from "../markup.ts";
+import { TellfixShadow, createShadowHost, DraftMarkup, MarkupOverlay, type ShadowHost } from "../markup.ts";
 
 const composerCss = `
   .my-composer { position: fixed; bottom: 20px; right: 20px; width: 320px; padding: 16px;
@@ -111,11 +105,21 @@ function Page({ sent }: { sent: Report[] }) {
   return (
     <>
       <div className="card">
-        <button className="host" onClick={open}>Open the widget</button>
-        <button className="host" onClick={() => start("screenshot")}>Screenshot (custom composer)</button>
-        <button className="host" onClick={() => setMode("draft")}>Markup brick over a draft</button>
-        <button className="host" onClick={() => setMode("image")}>Markup over an image</button>
-        <button className="host" onClick={() => document.body.classList.toggle("purple")}>Toggle purple brand</button>
+        <button className="host" onClick={open}>
+          Open the widget
+        </button>
+        <button className="host" onClick={() => start("screenshot")}>
+          Screenshot (custom composer)
+        </button>
+        <button className="host" onClick={() => setMode("draft")}>
+          Markup brick over a draft
+        </button>
+        <button className="host" onClick={() => setMode("image")}>
+          Markup over an image
+        </button>
+        <button className="host" onClick={() => document.body.classList.toggle("purple")}>
+          Toggle purple brand
+        </button>
       </div>
       {mode === "draft" && <StandaloneMarkup onClose={() => setMode("none")} />}
       {mode === "image" && (
@@ -134,7 +138,13 @@ function Page({ sent }: { sent: Report[] }) {
       )}
       <div className="card">
         <p>Reports sent: {sent.length}</p>
-        <pre id="sent">{JSON.stringify(sent.map(({ text, kind, region }) => ({ text, kind, region })), null, 2)}</pre>
+        <pre id="sent">
+          {JSON.stringify(
+            sent.map(({ text, kind, region }) => ({ text, kind, region })),
+            null,
+            2,
+          )}
+        </pre>
       </div>
     </>
   );

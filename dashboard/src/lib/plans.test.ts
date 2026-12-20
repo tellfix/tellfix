@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DESTINATION_PROVIDERS } from "./destinations";
-
-import {
-  OVERAGE_CENTS_PER_TICKET,
-  PLAN_OPTIONS,
-  annualSavingsPercent,
-  displayPriceCents,
-  formatUsd,
-} from "./plans";
+import { OVERAGE_CENTS_PER_TICKET, PLAN_OPTIONS, annualSavingsPercent, displayPriceCents, formatUsd } from "./plans";
 
 const pro = PLAN_OPTIONS.find((p) => p.id === "pro")!;
 
@@ -36,7 +29,24 @@ describe("plan catalogue", () => {
   it("names every tool a report can be sent to, and claims two-way sync only for the trackers that have it", () => {
     const synced = pro.features.find((f) => f.endsWith("(two-way status sync)"))!;
     const others = pro.features[pro.features.indexOf(synced) + 1]!;
-    for (const tracker of ["GitHub Issues", "Azure DevOps", "GitLab", "Jira", "Linear", "Shortcut", "ClickUp", "Trello"]) {
+    for (const tracker of [
+      "GitHub Issues",
+      "Azure DevOps",
+      "GitLab",
+      "Jira",
+      "Linear",
+      "Shortcut",
+      "ClickUp",
+      "Trello",
+      "Asana",
+      "Zendesk",
+      "Intercom",
+      "Notion",
+      "Monday.com",
+      "Basecamp",
+      "Wrike",
+      "Teamwork",
+    ]) {
       expect(synced, tracker).toContain(tracker);
     }
     for (const tool of ["Slack", "Microsoft Teams", "Discord", "Webhooks"]) {

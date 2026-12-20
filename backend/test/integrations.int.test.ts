@@ -163,9 +163,7 @@ describe("delivery after ingest", () => {
 
   it("waits for transcription so the ticket carries the transcript", async () => {
     const gh = fakeGithub();
-    transcribeMock.mockImplementation(
-      () => new Promise((r) => setTimeout(() => r("checkout crashes on submit"), 50)),
-    );
+    transcribeMock.mockImplementation(() => new Promise((r) => setTimeout(() => r("checkout crashes on submit"), 50)));
     const { project, conn } = await setup();
     await makeDestination(project.id, conn.id);
 
@@ -275,12 +273,18 @@ describe("deliverIssue", () => {
     const integrations = testDeps.store.integrations!;
     const broken = {
       ...testDeps,
-      store: { ...testDeps.store, integrations: { ...integrations, claimDelivery: () => Promise.reject(new Error("db down")) } },
+      store: {
+        ...testDeps.store,
+        integrations: { ...integrations, claimDelivery: () => Promise.reject(new Error("db down")) },
+      },
     };
     await expect(deliverIssue(broken, issue.id)).resolves.toEqual([]);
     const lookupFails = {
       ...testDeps,
-      store: { ...testDeps.store, integrations: { ...integrations, deliveryTargets: () => Promise.reject(new Error("db down")) } },
+      store: {
+        ...testDeps.store,
+        integrations: { ...integrations, deliveryTargets: () => Promise.reject(new Error("db down")) },
+      },
     };
     await expect(deliverIssue(lookupFails, issue.id)).resolves.toEqual([]);
     expect(error).toHaveBeenCalled();
@@ -458,7 +462,7 @@ describe("project destinations API", () => {
 
     const valid = { connectionId: myConn.id, config: { owner: "acme", repo: "web" } };
     expect((await put(project.id, { ...valid, config: { owner: "a/b", repo: "web" } })).status).toBe(400);
-    expect((await put(project.id, valid, "asana")).status).toBe(404);
+    expect((await put(project.id, valid, "carrier-pigeon")).status).toBe(404);
     expect((await put(theirProject.id, valid)).status).toBe(404);
     expect((await put(project.id, { ...valid, connectionId: theirConn.id })).status).toBe(404);
   });

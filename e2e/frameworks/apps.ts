@@ -1,6 +1,7 @@
 // One small app per way of installing Tellfix that the install guides show
 // (tellfix.app/install), each written the way its guide says to: from npm as
-// `@tellfix/web`, or as the script tag. frameworks.spec.ts installs, builds
+// `@tellfix/web` (its /react, /vue, /svelte or /angular entry in those
+// frameworks), or as the script tag. frameworks.spec.ts installs, builds
 // and serves every one, and sends a report from it.
 
 export interface FrameworkApp {
@@ -35,7 +36,14 @@ export const REGISTRY_AS_OF = "2026-12-08T12:00:00Z";
 const vitePreview = (port: number) => ["vite", "preview", "--strictPort", "--port", String(port)];
 
 export const APPS: FrameworkApp[] = [
-  { name: "react", title: "React", guides: ["react"], config: "src/feedback.tsx", button: "chooser", start: vitePreview },
+  {
+    name: "react",
+    title: "React",
+    guides: ["react"],
+    config: "src/feedback.tsx",
+    button: "chooser",
+    start: vitePreview,
+  },
   {
     name: "nextjs",
     title: "Next.js",
@@ -52,12 +60,12 @@ export const APPS: FrameworkApp[] = [
     button: "chooser",
     start: () => ["react-router-serve", "./build/server/index.js"],
   },
-  { name: "vue", title: "Vue", guides: ["vue"], config: "src/tellfix.ts", button: "chooser", start: vitePreview },
+  { name: "vue", title: "Vue", guides: ["vue"], config: "src/App.vue", button: "chooser", start: vitePreview },
   {
     name: "nuxt",
     title: "Nuxt",
     guides: ["nuxt"],
-    config: "app/plugins/tellfix.client.ts",
+    config: "app/app.vue",
     button: "chooser",
     start: () => ["node", ".output/server/index.mjs"],
   },
@@ -65,7 +73,7 @@ export const APPS: FrameworkApp[] = [
     name: "sveltekit",
     title: "SvelteKit",
     guides: ["sveltekit"],
-    config: "src/lib/tellfix.ts",
+    config: "src/routes/+layout.svelte",
     button: "chooser",
     start: vitePreview,
   },
@@ -83,7 +91,7 @@ export const APPS: FrameworkApp[] = [
     name: "angular",
     title: "Angular",
     guides: ["angular"],
-    config: "src/app/feedback.service.ts",
+    config: "src/app/app.config.ts",
     button: "screenshot",
     files: "dist/angular/browser",
   },

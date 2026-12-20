@@ -5,6 +5,7 @@ import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
+import { CommentPins } from "./components/CommentPins.tsx";
 import type { CommentOverlayProps } from "./components/CommentOverlay.tsx";
 
 // Comment mode end to end, through the widget as a host mounts it: pick
@@ -113,6 +114,25 @@ afterEach(() => {
   window.getSelection()?.removeAllRanges();
 });
 
+/** Leave a comment on the page's Buy button, then stop commenting, so its
+ *  pin shows. */
+async function commentOnBuy(text: string) {
+  await startCommenting();
+  act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+  await settle();
+  act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, text));
+  act(() => findButton("Send comment")?.click());
+  await settle();
+  act(() => findButton("Stop commenting")?.click());
+}
+
+/** Scroll, and wait the frame the pins re-render on. */
+const nextFrame = () =>
+  act(async () => {
+    window.dispatchEvent(new Event("scroll"));
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
+
 async function startCommenting() {
   act(() => container.querySelector<HTMLButtonElement>("[data-host]")?.click());
   await uiReady();
@@ -138,7 +158,7 @@ describe("comment mode", () => {
     expect(dialog?.textContent).not.toContain("agent");
     expect(findButton("Send comment")?.disabled).toBe(true);
 
-    act(() => typeInto((inWidget("textarea") as HTMLTextAreaElement), "  Should say Buy now  "));
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "  Should say Buy now  "));
     act(() => findButton("Send comment")?.click());
     await settle();
 
@@ -209,7 +229,7 @@ describe("comment mode", () => {
     await settle();
     expect(inWidget('[role="dialog"]')?.textContent).toContain("On “Buy nwo”");
 
-    const textarea = (inWidget("textarea") as HTMLTextAreaElement);
+    const textarea = inWidget("textarea") as HTMLTextAreaElement;
     act(() => typeInto(textarea, "Typo"));
     // Ctrl+Enter sends
     act(() => {
@@ -274,7 +294,9 @@ describe("comment mode", () => {
     act(() => sendBtn.focus());
     expect(shadow()?.activeElement).toBe(sendBtn);
     act(() => {
-      sendBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }));
+      sendBtn.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }),
+      );
     });
     expect(shadow()?.activeElement).toBe(closeBtn);
 
@@ -504,7 +526,17 @@ describe("comment mode", () => {
     const origGetRect = HTMLElement.prototype.getBoundingClientRect;
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       if (this.getAttribute("role") === "dialog") {
-        return { left: 0, top: 0, width: 288, height: 320, right: 288, bottom: 320, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+        return {
+          left: 0,
+          top: 0,
+          width: 288,
+          height: 320,
+          right: 288,
+          bottom: 320,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
       }
       return origGetRect.call(this);
     };
@@ -565,9 +597,8 @@ describe("comment mode", () => {
   it("applies standard focus-visible ring classes to all interactive buttons in CommentOverlay and CommentPins", async () => {
     const assertFocusRing = (btn: HTMLButtonElement | undefined, name: string) => {
       expect(btn, `expected button "${name}"`).toBeDefined();
-      expect(btn!.className).toContain("outline-none");
-      expect(btn!.className).toContain("focus-visible:ring-[3px]");
-      expect(btn!.className).toContain("focus-visible:ring-focus");
+      expect(btn!.className.split(/\s+/)).toContain("focus-ring");
+      expect(btn!.className).not.toContain("outline-none");
     };
 
     await startCommenting();
@@ -592,5 +623,238 @@ describe("comment mode", () => {
     await settle();
     assertFocusRing(findButton("Close comment"), "PinCard Close");
     assertFocusRing(findButton("Remove pin"), "PinCard Remove pin");
+  });
+  it("sending a comment leaves a bug or feature draft saved for this tab alone", async () => {
+    const saved = JSON.stringify({ kind: "feature", text: "CSV export", page: window.location.pathname });
+    sessionStorage.setItem("tellfix:draft:default", saved);
+    try {
+      await startCommenting();
+      act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+      await settle();
+      act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Typo"));
+      act(() => findButton("Send comment")?.click());
+      await settle();
+
+      expect(reports).toHaveLength(1);
+      expect(sessionStorage.getItem("tellfix:draft:default")).toBe(saved);
+    } finally {
+      sessionStorage.removeItem("tellfix:draft:default");
+    }
+  });
+});
+
+describe("idle comment pin tracking", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  /** Watches what pin tracking registers on the window: the capture-phase
+   *  scroll and resize listeners still held, and its 1000 ms timers still
+   *  running. Comment mode's own listeners, there while marking and gone
+   *  after, cancel out. */
+  function watchViewport() {
+    const addListener = vi.spyOn(window, "addEventListener");
+    const removeListener = vi.spyOn(window, "removeEventListener");
+    const setInt = vi.spyOn(globalThis, "setInterval");
+    const clearInt = vi.spyOn(globalThis, "clearInterval");
+    const capture = (opts: unknown) =>
+      opts === true || (typeof opts === "object" && (opts as AddEventListenerOptions | null)?.capture === true);
+    const net = (match: (type: unknown, opts: unknown) => boolean) =>
+      addListener.mock.calls.filter(([t, , o]) => match(t, o)).length -
+      removeListener.mock.calls.filter(([t, , o]) => match(t, o)).length;
+    return {
+      held: () => ({
+        scroll: net((t, o) => t === "scroll" && capture(o)),
+        resize: net((t) => t === "resize"),
+      }),
+      timers: () =>
+        setInt.mock.calls.filter(
+          ([, delay], i) => delay === 1000 && !clearInt.mock.calls.some(([id]) => id === setInt.mock.results[i]?.value),
+        ).length,
+    };
+  }
+
+  it("registers no viewport listeners, intervals, or CommentPins while idle with default floating trigger", async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+    const viewport = watchViewport();
+
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    // Floating launcher is mounted, but CommentPins is not mounted while zero pins exist.
+    expect(shadow()?.querySelector("button")).not.toBeNull();
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+    expect(viewport.held()).toEqual({ scroll: 0, resize: 0 });
+    expect(viewport.timers()).toBe(0);
+
+    // Once the UI has loaded, it stays mounted: back to idle with no pins,
+    // there is still nothing to track.
+    await startCommenting();
+    act(() => findButton("Stop commenting")?.click());
+    expect(findButton("Stop commenting")).toBeUndefined();
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+    expect(viewport.held()).toEqual({ scroll: 0, resize: 0 });
+    expect(viewport.timers()).toBe(0);
+
+    // Spied after the fake timers go in, so a faked rAF can't hide a call.
+    vi.useFakeTimers();
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      window.dispatchEvent(new Event("resize"));
+      vi.advanceTimersByTime(5000);
+    });
+    expect(raf).not.toHaveBeenCalled();
+  });
+
+  it("mounts CommentPins on first pin, cleans up when the last pin is removed, and starts again on the next pin", async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    const { held, timers } = watchViewport();
+
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+
+    const idle = held();
+
+    await commentOnBuy("Fix label");
+
+    expect(inWidget("[data-tellfix-pins]")).not.toBeNull();
+    const pin = findButton("Comment 1: Fix label");
+    expect(pin).toBeDefined();
+    expect(held()).toEqual({ scroll: idle.scroll + 1, resize: idle.resize + 1 });
+    expect(timers()).toBe(1);
+
+    act(() => pin!.click());
+    act(() => findButton("Remove pin")?.click());
+
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+    expect(held()).toEqual(idle);
+    expect(timers()).toBe(0);
+
+    const raf = vi.spyOn(window, "requestAnimationFrame");
+    act(() => {
+      window.dispatchEvent(new Event("scroll"));
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(raf).not.toHaveBeenCalled();
+    raf.mockRestore();
+
+    // The next pin, after all were removed, is tracked again.
+    await commentOnBuy("Still wrong");
+    expect(findButton("Comment 1: Still wrong")).toBeDefined();
+    expect(held()).toEqual({ scroll: idle.scroll + 1, resize: idle.resize + 1 });
+    expect(timers()).toBe(1);
+  });
+
+  it("keeps Tab in a pin card opened over a panel, and puts focus on the launcher when the last pin goes", async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    await commentOnBuy("Fix label");
+    await settle();
+
+    // The chooser is open (the widget is modal) when the pin's card opens.
+    act(() => inWidget("[data-tellfix-launcher]")?.click());
+    await settle();
+    expect(findButton("Screenshot")).toBeDefined();
+    act(() => findButton("Comment 1: Fix label")?.click());
+    const close = findButton("Close comment")!;
+    const remove = findButton("Remove pin")!;
+    expect(shadow()?.activeElement).toBe(close);
+
+    // The card's trap has Tab, not the widget's: from its first control Tab
+    // is left to the browser, and from its last it wraps to the first.
+    const tab = (from: HTMLElement) => {
+      const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true });
+      act(() => {
+        from.dispatchEvent(event);
+      });
+      return event;
+    };
+    expect(tab(close).defaultPrevented).toBe(false);
+    expect(shadow()?.activeElement).toBe(close);
+    act(() => remove.focus());
+    expect(tab(remove).defaultPrevented).toBe(true);
+    expect(shadow()?.activeElement).toBe(close);
+
+    // Back to idle, then remove the only pin: CommentPins goes with it, and
+    // focus lands on the launcher, not the page's body.
+    await press(document.body, "Escape");
+    await press(document.body, "Escape");
+    await settle();
+    expect(findButton("Screenshot")).toBeUndefined();
+    act(() => findButton("Comment 1: Fix label")?.click());
+    act(() => findButton("Remove pin")?.click());
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+    expect(shadow()?.activeElement).toBe(inWidget("[data-tellfix-launcher]"));
+  });
+
+  it("keeps tracking across a host SPA navigation, and shows each page's pins there", async () => {
+    const start = location.pathname;
+    try {
+      await commentOnBuy("On the first page");
+      expect(findButton("Comment 1: On the first page")).toBeDefined();
+
+      // The host app routes away: that page's pin goes, tracking stays on.
+      act(() => history.pushState(null, "", "/other"));
+      await nextFrame();
+      expect(findButton("Comment 1")).toBeUndefined();
+      expect(inWidget("[data-tellfix-pins]")).not.toBeNull();
+
+      // A pin left on the new page shows on it.
+      await commentOnBuy("On the second page");
+      expect(findButton("Comment 2: On the second page")).toBeDefined();
+      expect(findButton("Comment 1")).toBeUndefined();
+
+      // And back again, the first page's pin follows its element once more.
+      act(() => history.pushState(null, "", start));
+      await nextFrame();
+      expect(findButton("Comment 1: On the first page")).toBeDefined();
+      expect(findButton("Comment 2")).toBeUndefined();
+    } finally {
+      history.pushState(null, "", start);
+    }
+  });
+
+  it("registers no viewport listeners or interval when CommentPins is rendered directly with empty pins", () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+
+    const addListener = vi.spyOn(window, "addEventListener");
+    const setInt = vi.spyOn(globalThis, "setInterval");
+
+    act(() => {
+      root.render(<CommentPins pins={[]} onRemove={() => {}} />);
+    });
+
+    expect(addListener.mock.calls.filter(([type]) => type === "scroll" || type === "resize")).toHaveLength(0);
+    expect(setInt).not.toHaveBeenCalled();
   });
 });

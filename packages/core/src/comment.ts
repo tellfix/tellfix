@@ -33,9 +33,7 @@ export interface Pointed {
  */
 export function textHidden(el: Element, privacy: PrivacyOptions = {}): boolean {
   if (privacy.maskAllText) return true;
-  const masked = [`.${MASK_CLASS}`, `.${BLOCK_CLASS}`, FIELD, privacy.maskTextSelector]
-    .filter(Boolean)
-    .join(", ");
+  const masked = [`.${MASK_CLASS}`, `.${BLOCK_CLASS}`, FIELD, privacy.maskTextSelector].filter(Boolean).join(", ");
   try {
     return el.closest(masked) !== null;
   } catch {

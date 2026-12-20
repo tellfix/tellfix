@@ -18,9 +18,7 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
   const invalid =
     touched && (mode === "required" ? !isValidEmail(trimmed) : trimmed.length > 0 && !isValidEmail(trimmed));
   const errorMessage =
-    mode === "required" && trimmed.length === 0
-      ? "Email is required"
-      : "Enter a valid email address";
+    mode === "required" && trimmed.length === 0 ? "Email is required" : "Enter a valid email address";
 
   return (
     <div className="mt-3">
@@ -40,7 +38,7 @@ export function EmailField({ mode, value, onChange }: EmailFieldProps) {
         onChange={(e) => onChange(e.target.value)}
         onBlur={() => setTouched(true)}
         placeholder="you@company.com"
-        className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted ${
+        className={`w-full rounded-xl border bg-background px-3 py-2 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring placeholder:text-muted ${
           invalid ? "border-error" : "border-default focus:border-interactive"
         }`}
       />

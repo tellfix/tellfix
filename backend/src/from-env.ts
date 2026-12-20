@@ -183,10 +183,11 @@ function integrationsFromEnv(): IntegrationsOptions {
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       gitlab: {
         encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
-        ...(env.GITLAB_CLIENT_ID && env.GITLAB_CLIENT_SECRET && {
-          clientId: env.GITLAB_CLIENT_ID,
-          clientSecret: env.GITLAB_CLIENT_SECRET,
-        }),
+        ...(env.GITLAB_CLIENT_ID &&
+          env.GITLAB_CLIENT_SECRET && {
+            clientId: env.GITLAB_CLIENT_ID,
+            clientSecret: env.GITLAB_CLIENT_SECRET,
+          }),
         url: env.GITLAB_URL,
         allowPrivateUrls: env.WEBHOOKS_ALLOW_PRIVATE_URLS,
       },
@@ -211,6 +212,98 @@ function integrationsFromEnv(): IntegrationsOptions {
           clientSecret: env.TRELLO_CLIENT_SECRET,
           encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
           ...(env.TRELLO_URL && { url: env.TRELLO_URL }),
+        },
+      }),
+    // Tokens are stored (and refreshed), so Asana needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ASANA_CLIENT_ID &&
+      env.ASANA_CLIENT_SECRET && {
+        asana: {
+          clientId: env.ASANA_CLIENT_ID,
+          clientSecret: env.ASANA_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ASANA_URL && { url: env.ASANA_URL }),
+        },
+      }),
+    // A token and webhook secrets are stored, so Zendesk needs the key as well as its client.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ZENDESK_CLIENT_ID &&
+      env.ZENDESK_CLIENT_SECRET && {
+        zendesk: {
+          clientId: env.ZENDESK_CLIENT_ID,
+          clientSecret: env.ZENDESK_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ZENDESK_URL && { url: env.ZENDESK_URL }),
+        },
+      }),
+    // A token is stored, so Intercom needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.INTERCOM_CLIENT_ID &&
+      env.INTERCOM_CLIENT_SECRET && {
+        intercom: {
+          clientId: env.INTERCOM_CLIENT_ID,
+          clientSecret: env.INTERCOM_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.INTERCOM_URL && { url: env.INTERCOM_URL }),
+        },
+      }),
+    // Tokens are stored (and refreshed), so Notion needs the key as well as its integration.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.NOTION_CLIENT_ID &&
+      env.NOTION_CLIENT_SECRET && {
+        notion: {
+          clientId: env.NOTION_CLIENT_ID,
+          clientSecret: env.NOTION_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.NOTION_WEBHOOK_TOKEN && { webhookToken: env.NOTION_WEBHOOK_TOKEN }),
+          ...(env.NOTION_URL && { url: env.NOTION_URL }),
+        },
+      }),
+    // Tokens are stored (and refreshed), and webhook events are checked with
+    // the signing secret, so monday needs all of them as well as the key.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.MONDAY_CLIENT_ID &&
+      env.MONDAY_CLIENT_SECRET &&
+      env.MONDAY_SIGNING_SECRET && {
+        monday: {
+          clientId: env.MONDAY_CLIENT_ID,
+          clientSecret: env.MONDAY_CLIENT_SECRET,
+          signingSecret: env.MONDAY_SIGNING_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.MONDAY_URL && { url: env.MONDAY_URL }),
+        },
+      }),
+    // Tokens are stored (and refreshed), so Basecamp needs the key too.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.BASECAMP_CLIENT_ID &&
+      env.BASECAMP_CLIENT_SECRET && {
+        basecamp: {
+          clientId: env.BASECAMP_CLIENT_ID,
+          clientSecret: env.BASECAMP_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.BASECAMP_URL && { url: env.BASECAMP_URL }),
+        },
+      }),
+    // Tokens are stored (and refreshed), so Wrike needs the key too.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.WRIKE_CLIENT_ID &&
+      env.WRIKE_CLIENT_SECRET && {
+        wrike: {
+          clientId: env.WRIKE_CLIENT_ID,
+          clientSecret: env.WRIKE_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.WRIKE_URL && { url: env.WRIKE_URL }),
+        },
+      }),
+    // Tokens are sealed and webhook signing tokens made with the key, so Teamwork needs it too.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.TEAMWORK_CLIENT_ID &&
+      env.TEAMWORK_CLIENT_SECRET && {
+        teamwork: {
+          clientId: env.TEAMWORK_CLIENT_ID,
+          clientSecret: env.TEAMWORK_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.TEAMWORK_URL && { url: env.TEAMWORK_URL }),
         },
       }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {

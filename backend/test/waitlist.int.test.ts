@@ -59,9 +59,7 @@ describe("POST /waitlist", () => {
 
   it("still succeeds (signup saved) when the email send fails", async () => {
     const emailer = emailModule.getEmailer();
-    const sendSpy = vi
-      .spyOn(emailer, "send")
-      .mockRejectedValueOnce(new Error("resend down"));
+    const sendSpy = vi.spyOn(emailer, "send").mockRejectedValueOnce(new Error("resend down"));
 
     const res = await post("resilient@acme.com", "10.0.0.8");
     expect(res.status).toBe(201);

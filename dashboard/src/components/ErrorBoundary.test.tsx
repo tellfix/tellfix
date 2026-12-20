@@ -51,6 +51,8 @@ function makeProject(): Project {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     team: { id: "t1", name: "Core", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
@@ -212,8 +214,18 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     }
     const queue = { items: [{ id: "i1", projectId: "p1" }] };
     const router = createMemoryRouter(
-      [{ path: "/projects/:projectId/issues/:issueId", element: <CrashingReport />, errorElement: <RouteErrorFallback /> }],
-      { initialEntries: [{ pathname: "/projects/p1/issues/i1", search: "?tab=done", hash: "#replay", state: { queue } }] },
+      [
+        {
+          path: "/projects/:projectId/issues/:issueId",
+          element: <CrashingReport />,
+          errorElement: <RouteErrorFallback />,
+        },
+      ],
+      {
+        initialEntries: [
+          { pathname: "/projects/p1/issues/i1", search: "?tab=done", hash: "#replay", state: { queue } },
+        ],
+      },
     );
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);

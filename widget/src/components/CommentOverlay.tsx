@@ -8,6 +8,7 @@ import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
@@ -268,7 +269,7 @@ function PickBar({
             type="button"
             onClick={onCancel}
             aria-label="Stop commenting"
-            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="shrink-0 rounded-xl bg-brand px-3 py-1.5 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
           >
             Done
           </button>
@@ -279,7 +280,7 @@ function PickBar({
             onClick={onCancel}
             aria-label="Stop commenting"
             title="Stop commenting"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
           >
             <X className="h-4 w-4" />
           </button>
@@ -381,19 +382,13 @@ function Popover({
           }
         }}
       >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span id={title} className="text-sm font-bold text-emphasis">
-            Comment
-          </span>
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Pick something else"
-            className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+        <PanelHeader
+          title="Comment"
+          titleId={title}
+          onClose={onBack}
+          closeLabel="Pick something else"
+          className="mb-2"
+        />
 
         {comment.quote ? (
           <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
@@ -413,7 +408,7 @@ function Popover({
             aria-label="Your comment"
             onChange={(e) => onText(e.target.value)}
             placeholder="What should change here?"
-            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
           />
           {/* Saying it instead of typing it, or as well. */}
           <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
@@ -425,7 +420,7 @@ function Popover({
           type="button"
           onClick={submit}
           disabled={!ready}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>

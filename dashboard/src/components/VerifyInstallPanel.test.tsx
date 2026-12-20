@@ -29,6 +29,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     emailCapture: "off",
     sendReceiptEmail: false,
     sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: [],
     team: { id: "t1", name: "Acme", role: "owner" },
     createdAt: "2026-07-01T00:00:00.000Z",
@@ -43,12 +45,7 @@ async function renderPanel(project: Project, onProjectChange = vi.fn()) {
   await act(async () => {
     root.render(
       <MemoryRouter>
-        <VerifyInstallPanel
-          project={project}
-          onProjectChange={onProjectChange}
-          showSettingsLink
-          pollIntervalMs={0}
-        />
+        <VerifyInstallPanel project={project} onProjectChange={onProjectChange} showSettingsLink pollIntervalMs={0} />
       </MemoryRouter>,
     );
   });

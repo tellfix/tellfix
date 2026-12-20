@@ -89,7 +89,10 @@ interface StoredTokens {
  *  none, or none this key opens. */
 async function openLinearTokens(settings: LinearSettings, conn: ConnectionRecord): Promise<StoredTokens> {
   if (!conn.credentials) throw new UnreadableCredentialsError("the connection has no token");
-  const plain = await openCredentials(conn.credentials, { key: settings.encryptionKey, context: connectionContext(conn) });
+  const plain = await openCredentials(conn.credentials, {
+    key: settings.encryptionKey,
+    context: connectionContext(conn),
+  });
   let parsed: unknown;
   try {
     parsed = JSON.parse(plain);
@@ -97,7 +100,8 @@ async function openLinearTokens(settings: LinearSettings, conn: ConnectionRecord
     throw new UnreadableCredentialsError("the stored Linear tokens are not JSON");
   }
   const t = parsed as Partial<StoredTokens> | null;
-  if (!t || typeof t.accessToken !== "string") throw new UnreadableCredentialsError("the stored Linear tokens have no access token");
+  if (!t || typeof t.accessToken !== "string")
+    throw new UnreadableCredentialsError("the stored Linear tokens have no access token");
   return t as StoredTokens;
 }
 
@@ -213,7 +217,12 @@ export async function prepareLinearDestination(
   }
   const project = input.projectId === undefined ? undefined : team.projects.find((p) => p.id === input.projectId);
   if (input.projectId !== undefined && !project) {
-    return { ok: false, rejected: false, status: 422, error: `That project isn't an open project of ${team.name}. Pick another.` };
+    return {
+      ok: false,
+      rejected: false,
+      status: 422,
+      error: `That project isn't an open project of ${team.name}. Pick another.`,
+    };
   }
   const bug = issueConfig(team, input.bug, "bugs");
   if (typeof bug === "string") return { ok: false, rejected: false, status: 422, error: bug };

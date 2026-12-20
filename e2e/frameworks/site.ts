@@ -1,5 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, cpSync, createReadStream, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  cpSync,
+  createReadStream,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -70,7 +79,9 @@ export async function build(app: FrameworkApp, projectKey: string, testInfo: Tes
   writeFileSync(config, text);
 
   if (app.name === "script-tag" || app.name === "tag-manager" || app.name === "segment") {
-    for (const file of ["widget.js", "widget-capture.js"]) copyFileSync(here(`../../widget/dist/${file}`), join(dir, file));
+    for (const file of ["widget.js", "widget-app.js", "widget-capture-screenshot.js", "widget-capture-record.js"]) {
+      copyFileSync(here(`../../widget/dist/${file}`), join(dir, file));
+    }
     return dir;
   }
 

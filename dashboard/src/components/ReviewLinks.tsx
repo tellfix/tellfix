@@ -23,7 +23,7 @@ import {
 import { expiresInDays } from "../lib/tokens";
 
 const SELECT_CLASS =
-  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36";
+  "h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36";
 
 /** Expired in red, as expired tokens and invites are; revoked keeps its
  *  stronger text so it doesn't read as active. */
@@ -47,9 +47,7 @@ function NewLinkShown({ link, allowedOrigins }: { link: CreatedReviewLink; allow
         placeholder="https://staging.client.com/"
         aria-label="Page the link opens"
       />
-      {wildcardHint && (
-        <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>
-      )}
+      {wildcardHint && <p className="text-xs text-muted">Wildcard origins like *.myapp.com cannot be used directly.</p>}
       <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
         <code className={`truncate text-xs ${url ? "text-default" : "text-muted"}`} aria-label="New review link">
           {url ?? "Enter a concrete http:// or https:// page URL above to build the link."}

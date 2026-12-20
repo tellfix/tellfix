@@ -28,7 +28,12 @@ async function filed(opts: { syncStatus?: boolean } = {}) {
   const project = await makeProject(me.id);
   const conn = await makeConnection(me.id, "4242");
   await makeDestination(project.id, conn.id, {
-    config: { owner: "acme", repo: "web", labels: [], ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }) },
+    config: {
+      owner: "acme",
+      repo: "web",
+      labels: [],
+      ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+    },
   });
   const issue = await makeIssue(project.id);
   const [delivery] = await deliverIssue(testDeps, issue.id);
@@ -49,7 +54,8 @@ async function statusOf(issueId: string) {
   return { status: issue?.status, closeReason: issue?.closeReason };
 }
 
-const pushToGithub = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, githubSync, before, issue);
+const pushToGithub = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(testDeps, githubSync, before, issue);
 
 describe("Tellfix to GitHub", () => {
   it("closes the GitHub issue when the report is resolved or closed, and reopens it", async () => {

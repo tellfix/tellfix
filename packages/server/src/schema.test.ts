@@ -133,7 +133,9 @@ describe("feedbackSchema", () => {
     expect(parsed.metadata.identity).toEqual({ name: "", phone: "+1 555 0100" });
     expect(parsed.metadata.fields).toEqual([{ label: "Clinic", value: "" }]);
     const blankLabel = [{ label: "   ", value: "x" }];
-    expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, fields: blankLabel } }).success).toBe(false);
+    expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, fields: blankLabel } }).success).toBe(
+      false,
+    );
   });
 
   it("caps the host app's fields so one report cannot carry unbounded data", () => {
@@ -202,7 +204,11 @@ describe("feedbackSchema", () => {
     expect(parsed.success && parsed.data.metadata.slowInteractions).toEqual(slowInteractions);
 
     // too many, or a path too long, is cut to fit rather than refused
-    const many = Array.from({ length: SLOW_INTERACTION_LIMITS.entries + 5 }, (_, at) => ({ at, type: "click", ms: 300 }));
+    const many = Array.from({ length: SLOW_INTERACTION_LIMITS.entries + 5 }, (_, at) => ({
+      at,
+      type: "click",
+      ms: 300,
+    }));
     const long = [{ at: 1, type: "click", ms: 300, target: "a".repeat(SLOW_INTERACTION_LIMITS.target + 1) }];
     const cut = (slow: unknown) => {
       const parsed = feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, slowInteractions: slow } });
@@ -229,7 +235,11 @@ describe("feedbackSchema", () => {
 
   it("carries a review link's secret, and drops a review link the widget claims for itself", () => {
     const reviewLink = { id: "link-1", name: "Forged" };
-    const parsed = feedbackSchema.parse({ ...valid, reviewToken: "tfr_abc", metadata: { ...valid.metadata, reviewLink } });
+    const parsed = feedbackSchema.parse({
+      ...valid,
+      reviewToken: "tfr_abc",
+      metadata: { ...valid.metadata, reviewLink },
+    });
     expect(parsed.reviewToken).toBe("tfr_abc");
     expect(parsed.metadata).not.toHaveProperty("reviewLink");
   });
@@ -239,8 +249,12 @@ describe("feedbackSchema", () => {
   });
 
   it("refuses a project key too long to be one", () => {
-    expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 3)}` }).success).toBe(true);
-    expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 2)}` }).success).toBe(false);
+    expect(
+      feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 3)}` }).success,
+    ).toBe(true);
+    expect(
+      feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 2)}` }).success,
+    ).toBe(false);
   });
 
   it("cuts long page and host metadata to its caps instead of refusing the report", () => {
@@ -309,7 +323,14 @@ describe("a report from a native app", () => {
   const device = { model: "Pixel 8", manufacturer: "Google", osName: "Android", osVersion: "15" };
   const mobile = {
     ...valid,
-    metadata: { ...valid.metadata, url: "", platform: "android", app, device, sdk: { name: "tellfix-android", version: "0.1.0" } },
+    metadata: {
+      ...valid.metadata,
+      url: "",
+      platform: "android",
+      app,
+      device,
+      sdk: { name: "tellfix-android", version: "0.1.0" },
+    },
   };
 
   it("parses the contract fixture, keeping every key it sends", () => {

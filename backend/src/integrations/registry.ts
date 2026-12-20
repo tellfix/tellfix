@@ -1,16 +1,24 @@
 import {
+  asanaTasks,
+  intercomConversations,
+  zendeskTickets,
   azureDevopsWorkItems,
+  basecampTodos,
   clickupTasks,
   discordMessages,
   githubApp,
   githubIssues,
   gitlabIssues,
   linearIssues,
+  mondayItems,
   shortcutStories,
   jiraIssues,
   slackMessages,
   teamsMessages,
   trelloCards,
+  wrikeTasks,
+  teamworkTasks,
+  notionPages,
   webhook as webhookDestination,
   type Destination,
   type GithubApp,
@@ -19,11 +27,19 @@ import {
 import type { IntegrationProvider } from "@tellfix/shared";
 
 import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
+import { asanaAccess, tasksOptions as asanaTasksOptions, type AsanaSettings } from "./asana.ts";
+import { basecampAccess, todosOptions, type BasecampSettings } from "./basecamp.ts";
+import { tasksOptions as wrikeTasksOptions, wrikeGrant, type WrikeSettings } from "./wrike.ts";
+import { tasksOptions as teamworkTasksOptions, teamworkGrant, type TeamworkSettings } from "./teamwork.ts";
 import { openChatEndpoint } from "./chat.ts";
+import { conversationsOptions, type IntercomSettings, type ReporterEmails } from "./intercom.ts";
+import { ticketsOptions as zendeskTicketsOptions, type ZendeskSettings } from "./zendesk.ts";
 import { authFor, workItemsOptions, type AzureDevopsSettings } from "./azure-devops.ts";
 import { tasksOptions, type ClickupSettings } from "./clickup.ts";
 import { gitlabAccess, issuesOptions as gitlabIssuesOptions, type GitlabSettings } from "./gitlab.ts";
 import { issuesOptions, linearAccessToken, type LinearSettings } from "./linear.ts";
+import { itemsOptions, mondayAccess, type MondaySettings } from "./monday.ts";
+import { notionAccess, pagesOptions, type NotionSettings } from "./notion.ts";
 import { openShortcut, storiesOptions, type ShortcutSettings } from "./shortcut.ts";
 import { issuesOptions as jiraIssuesOptions, jiraToken, type JiraSettings } from "./jira.ts";
 import { messagesOptions, type SlackSettings } from "./slack.ts";
@@ -59,10 +75,19 @@ export interface IntegrationsOptions {
   gitlab?: GitlabSettings;
   jira?: JiraSettings;
   trello?: TrelloSettings;
+  asana?: AsanaSettings;
+  zendesk?: ZendeskSettings;
+  intercom?: IntercomSettings;
+  notion?: NotionSettings;
+  monday?: MondaySettings;
+  basecamp?: BasecampSettings;
+  wrike?: WrikeSettings;
+  teamwork?: TeamworkSettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
- *  its own address, where a Trello card's webhook calls back. */
+ *  its own address, where a Trello card's webhook calls back and what
+ *  Asana wants named when a token is refreshed. */
 export interface IntegrationsContext {
   publicUrl: string;
 }
@@ -80,18 +105,29 @@ export interface Integrations {
   readonly gitlab: GitlabSettings | null;
   readonly jira: JiraSettings | null;
   readonly trello: TrelloSettings | null;
+  readonly asana: AsanaSettings | null;
+  readonly zendesk: ZendeskSettings | null;
+  readonly intercom: IntercomSettings | null;
+  readonly notion: NotionSettings | null;
+  readonly monday: MondaySettings | null;
+  readonly basecamp: BasecampSettings | null;
+  readonly wrike: WrikeSettings | null;
+  readonly teamwork: TeamworkSettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
   configured(provider: IntegrationProvider): boolean;
   /** Throws when GitHub isn't configured. */
   githubApp(): GithubApp;
   /** The `Destination` that sends to a stored destination, as its connection.
    *  Throws when the connection's credentials can't be read. `store` keeps
-   *  the tokens a Linear, gitlab.com, Jira or Trello connection refreshes on the way
-   *  (and Jira hands a refresh to the Team's other sites signed in with it). */
+   *  the tokens a Linear, gitlab.com, Jira, Trello, Asana, Notion, Monday.com, Basecamp or Wrike connection refreshes on the way
+   *  (and Jira hands a refresh to the Team's other sites signed in with it).
+   *  `project`: the destination's project, whose reporter-email opt-in says
+   *  whether Intercom may email the reporter. */
   destinationFor(
     dest: DestinationRecord,
     conn: ConnectionRecord,
     store: Pick<IntegrationStore, "getConnection" | "replaceCredentials" | "listConnections">,
+    project?: ReporterEmails | null,
   ): Promise<Destination>;
   /** A webhook destination's sender, for events other than a new report.
    *  Throws as `destinationFor` does, and when webhooks aren't configured. */
@@ -116,6 +152,14 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const gitlab = options.gitlab ?? null;
   const jira = options.jira ?? null;
   const trello = options.trello ?? null;
+  const asana = options.asana ?? null;
+  const zendesk = options.zendesk ?? null;
+  const intercom = options.intercom ?? null;
+  const notion = options.notion ?? null;
+  const monday = options.monday ?? null;
+  const basecamp = options.basecamp ?? null;
+  const wrike = options.wrike ?? null;
+  const teamwork = options.teamwork ?? null;
   let app: GithubApp | null = null;
 
   const integrations: Integrations = {
@@ -129,6 +173,14 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     gitlab,
     jira,
     trello,
+    asana,
+    zendesk,
+    intercom,
+    notion,
+    monday,
+    basecamp,
+    wrike,
+    teamwork,
     configured(provider) {
       switch (provider) {
         case "github":
@@ -157,6 +209,22 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return jira !== null;
         case "trello":
           return trello !== null;
+        case "asana":
+          return asana !== null;
+        case "zendesk":
+          return zendesk !== null;
+        case "intercom":
+          return intercom !== null;
+        case "notion":
+          return notion !== null;
+        case "monday":
+          return monday !== null;
+        case "basecamp":
+          return basecamp !== null;
+        case "wrike":
+          return wrike !== null;
+        case "teamwork":
+          return teamwork !== null;
       }
     },
     githubApp() {
@@ -169,7 +237,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
       });
       return app;
     },
-    async destinationFor(dest, conn, store) {
+    async destinationFor(dest, conn, store, project) {
       switch (dest.provider) {
         case "github":
           return githubIssues({
@@ -239,6 +307,59 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Linear's are.
           const access = await trelloAccess(trello, store, conn);
           return trelloCards(cardsOptions(trello, context.publicUrl, conn, dest.config, access.token));
+        }
+        case "asana": {
+          if (!asana) throw new Error("Asana is not configured");
+          if (!context) throw new Error("Asana needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await asanaAccess(asana, store, context.publicUrl, conn);
+          return asanaTasks(asanaTasksOptions(asana, dest.config, access.token));
+        }
+        case "zendesk": {
+          if (!zendesk) throw new Error("Zendesk is not configured");
+          return zendeskTickets(
+            zendeskTicketsOptions(zendesk, dest.config, await openToken(zendesk.encryptionKey, conn)),
+          );
+        }
+        case "intercom": {
+          if (!intercom) throw new Error("Intercom is not configured");
+          return intercomConversations(
+            conversationsOptions(intercom, dest.config, await openToken(intercom.encryptionKey, conn), project),
+          );
+        }
+        case "notion": {
+          if (!notion) throw new Error("Notion is not configured");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await notionAccess(notion, store, conn);
+          return notionPages(pagesOptions(notion, dest.config, access.token));
+        }
+        case "monday": {
+          if (!monday) throw new Error("Monday.com is not configured");
+          if (!context) throw new Error("Monday.com needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await mondayAccess(monday, store, context.publicUrl, conn);
+          return mondayItems(itemsOptions(monday, dest.config, access.token));
+        }
+        case "basecamp": {
+          if (!basecamp) throw new Error("Basecamp is not configured");
+          if (!context) throw new Error("Basecamp needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await basecampAccess(basecamp, store, context.publicUrl, conn);
+          return basecampTodos(todosOptions(basecamp, dest.config, access.token));
+        }
+        case "wrike": {
+          if (!wrike) throw new Error("Wrike is not configured");
+          if (!context) throw new Error("Wrike needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const grant = await wrikeGrant(wrike, store, context.publicUrl, conn);
+          return wrikeTasks(wrikeTasksOptions(dest.config, grant));
+        }
+        case "teamwork": {
+          if (!teamwork) throw new Error("Teamwork is not configured");
+          // A site this server won't send the token to throws as a refused
+          // token does, and the send marks the connection.
+          const grant = await teamworkGrant(teamwork, conn);
+          return teamworkTasks(teamworkTasksOptions(dest.config, grant));
         }
       }
     },

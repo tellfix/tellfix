@@ -11,7 +11,12 @@ function storage(): StorageArea & { data: Map<string, unknown> } {
   return {
     data,
     async get(keys) {
-      return Object.fromEntries([keys].flat().filter((k) => data.has(k)).map((k) => [k, structuredClone(data.get(k))]));
+      return Object.fromEntries(
+        [keys]
+          .flat()
+          .filter((k) => data.has(k))
+          .map((k) => [k, structuredClone(data.get(k))]),
+      );
     },
     async set(items) {
       for (const [k, v] of Object.entries(items)) data.set(k, structuredClone(v));
@@ -31,10 +36,11 @@ interface Setup {
   page?: Record<string, unknown>;
   polls?: PollResult[];
   signedIn?: boolean;
+  dashboardUrl?: string;
   now?: () => number;
 }
 
-function setup({ tabs = [], page = {}, polls = [], signedIn = true, now }: Setup = {}) {
+function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl, now }: Setup = {}) {
   const local = storage();
   const session = storage();
   const injected: InjectionTarget[] = [];
@@ -92,8 +98,16 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, now }: Setup
   }
   // A poll waits a turn of the event loop, not its seconds.
   const sleep = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-  const background = createBackground({ ext, api, clientName: "Tellfix for Chrome", sleep, ...(now && { now }) });
-  const popup = (message: unknown) => background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
+  const background = createBackground({
+    ext,
+    api,
+    clientName: "Tellfix for Chrome",
+    ...(dashboardUrl && { dashboardUrl }),
+    sleep,
+    ...(now && { now }),
+  });
+  const popup = (message: unknown) =>
+    background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
   const fromTab = (tab: Tab, message: unknown) =>
     background.handle(message, { id: "ext-id", tab, url: tab.url } satisfies MessageSender);
   return { background, popup, fromTab, ext, api, local, session, injected, created, captureVisibleTab };
@@ -108,7 +122,11 @@ const tab = (id: number, url: string, active = true): Tab => ({ id, url, windowI
 
 describe("signing in", () => {
   it("opens the approval page, then keeps the token, the account and its projects once approved", async () => {
-    const t = setup({ signedIn: false, tabs: [tab(1, "https://shop.acme.test/")], polls: [{ ok: false, error: "authorization_pending" }] });
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: false, error: "authorization_pending" }],
+    });
     await t.popup({ type: "sign-in" });
     expect(t.api.startLogin).toHaveBeenCalledWith("Tellfix for Chrome");
     expect(t.created).toEqual(["https://app.tellfix.test/cli?code=BCDF-GHJK"]);
@@ -116,7 +134,10 @@ describe("signing in", () => {
     // still waiting: the popup shows the code to check
     const waiting = (await t.popup({ type: "status", tabId: 1 })) as Status;
     expect(waiting.account).toBeNull();
-    expect(waiting.login).toEqual({ userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" });
+    expect(waiting.login).toEqual({
+      userCode: "BCDF-GHJK",
+      verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK",
+    });
 
     t.api.pollLogin.mockResolvedValueOnce({ ok: true, token: "tfx_new" });
     await settle();
@@ -129,7 +150,11 @@ describe("signing in", () => {
   });
 
   it("says why when the sign-in is denied", async () => {
-    const t = setup({ signedIn: false, tabs: [tab(1, "https://a.test/")], polls: [{ ok: false, error: "access_denied" }] });
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: false, error: "access_denied" }],
+    });
     await t.popup({ type: "sign-in" });
     await settle();
     const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
@@ -138,7 +163,11 @@ describe("signing in", () => {
   });
 
   it("says why when the sign-in runs out", async () => {
-    const t = setup({ signedIn: false, tabs: [tab(1, "https://a.test/")], polls: [{ ok: false, error: "expired_token" }] });
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: false, error: "expired_token" }],
+    });
     await t.popup({ type: "sign-in" });
     await settle();
     expect(((await t.popup({ type: "status", tabId: 1 })) as Status).loginError).toMatch(/wasn't approved in time/);
@@ -157,7 +186,13 @@ describe("signing in", () => {
   it("picks a waiting sign-in up again when the background restarts", async () => {
     const t = setup({ signedIn: false, polls: [{ ok: true, token: "tfx_resumed" }] });
     await t.session.set({
-      login: { deviceCode: "dev-9", userCode: "WXYZ-BCDF", verificationUrl: "https://x", interval: 5, expiresAt: Date.now() + 60_000 },
+      login: {
+        deviceCode: "dev-9",
+        userCode: "WXYZ-BCDF",
+        verificationUrl: "https://x",
+        interval: 5,
+        expiresAt: Date.now() + 60_000,
+      },
     });
     await t.background.resume();
     expect(t.api.pollLogin).toHaveBeenCalledWith("dev-9");
@@ -180,7 +215,10 @@ describe("the project for a site", () => {
     expect(((await t.popup({ type: "status", tabId: 2 })) as Status).projectId).toBeNull();
 
     await t.popup({ type: "choose-project", tabId: 1, projectId: "p-staging" });
-    expect(t.local.data.get("memory")).toEqual({ byOrigin: { "https://shop.acme.test": "p-staging" }, last: "p-staging" });
+    expect(t.local.data.get("memory")).toEqual({
+      byOrigin: { "https://shop.acme.test": "p-staging" },
+      last: "p-staging",
+    });
     // the person's pick beats the project that lists the site
     expect(((await t.popup({ type: "status", tabId: 1 })) as Status).projectId).toBe("p-staging");
     expect(((await t.popup({ type: "status", tabId: 2 })) as Status).projectId).toBe("p-staging");
@@ -188,18 +226,86 @@ describe("the project for a site", () => {
 
   it("refuses a project the account doesn't have", async () => {
     const t = setup({ tabs: [tab(1, "https://a.test/")] });
-    await expect(t.popup({ type: "choose-project", tabId: 1, projectId: "p-other" })).rejects.toThrow(/isn't in your list/);
+    await expect(t.popup({ type: "choose-project", tabId: 1, projectId: "p-other" })).rejects.toThrow(
+      /isn't in your list/,
+    );
   });
 
   it("says when a page can't be reported on", async () => {
     const t = setup({ tabs: [tab(1, "chrome://settings/")] });
-    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).page).toMatchObject({ ok: false });
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status.page).toMatchObject({ ok: false });
+    expect(status.hasPageWidget).toBe(false);
     await expect(t.popup({ type: "open", tabId: 1 })).rejects.toThrow(/their own pages/);
     expect(t.injected).toEqual([]);
   });
 
+  it("probes reportable tabs for an embedded widget and returns dashboardUrl", async () => {
+    const withWidget = setup({
+      tabs: [tab(1, "https://has-widget.test/")],
+      page: { hasPageWidget: true },
+      dashboardUrl: "https://selfhosted.tellfix.test",
+    });
+    const found = (await withWidget.popup({ type: "status", tabId: 1 })) as Status;
+    expect(found.hasPageWidget).toBe(true);
+    expect(found.dashboardUrl).toBe("https://selfhosted.tellfix.test");
+
+    const restricted = setup({ tabs: [tab(1, "https://a.test/doc.pdf")] });
+    restricted.ext.scripting.executeScript = async () => {
+      throw new Error("Cannot access contents of the page");
+    };
+    const fallback = (await restricted.popup({ type: "status", tabId: 1 })) as Status;
+    expect(fallback.page).toEqual({ ok: true, origin: "https://a.test" });
+    expect(fallback.hasPageWidget).toBe(false);
+  });
+
+  it("answers without the page's word when the page doesn't say in time", async () => {
+    const t = setup({ tabs: [tab(1, "https://busy.test/")] });
+    t.ext.scripting.executeScript = () => new Promise(() => {});
+    const status = (await t.popup({ type: "status", tabId: 1 })) as Status;
+    expect(status.page).toEqual({ ok: true, origin: "https://busy.test" });
+    expect(status.hasPageWidget).toBe(false);
+  });
+
+  it("opens the dashboard the sign-in came from", async () => {
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://a.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+      dashboardUrl: "https://api.selfhosted.test",
+    });
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).dashboardUrl).toBe("https://api.selfhosted.test");
+    await t.popup({ type: "sign-in" });
+    await settle();
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).dashboardUrl).toBe("https://app.tellfix.test");
+  });
+
+  it("remembers where reports go on a site with its own widget, until sign-out", async () => {
+    const t = setup({
+      tabs: [tab(1, "https://has-widget.test/a"), tab(2, "https://has-widget.test/b"), tab(3, "https://other.test/")],
+    });
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).destination).toBeNull();
+    await t.popup({ type: "choose-destination", tabId: 1, target: "extension" });
+    expect(((await t.popup({ type: "status", tabId: 2 })) as Status).destination).toBe("extension");
+    expect(((await t.popup({ type: "status", tabId: 3 })) as Status).destination).toBeNull();
+    // kept on disk, so a restarted extension starts on the same choice
+    expect(t.local.data.get("destinations")).toEqual({ "https://has-widget.test": "extension" });
+    await expect(t.popup({ type: "choose-destination", tabId: 1, target: "elsewhere" })).rejects.toThrow(
+      /Unknown destination/,
+    );
+
+    await t.popup({ type: "sign-out" });
+    expect(t.local.data.has("destinations")).toBe(false);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).destination).toBeNull();
+    await expect(t.popup({ type: "choose-destination", tabId: 1, target: "page" })).rejects.toThrow(SIGNED_OUT_MESSAGE);
+  });
+
   it("keeps the token when the account can't be read yet, and reads it later", async () => {
-    const t = setup({ signedIn: false, tabs: [tab(1, "https://shop.acme.test/")], polls: [{ ok: true, token: "tfx_new" }] });
+    const t = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      polls: [{ ok: true, token: "tfx_new" }],
+    });
     t.api.account.mockRejectedValueOnce(new Error("Failed to fetch"));
     await t.popup({ type: "sign-in" });
     await settle();
@@ -226,7 +332,9 @@ describe("opening the widget", () => {
     const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: false } });
     expect(await t.popup({ type: "open", tabId: 1 })).toEqual({ opened: "extension" });
 
-    expect(t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`))).toEqual([
+    expect(
+      t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`)),
+    ).toEqual([
       "MAIN pageWidgetOpened",
       "ISOLATED content.js",
       "MAIN hasExtensionWidget",
@@ -236,7 +344,10 @@ describe("opening the widget", () => {
     const last = t.injected.at(-1)!;
     const { key } = (t.session.data.get("opened") as Record<string, { projectId: string; key: string }>)["1"]!;
     expect(key).toMatch(/^[\w-]{36}$/);
-    expect("args" in last && last.args).toEqual(["tellfix.extension", { projectId: "p-shop", projectName: "Shop", key }]);
+    expect("args" in last && last.args).toEqual([
+      "tellfix.extension",
+      { projectId: "p-shop", projectName: "Shop", key },
+    ]);
     expect(t.session.data.get("opened")).toEqual({ "1": { projectId: "p-shop", key } });
 
     // a second click hands the widget a new key, and the old one stops working
@@ -245,7 +356,10 @@ describe("opening the widget", () => {
   });
 
   it("doesn't inject the widget twice on a second click", async () => {
-    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")], page: { pageWidgetOpened: false, hasExtensionWidget: true } });
+    const t = setup({
+      tabs: [tab(1, "https://shop.acme.test/")],
+      page: { pageWidgetOpened: false, hasExtensionWidget: true },
+    });
     await t.popup({ type: "open", tabId: 1 });
     expect(t.injected.some((i) => "files" in i && i.files[0] === "widget-ext.js")).toBe(false);
   });
@@ -254,6 +368,42 @@ describe("opening the widget", () => {
     const t = setup({ signedIn: false, tabs: [tab(1, "https://has-widget.test/")], page: { pageWidgetOpened: true } });
     expect(await t.popup({ type: "open", tabId: 1 })).toEqual({ opened: "page" });
     expect(t.injected).toHaveLength(1);
+  });
+
+  it("opens the extension widget when target is 'extension', even if the page has its own widget", async () => {
+    const t = setup({
+      tabs: [tab(1, "https://shop.acme.test/")],
+      page: { pageWidgetOpened: true, hasExtensionWidget: false },
+    });
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension" })).toEqual({ opened: "extension" });
+    expect(
+      t.injected.map((i) => ("files" in i ? `${i.world ?? "ISOLATED"} ${i.files[0]}` : `MAIN ${i.func.name}`)),
+    ).toEqual(["ISOLATED content.js", "MAIN hasExtensionWidget", "MAIN widget-ext.js", "MAIN openExtensionWidget"]);
+  });
+
+  it("opens only the page widget when target is 'page', and errors if none is present", async () => {
+    const present = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://has-widget.test/")],
+      page: { pageWidgetOpened: true },
+    });
+    expect(await present.popup({ type: "open", tabId: 1, target: "page" })).toEqual({ opened: "page" });
+    expect(present.injected).toHaveLength(1);
+
+    const missing = setup({ tabs: [tab(1, "https://shop.acme.test/")], page: { pageWidgetOpened: false } });
+    await expect(missing.popup({ type: "open", tabId: 1, target: "page" })).rejects.toThrow(
+      /widget isn't available anymore/,
+    );
+    expect(missing.injected).toHaveLength(1);
+
+    // signed out, there is no project to fall back on
+    const out = setup({
+      signedIn: false,
+      tabs: [tab(1, "https://shop.acme.test/")],
+      page: { pageWidgetOpened: false },
+    });
+    const error = await out.popup({ type: "open", tabId: 1, target: "page" }).catch((err: Error) => err.message);
+    expect(error).toBe("This page's Tellfix widget isn't available anymore. Refresh the page and try again.");
   });
 
   it("needs a sign-in and a project", async () => {
@@ -299,14 +449,18 @@ describe("requests from the widget on a page", () => {
 
   it("photographs the visible tab for the widget", async () => {
     const t = await opened();
-    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toEqual({ dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toEqual({
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    });
     expect(t.captureVisibleTab).toHaveBeenCalledWith(7, { format: "png" });
   });
 
   it("tries a photo again once, after the browser's two-a-second limit", async () => {
     const t = await opened();
     t.captureVisibleTab.mockRejectedValueOnce(new Error("MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND"));
-    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toEqual({ dataUrl: "data:image/png;base64,iVBORw0KGgo=" });
+    expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toEqual({
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+    });
     expect(t.captureVisibleTab).toHaveBeenCalledTimes(2);
   });
 
@@ -321,18 +475,24 @@ describe("requests from the widget on a page", () => {
 
   it("won't photograph a tab in the background", async () => {
     const t = await opened();
-    await expect(t.fromTab({ ...t.shop, active: false }, { type: "capture", key: t.key })).rejects.toThrow(/Switch back/);
+    await expect(t.fromTab({ ...t.shop, active: false }, { type: "capture", key: t.key })).rejects.toThrow(
+      /Switch back/,
+    );
   });
 
   it("serves only tabs the person opened the widget on", async () => {
     const t = await opened();
     const other = tab(2, "https://evil.test/");
     await expect(t.fromTab(other, { type: "capture", key: t.key })).rejects.toThrow(/Click the Tellfix button/);
-    await expect(t.fromTab(other, { type: "report", key: t.key, report: wire })).rejects.toThrow(/Click the Tellfix button/);
+    await expect(t.fromTab(other, { type: "report", key: t.key, report: wire })).rejects.toThrow(
+      /Click the Tellfix button/,
+    );
     expect(t.captureVisibleTab).not.toHaveBeenCalled();
     // nor a script on the opened tab that doesn't have the widget's key
     await expect(t.fromTab(t.shop, { type: "capture", key: "guess" })).rejects.toThrow(/Click the Tellfix button/);
-    await expect(t.fromTab(t.shop, { type: "report", key: "guess", report: wire })).rejects.toThrow(/Click the Tellfix button/);
+    await expect(t.fromTab(t.shop, { type: "report", key: "guess", report: wire })).rejects.toThrow(
+      /Click the Tellfix button/,
+    );
     expect(t.api.sendReport).not.toHaveBeenCalled();
     // and a page can't send the popup's messages
     await expect(t.fromTab(t.shop, { type: "sign-out" })).rejects.toThrow(/Not a message a page may send/);
@@ -361,7 +521,9 @@ describe("requests from the widget on a page", () => {
   it("says so when the person lost access to the project", async () => {
     const t = await opened();
     t.api.sendReport.mockRejectedValueOnce(new ApiError("Not found", 404));
-    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(/can no longer report to Shop/);
+    await expect(t.fromTab(t.shop, { type: "report", key: t.key, report: wire })).rejects.toThrow(
+      /can no longer report to Shop/,
+    );
   });
 });
 
@@ -384,7 +546,11 @@ describe("reportForm", () => {
       session: "data:application/gzip;base64,H4sI",
       audio: "data:audio/webm;base64,GkXf",
     });
-    expect(JSON.parse(form.get("json") as string)).toMatchObject({ projectKey: "pk_shop", kind: "feature", importance: "important" });
+    expect(JSON.parse(form.get("json") as string)).toMatchObject({
+      projectKey: "pk_shop",
+      kind: "feature",
+      importance: "important",
+    });
     expect((form.get("session") as File).name).toBe("session.json.gz");
     expect((form.get("audio") as File).type).toBe("audio/webm");
     expect(form.get("screenshot")).toBeNull();

@@ -81,6 +81,8 @@ jobs:
               - pnpm-workspace.yaml
               - tsconfig.base.json
               - .oxlintrc.json
+              - biome.json
+              - .editorconfig
               - scripts/**
             code:
               - backend/**
@@ -109,6 +111,9 @@ jobs:
               - packages/web/**
               - packages/core/**
               - packages/react/**
+              - packages/vue/**
+              - packages/svelte/**
+              - packages/angular/**
               - packages/shared/**
               - e2e/**
             # Files a package's tests read without depending on the package
@@ -199,7 +204,7 @@ jobs:
           # HEAD^1, the main a pull request merges into, for pnpm to diff against
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: Lint, repo rules and typecheck
+      - name: Format, lint, repo rules and typecheck
         env:
           PACKAGES: ${{ needs.scope.outputs.packages }}
           CODE: ${{ needs.scope.outputs.code }}
@@ -207,6 +212,7 @@ jobs:
         run: |
           set -f
           status=0
+          pnpm format:check || status=1
           pnpm lint || status=1
           pnpm test:repo || status=1
           if [ "$CODE" = true ]; then pnpm $PACKAGES --if-present --no-bail typecheck || status=1; fi
@@ -314,7 +320,7 @@ jobs:
           esac
           docker run --rm --entrypoint sh tellfix-ci-web:test -c '
             set -eu
-            for f in /srv/app/widget.js /srv/app/widget-capture.js /srv/app/index.html; do
+            for f in /srv/app/widget.js /srv/app/widget-app.js /srv/app/widget-capture-screenshot.js /srv/app/widget-capture-record.js /srv/app/widget-capture.js /srv/app/index.html; do
               test -s "$f" || { echo "Missing or empty asset: $f" >&2; exit 1; }
             done
           '

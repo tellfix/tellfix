@@ -123,7 +123,10 @@ describe("compare", () => {
   });
 
   it("doesn't count a page, or words, alone", () => {
-    const page = compare(fingerprint(report({ text: "logo is blurry" })), fingerprint(report({ text: "export fails" })));
+    const page = compare(
+      fingerprint(report({ text: "logo is blurry" })),
+      fingerprint(report({ text: "export fails" })),
+    );
     expect(page.score).toBeLessThan(0.5);
     const words = compare(
       fingerprint(report({ text: "export to csv fails", url: "https://app.example.com/a" })),

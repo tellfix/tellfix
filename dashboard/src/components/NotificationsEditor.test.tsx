@@ -38,6 +38,8 @@ function makeProject(over: Partial<Project> = {}): Project {
     emailCapture: "optional",
     sendReceiptEmail: true,
     sendResolutionEmail: true,
+    showFixedNotice: false,
+    resolutionMessage: null,
     teamAlertEmails: ["alex@tellfix.dev", "support@tellfix.dev"],
     team: { id: "team_1", name: "Core", role: "owner" },
     createdAt: "2026-01-01T00:00:00Z",
@@ -72,14 +74,18 @@ describe("NotificationsEditor", () => {
     const host = mount(<NotificationsEditor project={project} admin onChange={onChange} />);
 
     // 1. Segmented control
-    const requiredBtn = host.querySelector<HTMLButtonElement>('button[role="radio"][aria-checked="false"]:last-of-type')!;
+    const requiredBtn = host.querySelector<HTMLButtonElement>(
+      'button[role="radio"][aria-checked="false"]:last-of-type',
+    )!;
     expect(requiredBtn.textContent).toBe("Required");
     await act(async () => requiredBtn.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { emailCapture: "required" });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ emailCapture: "required" }));
 
     // 2. Toggle switch
-    const receiptSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Send receipt email"]')!;
+    const receiptSwitch = host.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Send receipt email"]',
+    )!;
     expect(receiptSwitch.getAttribute("aria-checked")).toBe("true");
     await act(async () => receiptSwitch.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { sendReceiptEmail: false });
@@ -101,6 +107,34 @@ describe("NotificationsEditor", () => {
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", {
       teamAlertEmails: ["alex@tellfix.dev", "support@tellfix.dev", "qa@tellfix.dev"],
     });
+  });
+
+  it("turns the widget's fixed notice on, and saves the message, a blank one as none", async () => {
+    const project = makeProject({ resolutionMessage: "Old words" });
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    const notice = host.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Show fixed notice in the widget"]',
+    )!;
+    expect(notice.getAttribute("aria-checked")).toBe("false");
+    await act(async () => notice.click());
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { showFixedNotice: true });
+
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(textarea.value).toBe("Old words");
+    const save = [...host.querySelectorAll("button")].find((b) => b.textContent === "Save message")!;
+    expect(save.disabled).toBe(true);
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    act(() => {
+      setter?.call(textarea, "   ");
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(save.disabled).toBe(false);
+    await act(async () => {
+      textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { resolutionMessage: null });
   });
 
   it("shows validation error on invalid email and enforces 20-recipient cap", async () => {
@@ -139,9 +173,7 @@ describe("ReporterCard email delivery status", () => {
     expect(host.textContent).toContain("Receipt email sent");
     expect(host.textContent).toContain("Resolution email sent");
 
-    const host2 = mount(
-      <ReporterCard identity={{ name: "Dana", email: "dana@client.com" }} fields={[]} />,
-    );
+    const host2 = mount(<ReporterCard identity={{ name: "Dana", email: "dana@client.com" }} fields={[]} />);
     expect(host2.textContent).toContain("No automated emails sent");
   });
 });

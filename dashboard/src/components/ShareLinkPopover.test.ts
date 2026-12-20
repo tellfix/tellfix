@@ -4,12 +4,17 @@ import type { CreatedIssueShare, IssueShare, IssueShareState } from "@tellfix/sh
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const getIssueShareMock = vi.fn<(id: string) => Promise<IssueShareState>>();
-const createIssueShareMock = vi.fn<
-  (id: string, input?: { includeReporter?: boolean; expiresInDays?: number | null }) => Promise<{ share: CreatedIssueShare }>
->();
-const updateIssueShareMock = vi.fn<
-  (id: string, patch: { includeReporter?: boolean; expiresInDays?: number | null }) => Promise<{ share: IssueShare }>
->();
+const createIssueShareMock =
+  vi.fn<
+    (
+      id: string,
+      input?: { includeReporter?: boolean; expiresInDays?: number | null },
+    ) => Promise<{ share: CreatedIssueShare }>
+  >();
+const updateIssueShareMock =
+  vi.fn<
+    (id: string, patch: { includeReporter?: boolean; expiresInDays?: number | null }) => Promise<{ share: IssueShare }>
+  >();
 const revokeIssueShareMock = vi.fn<(id: string) => Promise<{ revoked: boolean }>>();
 
 vi.mock("../lib/api", () => ({

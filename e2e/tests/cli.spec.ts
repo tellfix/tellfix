@@ -76,12 +76,12 @@ async function serve(dir: string): Promise<Download> {
       path === "/install.ps1"
         ? download.ps1
         : path === "/cli/latest"
-        ? `${VERSION}\n`
-        : path === `${prefix}SHA256SUMS`
-          ? download.sums
-          : path.startsWith(prefix)
-            ? files.get(path.slice(prefix.length))
-            : undefined;
+          ? `${VERSION}\n`
+          : path === `${prefix}SHA256SUMS`
+            ? download.sums
+            : path.startsWith(prefix)
+              ? files.get(path.slice(prefix.length))
+              : undefined;
     if (body === undefined) res.writeHead(404).end("Not found\n");
     else res.writeHead(200).end(body);
   });
@@ -159,12 +159,22 @@ function spawned(
 /** install.sh, as `curl -fsSL https://tellfix.app/install.sh | sh` runs it. */
 function install(on: Machine, from: Download, env: Record<string, string> = {}): Promise<Ran> {
   return spawned("sh", [INSTALL_SH], on, {
-    env: { SHELL: "/bin/bash", TELLFIX_DOWNLOAD_URL: from.url, TELLFIX_INSTALL_DIR: on.bin, TELLFIX_SKIP_SIGNATURE: "1", ...env },
+    env: {
+      SHELL: "/bin/bash",
+      TELLFIX_DOWNLOAD_URL: from.url,
+      TELLFIX_INSTALL_DIR: on.bin,
+      TELLFIX_SKIP_SIGNATURE: "1",
+      ...env,
+    },
   });
 }
 
 /** The installed `tellfix`, as a script or an agent runs it: no terminal. */
-function run(on: Machine, args: string[], opts: { env?: Record<string, string>; stdin?: string; cwd?: string } = {}): Promise<Ran> {
+function run(
+  on: Machine,
+  args: string[],
+  opts: { env?: Record<string, string>; stdin?: string; cwd?: string } = {},
+): Promise<Ran> {
   return spawned(join(on.bin, "tellfix"), args, on, {
     ...opts,
     env: { CI: "true", TELLFIX_URL: API_URL, TELLFIX_CONFIG_DIR: on.config, ...opts.env },
@@ -188,7 +198,13 @@ const SESSION = [
         type: 0,
         id: 1,
         childNodes: [
-          { type: 2, id: 2, tagName: "button", attributes: { id: "pay" }, childNodes: [{ type: 3, id: 3, textContent: "Pay now" }] },
+          {
+            type: 2,
+            id: 2,
+            tagName: "button",
+            attributes: { id: "pay" },
+            childNodes: [{ type: 3, id: 3, textContent: "Pay now" }],
+          },
         ],
       },
     },
@@ -271,7 +287,10 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     expect(statSync(join(laptop.bin, "tellfix")).mode & 0o111).not.toBe(0);
 
     // run again, with it on the PATH: it updates in place, and says what's next
-    const again = await install(laptop, download, { PATH: `${laptop.bin}:${process.env.PATH ?? ""}`, TELLFIX_VERSION: `v${VERSION}` });
+    const again = await install(laptop, download, {
+      PATH: `${laptop.bin}:${process.env.PATH ?? ""}`,
+      TELLFIX_VERSION: `v${VERSION}`,
+    });
     expect(again.code, again.stderr).toBe(0);
     expect(again.stdout).toContain("Next: tellfix login");
   });
@@ -294,9 +313,19 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     const windows = machine(testInfo.outputPath("windows"));
     const exe = join(windows.bin, "tellfix.exe");
     const ps = (env: Record<string, string> = {}) =>
-      spawned("pwsh", ["-NoProfile", "-NonInteractive", "-Command", `irm ${download.url.replace(/\/cli$/, "")}/install.ps1 | iex`], windows, {
-        env: { TELLFIX_DOWNLOAD_URL: download.url, TELLFIX_INSTALL_DIR: windows.bin, TELLFIX_SKIP_SIGNATURE: "1", ...env },
-      });
+      spawned(
+        "pwsh",
+        ["-NoProfile", "-NonInteractive", "-Command", `irm ${download.url.replace(/\/cli$/, "")}/install.ps1 | iex`],
+        windows,
+        {
+          env: {
+            TELLFIX_DOWNLOAD_URL: download.url,
+            TELLFIX_INSTALL_DIR: windows.bin,
+            TELLFIX_SKIP_SIGNATURE: "1",
+            ...env,
+          },
+        },
+      );
 
     const real = download.sums;
     download.sums = real.replace(/^[0-9a-f]{64}/gm, "0".repeat(64));
@@ -549,9 +578,10 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     ]);
     expect(connected.code).toBe(0);
     const connection = json(connected) as { id: string };
-    const projects = json(
-      await tellfix(["api", `/api/integrations/connections/${connection.id}/projects`]),
-    ) as { id: string; name: string }[];
+    const projects = json(await tellfix(["api", `/api/integrations/connections/${connection.id}/projects`])) as {
+      id: string;
+      name: string;
+    }[];
     const webShop = projects.find((project) => project.name === "Web Shop");
     expect(webShop).toBeDefined();
     const backlog = { kind: "backlog", path: "Web Shop" };
@@ -602,7 +632,9 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     const wrote = await tellfix(["init", "--project", "Shop", "--yes", "--json"], { cwd: site });
     expect(wrote.code).toBe(0);
     expect(json(wrote)).toMatchObject({ framework: "HTML", file: "index.html", written: true });
-    expect(readFileSync(page, "utf8")).toContain(`data-project="${shop.key}" data-endpoint="${API_URL}/ingest"></script>\n  </body>`);
+    expect(readFileSync(page, "utf8")).toContain(
+      `data-project="${shop.key}" data-endpoint="${API_URL}/ingest"></script>\n  </body>`,
+    );
   });
 
   await test.step("issue import brings over a BugHerd export once", async () => {

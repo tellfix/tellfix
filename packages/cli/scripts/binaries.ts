@@ -65,7 +65,11 @@ function host(): (typeof TARGETS)[number] {
 }
 
 /** The pinned Bun release archive name and executable basename for a host OS/arch. */
-export function bunArchiveForHost(platform: NodeJS.Platform, arch: string, isMusl: boolean): { archive: string; binary: string } {
+export function bunArchiveForHost(
+  platform: NodeJS.Platform,
+  arch: string,
+  isMusl: boolean,
+): { archive: string; binary: string } {
   const os = platform === "win32" ? "windows" : platform;
   if (os !== "darwin" && os !== "linux" && os !== "windows") {
     throw new Error(`Unsupported build host platform: ${platform}`);
@@ -148,7 +152,9 @@ export function bunArchiveForTarget(target: string): string {
  *  folder another user made in a shared tmp can't be written to. Each archive
  *  is checked against BUN_SHASUMS before use, wherever it came from. */
 function bunCacheDir(): string {
-  const base = process.env.XDG_CACHE_HOME || (process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache"));
+  const base =
+    process.env.XDG_CACHE_HOME ||
+    (process.platform === "darwin" ? join(homedir(), "Library", "Caches") : join(homedir(), ".cache"));
   return join(base, "tellfix-bun", BUN_VERSION);
 }
 
@@ -195,7 +201,8 @@ async function main(): Promise<void> {
   // Only what this script writes goes: --out may name a folder with more in it.
   mkdirSync(out, { recursive: true });
   // A signature of an older SHA256SUMS goes too: it would not match the new one.
-  for (const name of [...TARGETS.map(({ file }) => `${file}.gz`), "SHA256SUMS", "SHA256SUMS.sigstore.json"]) rmSync(join(out, name), { force: true });
+  for (const name of [...TARGETS.map(({ file }) => `${file}.gz`), "SHA256SUMS", "SHA256SUMS.sigstore.json"])
+    rmSync(join(out, name), { force: true });
 
   const bunDir = mkdtempSync(join(tmpdir(), "tellfix-bun-bin-"));
   try {
@@ -206,10 +213,23 @@ async function main(): Promise<void> {
       const binary = join(out, file);
       // The runtime inside the binary, from its own checked archive.
       const archive = bunArchiveForTarget(target);
-      const runtime = await pinnedBun(archive, target.startsWith("bun-windows-") ? "bun.exe" : "bun", join(bunDir, `${target}.runtime`));
+      const runtime = await pinnedBun(
+        archive,
+        target.startsWith("bun-windows-") ? "bun.exe" : "bun",
+        join(bunDir, `${target}.runtime`),
+      );
       execFileSync(
         bunBin,
-        ["build", "--compile", "--minify", `--target=${target}`, `--compile-executable-path=${runtime}`, "src/standalone.ts", "--outfile", binary],
+        [
+          "build",
+          "--compile",
+          "--minify",
+          `--target=${target}`,
+          `--compile-executable-path=${runtime}`,
+          "src/standalone.ts",
+          "--outfile",
+          binary,
+        ],
         { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
       );
       const gzipped = gzipSync(readFileSync(binary), { level: 9 });

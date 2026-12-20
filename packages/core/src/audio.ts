@@ -4,6 +4,10 @@ export interface AudioRecorder {
    *  its own (the mic went away mid-recording) hands over what it caught, and
    *  one that never reports back is given `STOP_GRACE_MS`. */
   stop: () => Promise<Blob>;
+  /** Pause recording without ending the clip or releasing the mic. */
+  pause: () => void;
+  /** Resume a paused recording. */
+  resume: () => void;
   /** The live mic stream, for a level meter. Analyse this rather than opening
    *  the mic a second time. */
   stream: MediaStream;
@@ -52,8 +56,7 @@ export async function startAudioRecording(): Promise<AudioRecorder> {
       // report "" or a video type for an audio-only stream, which the server
       // would refuse. It reads the bytes for the real container anyway.
       const type =
-        [rec?.mimeType, ...chunks.map((c) => c.type), chosenMime].find((t) => t?.startsWith("audio/")) ??
-        "audio/webm";
+        [rec?.mimeType, ...chunks.map((c) => c.type), chosenMime].find((t) => t?.startsWith("audio/")) ?? "audio/webm";
       resolve(new Blob(chunks, { type }));
     };
   });
@@ -78,6 +81,12 @@ export async function startAudioRecording(): Promise<AudioRecorder> {
   let stopping = false;
   return {
     stream,
+    pause: () => {
+      if (!stopping && recorder.state === "recording") recorder.pause();
+    },
+    resume: () => {
+      if (!stopping && recorder.state === "paused") recorder.resume();
+    },
     stop: () => {
       if (!stopping) {
         stopping = true;

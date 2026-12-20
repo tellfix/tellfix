@@ -143,9 +143,9 @@ describe("making review links", () => {
 
     // Someone outside the team learns nothing.
     const stranger = await authCookie((await makeUser()).id);
-    expect((await app.request(`/api/projects/${project.id}/review-links`, { headers: { cookie: stranger } })).status).toBe(
-      404,
-    );
+    expect(
+      (await app.request(`/api/projects/${project.id}/review-links`, { headers: { cookie: stranger } })).status,
+    ).toBe(404);
   });
 });
 
@@ -200,7 +200,9 @@ describe("the widget's access check", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + REVIEW_TOUCH_INTERVAL_MS + 1000);
     await access(project.key, link.token);
-    expect((await links().find(await hashToken(link.token)))?.lastUsedAt?.getTime()).toBeGreaterThan(first?.getTime() ?? 0);
+    expect((await links().find(await hashToken(link.token)))?.lastUsedAt?.getTime()).toBeGreaterThan(
+      first?.getTime() ?? 0,
+    );
   });
 
   it("stops naming the reviewer the moment the link is revoked", async () => {

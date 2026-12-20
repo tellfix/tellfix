@@ -196,15 +196,21 @@ describe("merging", () => {
       duplicateOf: null,
     });
     const was = { status: "closed", priority: "none", closeReason: "duplicate", duplicateOf: "3" } as const;
-    expect(undoPatch(was, { status: "open" })).toEqual({ status: "closed", closeReason: "duplicate", duplicateOf: "3" });
+    expect(undoPatch(was, { status: "open" })).toEqual({
+      status: "closed",
+      closeReason: "duplicate",
+      duplicateOf: "3",
+    });
   });
 
   it("logs a merge and an unmerge, naming the target when known", () => {
     const base = { id: "e", issueId: "1", createdAt: "2026-10-01T10:00:00.000Z", actor: { id: "u", name: "Ada" } };
-    expect(
-      describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2", targetTitle: "Checkout freezes" }),
-    ).toBe("Ada merged it into Checkout freezes");
-    expect(describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2" })).toBe("Ada merged it into another report");
+    expect(describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2", targetTitle: "Checkout freezes" })).toBe(
+      "Ada merged it into Checkout freezes",
+    );
+    expect(describeEvent({ ...base, kind: "duplicate_of", from: null, to: "2" })).toBe(
+      "Ada merged it into another report",
+    );
     expect(describeEvent({ ...base, kind: "duplicate_of", from: "2", to: null })).toBe("Ada unmerged it");
   });
 });
@@ -229,7 +235,9 @@ describe("undoPatch", () => {
     const base = { id: "e", issueId: "1", createdAt: "2026-10-01T10:00:00.000Z", actor: { id: "u", name: "Ada" } };
     expect(describeEvent({ ...base, kind: "assignee", from: null, to: "Alex" })).toBe("Ada assigned it to Alex");
     expect(describeEvent({ ...base, kind: "assignee", from: "Alex", to: null })).toBe("Ada unassigned it");
-    expect(describeEvent({ ...base, kind: "tags", from: null, to: "Checkout, iOS" })).toBe("Ada set tags to Checkout, iOS");
+    expect(describeEvent({ ...base, kind: "tags", from: null, to: "Checkout, iOS" })).toBe(
+      "Ada set tags to Checkout, iOS",
+    );
     const i = issue({ id: "1", assigneeId: "u1" });
     const unassigned = applyTriage(i, { assigneeId: null });
     expect(unassigned.assigneeId).toBeUndefined();
@@ -329,9 +337,7 @@ describe("describeBulkPatch", () => {
   it("describes status, close reason, and priority bulk updates", () => {
     expect(describeBulkPatch(1, { status: "open" })).toBe("Marked 1 report as Open");
     expect(describeBulkPatch(3, { status: "resolved" })).toBe("Marked 3 reports as Resolved");
-    expect(describeBulkPatch(2, { status: "closed", closeReason: "duplicate" })).toBe(
-      "Closed 2 reports as Duplicate",
-    );
+    expect(describeBulkPatch(2, { status: "closed", closeReason: "duplicate" })).toBe("Closed 2 reports as Duplicate");
     expect(describeBulkPatch(4, { priority: "urgent" })).toBe("Set priority to Urgent for 4 reports");
   });
 });

@@ -37,27 +37,31 @@ import { cliRoute, tokensRoute } from "./routes/tokens.ts";
 import { unsubscribeRoute } from "./routes/unsubscribe.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
+  asanaWebhook,
+  intercomWebhook,
+  zendeskWebhook,
   azureDevopsWebhook,
+  basecampWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
   gitlabWebhook,
   jiraWebhook,
   linearWebhook,
+  mondayWebhook,
+  notionWebhook,
   shortcutWebhook,
   slackWebhook,
+  teamworkWebhook,
   trelloWebhook,
+  wrikeWebhook,
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
 export type { AppDeps, AppOptions, AuthOptions, BillingOptions, ProxyTrust } from "./deps.ts";
 
 /** API paths any origin may call: OAuth's, which take no cookie. */
-const OPEN_CORS_PATHS = new Set([
-  "/api/oauth/register",
-  "/api/oauth/token",
-  "/api/oauth/revoke",
-]);
+const OPEN_CORS_PATHS = new Set(["/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]);
 
 /**
  * A Tellfix backend from parts: a web-standard Hono app over the given
@@ -108,6 +112,14 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", gitlabWebhook);
     app.route("/webhooks", clickupWebhook);
     app.route("/webhooks", trelloWebhook);
+    app.route("/webhooks", asanaWebhook);
+    app.route("/webhooks", zendeskWebhook);
+    app.route("/webhooks", intercomWebhook);
+    app.route("/webhooks", notionWebhook);
+    app.route("/webhooks", mondayWebhook);
+    app.route("/webhooks", basecampWebhook);
+    app.route("/webhooks", wrikeWebhook);
+    app.route("/webhooks", teamworkWebhook);
   }
 
   const { auth } = deps;

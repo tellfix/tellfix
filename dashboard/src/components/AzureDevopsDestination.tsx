@@ -113,9 +113,8 @@ function TokenForm({
       <p className="text-sm text-muted">
         Paste your organization's URL and a personal access token with{" "}
         <span className="text-default">Work Items (Read &amp; write)</span> and{" "}
-        <span className="text-default">Project and Team (Read)</span>. Work items are created as the token's owner, so
-        a service account's token keeps working when people leave. The token is stored encrypted and never shown
-        again.
+        <span className="text-default">Project and Team (Read)</span>. Work items are created as the token's owner, so a
+        service account's token keeps working when people leave. The token is stored encrypted and never shown again.
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-xs text-muted">
@@ -238,8 +237,12 @@ function WorkItemSettings({
   const projectName = project?.name;
   const adoTeam = team?.id;
   const projects = useLoaded(useCallback(() => api.adoProjects(conn), [conn]));
-  const teams = useLoaded(useMemo(() => (adoProject ? () => api.adoTeams(conn, adoProject) : null), [conn, adoProject]));
-  const types = useLoaded(useMemo(() => (adoProject ? () => api.adoTypes(conn, adoProject) : null), [conn, adoProject]));
+  const teams = useLoaded(
+    useMemo(() => (adoProject ? () => api.adoTeams(conn, adoProject) : null), [conn, adoProject]),
+  );
+  const types = useLoaded(
+    useMemo(() => (adoProject ? () => api.adoTypes(conn, adoProject) : null), [conn, adoProject]),
+  );
   const settings = useLoaded(
     useMemo(
       () =>
@@ -259,7 +262,10 @@ function WorkItemSettings({
   const featureIteration = feature.iteration ?? "backlog";
 
   const bugInfo = useLoaded(
-    useMemo(() => (adoProject && bugType ? () => api.adoType(conn, adoProject, bugType) : null), [conn, adoProject, bugType]),
+    useMemo(
+      () => (adoProject && bugType ? () => api.adoType(conn, adoProject, bugType) : null),
+      [conn, adoProject, bugType],
+    ),
   );
   const featureInfo = useLoaded(
     useMemo(
@@ -268,11 +274,22 @@ function WorkItemSettings({
     ),
   );
 
-  const loadError = projects.error ?? teams.error ?? types.error ?? settings.error ?? bugInfo.error ?? featureInfo.error;
+  const loadError =
+    projects.error ?? teams.error ?? types.error ?? settings.error ?? bugInfo.error ?? featureInfo.error;
   // "Fixed" isn't saved until it has an iteration: it never quietly becomes the backlog.
   const bugIterationInput = board ? iterationInput(bugIteration, bug.fixedPath, board.backlogIteration) : null;
-  const featureIterationInput = board ? iterationInput(featureIteration, feature.fixedPath, board.backlogIteration) : null;
-  const ready = !!(project && team && bugInfo.data && featureInfo.data && area && bugIterationInput && featureIterationInput);
+  const featureIterationInput = board
+    ? iterationInput(featureIteration, feature.fixedPath, board.backlogIteration)
+    : null;
+  const ready = !!(
+    project &&
+    team &&
+    bugInfo.data &&
+    featureInfo.data &&
+    area &&
+    bugIterationInput &&
+    featureIterationInput
+  );
 
   function save() {
     if (!project || !team || !bugInfo.data || !featureInfo.data || !bugIterationInput || !featureIterationInput) return;
@@ -349,7 +366,9 @@ function WorkItemSettings({
             disabled={busy || !board}
             className={`${DESTINATION_SELECT_CLASS} mt-1`}
             placeholder="Pick a team first"
-            options={[...new Set([area, ...(board?.areaPaths ?? [])])].filter(Boolean).map((a) => ({ value: a, label: a }))}
+            options={[...new Set([area, ...(board?.areaPaths ?? [])])]
+              .filter(Boolean)
+              .map((a) => ({ value: a, label: a }))}
             onValueChange={setAreaPath}
           />
         </label>
@@ -391,9 +410,7 @@ function WorkItemSettings({
         />
       </div>
 
-      {board && (
-        <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />
-      )}
+      {board && <Warning text={bugVisibilityWarning(bugType, board.bugsBehavior, bugIteration)} />}
 
       <div className="space-y-2 pt-3">
         <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
@@ -511,7 +528,9 @@ function KindFields({
           disabled={busy || !types}
           className={`${DESTINATION_SELECT_CLASS} mt-1`}
           placeholder="Pick a project first"
-          options={types ? types.map((t) => ({ value: t.name, label: t.name })) : type ? [{ value: type, label: type }] : []}
+          options={
+            types ? types.map((t) => ({ value: t.name, label: t.name })) : type ? [{ value: type, label: type }] : []
+          }
           onValueChange={(t) => set({ type: t, fields: {} })}
         />
       </label>
@@ -625,11 +644,11 @@ function WebhookNote({
   return (
     <div className="mt-2 space-y-2 text-xs text-muted">
       <p>
-        Your token couldn't add a Service Hook, so Azure DevOps doesn't tell Tellfix yet when a work item changes
-        state. Tellfix still moves work items when reports change. A project admin adds a{" "}
+        Your token couldn't add a Service Hook, so Azure DevOps doesn't tell Tellfix yet when a work item changes state.
+        Tellfix still moves work items when reports change. A project admin adds a{" "}
         <span className="text-default">Web Hooks</span> subscription for{" "}
-        <span className="text-default">Work item updated</span> (filtered on <span className="text-default">State</span>)
-        in <span className="text-default">Project Settings → Service hooks</span>, with this URL and HTTP header.
+        <span className="text-default">Work item updated</span> (filtered on <span className="text-default">State</span>
+        ) in <span className="text-default">Project Settings → Service hooks</span>, with this URL and HTTP header.
       </p>
       <div className="flex items-center gap-2">
         <span className="w-24 shrink-0">Webhook URL</span>

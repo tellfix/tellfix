@@ -102,7 +102,10 @@ export function sentryEventLines(event: SentryEventSummary): string[] {
 export function sentrySection(issue: { sentry?: IssueSentry; metadata: { sentry?: IssueSentry } }): string[] {
   const sentry = issue.sentry ?? issue.metadata.sentry;
   if (!sentry) return [];
-  const rows = sentryRows(sentry).map((row) => [row.label.replace("Sentry ", ""), row.url ? `${row.id} ${row.url}` : row.id]);
+  const rows = sentryRows(sentry).map((row) => [
+    row.label.replace("Sentry ", ""),
+    row.url ? `${row.id} ${row.url}` : row.id,
+  ]);
   const width = Math.max(0, ...rows.map(([label = ""]) => label.length)) + 1;
   const lines = rows.map(([label = "", value]) => `${`${label}:`.padEnd(width)}  ${value}`);
   if (sentry.event) lines.push(...sentryEventLines(sentry.event));

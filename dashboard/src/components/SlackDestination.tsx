@@ -218,8 +218,8 @@ function ChannelSettings({
         </label>
       </div>
       <p className="text-sm text-muted">
-        Don't see a private channel? Invite Tellfix to it in Slack (type <span className="text-default">/invite @Tellfix</span>{" "}
-        in the channel), then{" "}
+        Don't see a private channel? Invite Tellfix to it in Slack (type{" "}
+        <span className="text-default">/invite @Tellfix</span> in the channel), then{" "}
         <button
           type="button"
           className="text-emphasis underline underline-offset-4 disabled:opacity-50"
@@ -276,7 +276,13 @@ function ChannelSettings({
         />
       )}
       {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report posted:" linkText="see it in Slack" suffix=". It's safe to delete." />
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix="Test report posted:"
+        linkText="see it in Slack"
+        suffix=". It's safe to delete."
+      />
     </form>
   );
 }

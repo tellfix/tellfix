@@ -28,8 +28,7 @@ const MIN_FRAME_H = 240;
 const MAX_FRAME_H = 560;
 
 /** A speed from outside the list (plain JS, a stale value) plays at 1x. */
-const toSpeed = (value: number | undefined): ReplaySpeed =>
-  SPEEDS.find((s) => s === value) ?? 1;
+const toSpeed = (value: number | undefined): ReplaySpeed => SPEEDS.find((s) => s === value) ?? 1;
 
 // The mic starts `offsetMs` into the session (permission-prompt lag), so the
 // voice track's zero sits at replay time `offsetMs`. Called every frame while
@@ -196,8 +195,7 @@ export function SessionReplay({
     const syncLayout = () => {
       const width = el.clientWidth || 640;
       const height =
-        el.clientHeight ||
-        Math.min(MAX_FRAME_H, Math.max(MIN_FRAME_H, Math.round(width * (vh / Math.max(vw, 1)))));
+        el.clientHeight || Math.min(MAX_FRAME_H, Math.max(MIN_FRAME_H, Math.round(width * (vh / Math.max(vw, 1)))));
 
       const r = replayerRef.current;
       if (!r) return;
@@ -480,11 +478,7 @@ export function SessionReplay({
         <div role="alert" className="bb-replay__error">
           <p className="bb-replay__error-text">{error}</p>
           {retryable && (
-            <button
-              type="button"
-              className="bb-replay__retry"
-              onClick={() => setAttempt((n) => n + 1)}
-            >
+            <button type="button" className="bb-replay__retry" onClick={() => setAttempt((n) => n + 1)}>
               Try again
             </button>
           )}
@@ -551,11 +545,7 @@ export function SessionReplay({
                       title={marker.label}
                       aria-label={marker.label ?? `Jump to ${formatClock(marker.at)}`}
                       style={{ left: `${pct}%` }}
-                      className={
-                        tone === "error"
-                          ? "bb-replay__marker bb-replay__marker--error"
-                          : "bb-replay__marker"
-                      }
+                      className={tone === "error" ? "bb-replay__marker bb-replay__marker--error" : "bb-replay__marker"}
                     />
                   );
                 })}

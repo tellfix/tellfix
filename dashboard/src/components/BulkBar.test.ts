@@ -111,7 +111,8 @@ describe("bulk bar", () => {
     expect(toolbar?.textContent).toContain("Couldn't update reports");
     expect(toolbar?.textContent).toContain("Clear");
     // phones: the count, Select all and Clear share the first row, the menus the second
-    const button = (text: string) => [...(toolbar?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text);
+    const button = (text: string) =>
+      [...(toolbar?.querySelectorAll("button") ?? [])].find((b) => b.textContent === text);
     expect(button("Select all")?.className.split(" ")).toContain("order-1");
     expect(button("Clear")?.className.split(" ")).toContain("order-2");
   });

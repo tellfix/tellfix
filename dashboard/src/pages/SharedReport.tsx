@@ -13,18 +13,18 @@ import { IssueTrail } from "../components/IssueTrail";
 import { Lightbox } from "../components/Lightbox";
 import { Loading } from "../components/ui/loading";
 import { api } from "../lib/api";
-import { environmentMeta, importanceLabel, importSourceName, isAppReport, issueTitle, openableUrl, pageLabel } from "../lib/issue";
+import {
+  environmentMeta,
+  importanceLabel,
+  importSourceName,
+  isAppReport,
+  issueTitle,
+  openableUrl,
+  pageLabel,
+} from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
 
-function Figure({
-  label,
-  aside,
-  children,
-}: {
-  label: string;
-  aside?: string;
-  children: React.ReactNode;
-}) {
+function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
@@ -65,13 +65,7 @@ function GuestBrand({ projectName }: { projectName?: string }) {
   return (
     <div className="mb-4 flex items-center justify-between gap-3">
       <div className="flex items-center gap-2">
-        <img
-          src="/assets/tellfix-logo.png"
-          alt=""
-          className="h-5 w-5 object-contain"
-          width={20}
-          height={20}
-        />
+        <img src="/assets/tellfix-logo.png" alt="" className="h-5 w-5 object-contain" width={20} height={20} />
         <span className="text-sm font-bold tracking-tight text-emphasis">tellfix</span>
         {projectName && <span className="text-xs text-muted">· {projectName}</span>}
       </div>

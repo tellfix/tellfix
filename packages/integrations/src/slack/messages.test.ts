@@ -76,7 +76,8 @@ describe("slackMessages", () => {
     const result = await slackMessages({ channel: "C111", token: "t", fetch }).deliver(shot);
 
     expect(result).toMatchObject({ ok: true, externalId: "C111/1733030000.000200" });
-    const types = (i: number) => (fetch.calls[i]!.body as { blocks: Array<{ type: string }> }).blocks.map((b) => b.type);
+    const types = (i: number) =>
+      (fetch.calls[i]!.body as { blocks: Array<{ type: string }> }).blocks.map((b) => b.type);
     expect(types(0)).toContain("image");
     expect(types(1)).not.toContain("image");
 
