@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import * as credentials from "../store/credentials.ts";
 import type { SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
 import {
@@ -69,11 +70,39 @@ describe("freshAccess", () => {
       refreshToken: `r${n + 1}`,
       expiresAt: Date.now() + 3_600_000,
     }));
-    const tokens = await Promise.all(
-      [1, 2, 3].map(() => freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh })),
-    );
-    expect(tokens.map((t) => t.token)).toEqual(["a2", "a2", "a2"]);
+    const send = () => freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh });
+    // Any independent decrypt after the first finishes too late to join its refresh.
+    const open = credentials.openCredentials;
+    const spy = vi
+      .spyOn(credentials, "openCredentials")
+      .mockImplementationOnce(open)
+      .mockImplementation(async (...args) => {
+        await first;
+        return open(...args);
+      });
+    const first = send();
+    try {
+      const tokens = await Promise.all([first, send(), send()]);
+      expect(tokens.map((t) => t.token)).toEqual(["a2", "a2", "a2"]);
+    } finally {
+      spy.mockRestore();
+    }
     expect(refresh).toHaveBeenCalledOnce();
+    expect(m.store.replaceCredentials).toHaveBeenCalledOnce();
+  });
+
+  it("only shares a decrypt with callers using the same key and connection context", async () => {
+    const m = await memory({ accessToken: "a1" });
+    const opts = { key: KEY, store: m.store, conn: m.conn(), refresh: vi.fn() };
+    await Promise.all([
+      expect(freshAccess(opts)).resolves.toMatchObject({ token: "a1" }),
+      expect(freshAccess({ ...opts, key: Buffer.alloc(32, 8).toString("base64") })).rejects.toThrow(
+        credentials.UnreadableCredentialsError,
+      ),
+      expect(freshAccess({ ...opts, conn: { ...opts.conn, teamId: "other" } })).rejects.toThrow(
+        credentials.UnreadableCredentialsError,
+      ),
+    ]);
   });
 
   it("takes the pair another process saved when its own refresh is refused for the used token", async () => {
@@ -100,5 +129,7 @@ describe("freshAccess", () => {
     });
     await expect(freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh })).rejects.toThrow("invalid_grant");
     expect(await m.stored()).toMatchObject({ refreshToken: "r1" });
+    const retry = async () => ({ accessToken: "a2" });
+    expect((await freshAccess({ key: KEY, store: m.store, conn: m.conn(), refresh: retry })).token).toBe("a2");
   }, 10_000);
 });
