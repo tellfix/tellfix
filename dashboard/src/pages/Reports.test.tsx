@@ -1467,6 +1467,7 @@ describe("Reports", () => {
     expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a1"]);
     const projectsTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Projects"));
     expect(projectsTrigger?.textContent).toContain("1/2");
+    expect(projectsTrigger?.parentElement?.lastElementChild).toBe(projectsTrigger);
   });
 
   it("shows an inline Clear search button when query is present and clears search + ?q= on click", async () => {
@@ -1479,6 +1480,8 @@ describe("Reports", () => {
     const clearBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]');
     expect(search.value).toBe("checkout");
     expect(clearBtn).not.toBeNull();
+    expect(clearBtn?.classList.contains("min-w-[24px]")).toBe(true);
+    expect(clearBtn?.classList.contains("min-h-[24px]")).toBe(true);
     expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["c"]);
 
     await act(async () => {

@@ -1654,15 +1654,17 @@ export function Reports() {
                 className="peer w-full min-w-0 bg-transparent text-sm text-emphasis focus-ring-none placeholder:text-muted"
               />
               {query ? (
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="icon-sm"
                   aria-label="Clear search"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={clearSearch}
-                  className="grid size-4 shrink-0 place-items-center rounded text-muted hover:text-emphasis focus-ring"
+                  className="-my-1 rounded text-muted"
                 >
                   <X className="size-3.5" aria-hidden />
-                </button>
+                </Button>
               ) : (
                 /* the key that comes here, until it has */
                 searchShortcutHint && (
@@ -1690,6 +1692,15 @@ export function Reports() {
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
                 </button>
               ))}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
+                >
+                  Reset
+                </button>
+              )}
               {/* last in the right-aligned row: its right edge stays put while
                   button widths change, so the open menu doesn't jump around */}
               {!project && (
@@ -1714,15 +1725,6 @@ export function Reports() {
                     ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
-              )}
-              {hasActiveFilters && (
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
-                >
-                  Reset
-                </button>
               )}
             </div>
           )}
