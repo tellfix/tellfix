@@ -882,4 +882,35 @@ describe("Settings page", () => {
     expect(host.querySelector('input[aria-label="OpenAI API key"]')).toBeNull();
     expect(host.querySelector('input[aria-label="Sentry organization"]')).toBeNull();
   });
+
+  it("shares destination fetches between Settings DestinationsList and expanded cards without extra mount requests", async () => {
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    // OAuth callback mounts DestinationsList with GitHub immediately expanded:
+    // both DestinationsList and GithubDestination must share the single request pair.
+    const { host } = mountSettings({ initialEntry: "/projects/p1/settings?github=connected" });
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
+
+    // Expanding Teams after Hide reuses the shared provider without a separate card fetch
+    // (only DestinationsList's reload on switching/hiding fires, never an extra card fetch).
+    const teamsRow = [...host.querySelectorAll("div.rounded-xl")].find((el) =>
+      el.textContent?.startsWith("Microsoft Teams"),
+    );
+    const teamsConfigure = [...(teamsRow?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Configure",
+    );
+    await act(async () => {
+      teamsConfigure?.click();
+    });
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(listDestinations).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Add Microsoft Teams");
+  });
 });

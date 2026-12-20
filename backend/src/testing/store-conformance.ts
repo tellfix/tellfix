@@ -2352,6 +2352,64 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
     });
   });
 
+  it("creates a trial once per email address, never resets it, and caps transcriptions", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const email = user.email.toUpperCase();
+    expect(await store.billing.trialsForEmails([email])).toEqual([]);
+
+    const start1 = new Date("2026-12-01T00:00:00Z");
+    const end1 = new Date("2026-12-15T00:00:00Z");
+    const start2 = new Date("2026-12-10T00:00:00Z");
+    const end2 = new Date("2026-12-24T00:00:00Z");
+
+    const [a, b] = await Promise.all([
+      store.billing.ensureTrial(user.id, email, start1, end1),
+      store.billing.ensureTrial(user.id, email, start1, end1),
+    ]);
+    expect(a.id).toBe(b.id);
+    expect(a.email).toBe(user.email.toLowerCase());
+    expect(a.userId).toBe(user.id);
+    expect(a.startedAt).toEqual(start1);
+    expect(a.endsAt).toEqual(end1);
+    expect(a.transcriptionsUsed).toBe(0);
+
+    // Calling again with later timestamps must keep the original window, and
+    // so must another Account with the same address (one signed up again).
+    const again = await store.billing.ensureTrial(user.id, email, start2, end2);
+    expect(again.startedAt).toEqual(start1);
+    expect(again.endsAt).toEqual(end1);
+    const other = await newUser(store);
+    const reused = await store.billing.ensureTrial(other.id, user.email.toLowerCase(), start2, end2);
+    expect(reused.id).toBe(a.id);
+    expect(reused.endsAt).toEqual(end1);
+
+    // Batched read, any casing, and nothing for an address without a trial.
+    const found = await store.billing.trialsForEmails([user.email, email, other.email]);
+    expect(found.map((t) => t.id)).toEqual([a.id]);
+
+    // Claiming transcription slots enforces the cap atomically.
+    const results = await Promise.all([
+      store.billing.claimTrialTranscription(email, 2),
+      store.billing.claimTrialTranscription(email, 2),
+      store.billing.claimTrialTranscription(email, 2),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(2);
+    expect(results.filter((ok) => !ok)).toHaveLength(1);
+    const [capped] = await store.billing.trialsForEmails([email]);
+    expect(capped?.transcriptionsUsed).toBe(2);
+
+    // A released slot can be claimed again; releasing never goes below zero.
+    await store.billing.releaseTrialTranscription(email);
+    expect(await store.billing.claimTrialTranscription(email, 2)).toBe(true);
+    await store.billing.releaseTrialTranscription(email);
+    await store.billing.releaseTrialTranscription(email);
+    await store.billing.releaseTrialTranscription(email);
+    const [released] = await store.billing.trialsForEmails([email]);
+    expect(released?.transcriptionsUsed).toBe(0);
+    expect(await store.billing.claimTrialTranscription(other.email, 2)).toBe(false);
+  });
+
   it("counts tickets in the active period across owned team projects only", async () => {
     const store = get();
     if (!store.teams) return;
@@ -2439,6 +2497,61 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
 
     expect(await store.billing.countUsageForUser(owner.id, since, until)).toBe(2);
     expect(await store.billing.countUsageForUser(owner.id, since)).toBe(3);
+  });
+
+  it("counts projects across the teams an Account owns, not those it only belongs to", async () => {
+    const store = get();
+    if (!store.teams) return;
+    const owner = await newUser(store);
+    const other = await newUser(store);
+    const teamA = await store.teams.create({ name: "A", ownerId: owner.id });
+    const teamB = await store.teams.create({ name: "B", ownerId: owner.id });
+    const otherTeam = await store.teams.create({ name: "Other", ownerId: other.id });
+    const invite = await store.teams.createInvite({
+      teamId: otherTeam.id,
+      email: owner.email,
+      role: "member",
+      invitedBy: other.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    await store.teams.acceptInvite(invite.id, owner.id, new Date());
+    const project = (teamId: string) =>
+      store.projects.create({ teamId, name: "P", key: `pk_${unique()}`, allowedOrigins: [] });
+    await project(teamA.id);
+    await project(teamA.id);
+    await project(teamB.id);
+    await project(otherTeam.id);
+
+    expect(await store.billing.countProjectsForUser(owner.id)).toBe(3);
+    expect(await store.billing.countProjectsForUser(other.id)).toBe(1);
+  });
+
+  it("keeps an Account's spend cap, and clears it", async () => {
+    const store = get();
+    const user = await newUser(store);
+    expect(await store.billing.spendCapFor(user.id)).toBeNull();
+    await store.billing.setSpendCap(user.id, 2_500);
+    expect(await store.billing.spendCapFor(user.id)).toBe(2_500);
+    await store.billing.setSpendCap(user.id, 0);
+    expect(await store.billing.spendCapFor(user.id)).toBe(0);
+    await store.billing.setSpendCap(user.id, null);
+    expect(await store.billing.spendCapFor(user.id)).toBeNull();
+  });
+
+  it("claims each usage alert once per period and threshold, even when raced", async () => {
+    const store = get();
+    const user = await newUser(store);
+    const period = new Date("2026-12-15T00:00:00.000Z");
+    const next = new Date("2027-01-15T00:00:00.000Z");
+    const raced = await Promise.all([
+      store.billing.claimUsageAlert(user.id, period, 80),
+      store.billing.claimUsageAlert(user.id, period, 80),
+      store.billing.claimUsageAlert(user.id, period, 80),
+    ]);
+    expect(raced.filter(Boolean)).toHaveLength(1);
+    expect(await store.billing.claimUsageAlert(user.id, period, 100)).toBe(true);
+    expect(await store.billing.claimUsageAlert(user.id, next, 80)).toBe(true);
+    expect(await store.billing.claimUsageAlert(user.id, period, 100)).toBe(false);
   });
 }
 
