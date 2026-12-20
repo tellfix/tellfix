@@ -27,7 +27,7 @@ test("a report from the app is filed in Jira, and its status follows the issue b
 
   await test.step("decline on Atlassian's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Jira", exact: true }).click();
     await ada.say("starts connecting Jira, then cancels on Atlassian's screen");
     await card.getByRole("button", { name: "Connect Jira" }).click();
     await expect(page.getByRole("heading", { name: /Tellfix is requesting access/ })).toBeVisible();

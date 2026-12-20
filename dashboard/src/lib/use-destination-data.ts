@@ -81,13 +81,16 @@ function useDestinationDataState(teamId: string, projectId: string, enabled: boo
 export function DestinationDataProvider({
   teamId,
   projectId,
+  value: providedValue,
   children,
 }: {
   teamId: string;
   projectId: string;
+  value?: DestinationDataValue;
   children?: ReactNode;
 }) {
-  const { data, error, reload, retry } = useDestinationDataState(teamId, projectId, true);
+  const fetched = useDestinationDataState(teamId, projectId, providedValue === undefined);
+  const { data, error, reload, retry } = providedValue ?? fetched;
   const value = useMemo<DestinationDataContextValue>(
     () => ({ teamId, projectId, data, error, reload, retry }),
     [teamId, projectId, data, error, reload, retry],

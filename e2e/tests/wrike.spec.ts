@@ -33,7 +33,7 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
 
   await test.step("decline on Wrike's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Wrike", exact: true }).click();
     await dorothy.say("starts connecting Wrike, then declines on its screen");
     await card.getByRole("button", { name: "Connect Wrike" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix wants to access your Wrike account" })).toBeVisible();
@@ -68,7 +68,6 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await dorothy.say("Wrike has a webhook on each folder, each through the handshake");
     await expect(page.getByText("Webhooks: 2 active, 0 suspended")).toBeVisible();
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -151,7 +150,6 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 
