@@ -7,6 +7,7 @@ import { CopyButton } from "../components/CopyButton";
 import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "../components/SettingsLayout";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
@@ -71,12 +72,23 @@ function TeamName({
   }
 
   return (
-    <form onSubmit={save} className="flex items-center gap-2">
-      <Input value={value} onChange={(e) => setValue(e.target.value)} maxLength={100} disabled={busy} />
-      <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === name}>
-        {busy ? "Saving…" : "Save"}
-      </Button>
-      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
+    <form onSubmit={save}>
+      <FormField label="Team name" hideLabel error={error}>
+        {(control) => (
+          <div className="flex items-center gap-2">
+            <Input
+              {...control}
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              maxLength={100}
+              disabled={busy}
+            />
+            <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === name}>
+              {busy ? "Saving…" : "Save"}
+            </Button>
+          </div>
+        )}
+      </FormField>
     </form>
   );
 }
@@ -108,36 +120,41 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
-      <form onSubmit={invite} className="flex flex-col gap-2 sm:flex-row">
-        <Input
-          type="email"
-          value={email}
-          onChange={(e) => {
-            setEmail(e.target.value);
-            // "Invite emailed to …" was about the last address
-            setSent(null);
-          }}
-          placeholder="teammate@company.com"
-          disabled={busy}
-          aria-label="Email address"
-        />
-        <Select
-          value={role}
-          onValueChange={(v) => setRole(v === "admin" ? "admin" : "member")}
-          disabled={busy}
-          aria-label="Role"
-          align="end"
-          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
-          options={[
-            { value: "member", label: "Member" },
-            { value: "admin", label: "Admin" },
-          ]}
-        />
-        <Button type="submit" disabled={busy || !email.trim()}>
-          {busy ? "Inviting…" : "Invite"}
-        </Button>
+      <form onSubmit={invite}>
+        <FormField label="Email address" hideLabel error={error}>
+          {(control) => (
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                {...control}
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  // "Invite emailed to …" was about the last address
+                  setSent(null);
+                }}
+                placeholder="teammate@company.com"
+                disabled={busy}
+              />
+              <Select
+                value={role}
+                onValueChange={(v) => setRole(v === "admin" ? "admin" : "member")}
+                disabled={busy}
+                aria-label="Role"
+                align="end"
+                className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
+                options={[
+                  { value: "member", label: "Member" },
+                  { value: "admin", label: "Admin" },
+                ]}
+              />
+              <Button type="submit" disabled={busy || !email.trim()}>
+                {busy ? "Inviting…" : "Invite"}
+              </Button>
+            </div>
+          )}
+        </FormField>
       </form>
-      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
       {sent &&
         (sent.emailed ? (
           <StatusBanner variant="status" className="mt-3 text-sm">

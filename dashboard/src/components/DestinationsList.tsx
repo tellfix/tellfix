@@ -1,8 +1,13 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { IntegrationProvider, Project } from "@tellfix/shared";
 
-import { DESTINATION_PROVIDERS, destinationSummary } from "../lib/destinations";
-import { useDestinationData } from "../lib/use-destination-data";
+import {
+  DESTINATION_PROVIDERS,
+  destinationSummary,
+  isProviderAvailable,
+  unavailableProvidersNotice,
+} from "../lib/destinations";
+import { DestinationDataProvider, useDestinationData } from "../lib/use-destination-data";
 import { AsanaDestination } from "./AsanaDestination";
 import { BasecampDestination } from "./BasecampDestination";
 import { IntercomDestination } from "./IntercomDestination";
@@ -225,9 +230,12 @@ export function DestinationsList({
   initialExpanded?: IntegrationProvider | null;
 }) {
   const { data, error, reload, retry } = useDestinationData(project.team.id, project.id);
-  const [expanded, setExpanded] = useState<IntegrationProvider | null>(() => (admin ? initialExpanded : null));
+  const [openedProviders, setOpenedProviders] = useState<IntegrationProvider[]>(() =>
+    admin && initialExpanded ? [initialExpanded] : [],
+  );
 
-  // Nothing loaded yet: there are no rows to show, only the way to try again.
+  const focusOnOpen = useRef<IntegrationProvider | null>(null);
+  // Nothing loaded yet: there are no cards to show, only the way to try again.
   if (error && !data) {
     return (
       <div className="rounded-xl bg-elevated px-4 py-3.5">
@@ -244,59 +252,122 @@ export function DestinationsList({
     );
   }
 
-  const toggle = (provider: IntegrationProvider) => {
-    if (expanded === provider) {
-      setExpanded(null);
-      reload();
-    } else {
-      if (expanded !== null) reload();
-      setExpanded(provider);
+  if (!admin) {
+    const configured = DESTINATION_PROVIDERS.filter(({ provider }) =>
+      data.destinations.some((d) => d.provider === provider),
+    );
+    if (configured.length === 0) {
+      return (
+        <div className="rounded-xl bg-elevated px-4 py-3.5">
+          <p className="text-sm text-muted">No destinations configured.</p>
+        </div>
+      );
     }
-  };
+    return (
+      <div className="space-y-3">
+        {configured.map(({ provider, name }) => {
+          const summary = destinationSummary(provider, data.destinations, data.state.connections);
+          const summaryText = summary.target ? `${summary.target} · ${summary.status}` : summary.status;
+          return (
+            <div key={provider} className="flex items-center gap-3 rounded-xl bg-elevated px-4 py-3.5">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-interactive-hover text-emphasis">
+                <ProviderMark provider={provider} className="size-4" />
+              </span>
+              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="text-sm font-bold text-emphasis">{name}</span>
+                <span className="truncate text-xs text-muted">{summaryText}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  const activeSet = new Set<IntegrationProvider>();
+  for (const d of data.destinations) activeSet.add(d.provider);
+  for (const c of data.state.connections) activeSet.add(c.provider);
+
+  const activeProviders = DESTINATION_PROVIDERS.filter(({ provider }) => activeSet.has(provider));
+  const pickedProviders = openedProviders.filter((provider) => !activeSet.has(provider));
+  // Once saved, a card belongs to the active list. Removing its last
+  // connection should return it to the picker without a page reload.
+  if (pickedProviders.length !== openedProviders.length) setOpenedProviders(pickedProviders);
+  const shownProviders: IntegrationProvider[] = [
+    ...activeProviders.map(({ provider }) => provider),
+    ...pickedProviders,
+  ];
+  const shownSet = new Set<IntegrationProvider>(shownProviders);
+
+  const availableToAdd = DESTINATION_PROVIDERS.filter(
+    ({ provider }) => !shownSet.has(provider) && isProviderAvailable(provider, data.state),
+  );
+  const unavailableCount = DESTINATION_PROVIDERS.filter(
+    ({ provider }) => !shownSet.has(provider) && !isProviderAvailable(provider, data.state),
+  ).length;
 
   return (
-    <div className="space-y-2.5">
-      {/* A reload after Hide failed: keep the rows (and every form) in reach. */}
-      {error && (
-        <div className="rounded-xl bg-elevated px-4 py-3.5">
-          <LoadError variant="inline" compact message={error} onRetry={retry} />
-        </div>
-      )}
-      {DESTINATION_PROVIDERS.map(({ provider, name }) => {
-        const isExpanded = admin && expanded === provider;
-        const summary = destinationSummary(provider, data.destinations, data.state.connections);
-        const summaryText = summary.target ? `${summary.target} · ${summary.status}` : summary.status;
-
-        return (
-          <div key={provider} className="rounded-xl bg-elevated">
-            <div className={`flex items-center justify-between gap-3 px-4 ${isExpanded ? "pt-3.5 pb-1" : "py-3.5"}`}>
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-interactive-hover text-emphasis">
-                  <ProviderMark provider={provider} className="size-4" />
-                </span>
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-sm font-bold text-emphasis">{name}</span>
-                  {/* The open form shows its own, current state; the summary
-                      was read before it and goes stale on the first save. */}
-                  {!isExpanded && <span className="truncate text-xs text-muted">{summaryText}</span>}
-                </div>
-              </div>
-              {admin && (
-                <Button
-                  type="button"
-                  variant={isExpanded ? "ghost" : "secondary"}
-                  size="sm"
-                  aria-expanded={isExpanded}
-                  onClick={() => toggle(provider)}
-                >
-                  {isExpanded ? "Hide" : "Configure"}
-                </Button>
-              )}
-            </div>
-            {isExpanded && <DestinationFormPanel provider={provider} project={project} />}
+    <DestinationDataProvider
+      teamId={project.team.id}
+      projectId={project.id}
+      value={{ data, error: null, reload, retry }}
+    >
+      <div className="space-y-3">
+        {/* A reload failed: keep the active cards and picker in reach. */}
+        {error && (
+          <div className="rounded-xl bg-elevated px-4 py-3.5">
+            <LoadError variant="inline" compact message={error} onRetry={retry} />
           </div>
-        );
-      })}
-    </div>
+        )}
+        {shownProviders.map((provider) => (
+          <div
+            key={provider}
+            role="group"
+            aria-label={DESTINATION_PROVIDERS.find((entry) => entry.provider === provider)?.name}
+            tabIndex={-1}
+            ref={(panel) => {
+              if (!panel || focusOnOpen.current !== provider) return;
+              focusOnOpen.current = null;
+              const control = panel.querySelector<HTMLElement>(
+                "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled), a[href]",
+              );
+              (control ?? panel).focus();
+            }}
+          >
+            <DestinationFormPanel provider={provider} project={project} />
+          </div>
+        ))}
+        {availableToAdd.length > 0 && (
+          <div className="space-y-3 rounded-xl bg-elevated px-4 py-3.5">
+            <h3 className="text-sm font-bold text-emphasis">Add destination</h3>
+            <div className="flex flex-wrap gap-2">
+              {availableToAdd.map(({ provider, name }) => (
+                <Button
+                  key={provider}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    focusOnOpen.current = provider;
+                    setOpenedProviders((prev) => (prev.includes(provider) ? prev : [...prev, provider]));
+                  }}
+                >
+                  <ProviderMark provider={provider} className="size-4" />
+                  {name}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        {unavailableCount > 0 && (
+          <p className="text-xs text-muted">
+            {unavailableProvidersNotice(
+              unavailableCount,
+              activeProviders.length + pickedProviders.length + availableToAdd.length > 0,
+            )}
+          </p>
+        )}
+      </div>
+    </DestinationDataProvider>
   );
 }
