@@ -407,7 +407,13 @@ export const destinationConfig = v.union(
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });
 
-export const planId = v.union(v.literal("pro"), v.literal("business"));
+export const planId = v.union(
+  v.literal("starter"),
+  v.literal("team"),
+  v.literal("agency"),
+  v.literal("pro"),
+  v.literal("business"),
+);
 export const billingPeriod = v.union(v.literal("monthly"), v.literal("annual"));
 export const subscriptionStatus = v.union(
   v.literal("active"),

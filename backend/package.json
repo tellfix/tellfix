@@ -60,6 +60,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@tellfix/cli": "workspace:*",
     "@tellfix/integrations": "workspace:*",
+    "@tellfix/pricing": "workspace:*",
     "@tellfix/server": "workspace:*",
     "@tellfix/shared": "workspace:*",
     "ai": "^7.0.15",

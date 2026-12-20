@@ -45,12 +45,7 @@ function ErrorRecoveryLinks({ useRouterLink = false }: { useRouterLink?: boolean
         </a>
       )}
       {SUPPORT_URL && (
-        <a
-          href={SUPPORT_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="text-emphasis underline underline-offset-4"
-        >
+        <a href={SUPPORT_URL} target="_blank" rel="noreferrer" className="text-emphasis underline underline-offset-4">
           Contact support
         </a>
       )}

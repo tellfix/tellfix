@@ -94,7 +94,21 @@ describe("BillingReturn page", () => {
 
   it("renders active phase inside BillingShell with Projects link, email, and Log out", async () => {
     getBillingStateMock.mockResolvedValue({
-      subscription: null,
+      subscription: {
+        plan: "team",
+        period: "monthly",
+        status: "active",
+        ticketsPerPeriod: 5_000,
+        ticketsUsed: 0,
+        projectsUsed: 1,
+        projectLimit: 15,
+        overageCentsPerTicket: 4,
+        spendCapCents: null,
+        currentPeriodStart: "2026-12-15T00:00:00.000Z",
+        currentPeriodEnd: "2027-01-15T00:00:00.000Z",
+        hasAccess: true,
+      },
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: true,
@@ -107,6 +121,26 @@ describe("BillingReturn page", () => {
     expect(host.textContent).toContain("You’re in. Taking you to your projects…");
   });
 
+  it("keeps waiting while only the trial grants access: the payment hasn't landed yet", async () => {
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: {
+        status: "active",
+        startedAt: "2026-12-10T00:00:00.000Z",
+        endsAt: "2026-12-24T00:00:00.000Z",
+        totalDays: 14,
+        daysRemaining: 4,
+      },
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: true,
+    });
+    const host = await renderReturn();
+
+    expect(host.textContent).not.toContain("You’re in.");
+    expect(host.querySelector('[role="status"]')?.textContent).toContain("Confirming your payment");
+  });
+
   it("renders slow phase inside BillingShell with Check again, email, and Log out", async () => {
     let now = 1_000;
     vi.spyOn(Date, "now").mockImplementation(() => {
@@ -116,6 +150,7 @@ describe("BillingReturn page", () => {
     });
     getBillingStateMock.mockResolvedValue({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,
@@ -184,6 +219,7 @@ describe("BillingReturn page", () => {
     });
     getBillingStateMock.mockResolvedValue({
       subscription: null,
+      trial: null,
       exempt: false,
       coveredByTeam: false,
       hasAccess: false,

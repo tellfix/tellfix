@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
 import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
-import type { Project } from "@tellfix/shared";
+import type { BillingState, Project } from "@tellfix/shared";
 
-import { isAuthRedirect } from "../lib/api";
+import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
 import { SUPPORT_URL } from "../lib/support";
@@ -12,6 +12,7 @@ import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { TrialCard } from "./TrialCard";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
 
@@ -66,9 +67,11 @@ export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
   const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
+  const [billing, setBilling] = useState<BillingState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
+  const billingOn = has("billing");
 
   useEffect(() => {
     let cancelled = false;
@@ -94,6 +97,22 @@ export function ProjectLayout() {
     setError(null);
     setAttempt((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (!billingOn) return;
+    let cancelled = false;
+    api
+      .getBillingState()
+      .then((state) => {
+        if (!cancelled) setBilling(state);
+      })
+      .catch(() => {
+        // Non-fatal: the sidebar still renders without the trial strip.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [billingOn]);
 
   // `/` forwards here next session
   useEffect(() => {
@@ -196,7 +215,10 @@ export function ProjectLayout() {
             </a>
           )}
         </nav>
-        <div className="mt-auto p-2">
+        <div className="mt-auto flex flex-col gap-2 p-2">
+          {billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active" && (
+            <TrialCard trial={billing.trial} />
+          )}
           <UserMenu />
         </div>
       </aside>

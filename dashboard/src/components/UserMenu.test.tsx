@@ -34,6 +34,8 @@ vi.mock("../lib/logout", () => ({
 vi.mock("../lib/api", () => ({
   api: {
     listProjects: () => listProjectsMock(),
+    // ProjectLayout's trial card: never answers here.
+    getBillingState: () => new Promise(() => {}),
   },
   isAuthRedirect: () => false,
 }));
