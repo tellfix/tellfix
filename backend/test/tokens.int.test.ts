@@ -5,7 +5,7 @@ import { app } from "../src/app.ts";
 import { DEVICE_GRANT_TYPE } from "../src/routes/oauth.ts";
 import { getStore } from "../src/store/index.ts";
 import { CLI_TOKEN_IDLE_MS, DEVICE_CODE_LIFETIME_MS, POLL_INTERVAL_MS } from "../src/store/token-rules.ts";
-import { addMember, authCookie, makeProject, makeToken, makeUser, teamOf } from "./helpers.ts";
+import { addMember, authCookie, expireTrial, makeProject, makeToken, makeUser, teamOf } from "./helpers.ts";
 import { testDeps } from "./harness.ts";
 
 // API tokens and `tellfix login`: the device login from the CLI's first
@@ -290,6 +290,7 @@ describe("an API token", () => {
 
   it("meets the paywall like its owner does", async () => {
     const unpaid = await makeUser(undefined, { subscribed: false });
+    await expireTrial(unpaid);
     const { headers } = await makeToken(unpaid.id);
     expect((await app.request("/api/me", { headers })).status).toBe(200);
     const res = await app.request("/api/projects", { headers });

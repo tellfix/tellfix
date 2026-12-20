@@ -7,7 +7,8 @@ import { stored } from "./harness.ts";
 import { getStorage } from "../src/storage/index.ts";
 import { LocalStorage } from "../src/storage/local.ts";
 import { getStore } from "../src/store/index.ts";
-import { authCookie, makeProject, makeUser } from "./helpers.ts";
+import { authCookie, makeIssue, makeProject, makeUser, seedTrial, subscribeUser } from "./helpers.ts";
+import { usageEvents } from "./usage-events.ts";
 
 const transcribeMock = vi.fn<(media: Uint8Array) => Promise<string>>();
 // The env-built app has no transcriber in tests; this one has a fake.
@@ -665,6 +666,191 @@ describe("POST /ingest — voice note transcription", () => {
     const row = await issueRow(id);
     expect(row.audioTranscriptStatus).toBeNull();
     expect(transcribeMock).not.toHaveBeenCalled();
+  });
+
+  it("applies the per-trial transcription soft cap while still storing reports", async () => {
+    transcribeMock.mockResolvedValue("trial voice note");
+    const deps = fromEnv();
+    const capped = createApp({
+      ...deps,
+      billing: { ...deps.billing!, trialTranscriptionCap: 2 },
+      transcriber: { transcribe: (media) => transcribeMock(media) },
+    });
+
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user);
+    const project = await makeProject(user.id);
+
+    // First two recordings are within the soft cap and get transcribed.
+    for (let i = 0; i < 2; i++) {
+      const res = await post(audioForm(project.key), {}, capped);
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      await vi.waitFor(async () => {
+        expect((await issueRow(id)).audioTranscriptStatus).toBe("done");
+      });
+    }
+    expect(transcribeMock).toHaveBeenCalledTimes(2);
+
+    // Third recording exceeds the trial cap: report is still saved (201), but Whisper is skipped.
+    const thirdRes = await post(audioForm(project.key), {}, capped);
+    expect(thirdRes.status).toBe(201);
+    const { id: thirdId } = (await thirdRes.json()) as { id: string };
+    const thirdRow = await issueRow(thirdId);
+    expect(thirdRow.audioKey).toContain("audio.webm");
+    expect(thirdRow.audioTranscriptStatus).toBeNull();
+    expect(transcribeMock).toHaveBeenCalledTimes(2);
+
+    // Upgrading to a paid subscription lifts the trial transcription cap immediately.
+    await subscribeUser(user.id, "active");
+    const fourthRes = await post(audioForm(project.key), {}, capped);
+    expect(fourthRes.status).toBe(201);
+    const { id: fourthId } = (await fourthRes.json()) as { id: string };
+    await vi.waitFor(async () => {
+      expect((await issueRow(fourthId)).audioTranscriptStatus).toBe("done");
+    });
+    expect(transcribeMock).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("POST /ingest: the trial's transcription slots", () => {
+  function audioForm(projectKey: string) {
+    const fd = form(payload(projectKey));
+    fd.append("audio", new File([new Uint8Array([9, 8, 7])], "a.webm", { type: "audio/webm" }));
+    return fd;
+  }
+
+  function cappedApp(cap: number) {
+    const deps = fromEnv();
+    return createApp({
+      ...deps,
+      billing: { ...deps.billing!, trialTranscriptionCap: cap },
+      transcriber: { transcribe: (media) => transcribeMock(media) },
+    });
+  }
+
+  async function slotsUsed(email: string) {
+    return (await stored.trial(email))?.transcriptionsUsed;
+  }
+
+  it("takes one slot for a report with both a voice note and a recording", async () => {
+    transcribeMock.mockResolvedValue("both");
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user);
+    const project = await makeProject(user.id);
+    const fd = form(payload(project.key));
+    fd.append("audio", new File([new Uint8Array([9, 8, 7])], "a.webm", { type: "audio/webm" }));
+    fd.append("video", new File([new Uint8Array([1, 2, 3])], "r.webm", { type: "video/webm" }));
+
+    const res = await post(fd, {}, cappedApp(5));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await vi.waitFor(async () => {
+      const [row] = await stored.issues(id);
+      expect(row?.audioTranscriptStatus).toBe("done");
+      expect(row?.videoTranscriptStatus).toBe("done");
+    });
+    expect(await slotsUsed(user.email)).toBe(1);
+  });
+
+  it("gives the slot back when another upload with the same key got there first", async () => {
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user);
+    const project = await makeProject(user.id);
+    const winner = await makeIssue(project.id);
+    // The report is written after the slot is taken; here another upload's
+    // report wins that write, as when two arrive at once.
+    const create = vi.spyOn(getStore().issues, "create").mockResolvedValueOnce(winner.id);
+    try {
+      const res = await post(audioForm(project.key), {}, cappedApp(5));
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { id: string }).id).toBe(winner.id);
+    } finally {
+      create.mockRestore();
+    }
+    expect(await slotsUsed(user.email)).toBe(0);
+  });
+
+  it("keeps transcribing for a former customer, and stores the report when the billing read fails", async () => {
+    transcribeMock.mockResolvedValue("still here");
+    const user = await makeUser(undefined, { subscribed: false });
+    await subscribeUser(user.id, "cancelled");
+    const project = await makeProject(user.id);
+    const res = await post(audioForm(project.key), {}, cappedApp(5));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await vi.waitFor(async () => expect((await stored.issues(id))[0]?.audioTranscriptStatus).toBe("done"));
+
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = vi.spyOn(getStore().billing, "subscriptionsForUsers").mockRejectedValueOnce(new Error("db down"));
+    try {
+      const second = await post(audioForm(project.key), {}, cappedApp(5));
+      expect(second.status).toBe(201);
+    } finally {
+      failing.mockRestore();
+      error.mockRestore();
+    }
+  });
+});
+
+describe("POST /ingest: usage for the paying Owner (#422)", () => {
+  it("sends each subscriber's report to Dodo's meter under their customer, keyed by the report id", async () => {
+    const user = await makeUser(undefined, { subscribed: false });
+    await subscribeUser(user.id, "active", { plan: "starter" });
+    const project = await makeProject(user.id);
+
+    const res = await post(form(payload(project.key)));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+
+    await vi.waitFor(() => expect(usageEvents).toHaveLength(1));
+    expect(usageEvents[0]).toMatchObject({ eventId: id, customerId: "cus_test", projectId: project.id });
+  });
+
+  it("stores but stops billing reports once the Owner's spend cap is reached", async () => {
+    const user = await makeUser(undefined, { subscribed: false });
+    await subscribeUser(user.id, "active", { plan: "starter" });
+    // A $0 cap: only the 1,000 included reports may be billed.
+    await getStore().billing.setSpendCap(user.id, 0);
+    const project = await makeProject(user.id);
+    const countUsage = vi.spyOn(getStore().billing, "countUsageForUser").mockResolvedValue(1_001);
+
+    const res = await post(form(payload(project.key)));
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect(await stored.issues(id)).toHaveLength(1);
+
+    await vi.waitFor(() => expect(countUsage).toHaveBeenCalled());
+    // Let the background work finish.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(usageEvents).toHaveLength(0);
+    countUsage.mockRestore();
+  });
+
+  it("bills nothing for Founding or legacy Business, which have no overage", async () => {
+    for (const plan of ["pro", "business"] as const) {
+      const user = await makeUser(undefined, { subscribed: false });
+      await subscribeUser(user.id, "active", { plan });
+      const project = await makeProject(user.id);
+      // Past the whole allowance: a metered plan would be billed and emailed.
+      const countUsage = vi.spyOn(getStore().billing, "countUsageForUser").mockResolvedValue(20_000);
+      try {
+        expect((await post(form(payload(project.key)))).status).toBe(201);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      } finally {
+        countUsage.mockRestore();
+      }
+      expect(usageEvents, plan).toHaveLength(0);
+    }
+  });
+
+  it("bills nothing for an Account on its free trial", async () => {
+    const user = await makeUser(undefined, { subscribed: false });
+    await seedTrial(user);
+    const project = await makeProject(user.id);
+    expect((await post(form(payload(project.key)))).status).toBe(201);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(usageEvents).toHaveLength(0);
   });
 });
 

@@ -775,6 +775,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ plan, period }),
     }),
+  /** Sets (or with null, clears) the monthly cap on overage spend, in cents. */
+  setSpendCap: (spendCapCents: number | null) =>
+    req<{ spendCapCents: number | null }>("/api/billing/spend-cap", {
+      method: "PUT",
+      body: JSON.stringify({ spendCapCents }),
+    }),
   /** Returns the hosted Dodo Customer Portal url to send the browser to. */
   openBillingPortal: () => req<{ portalUrl: string }>("/api/billing/portal", { method: "POST" }),
 };

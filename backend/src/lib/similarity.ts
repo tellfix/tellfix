@@ -39,6 +39,7 @@ interface Fingerprint {
   /** The whole text, normalised, for reports too short to have many words. */
   said: string;
   embedding: readonly number[] | null;
+  embeddingNormSquared?: number | null;
 }
 
 interface Similarity {
@@ -124,6 +125,13 @@ export function wordsOf(text: string): Set<string> {
   return words;
 }
 
+function squaredNorm(v: readonly number[] | null): number | null {
+  if (!v || v.length === 0) return null;
+  let sum = 0;
+  for (const x of v) sum += (x ?? 0) ** 2;
+  return sum === 0 ? null : sum;
+}
+
 export function fingerprint(row: Comparable): Fingerprint {
   const words = wordsOf(saidOf(row));
   return {
@@ -135,13 +143,22 @@ export function fingerprint(row: Comparable): Fingerprint {
     words,
     said: [...words].join(" "),
     embedding: row.embedding,
+    embeddingNormSquared: squaredNorm(row.embedding),
   };
 }
 
 function overlap<T>(a: Set<T>, b: Set<T>): number {
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
   let shared = 0;
-  for (const item of a) if (b.has(item)) shared++;
+  for (const item of small) if (large.has(item)) shared++;
   return shared;
+}
+
+function hasOverlap<T>(a: Set<T>, b: Set<T>): boolean {
+  if (a.size === 0 || b.size === 0) return false;
+  const [small, large] = a.size <= b.size ? [a, b] : [b, a];
+  for (const item of small) if (large.has(item)) return true;
+  return false;
 }
 
 /** How alike two texts are, 0 to 1: the share of their words they have in
@@ -176,8 +193,48 @@ export function cosine(a: readonly number[] | null, b: readonly number[] | null)
  *  around 0.3 to 0.5 on today's embedding models; the same problem in other
  *  words, above 0.75. */
 function meaningSimilarity(a: Fingerprint, b: Fingerprint): number | null {
-  const cos = cosine(a.embedding, b.embedding);
+  let cos: number | null;
+  if (a.embeddingNormSquared !== undefined && b.embeddingNormSquared !== undefined) {
+    const embA = a.embedding;
+    const embB = b.embedding;
+    if (
+      !embA ||
+      !embB ||
+      a.embeddingNormSquared === null ||
+      b.embeddingNormSquared === null ||
+      embA.length !== embB.length
+    ) {
+      return null;
+    }
+    let dot = 0;
+    for (let i = 0; i < embA.length; i++) {
+      dot += (embA[i] ?? 0) * (embB[i] ?? 0);
+    }
+    // Keep the same rounding as cosine at the similarity threshold.
+    cos = dot / Math.sqrt(a.embeddingNormSquared * b.embeddingNormSquared);
+  } else {
+    cos = cosine(a.embedding, b.embedding);
+  }
   return cos === null ? null : Math.max(0, Math.min(1, (cos - 0.55) / 0.3));
+}
+
+function roundScore(score: number): number {
+  return Math.round(Math.min(1, score) * 100) / 100;
+}
+
+/** Score-only threshold check mirroring `compare`, without allocating reasons. */
+function isSimilar(a: Fingerprint, b: Fingerprint): boolean {
+  if (a.kind !== b.kind || a.id === b.id) return false;
+  let score = 0;
+  if (a.page !== null && a.page === b.page) score += WEIGHT.page;
+  if (a.element !== null && a.element === b.element) score += WEIGHT.element;
+  if (hasOverlap(a.errors, b.errors)) score += WEIGHT.error;
+  if (roundScore(score) >= SIMILAR_THRESHOLD) return true;
+  if (roundScore(score + WEIGHT.text) < SIMILAR_THRESHOLD) return false;
+  const words = textSimilarity(a, b);
+  if (roundScore(score + WEIGHT.text * words) >= SIMILAR_THRESHOLD) return true;
+  const meaning = meaningSimilarity(a, b);
+  return meaning !== null && roundScore(score + WEIGHT.text * Math.max(words, meaning)) >= SIMILAR_THRESHOLD;
 }
 
 /** How alike two reports are, and why. Reports of different kinds never are. */
@@ -193,7 +250,7 @@ export function compare(a: Fingerprint, b: Fingerprint): Similarity {
     score += WEIGHT.element;
     reasons.push("same_element");
   }
-  if (overlap(a.errors, b.errors) > 0) {
+  if (hasOverlap(a.errors, b.errors)) {
     score += WEIGHT.error;
     reasons.push("same_error");
   }
@@ -204,7 +261,7 @@ export function compare(a: Fingerprint, b: Fingerprint): Similarity {
   const text = Math.max(words, meaning ?? 0);
   score += WEIGHT.text * text;
   if (text >= 0.5) reasons.push(meaning !== null && meaning > words ? "similar_meaning" : "similar_text");
-  return { score: Math.round(Math.min(1, score) * 100) / 100, reasons };
+  return { score: roundScore(score), reasons };
 }
 
 interface SimilarMatch<R> extends Similarity {
@@ -228,21 +285,109 @@ export function findSimilar<R extends Comparable & { duplicateOf?: string | null
   return matches.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+function sameValues<T>(a: readonly T[] | null, b: readonly T[] | null): boolean {
+  return a === b || (a !== null && b !== null && a.length === b.length && a.every((value, i) => value === b[i]));
+}
+
+// The list and the candidate pool are separate reads. A transcript or embedding
+// can arrive between them, so only share comparisons for identical inputs.
+function sameInputs(a: Comparable, b: Comparable): boolean {
+  return (
+    a === b ||
+    (a.kind === b.kind &&
+      a.text === b.text &&
+      a.audioTranscript === b.audioTranscript &&
+      a.videoTranscript === b.videoTranscript &&
+      a.metadata.url === b.metadata.url &&
+      (a.metadata.selector ?? a.region?.selector) === (b.metadata.selector ?? b.region?.selector) &&
+      sameValues(a.metadata.consoleErrors, b.metadata.consoleErrors) &&
+      sameValues(a.embedding, b.embedding))
+  );
+}
+
+function countInPoolPairs(
+  pool: readonly Fingerprint[],
+  inPoolRequested: Uint8Array,
+  requestedIndices: readonly number[],
+  counts: Map<string, number>,
+): void {
+  const poolCounts = new Int32Array(pool.length);
+  let nextReq = 0;
+  for (let i = 0; i < pool.length; i++) {
+    const a = pool[i];
+    if (!a) continue;
+    if (inPoolRequested[i] === 1) {
+      nextReq++;
+      for (let j = i + 1; j < pool.length; j++) {
+        const b = pool[j];
+        if (!b || !isSimilar(a, b)) continue;
+        poolCounts[i] = (poolCounts[i] ?? 0) + 1;
+        if (inPoolRequested[j] === 1) poolCounts[j] = (poolCounts[j] ?? 0) + 1;
+      }
+      continue;
+    }
+    for (let r = nextReq; r < requestedIndices.length; r++) {
+      const j = requestedIndices[r];
+      const b = j !== undefined ? pool[j] : undefined;
+      if (j !== undefined && b && isSimilar(a, b)) {
+        poolCounts[j] = (poolCounts[j] ?? 0) + 1;
+      }
+    }
+  }
+  for (const idx of requestedIndices) {
+    const n = poolCounts[idx] ?? 0;
+    const mark = pool[idx];
+    if (n > 0 && mark) counts.set(mark.id, n);
+  }
+}
+
 /** For each of `rows` that is open, how many of `candidates` look like it.
  *  Rows with none are left out. */
 export function similarCounts(
   rows: readonly (Comparable & Pick<IssueRecord, "status">)[],
   candidates: readonly (Comparable & { duplicateOf?: string | null })[],
 ): Map<string, number> {
-  const pool = candidates.filter((row) => row.duplicateOf == null).map(fingerprint);
   const counts = new Map<string, number>();
-  for (const row of rows) {
-    if (!OPEN_STATUSES.includes(row.status)) continue;
+  const openRows = rows.filter((row) => OPEN_STATUSES.includes(row.status));
+  if (openRows.length === 0) return counts;
+
+  const pool: Fingerprint[] = [];
+  const poolById = new Map<string, { index: number; row: Comparable }>();
+  for (const row of candidates) {
+    if (row.duplicateOf != null) continue;
+    poolById.set(row.id, { index: pool.length, row });
+    pool.push(fingerprint(row));
+  }
+  if (pool.length === 0) return counts;
+
+  const inPoolRequested = new Uint8Array(pool.length);
+  const extraRows: (Comparable & Pick<IssueRecord, "status">)[] = [];
+  for (const row of openRows) {
+    const candidate = poolById.get(row.id);
+    if (candidate && sameInputs(row, candidate.row)) {
+      inPoolRequested[candidate.index] = 1;
+    } else {
+      extraRows.push(row);
+    }
+  }
+
+  const requestedIndices: number[] = [];
+  for (let i = 0; i < pool.length; i++) {
+    if (inPoolRequested[i] === 1) requestedIndices.push(i);
+  }
+  if (requestedIndices.length > 0) {
+    countInPoolPairs(pool, inPoolRequested, requestedIndices, counts);
+  }
+
+  for (const row of extraRows) {
     const mark = fingerprint(row);
     let n = 0;
-    for (const other of pool) if (compare(mark, other).score >= SIMILAR_THRESHOLD) n++;
+    for (const other of pool) {
+      if (isSimilar(mark, other)) n++;
+    }
     if (n > 0) counts.set(row.id, n);
   }
+
   return counts;
 }
 

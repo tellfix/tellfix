@@ -211,28 +211,41 @@ describe("GET /api/projects/:id/issues?view=summary & parallel queries", () => {
     const origCandidates = store.issues.listSimilarityCandidates.bind(store.issues);
 
     const gate = deferred<void>();
+    const allStarted = deferred<void>();
     const started: string[] = [];
+    const recordStart = (name: string) => {
+      started.push(name);
+      if (started.length === 3) allStarted.resolve();
+    };
 
     const sSpy = vi.spyOn(store.issues, "listSummariesForProject").mockImplementation(async (...args) => {
-      started.push("summary");
+      recordStart("summary");
       await gate.promise;
       return origSummary(...args);
     });
     const cSpy = vi.spyOn(store.issues, "countForProject").mockImplementation(async (...args) => {
-      started.push("count");
+      recordStart("count");
       await gate.promise;
       return origCount(...args);
     });
     const kSpy = vi.spyOn(store.issues, "listSimilarityCandidates").mockImplementation(async (...args) => {
-      started.push("candidates");
+      recordStart("candidates");
       await gate.promise;
       return origCandidates(...args);
     });
 
     try {
       const req = app.request(`/api/projects/${project.id}/issues?view=summary&limit=1`, { headers: { cookie } });
-      // Wait for microtasks to start all three queries while the gate is still closed.
-      await new Promise((r) => setTimeout(r, 25));
+      // Wait for all three queries to start while the gate is still closed.
+      await Promise.race([
+        allStarted.promise,
+        new Promise<never>((_, reject) =>
+          setTimeout(
+            () => reject(new Error(`Timed out waiting for concurrent queries; started: ${started.join(", ")}`)),
+            2000,
+          ),
+        ),
+      ]);
       expect(started.sort()).toEqual(["candidates", "count", "summary"]);
       gate.resolve();
       const res = await req;
@@ -240,6 +253,7 @@ describe("GET /api/projects/:id/issues?view=summary & parallel queries", () => {
       expect(res.headers.get("x-total-count")).toBe("2");
       expect(res.headers.get("x-next-cursor")).toBeTruthy();
     } finally {
+      gate.resolve();
       sSpy.mockRestore();
       cSpy.mockRestore();
       kSpy.mockRestore();
