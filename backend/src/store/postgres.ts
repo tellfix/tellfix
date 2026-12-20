@@ -26,6 +26,7 @@ import {
   shopifyShops,
   signInAttempts,
   subscriptions,
+  teamInviteLinks,
   teamInvites,
   teamMembers,
   teams,
@@ -54,6 +55,7 @@ import type {
   DestinationRecord,
   FullStore,
   InviteAcceptance,
+  InviteLinkAcceptance,
   IssueFilter,
   IssueSummaryRecord,
   MembershipChange,
@@ -334,6 +336,58 @@ export function createPostgresStore(db: DB): FullStore {
             .values({ teamId: invite.teamId, userId, role: invite.role })
             .onConflictDoNothing();
           return { status: "accepted", teamId: invite.teamId };
+        });
+      },
+      async createInviteLink(input) {
+        const [row] = await db.insert(teamInviteLinks).values(input).returning();
+        if (!row) throw new Error("team invite link insert returned no row");
+        return row;
+      },
+      async findInviteLink(tokenHash) {
+        const [row] = await db.select().from(teamInviteLinks).where(eq(teamInviteLinks.tokenHash, tokenHash)).limit(1);
+        return row ?? null;
+      },
+      async listInviteLinks(teamId) {
+        return db
+          .select()
+          .from(teamInviteLinks)
+          .where(eq(teamInviteLinks.teamId, teamId))
+          .orderBy(desc(teamInviteLinks.createdAt), desc(teamInviteLinks.id));
+      },
+      async revokeInviteLink(teamId, id, at) {
+        const mine = and(eq(teamInviteLinks.id, id), eq(teamInviteLinks.teamId, teamId));
+        const [revoked] = await db
+          .update(teamInviteLinks)
+          .set({ revokedAt: at })
+          .where(and(mine, isNull(teamInviteLinks.revokedAt)))
+          .returning();
+        if (revoked) return revoked;
+        const [row] = await db.select().from(teamInviteLinks).where(mine).limit(1);
+        return row ?? null;
+      },
+      async acceptInviteLink(tokenHash, userId, now) {
+        return db.transaction(async (tx): Promise<InviteLinkAcceptance> => {
+          const [link] = await tx
+            .select()
+            .from(teamInviteLinks)
+            .where(eq(teamInviteLinks.tokenHash, tokenHash))
+            .for("update");
+          if (!link) return { status: "not_found" };
+          if (link.revokedAt !== null) return { status: "revoked" };
+          if (link.expiresAt !== null && link.expiresAt <= now) return { status: "expired" };
+          const [existing] = await tx
+            .select({ userId: teamMembers.userId })
+            .from(teamMembers)
+            .where(and(eq(teamMembers.teamId, link.teamId), eq(teamMembers.userId, userId)))
+            .limit(1);
+          if (existing) return { status: "accepted", teamId: link.teamId, alreadyMember: true };
+          if (link.maxUses !== null && link.useCount >= link.maxUses) return { status: "exhausted" };
+          await tx
+            .update(teamInviteLinks)
+            .set({ useCount: sql`${teamInviteLinks.useCount} + 1` })
+            .where(eq(teamInviteLinks.id, link.id));
+          await tx.insert(teamMembers).values({ teamId: link.teamId, userId, role: link.role }).onConflictDoNothing();
+          return { status: "accepted", teamId: link.teamId, alreadyMember: false };
         });
       },
     },

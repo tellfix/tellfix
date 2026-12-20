@@ -299,3 +299,88 @@ export const acceptInvite = serverMutation({
     return { status: "accepted" as const, teamId: invite.teamId };
   },
 });
+
+export const createInviteLink = serverMutation({
+  args: {
+    teamId: v.string(),
+    tokenHash: v.string(),
+    role: inviteRole,
+    createdBy: nullable(v.string()),
+    expiresAt: nullable(v.number()),
+    maxUses: nullable(v.number()),
+  },
+  handler: async (ctx, input) => {
+    const record = {
+      ...input,
+      id: crypto.randomUUID(),
+      useCount: 0,
+      revokedAt: null,
+      createdAt: Date.now(),
+    };
+    await ctx.db.insert("teamInviteLinks", record);
+    return record;
+  },
+});
+
+export const findInviteLink = serverQuery({
+  args: { tokenHash: v.string() },
+  handler: async (ctx, { tokenHash }) => {
+    const row = await ctx.db
+      .query("teamInviteLinks")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash))
+      .unique();
+    return row && strip(row);
+  },
+});
+
+export const listInviteLinks = serverQuery({
+  args: { teamId: v.string() },
+  handler: async (ctx, { teamId }) => {
+    const rows = await ctx.db
+      .query("teamInviteLinks")
+      .withIndex("by_team", (q) => q.eq("teamId", teamId))
+      .collect();
+    return newestFirst(rows).map(strip);
+  },
+});
+
+export const revokeInviteLink = serverMutation({
+  args: { teamId: v.string(), id: v.string(), at: v.number() },
+  handler: async (ctx, { teamId, id, at }) => {
+    const row = await ctx.db
+      .query("teamInviteLinks")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row || row.teamId !== teamId) return null;
+    if (row.revokedAt !== null) return strip(row);
+    await ctx.db.patch(row._id, { revokedAt: at });
+    return { ...strip(row), revokedAt: at };
+  },
+});
+
+export const acceptInviteLink = serverMutation({
+  args: { tokenHash: v.string(), userId: v.string(), now: v.number() },
+  handler: async (ctx, { tokenHash, userId, now }) => {
+    const link = await ctx.db
+      .query("teamInviteLinks")
+      .withIndex("by_token_hash", (q) => q.eq("tokenHash", tokenHash))
+      .unique();
+    if (!link) return { status: "not_found" as const };
+    if (link.revokedAt !== null) return { status: "revoked" as const };
+    if (link.expiresAt !== null && link.expiresAt <= now) return { status: "expired" as const };
+    if (await findMember(ctx.db, link.teamId, userId)) {
+      return { status: "accepted" as const, teamId: link.teamId, alreadyMember: true };
+    }
+    if (link.maxUses !== null && link.useCount >= link.maxUses) {
+      return { status: "exhausted" as const };
+    }
+    await ctx.db.patch(link._id, { useCount: link.useCount + 1 });
+    await ctx.db.insert("teamMembers", {
+      teamId: link.teamId,
+      userId,
+      role: link.role,
+      createdAt: Date.now(),
+    });
+    return { status: "accepted" as const, teamId: link.teamId, alreadyMember: false };
+  },
+});

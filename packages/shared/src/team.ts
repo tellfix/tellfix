@@ -62,3 +62,43 @@ export interface ReceivedInvite {
   role: InviteRole;
   expiresAt: string; // ISO 8601
 }
+
+/** Per-address outcome of a batch email invite request. */
+export type BatchInviteResult =
+  | { email: string; status: "invited"; invite: TeamInvite; emailed: boolean }
+  | { email: string; status: "already_member" }
+  | { email: string; status: "invalid"; error: string }
+  | { email: string; status: "limit_reached"; error: string };
+
+/** Answer to POST /api/teams/:id/invites/batch. */
+export interface BatchInviteResponse {
+  results: BatchInviteResult[];
+}
+
+/** A shareable, revocable team invite link as admins see it listed: never its token hash. */
+export interface TeamInviteLink {
+  id: string;
+  role: InviteRole;
+  /** Null never expires. */
+  expiresAt: string | null; // ISO 8601
+  /** Null allows unlimited joins. */
+  maxUses: number | null;
+  useCount: number;
+  revokedAt: string | null; // ISO 8601
+  createdAt: string; // ISO 8601
+}
+
+/** Returned once when a shareable team invite link is created; the token is not stored. */
+export interface CreatedTeamInviteLink extends TeamInviteLink {
+  token: string;
+  url: string;
+}
+
+/** A shareable team invite link as a signed-in user opening /join/:token sees it. */
+export interface ReceivedInviteLink {
+  teamId: string;
+  teamName: string;
+  role: InviteRole;
+  alreadyMember: boolean;
+  expiresAt: string | null; // ISO 8601
+}

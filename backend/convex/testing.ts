@@ -19,6 +19,7 @@ const TABLES: TableNames[] = [
   "teams",
   "teamMembers",
   "teamInvites",
+  "teamInviteLinks",
   "projects",
   "issues",
   "issueEvents",

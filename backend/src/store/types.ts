@@ -83,6 +83,28 @@ export interface TeamInviteRecord {
   createdAt: Date;
 }
 
+export interface TeamInviteLinkRecord {
+  id: string;
+  teamId: string;
+  /** SHA-256 hex digest of the link token. */
+  tokenHash: string;
+  role: InviteRole;
+  /** Null once the creator's Account is gone. */
+  createdBy: string | null;
+  /** Null never expires. */
+  expiresAt: Date | null;
+  /** Null allows unlimited uses. */
+  maxUses: number | null;
+  useCount: number;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+export type NewTeamInviteLink = Pick<
+  TeamInviteLinkRecord,
+  "teamId" | "tokenHash" | "role" | "createdBy" | "expiresAt" | "maxUses"
+>;
+
 /** How a change to a membership went. A Team always keeps an Owner, so the
  *  change that would leave it with none is refused as `last_owner`. A change
  *  made by an `actorId` whose role, at that moment, doesn't allow it
@@ -90,6 +112,13 @@ export interface TeamInviteRecord {
 export type MembershipChange = "done" | "not_found" | "last_owner" | "forbidden";
 
 export type InviteAcceptance = { status: "accepted"; teamId: string } | { status: "not_found" } | { status: "expired" };
+
+export type InviteLinkAcceptance =
+  | { status: "accepted"; teamId: string; alreadyMember: boolean }
+  | { status: "not_found" }
+  | { status: "revoked" }
+  | { status: "expired" }
+  | { status: "exhausted" };
 
 export interface ProjectRecord {
   id: string;
@@ -698,6 +727,18 @@ export interface TeamStore {
    *  invite, in one step, unless it is past `now`. Someone already a member
    *  keeps the role they have. */
   acceptInvite(id: string, userId: string, now: Date): Promise<InviteAcceptance>;
+
+  /** Creates a shareable team invite link storing only its SHA-256 token hash. */
+  createInviteLink(input: NewTeamInviteLink): Promise<TeamInviteLinkRecord>;
+  /** Finds a shareable team invite link by its SHA-256 token hash, expired or revoked included. */
+  findInviteLink(tokenHash: string): Promise<TeamInviteLinkRecord | null>;
+  /** Newest first, revoked and expired included. */
+  listInviteLinks(teamId: string): Promise<TeamInviteLinkRecord[]>;
+  /** Stamps `revokedAt` unless already revoked. Null when the link does not exist for this team. */
+  revokeInviteLink(teamId: string, id: string, at: Date): Promise<TeamInviteLinkRecord | null>;
+  /** Atomically validates revoked/expired/maxUses, joins the user to the team if not already
+   *  a member, and increments `useCount` (only for new joins). Existing members keep their role. */
+  acceptInviteLink(tokenHash: string, userId: string, now: Date): Promise<InviteLinkAcceptance>;
 }
 
 /** An issue's status, priority and close reason, and its activity log. */

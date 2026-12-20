@@ -1573,12 +1573,27 @@ export function Reports() {
                 showSettingsLink
               />
             </div>
-            <div className="lg:col-span-5">
+            <div className="flex flex-col gap-6 lg:col-span-5">
               <PreviewCapturePanel
                 projectId={project.id}
                 projectName={project.name}
                 onSampleCreated={handleSampleCreated}
               />
+              {teamsOn && canAdmin(project.team.role) && (
+                <div className="rounded-xl bg-elevated p-5">
+                  <h2 className="text-sm font-bold text-emphasis">Invite teammates</h2>
+                  <p className="mt-1 text-xs text-muted">
+                    Add engineers or QA teammates to {project.team.name} so they can help install and test the widget.
+                    Every plan includes unlimited teammates.
+                  </p>
+                  <Link
+                    to={`/projects/${project.id}/team`}
+                    className="mt-3 inline-flex items-center text-xs font-bold text-emphasis underline underline-offset-4 focus-ring"
+                  >
+                    Invite teammates
+                  </Link>
+                </div>
+              )}
             </div>
           </div>
         </div>
