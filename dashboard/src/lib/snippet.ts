@@ -6,6 +6,8 @@ export const WIDGET_SRC = "https://app.tellfix.app/widget.js";
  *  widget's feature-request form. Needs the install tag on the page. */
 export const FEATURE_BUTTON_SNIPPET = `<button data-tellfix="feature">Request a feature</button>`;
 
+const OPEN_BUTTON = '<button type="button" data-tellfix="open">Send feedback</button>';
+
 export type WidgetPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
 export type WidgetThemeOption = "dark" | "light" | "system";
 export type WidgetTriggerMode = "floating" | "manual";
@@ -59,7 +61,8 @@ export function snippetFor(projectKey: string, endpoint: string, options?: Parti
   const resolved = resolveOptions(options);
   const extra = htmlOptionAttributes(resolved);
   const attrs = [`src="${WIDGET_SRC}"`, `data-project="${projectKey}"`, `data-endpoint="${endpoint}"`, ...extra];
-  return `<script ${attrs.join(" ")}></script>`;
+  const script = `<script ${attrs.join(" ")}></script>`;
+  return resolved.trigger === "manual" ? `${OPEN_BUTTON}\n${script}` : script;
 }
 
 /** React & Next.js snippet using `@tellfix/web/react`'s `<Tellfix />` component. */
@@ -78,6 +81,25 @@ export function reactSnippetFor(projectKey: string, endpoint: string, options?: 
     props.length <= 2
       ? `<Tellfix ${props.join(" ")} />`
       : ["<Tellfix", ...props.map((prop) => `  ${prop}`), "/>"].join("\n");
+
+  if (resolved.trigger === "manual") {
+    return [
+      "// npm install @tellfix/web",
+      "// Save as Feedback.tsx and render <Feedback /> in your app.",
+      '"use client";',
+      'import { Tellfix, useTellfix } from "@tellfix/web/react";',
+      "",
+      "export function Feedback() {",
+      "  const { open } = useTellfix();",
+      "  return (",
+      "    <>",
+      ...tag.split("\n").map((line) => `      ${line}`),
+      '      <button type="button" onClick={open}>Send feedback</button>',
+      "    </>",
+      "  );",
+      "}",
+    ].join("\n");
+  }
 
   return ["// npm install @tellfix/web", 'import { Tellfix } from "@tellfix/web/react";', "", tag].join("\n");
 }
@@ -103,7 +125,20 @@ export function frameworkSnippetFor(
       ? `init({ ${entries[0]} });`
       : ["init({", ...entries.map((entry) => `  ${entry},`), "});"].join("\n");
 
-  return ["// npm install @tellfix/web", 'import { init } from "@tellfix/web";', "", call].join("\n");
+  const lines = ["// npm install @tellfix/web", 'import { init } from "@tellfix/web";', ""];
+  if (resolved.trigger === "manual") {
+    lines.push(
+      `const tellfix = ${call}`,
+      'const button = document.createElement("button");',
+      'button.type = "button";',
+      'button.textContent = "Send feedback";',
+      'button.addEventListener("click", () => tellfix.open());',
+      "document.body.appendChild(button);",
+    );
+  } else {
+    lines.push(call);
+  }
+  return lines.join("\n");
 }
 
 /** Where a customer can add Tellfix. Web channels ship first; native mobile
@@ -199,6 +234,7 @@ export function gtmSnippetFor(projectKey: string, endpoint: string, options?: Pa
     queryParts.push("console=all");
   }
   return [
+    ...(resolved.trigger === "manual" ? [OPEN_BUTTON] : []),
     "<script>",
     "  (function () {",
     '    var tag = document.createElement("script");',
@@ -210,27 +246,28 @@ export function gtmSnippetFor(projectKey: string, endpoint: string, options?: Pa
 }
 
 function segmentSteps(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
-  const resolved = resolveOptions(options);
-  const lines = [
-    "1. In Segment, add the Tellfix Web (Actions) destination or load the tag alongside Analytics.js.",
-    `2. Configure Project key: ${projectKey}`,
-  ];
-  if (endpoint !== CLOUD_ENDPOINT) {
-    lines.push(`3. Configure Endpoint: ${endpoint}`);
-  }
-  const extraAttrs = htmlOptionAttributes(resolved);
-  if (extraAttrs.length > 0) {
-    lines.push(`Widget attributes: ${extraAttrs.join(" ")}`);
-  }
-  lines.push("", "Browser fallback with Analytics.js:", snippetFor(projectKey, endpoint, resolved));
-  return lines.join("\n");
+  return [
+    "On pages using Segment Analytics.js, paste this alongside it before </body>.",
+    "",
+    snippetFor(projectKey, endpoint, options),
+  ].join("\n");
 }
 
-function extensionSteps(projectKey: string): string {
+function extensionSteps(_projectKey: string, endpoint: string): string {
+  const install =
+    endpoint === CLOUD_ENDPOINT
+      ? ["Install the Tellfix browser extension for Chrome or Firefox."]
+      : [
+          "Build the browser extension for your server from the Tellfix repository root.",
+          "pnpm install --frozen-lockfile",
+          `TELLFIX_API_URL="${endpoint.replace(/\/ingest$/, "")}" pnpm -F @tellfix/extension build`,
+          "In Chrome, enable Developer mode at chrome://extensions and load extension/dist/chrome unpacked.",
+          "In Firefox, open about:debugging > This Firefox > Load Temporary Add-on and select extension/dist/firefox/manifest.json.",
+        ];
   return [
-    "1. Install the Tellfix browser extension for Chrome or Firefox (no site code changes needed).",
-    "2. Click the Tellfix toolbar button and sign in to your Tellfix account.",
-    `3. Select this project (key: ${projectKey}) and click "Report a bug on this page" on any site.`,
+    ...install,
+    "Click the Tellfix toolbar button and sign in.",
+    "Select your project by name and report a bug on the current page.",
   ].join("\n");
 }
 
@@ -261,7 +298,7 @@ const CMS_PROVIDERS: readonly CmsProviderTab[] = [
   {
     id: "segment",
     label: "Segment",
-    file: "Segment: Tellfix Web destination",
+    file: "Segment Analytics.js",
     copyLabel: "Copy instructions",
     supportsOptions: true,
     code: segmentSteps,
@@ -320,7 +357,7 @@ const INSTALL_TABS: readonly InstallTab[] = [
     file: "Chrome & Firefox",
     shipped: true,
     copyLabel: "Copy steps",
-    code: (projectKey) => extensionSteps(projectKey),
+    code: extensionSteps,
   },
 ];
 

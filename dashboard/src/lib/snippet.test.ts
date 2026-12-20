@@ -41,6 +41,7 @@ describe("snippetFor", () => {
     expect(script?.getAttribute("data-position")).toBe("top-left");
     expect(script?.getAttribute("data-theme")).toBe("light");
     expect(script?.getAttribute("data-mode")).toBe("mount");
+    expect(snippet).toContain('data-tellfix="open"');
     expect(script?.getAttribute("data-feature-requests")).toBe("off");
     expect(script?.getAttribute("data-network")).toBe("off");
     expect(script?.getAttribute("data-console")).toBe("all");
@@ -80,6 +81,8 @@ describe("reactSnippetFor and frameworkSnippetFor", () => {
     expect(reactCode).toContain('position="bottom-left"');
     expect(reactCode).toContain('theme="system"');
     expect(reactCode).toContain('trigger="manual"');
+    expect(reactCode).toContain("const { open } = useTellfix()");
+    expect(reactCode).toContain("onClick={open}");
     expect(reactCode).toContain("featureRequests={false}");
     expect(reactCode).toContain('trail={{ network: false, console: "all" }}');
 
@@ -87,6 +90,9 @@ describe("reactSnippetFor and frameworkSnippetFor", () => {
     expect(frameworkCode).toContain('position: "bottom-left"');
     expect(frameworkCode).toContain('theme: "system"');
     expect(frameworkCode).toContain('trigger: "manual"');
+    expect(frameworkCode).toContain("const tellfix = init(");
+    expect(frameworkCode).toContain('button.addEventListener("click", () => tellfix.open())');
+    expect(frameworkCode).toContain("document.body.appendChild(button)");
     expect(frameworkCode).toContain("featureRequests: false");
     expect(frameworkCode).toContain('trail: { network: false, console: "all" }');
   });
@@ -137,6 +143,7 @@ describe("installTabs", () => {
     });
     const scripts = new DOMParser().parseFromString(html, "text/html").querySelectorAll("script");
     expect(scripts).toHaveLength(1);
+    expect(html).toContain('data-tellfix="open"');
     const built = /tag\.src = "([^"]+)" \+ encodeURIComponent\("([^"]+)"\);/.exec(scripts[0]?.textContent ?? "");
     expect(built).not.toBeNull();
     const src = new URL((built?.[1] ?? "") + encodeURIComponent(built?.[2] ?? ""));
@@ -159,6 +166,24 @@ describe("installTabs", () => {
     const wordpress = cmsProviders(CLOUD_ENDPOINT).find((p) => p.id === "wordpress");
     expect(wordpress?.code("pk_abc", CLOUD_ENDPOINT)).toContain("https://tellfix.app/downloads/tellfix-wordpress.zip");
     expect(wordpress?.code("pk_abc", CLOUD_ENDPOINT)).toContain("pk_abc");
+  });
+
+  it("uses the Analytics.js tag without requiring a Segment catalog entry", () => {
+    const endpoint = "https://feedback.acme.dev/ingest";
+    const segment = cmsProviders(endpoint).find((p) => p.id === "segment");
+    const code = segment?.code("pk_abc", endpoint, { trigger: "manual" });
+    expect(code).toContain("Analytics.js");
+    expect(code).not.toContain("Web (Actions)");
+    expect(code).toContain(snippetFor("pk_abc", endpoint, { trigger: "manual" }));
+  });
+
+  it("targets self-hosted extension builds at the server root", () => {
+    const extension = installTabs().find((tab) => tab.platform === "extension");
+    expect(extension?.code("pk_abc", CLOUD_ENDPOINT)).not.toContain("TELLFIX_API_URL");
+    const code = extension?.code("pk_abc", "https://feedback.acme.dev/ingest");
+    expect(code).toContain('TELLFIX_API_URL="https://feedback.acme.dev" pnpm -F @tellfix/extension build');
+    expect(code).toContain("extension/dist/chrome");
+    expect(code).toContain("extension/dist/firefox/manifest.json");
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {

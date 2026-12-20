@@ -52,7 +52,7 @@ async function renderPanel(project: Project, onProjectChange = vi.fn()) {
   await act(async () => {
     await Promise.resolve();
   });
-  return { host, onProjectChange };
+  return { host, root, onProjectChange };
 }
 
 const recent = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
@@ -141,7 +141,7 @@ describe("VerifyInstallPanel", () => {
     expect(addBtn).toBeUndefined();
   });
 
-  it("creates a labeled sample test report and links to view or delete it", async () => {
+  it("creates a sample without verifying the install and clears success on a failed retry", async () => {
     const project = makeProject();
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
     const sampleIssue: Issue = {
@@ -166,7 +166,7 @@ describe("VerifyInstallPanel", () => {
     const sampleSpy = vi.spyOn(api, "createSampleReport").mockResolvedValue(sampleIssue);
 
     const { host } = await renderPanel(project);
-    const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Send test report"));
+    const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Create sample report"));
     expect(sendBtn).toBeDefined();
 
     await act(async () => {
@@ -175,33 +175,43 @@ describe("VerifyInstallPanel", () => {
     });
 
     expect(sampleSpy).toHaveBeenCalledWith("p1");
-    expect(host.textContent).toContain("Sample test report created.");
-    const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("View or delete report"));
+    expect(host.textContent).toContain("Sample report created.");
+    const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("View sample report"));
     expect(link?.getAttribute("href")).toBe("/projects/p1/issues/iss-sample-1");
+    expect(host.textContent).toContain("Waiting for the widget to load");
+    expect(host.textContent).not.toContain("Verified");
+    sampleSpy.mockRejectedValueOnce(new Error("Could not create sample"));
+    await act(async () => sendBtn?.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not create sample");
+    expect(host.textContent).not.toContain("Sample report created.");
+    expect(host.querySelector('a[href*="/issues/"]')).toBeNull();
   });
 
-  it("surfaces origin and project key errors with remediation steps when Send test report fails", async () => {
-    const project = makeProject();
+  it("ignores a sample that arrives after switching projects", async () => {
     vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
-    vi.spyOn(api, "createSampleReport")
-      .mockRejectedValueOnce(new Error("Origin not allowed"))
-      .mockRejectedValueOnce(new Error("Unknown project key"));
-
-    const { host } = await renderPanel(project);
-    const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Send test report"));
-
-    await act(async () => {
-      sendBtn?.click();
-      await Promise.resolve();
+    let finish!: (issue: Issue) => void;
+    const pending = new Promise<Issue>((resolve) => {
+      finish = resolve;
     });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Origin not allowed");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Settings > General > Domains");
-
+    const create = vi.spyOn(api, "createSampleReport").mockReturnValueOnce(pending);
+    const { host, root } = await renderPanel(makeProject());
+    const sampleButton = () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Create sample report");
+    act(() => sampleButton()?.click());
+    expect(create).toHaveBeenCalledWith("p1");
     await act(async () => {
-      sendBtn?.click();
-      await Promise.resolve();
+      root.render(
+        <MemoryRouter>
+          <VerifyInstallPanel project={makeProject({ id: "p2" })} pollIntervalMs={0} />
+        </MemoryRouter>,
+      );
     });
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Unknown project key");
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("pk_acme");
+    expect(sampleButton()?.disabled).toBe(false);
+    await act(async () => {
+      finish({ id: "old-sample", projectId: "p1" } as Issue);
+      await pending;
+    });
+    expect(host.querySelector('a[href*="/issues/"]')).toBeNull();
+    expect(host.textContent).not.toContain("Sample report created.");
   });
 });

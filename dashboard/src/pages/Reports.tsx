@@ -1520,7 +1520,7 @@ export function Reports() {
               <VerifyInstallPanel
                 project={project}
                 onProjectChange={setProject}
-                onTestReportCreated={handleSampleCreated}
+                showSampleAction={false}
                 showSettingsLink
               />
             </div>
