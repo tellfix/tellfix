@@ -14,8 +14,14 @@ import type { CapturedMetadata, FixedReportsAnswer, ProjectKey, Region, WidgetAc
 import { z } from "zod";
 
 import { deliverIssue } from "../integrations/dispatch.ts";
-import { embedIssue } from "../lib/embeddings.ts";
+import {
+  claimTranscriptionSlot,
+  recordBillableReport,
+  releaseTranscriptionSlot,
+  type TranscriptionSlot,
+} from "../lib/billing.ts";
 import { cropRegion } from "../lib/crop.ts";
+import { embedIssue } from "../lib/embeddings.ts";
 import { recordProjectInstallSignal } from "../lib/install-status.ts";
 import { sendIngestEmails } from "../lib/lifecycle-emails.ts";
 import { isOriginAllowed } from "../lib/origins.ts";
@@ -505,9 +511,19 @@ export async function acceptReport(
     throw err;
   }
 
-  const willTranscribeAudio = audioBytes !== null && transcriber !== null;
+  // One slot per report, however many recordings it has. A billing read that
+  // fails must not fail the submission: the recording is then transcribed,
+  // as it was before trials had a cap.
+  const slot: TranscriptionSlot | null =
+    transcriber !== null && (audioBytes !== null || videoBytes !== null)
+      ? await claimTranscriptionSlot(deps, project.teamId).catch((err: unknown) => {
+          console.error(`[ingest] transcription slot check failed for ${issueId}:`, err);
+          return { allowed: true, trialEmail: null };
+        })
+      : null;
+  const willTranscribeAudio = audioBytes !== null && slot?.allowed === true;
   // The video's mic audio track; whisper takes the webm/mp4 container as-is.
-  const willTranscribeVideo = videoBytes !== null && transcriber !== null;
+  const willTranscribeVideo = videoBytes !== null && slot?.allowed === true;
 
   const record: NewIssue = {
     id: issueId,
@@ -536,8 +552,23 @@ export async function acceptReport(
   // in /ingest and now: its report stands, and this one's files go.
   if (storedId !== issueId) {
     await files.discard();
+    // Its recording won't be transcribed, so the trial gets the slot back.
+    if (slot) {
+      await releaseTranscriptionSlot(deps, slot).catch((err: unknown) =>
+        console.error(`[ingest] releasing the transcription slot of ${issueId} failed:`, err),
+      );
+    }
     return { id: storedId, created: false };
   }
+
+  // Counts toward the paying Owner's allowance: usage emails, and Dodo's
+  // meter for overage. Never delays or fails the submission.
+  runInBackground(
+    c,
+    recordBillableReport(deps, project.teamId, { id: issueId, projectId: project.id, createdAt: new Date() }).catch(
+      (err: unknown) => console.error(`[ingest] usage for ${issueId} failed:`, err),
+    ),
+  );
 
   // In the background: transcription and region cropping must never delay or
   // fail the submission. Delivery waits for both so the ticket carries the
