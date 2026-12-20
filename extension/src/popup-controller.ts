@@ -134,7 +134,14 @@ export function createPopupController({
     } catch (err) {
       if (ask !== asked) return;
       lastSnapshot = null;
-      showPopupError(root, err instanceof Error ? err.message : "The Tellfix extension didn't answer. Try again.");
+      // After an action (including sign-out) the previous account and controls may be stale.
+      status = null;
+      notice = null;
+      showPopupError(
+        root,
+        err instanceof Error ? err.message : "The Tellfix extension didn't answer.",
+        () => void refresh(),
+      );
       return;
     }
     if (ask !== asked) return;

@@ -302,6 +302,44 @@ describe("popup controller", () => {
     root.remove();
   });
 
+  it("offers a status retry instead of stale busy controls after refreshing projects fails to reload", async () => {
+    const root = document.body.appendChild(document.createElement("main"));
+    let offline = false;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status" && offline) throw new Error("Offline");
+      return baseStatus;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(),
+      close: vi.fn(),
+    });
+    try {
+      await controller.refresh();
+      offline = true;
+      const refresh = [...root.querySelectorAll("button")].find((b) => b.textContent === "Refresh projects")!;
+      refresh.focus();
+      refresh.click();
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe("Offline"));
+      expect(root.querySelector('[role="status"]')?.textContent).toBe("");
+      expect(root.textContent).not.toContain("ana@acme.test");
+      const retry = root.querySelector("button")!;
+      expect(retry.textContent).toBe("Try again");
+      expect(document.activeElement).toBe(retry);
+      offline = false;
+      retry.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Refresh projects"));
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
+      expect(root.textContent).not.toContain("Projects updated");
+      expect(send.mock.calls.filter(([m]) => m.type === "refresh-projects")).toHaveLength(1);
+    } finally {
+      controller.dispose();
+      root.remove();
+    }
+  });
+
   it("renders refresh failures in role=alert without removing the heading and recovers on retry", async () => {
     const root = document.createElement("main");
     let fail = true;

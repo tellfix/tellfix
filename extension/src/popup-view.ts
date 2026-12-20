@@ -93,6 +93,7 @@ interface PopupInstance {
   actions: PopupActions;
   destination: OpenTarget;
   refs: ModeRefs | null;
+  focusBeforeBusy: HTMLElement | null;
   alertTicket: number;
   lastErrorSeq: number | undefined;
 }
@@ -283,6 +284,7 @@ function getInstance(root: HTMLElement): PopupInstance {
     actions: noopActions,
     destination: "extension",
     refs: null,
+    focusBeforeBusy: null,
     alertTicket: 0,
     lastErrorSeq: undefined,
   };
@@ -438,8 +440,9 @@ function patchSelectOptions(
 
 function focusPrimaryControl(inst: PopupInstance): void {
   const candidate =
+    inst.view.querySelector<HTMLElement>('input[type="radio"]:checked:not(:disabled)') ??
     inst.view.querySelector<HTMLElement>(
-      'input[type="radio"]:checked:not(:disabled), select:not(:disabled), button:not(:disabled), input[type="radio"]:not(:disabled)',
+      'select:not(:disabled), button:not(:disabled), input[type="radio"]:not(:disabled)',
     ) ??
     inst.footerActions.querySelector<HTMLElement>("button:not(:disabled)") ??
     inst.heading;
@@ -448,9 +451,23 @@ function focusPrimaryControl(inst: PopupInstance): void {
 
 /** Display a fallback error in the popup's alert region without overwriting
  *  the persistent header or live-region containers. */
-export function showPopupError(root: HTMLElement, message: string): void {
+export function showPopupError(root: HTMLElement, message: string, retry?: () => void): void {
   const inst = getInstance(root);
+  const doc = root.ownerDocument;
+  const restoreFocus =
+    root.contains(doc.activeElement) || (doc.activeElement === doc.body && inst.focusBeforeBusy !== null);
+  inst.focusBeforeBusy = null;
+  inst.refs = null;
+  inst.actions = noopActions;
+  inst.email.hidden = true;
+  setText(inst.email, "");
+  inst.view.replaceChildren();
+  inst.footerActions.replaceChildren();
+  setText(inst.statusNote, "");
+  inst.footer.classList.add("is-empty");
+  if (retry) inst.view.append(button(doc, "Try again", "primary", retry));
   setAlert(inst, message, true);
+  if (restoreFocus) focusPrimaryControl(inst);
 }
 
 /** Update `root`'s contents for `status`, patching existing DOM nodes in place
@@ -474,6 +491,7 @@ export function drawPopup(
   const active = doc.activeElement;
   const hadFocusInPopup = active instanceof HTMLElement && root.contains(active);
 
+  if (busy && hadFocusInPopup) inst.focusBeforeBusy = active;
   inst.actions = actions;
   inst.destination = destination;
 
@@ -599,9 +617,15 @@ export function drawPopup(
   const hasFooterContent = inst.footerActions.childElementCount > 0 || Boolean(statusText);
   inst.footer.classList.toggle("is-empty", !hasFooterContent);
 
-  // If a view transition or control removal detached the focused control, move
-  // focus to the next primary control (or the heading) instead of document.body.
-  if (hadFocusInPopup && (!active.isConnected || !root.contains(doc.activeElement))) {
+  // Disabling a focused control can move focus to body after the draw.
+  // Restore it on completion only if the user hasn't focused something else.
+  if (busy) return;
+  const previous = inst.focusBeforeBusy;
+  inst.focusBeforeBusy = null;
+  if (previous && doc.activeElement === doc.body) {
+    if (root.contains(previous) && !previous.matches(":disabled")) previous.focus();
+    else focusPrimaryControl(inst);
+  } else if (hadFocusInPopup && (!root.contains(active) || active.matches(":disabled"))) {
     focusPrimaryControl(inst);
   }
 }

@@ -302,6 +302,46 @@ describe("the popup", () => {
     expect(alert.textContent).toBe("Open a page to report on, then click the Tellfix button.");
   });
 
+  it("restores a project selection after the browser blurs the disabled control unless focus moved", () => {
+    const { root, actions } = draw(signedIn);
+    const outside = document.createElement("button");
+    document.body.append(root, outside);
+    try {
+      const select = root.querySelector("select")!;
+      select.focus();
+      drawPopup(root, signedIn, actions, { pending: "choose-project" });
+      expect(select.disabled).toBe(true);
+      // jsdom keeps focus on a disabled select. Simulate the browser returning it to body.
+      outside.focus();
+      outside.blur();
+      expect(document.activeElement).toBe(document.body);
+      drawPopup(root, { ...signedIn, projectId: "p2" }, actions);
+      expect(document.activeElement).toBe(select);
+      drawPopup(root, signedIn, actions, { pending: "choose-project" });
+      outside.focus();
+      drawPopup(root, signedIn, actions);
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      root.remove();
+      outside.remove();
+    }
+  });
+
+  it("focuses the remembered destination after sign-in", () => {
+    const { root, actions, buttonNamed } = draw({
+      ...signedOut,
+      login: { userCode: "1234", verificationUrl: "https://app.tellfix.test/cli" },
+    });
+    document.body.append(root);
+    try {
+      buttonNamed("Cancel")!.focus();
+      drawPopup(root, { ...signedIn, hasPageWidget: true, destination: "extension" }, actions);
+      expect(document.activeElement).toBe(root.querySelector('input[value="extension"]'));
+    } finally {
+      root.remove();
+    }
+  });
+
   it("moves focus to the next primary control when a view-mode transition removes the focused control", () => {
     const root = document.createElement("main");
     document.body.append(root);
