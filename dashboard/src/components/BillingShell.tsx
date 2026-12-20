@@ -20,7 +20,7 @@ export function BillingShell({
           aria-label="Account"
           className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between gap-4 px-4 sm:px-6"
         >
-          <Wordmark />
+          <Wordmark link={showProjects} />
           <div className="flex min-w-0 items-center gap-4 sm:gap-6">
             {email && <span className="truncate text-xs text-muted sm:text-sm">{email}</span>}
             {showProjects && (

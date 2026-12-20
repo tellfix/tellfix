@@ -8,6 +8,7 @@ import { BillingShell } from "../components/BillingShell";
 import { Eyebrow } from "../components/Eyebrow";
 
 import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
@@ -16,20 +17,32 @@ import {
   billingReducer,
   formatBillingDate,
   formatPeriodRange,
+  hasPaidAccess,
   initialBilling,
+  parseSpendCap,
   planPriceLabel,
   usageBarSegments,
   type BillingAction,
 } from "../lib/billing";
 import {
   accessSummary,
+  isFounding,
   lapsedHeading,
   planDisplayName,
   planPitchCopy,
+  projectNudge,
   subscriptionStatusMessage,
 } from "../lib/billing-copy";
 import { usePageRestore } from "../lib/use-page-restore";
-import { PLAN_OPTIONS, annualSavingsPercent, displayPriceCents, formatUsd, type PlanOption } from "../lib/plans";
+import {
+  PLAN_OPTIONS,
+  annualSavingsPercent,
+  displayPriceCents,
+  formatUsd,
+  planHighlights,
+  tierForProjects,
+  type PlanOption,
+} from "../lib/plans";
 import { cn } from "../lib/utils";
 
 const PERIODS: { value: BillingPeriod; label: string }[] = [
@@ -145,6 +158,11 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
                 <h2 className="text-lg font-bold tracking-tight text-emphasis">
                   {planDisplayName(subscription.plan)} · {periodLabel}
                 </h2>
+                {isFounding(subscription.plan) && (
+                  <p className="mt-1 text-sm text-default">
+                    Your launch price and unlimited projects stay locked while this subscription stays active.
+                  </p>
+                )}
                 <p className="mt-1 text-sm text-muted tabular-nums">{summaryParts.join(" · ")}</p>
               </div>
               <Button className="shrink-0" disabled={portal.busy} onClick={() => void portal.open()}>
@@ -202,12 +220,110 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
 
             <p className="mt-5 text-xs text-muted">
               We never drop your users&rsquo; feedback when you pass your{" "}
-              {subscription.period === "annual" ? "annual" : "monthly"} allowance.
+              {subscription.period === "annual" ? "annual" : "monthly"} allowance
+              {subscription.overageCentsPerTicket === null
+                ? ", and your plan never charges for reports past it."
+                : `: each report past it costs ${formatUsd(subscription.overageCentsPerTicket)}. We email you at 80% and 100%.`}
             </p>
           </div>
         </section>
+
+        <ProjectsSection subscription={subscription} />
+
+        {/* Founding and legacy Business bill nothing past the allowance, so
+            there is nothing to cap. */}
+        {subscription.overageCentsPerTicket !== null && <SpendCapSection subscription={subscription} />}
       </div>
     </main>
+  );
+}
+
+function ProjectsSection({ subscription }: { subscription: Subscription }) {
+  const { projectsUsed, projectLimit } = subscription;
+  const nudge = projectNudge(subscription, tierForProjects(projectsUsed));
+  return (
+    <section>
+      <Eyebrow className="block">Projects</Eyebrow>
+      <div className="mt-3 rounded-xl bg-elevated p-6">
+        <div className="text-2xl font-bold tracking-tight text-emphasis tabular-nums">
+          {projectLimit === null
+            ? `${projectsUsed.toLocaleString("en-US")} ${projectsUsed === 1 ? "project" : "projects"}`
+            : `${projectsUsed.toLocaleString("en-US")} / ${projectLimit.toLocaleString("en-US")} projects`}
+        </div>
+        {projectLimit === null && <p className="mt-1 text-sm text-muted">Unlimited on your plan.</p>}
+        {nudge && (
+          <p role="status" className="mt-3 text-sm text-default">
+            {nudge} Change plans from &ldquo;Manage billing&rdquo; above.
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function SpendCapSection({ subscription }: { subscription: Subscription }) {
+  const [saved, setSaved] = useState(subscription.spendCapCents);
+  const [value, setValue] = useState(saved === null ? "" : String(saved / 100));
+  const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; error: string }>({
+    kind: "idle",
+  });
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    const cents = parseSpendCap(value);
+    if (cents === "invalid") {
+      setStatus({ kind: "error", error: "Enter an amount in dollars, up to $10,000, or leave it blank for no cap." });
+      return;
+    }
+    setStatus({ kind: "saving" });
+    try {
+      const res = await api.setSpendCap(cents);
+      setSaved(res.spendCapCents);
+      setStatus({ kind: "saved" });
+    } catch (err) {
+      if (isAuthRedirect(err)) return;
+      setStatus({ kind: "error", error: err instanceof Error ? err.message : "Could not save the spend cap" });
+    }
+  }
+
+  return (
+    <section>
+      <Eyebrow className="block">Monthly spend cap</Eyebrow>
+      <form className="mt-3 rounded-xl bg-elevated p-6" onSubmit={(e) => void save(e)}>
+        <p className="text-sm text-default">
+          {saved === null
+            ? "No cap: every report past your allowance is billed."
+            : subscription.period === "annual"
+              ? `Overage stops being billed at ${formatUsd(saved * 12)} over your billing year (${formatUsd(saved)} a month). Reports past it are still saved.`
+              : `Overage stops being billed at ${formatUsd(saved)} a month. Reports past it are still saved.`}
+        </p>
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+          <label className="flex flex-col gap-1 text-sm text-muted">
+            Cap on extra reports, in USD a month.
+            <Input
+              inputMode="decimal"
+              value={value}
+              placeholder="No cap"
+              onChange={(e) => setValue(e.target.value)}
+              className="w-40"
+            />
+          </label>
+          <Button type="submit" variant="secondary" disabled={status.kind === "saving"}>
+            {status.kind === "saving" ? "Saving…" : "Save cap"}
+          </Button>
+        </div>
+        {status.kind === "saved" && (
+          <p role="status" className="mt-3 text-sm text-muted">
+            Saved.
+          </p>
+        )}
+        {status.kind === "error" && (
+          <p role="alert" className="mt-3 text-sm text-error">
+            {status.error}
+          </p>
+        )}
+      </form>
+    </section>
   );
 }
 
@@ -328,9 +444,11 @@ export function Billing() {
 
   const state = page.load.state;
 
+  const paid = hasPaidAccess(state);
+
   // Checkout is on its way; showing the plan grid underneath would invite a
   // second click on a plan they already chose.
-  if (autoPlan && !state.hasAccess) {
+  if (autoPlan && !paid && !state.coveredByTeam) {
     return (
       <BillingShell email={email} showProjects={false}>
         <main className="grid flex-1 place-items-center px-6">
@@ -342,8 +460,6 @@ export function Billing() {
     );
   }
 
-  // Already paying (or exempt) and they navigated here anyway - offer the way
-  // back rather than inviting a second subscription.
   // Paying subscriber: their plan, the billing portal and this period's usage.
   if (state.subscription?.hasAccess) {
     return (
@@ -372,7 +488,8 @@ export function Billing() {
     );
   }
 
-  if (state.hasAccess) {
+  // Exempt account: offer the way back rather than inviting a subscription.
+  if (paid) {
     const summary = accessSummary(state);
     return (
       <BillingShell email={email} showProjects={state.hasAccess}>
@@ -390,19 +507,41 @@ export function Billing() {
   }
 
   const lapsedSub = state.subscription && !state.subscription.hasAccess ? state.subscription : null;
+  const activeTrial = state.trial?.status === "active" ? state.trial : null;
+  const expiredTrial = state.trial?.status === "expired" ? state.trial : null;
+
+  const headline = activeTrial
+    ? "Choose your plan"
+    : expiredTrial
+      ? `Your ${expiredTrial.totalDays}-day free trial has ended`
+      : lapsedSub
+        ? lapsedHeading(lapsedSub.status)
+        : "Choose a plan";
+
+  const subtitle = activeTrial
+    ? `You have ${activeTrial.daysRemaining} ${activeTrial.daysRemaining === 1 ? "day" : "days"} left in your free trial. Upgrade anytime to keep your dashboard running without interruption.`
+    : expiredTrial
+      ? "Choose a plan to pick up where you left off. Your projects and feedback reports are untouched, and incoming widget reports are still being saved."
+      : lapsedSub
+        ? subscriptionStatusMessage(lapsedSub.status)
+        : planPitchCopy();
 
   return (
-    <BillingShell email={email} showProjects={false}>
+    <BillingShell email={email} showProjects={state.hasAccess}>
       <main className="flex-1 px-6 py-16">
         <div className="mx-auto max-w-3xl">
           <div className="text-center">
-            <h1 className="text-2xl font-bold tracking-tight text-emphasis">
-              {lapsedSub ? lapsedHeading(lapsedSub.status) : "Choose a plan"}
-            </h1>
+            <h1 className="text-2xl font-bold tracking-tight text-emphasis">{headline}</h1>
             <p className="mx-auto mt-3 max-w-lg text-sm text-muted">
-              {lapsedSub ? subscriptionStatusMessage(lapsedSub.status) : planPitchCopy(PLAN_OPTIONS.length)} 60-day
-              money-back guarantee. We never drop your users&rsquo; feedback to enforce a limit.
+              {subtitle} Cancel anytime. We never drop your users&rsquo; feedback to enforce a limit.
             </p>
+            {activeTrial && (
+              <div className="mt-4">
+                <Button variant="link" size="sm" onClick={() => navigate("/")}>
+                  Back to your projects
+                </Button>
+              </div>
+            )}
             {lapsedSub?.status === "on_hold" && (
               <div className="mt-6 flex flex-col items-center gap-2">
                 <Button disabled={portal.busy} onClick={() => void portal.open()}>
@@ -458,9 +597,7 @@ export function Billing() {
             </div>
           </div>
 
-          {/* One plan for launch: one card, centred like the page, at the width
-              one of two had. */}
-          <div className={cn("mt-8 grid gap-5", PLAN_OPTIONS.length > 1 ? "md:grid-cols-2" : "mx-auto max-w-md")}>
+          <div className="mt-8 grid gap-5 md:grid-cols-3">
             {PLAN_OPTIONS.map((plan) => (
               <div key={plan.id} className="flex flex-col rounded-2xl bg-elevated p-6">
                 <div className="flex items-center justify-between gap-3">
@@ -500,10 +637,19 @@ export function Billing() {
                   {starting === plan.id ? "Opening checkout…" : `Choose ${plan.name}`}
                 </Button>
 
-                <p className="mt-5 text-xs text-muted">
-                  {plan.ticketsPerMonth.toLocaleString("en-US")} tickets / month
-                </p>
-                <ul className="mt-3 space-y-2">
+                <ul className="mt-5 space-y-2">
+                  {planHighlights(plan).map((f) => (
+                    <li key={f} className="text-sm text-emphasis">
+                      {f}
+                    </li>
+                  ))}
+                  {plan.comingSoon.map((f) => (
+                    <li key={f} className="text-sm text-muted">
+                      {f} (coming soon)
+                    </li>
+                  ))}
+                </ul>
+                <ul className="mt-5 space-y-2">
                   {plan.features.map((f) => (
                     <li key={f} className="text-sm text-default">
                       {f}

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
+import { CompactActionButton } from "./Buttons.tsx";
 import { Camera, ImageOff, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField } from "./EmailField.tsx";
@@ -237,17 +238,14 @@ export function FeatureComposer({
             </span>
           )}
           <span className="flex-1 text-xs text-default">Screenshot attached</span>
-          <button onClick={onRemoveScreenshot} className="rounded-md text-xs text-muted focus-ring hover:text-emphasis">
+          <CompactActionButton onClick={onRemoveScreenshot} className="text-muted hover:text-emphasis">
             Remove
-          </button>
+          </CompactActionButton>
         </div>
       ) : (
-        <button
-          onClick={onScreenshot}
-          className="mt-3 flex items-center gap-1.5 rounded-md text-xs text-default focus-ring hover:text-emphasis"
-        >
+        <CompactActionButton onClick={onScreenshot} className="mt-3 text-default hover:text-emphasis">
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
-        </button>
+        </CompactActionButton>
       )}
 
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}

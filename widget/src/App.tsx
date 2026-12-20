@@ -614,7 +614,7 @@ export function App({
         />
       )}
       {flow.comment && showForm && (
-        <FormHiddenContext.Provider value={formHidden}>
+        <FormHiddenContext value={formHidden}>
           <div hidden={formHidden}>
             <CommentOverlay
               // Afresh for each comment: picking again, its form empty.
@@ -628,10 +628,10 @@ export function App({
               defaultEmail={savedEmail}
             />
           </div>
-        </FormHiddenContext.Provider>
+        </FormHiddenContext>
       )}
       {kind === "bug" && !flow.comment && showForm && (
-        <FormHiddenContext.Provider value={formHidden}>
+        <FormHiddenContext value={formHidden}>
           <div hidden={formHidden}>
             <Composer
               screenshotUrl={report.screenshotUrl ?? undefined}
@@ -656,10 +656,10 @@ export function App({
               defaultEmail={savedEmail}
             />
           </div>
-        </FormHiddenContext.Provider>
+        </FormHiddenContext>
       )}
       {kind === "feature" && showForm && (
-        <FormHiddenContext.Provider value={formHidden}>
+        <FormHiddenContext value={formHidden}>
           <div hidden={formHidden}>
             <FeatureComposer
               screenshotUrl={report.screenshotUrl ?? undefined}
@@ -683,7 +683,7 @@ export function App({
               defaultEmail={savedEmail}
             />
           </div>
-        </FormHiddenContext.Provider>
+        </FormHiddenContext>
       )}
       {confirmingDiscard && !parked && !inlineConfirm && (
         <DiscardConfirmPanel position={corner} onKeep={cancelDiscard} onDiscard={confirmDiscard} />

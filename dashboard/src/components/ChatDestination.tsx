@@ -1,7 +1,8 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import type { IntegrationConnection, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { useDestinationData } from "../lib/use-destination-data";
 import { SendTest, SendToggle } from "./DestinationControls";
 import { DiscordMark, TeamsMark } from "./ProviderMark";
 import { Button } from "./ui/button";
@@ -94,37 +95,17 @@ function ChatDestination({
   projectId: string;
   teamId: string;
 }) {
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const copy = COPY[provider];
 
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([api.getIntegrations(teamId), api.listDestinations(projectId)])
-      .then(([state, list]) => {
-        if (cancelled) return;
-        const destination = list.find((d): d is ChatDestinationRecord => d.provider === provider) ?? null;
-        setLoaded({
-          available: state[provider]?.available ?? false,
-          destination,
-          connection: state.connections.find((c) => c.id === destination?.connectionId) ?? null,
-        });
-        setError(null);
-      })
-      .catch((e: Error) => {
-        if (!cancelled && !isAuthRedirect(e)) setError(e.message);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [provider, projectId, teamId, reload]);
-
-  const changed = () => setReload((n) => n + 1);
-  const retry = () => {
-    setError(null);
-    setReload((n) => n + 1);
-  };
+  const destination = data?.destinations.find((d): d is ChatDestinationRecord => d.provider === provider) ?? null;
+  const loaded: Loaded | null = data
+    ? {
+        available: data.state[provider]?.available ?? false,
+        destination,
+        connection: data.state.connections.find((c) => c.id === destination?.connectionId) ?? null,
+      }
+    : null;
 
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
@@ -141,10 +122,10 @@ function ChatDestination({
           projectId={projectId}
           destination={loaded.destination}
           connection={loaded.connection}
-          onChanged={changed}
+          onChanged={reload}
         />
       ) : (
-        <AddChat provider={provider} projectId={projectId} teamId={teamId} onAdded={changed} />
+        <AddChat provider={provider} projectId={projectId} teamId={teamId} onAdded={reload} />
       )}
     </div>
   );

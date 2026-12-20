@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
+import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField } from "./EmailField.tsx";
@@ -263,12 +264,9 @@ export function Composer({
       </div>
 
       {!typing && (
-        <button
-          onClick={() => openTyping(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default focus-ring hover:text-emphasis"
-        >
+        <CompactActionButton onClick={() => openTyping(true)} className="mt-2 text-default hover:text-emphasis">
           <Pencil className="h-3 w-3" /> Prefer to type?
-        </button>
+        </CompactActionButton>
       )}
 
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
