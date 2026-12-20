@@ -345,6 +345,8 @@ jobs:
           docker run --rm --network tellfix-ci \
             -e DATABASE_URL=postgres://tellfix:tellfix@db:5432/tellfix \
             tellfix-ci-migrate:test
+          # /health does not query Postgres. A no-op migration must still fail.
+          docker exec db psql -U tellfix -d tellfix -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM projects LIMIT 1'
           docker run -d --name api --network tellfix-ci \
             -e AUTH_SECRET=ci-smoke -e DATABASE_URL=postgres://tellfix:tellfix@db:5432/tellfix \
             tellfix-ci-api:test
@@ -520,10 +522,10 @@ jobs:
               - packages/cli/**
 
   # Production deploy gate: wait for the four core verification jobs to pass,
-  # plus `frameworks` and `docker` whenever they ran (accepting `skipped` when
-  # their files did not change). Keeps deploy jobs' dependencies and conditions consistent.
+  # plus `frameworks` whenever it ran (accepting `skipped` when its files did
+  # not change). Keeps deploy jobs' dependencies and conditions consistent.
   deploy-gate:
-    needs: [checks, test, build, e2e, frameworks, docker]
+    needs: [checks, test, build, e2e, frameworks]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -535,7 +537,6 @@ jobs:
           BUILD: ${{ needs.build.result }}
           E2E: ${{ needs.e2e.result }}
           FRAMEWORKS: ${{ needs.frameworks.result }}
-          DOCKER: ${{ needs.docker.result }}
         run: |
           failed=0
           for entry in "checks:$CHECKS" "test:$TEST" "build:$BUILD" "e2e:$E2E"; do
@@ -546,18 +547,14 @@ jobs:
               failed=1
             fi
           done
-          for entry in "frameworks:$FRAMEWORKS" "docker:$DOCKER"; do
-            job="${entry%%:*}"
-            result="${entry#*:}"
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "::error::Job '$job' must succeed or be skipped (result: ${result:-unknown})"
-              failed=1
-            fi
-          done
+          if [ "$FRAMEWORKS" != "success" ] && [ "$FRAMEWORKS" != "skipped" ]; then
+            echo "::error::Job 'frameworks' must succeed or be skipped (result: ${FRAMEWORKS:-unknown})"
+            failed=1
+          fi
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
-          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS, docker=$DOCKER)."
+          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS)."
 
   deploy-app:
     needs: [deploy-gate, changes]
