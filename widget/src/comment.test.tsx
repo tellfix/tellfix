@@ -857,4 +857,52 @@ describe("idle comment pin tracking", () => {
     expect(addListener.mock.calls.filter(([type]) => type === "scroll" || type === "resize")).toHaveLength(0);
     expect(setInt).not.toHaveBeenCalled();
   });
+
+  it("prompts inline before unpick() clears a recorded or active voice note, and unpicks immediately without one", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+
+    // Without a voice note (even with typed text), Close unpicks immediately
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Keep these words"));
+    act(() => findButton("Pick something else")?.click());
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+
+    // Pick again and record a voice note
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => findButton("Record a voice note")?.click());
+    await settle();
+
+    // While actively recording, Escape prompts inline instead of unpicking
+    await press(inWidget('[role="dialog"]')!, "Escape");
+    expect(inWidget('[role="alertdialog"]')?.textContent).toContain("Drop voice note?");
+    expect(shadow()?.activeElement).toBe(findButton("Keep"));
+
+    // Pressing Escape again cancels the prompt and keeps the popover open
+    await press(shadow()?.activeElement ?? inWidget('[role="dialog"]')!, "Escape");
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+
+    // Finish recording so audio is non-null
+    act(() => findButton("Stop recording")?.click());
+    await settle();
+    expect(findButton("Play voice note")).toBeDefined();
+
+    // Clicking Close prompts inline; Keep preserves the voice note
+    act(() => findButton("Pick something else")?.click());
+    expect(inWidget('[role="alertdialog"]')?.textContent).toContain("Drop voice note?");
+    expect(shadow()?.activeElement).toBe(findButton("Keep"));
+    act(() => findButton("Keep")?.click());
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(findButton("Play voice note")).toBeDefined();
+
+    // Pressing Escape prompts inline; Drop unpicks and clears the voice note
+    await press(inWidget('[role="dialog"]')!, "Escape");
+    expect(inWidget('[role="alertdialog"]')?.textContent).toContain("Drop voice note?");
+    act(() => findButton("Drop")?.click());
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(findButton("Stop commenting")).toBeDefined();
+  });
 });

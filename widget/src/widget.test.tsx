@@ -1224,7 +1224,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
-  it("refocuses the unhidden form on Result Try again, ignores Escape while submitting, and dismisses Result error on Escape", async () => {
+  it("refocuses the unhidden form on Result Try again, ignores Escape while submitting, and routes retryable Result error Escape back to the form", async () => {
     let failSend: (err: Error) => void = () => {};
     const controlled: Transport = {
       send: () => new Promise((_, reject) => (failSend = reject)),
@@ -1262,11 +1262,20 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     act(() => findButton("Try again")?.click());
     expect(shadow()?.activeElement).toBe(textarea);
 
-    // Submit again, fail, and dismiss error with Escape -> confirms discard, then restores focus to Launcher.
+    // Submit again, fail, and press Escape on retryable error -> restores form with draft intact.
     await act(async () => findButton("Send idea")?.click());
     failSend(new Error("Still down"));
     await settle();
     pressKey(shadow()?.activeElement, "Escape");
+    expect(shadow()?.activeElement).toBe(textarea);
+    expect(textarea.value).toBe("Retry focus check");
+    expect(shadow()?.textContent).not.toContain("Still down");
+
+    // Dismissing via Dismiss button prompts inline; Discard clears and restores focus to Launcher.
+    await act(async () => findButton("Send idea")?.click());
+    failSend(new Error("Still down"));
+    await settle();
+    act(() => findButton("Dismiss")?.click());
     expect(shadow()?.activeElement).toBe(findButton("Keep editing"));
     act(() => findButton("Discard")?.click());
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
@@ -1478,11 +1487,11 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       });
       act(() => findButton("Record")?.click());
 
-      // Displays 0:00 / 1:00 cap and Pause / Stop / Cancel controls
+      // Displays 0:00 / 1:00 cap and Pause / Discard / Stop controls
       expect(shadow()?.textContent).toContain("0:00");
       expect(shadow()?.textContent).toContain("/ 1:00");
       expect(findButton("Pause recording")).toBeTruthy();
-      expect(findButton("Cancel recording")).toBeTruthy();
+      expect(findButton("Discard recording")).toBeTruthy();
 
       act(() => {
         vi.advanceTimersByTime(2_000);
@@ -1504,8 +1513,8 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       });
       expect(shadow()?.textContent).toContain("0:03");
 
-      // Cancel discards recording and returns to idle Launcher
-      act(() => findButton("Cancel recording")?.click());
+      // Discard within 3s discards recording immediately and returns to idle Launcher
+      act(() => findButton("Discard recording")?.click());
       expect(findButton("Send feedback")).toBeTruthy();
     } finally {
       vi.useRealTimers();
@@ -1766,12 +1775,12 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
     act(() => findButton("Record")?.click());
 
-    // RecordOverlay is active with elapsed/cap clock and Cancel button
+    // RecordOverlay is active with elapsed/cap clock and Discard button
     expect(shadow()?.textContent).toContain("0:00 / 1:00");
-    const cancelBtn = must(findButton("Cancel recording"), "Cancel recording button");
+    const discardBtn = must(findButton("Discard recording"), "Discard recording button");
 
-    // Clicking Cancel discards immediately and returns to Launcher without "Finishing the recording"
-    act(() => cancelBtn.click());
+    // Clicking Discard cancels immediately and returns to Launcher without "Finishing the recording"
+    act(() => discardBtn.click());
     expect(shadow()?.textContent).not.toContain("Finishing the recording");
     expect(findButton("Send feedback")).toBeDefined();
   });
@@ -1842,7 +1851,7 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     expect(buttons()).toEqual(["Send feedback"]);
   });
 
-  it("names the confirmation and its warning for a screen reader", async () => {
+  it("renders inline discard confirmation inside the open composer and names it for a screen reader", async () => {
     act(() => {
       root.render(
         <TellfixProvider transport={transport}>
@@ -1852,13 +1861,17 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     });
     await openWidget();
     act(() => findButton("Suggest a feature")?.click());
-    act(() => typeInto(shadow()!.querySelector("textarea")!, "Offline mode"));
+    const textarea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => typeInto(textarea, "Offline mode"));
     act(() => findButton("Close")?.click());
+    // The composer stays open and visible with the inline strip inside it
+    expect(textarea.closest("[hidden]")).toBeNull();
     const dialog = shadow()?.querySelector('[role="alertdialog"]');
-    expect(dialog?.getAttribute("aria-modal")).toBe("true");
+    expect(dialog).not.toBeNull();
+    expect(dialog?.getAttribute("aria-modal")).toBeNull();
     const named = (attr: string) => shadow()?.getElementById(dialog?.getAttribute(attr) ?? "")?.textContent;
     expect(named("aria-labelledby")).toBe("Discard this draft?");
-    expect(named("aria-describedby")).toContain("will be lost");
+    expect(shadow()?.activeElement).toBe(findButton("Keep editing"));
   });
 
   it("prompts before discarding a dirty FeatureComposer and preserves input on Keep editing or Escape", async () => {

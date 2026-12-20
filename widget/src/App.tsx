@@ -502,11 +502,16 @@ export function App({
   }, [draftScope, reset]);
 
   // The form stays mounted, hidden, through the steps that come back to it
-  // (the feature request's markup, sending, a failed send, discard confirm)
-  // and while it is put away, so what the user typed or said is still there.
+  // (the feature request's markup, sending, a failed send, or custom-slot
+  // discard confirm) and while it is put away, so what the user typed or said
+  // is still there. Built-in forms stay visible and render the discard strip
+  // inline inside the panel.
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
-  const formHidden = step.name !== formStep || parked || confirmingDiscard;
+  const inlineConfirm =
+    (step.name === "composing" && !components.Composer) ||
+    (step.name === "requesting" && !components.FeatureComposer);
+  const formHidden = step.name !== formStep || parked || (confirmingDiscard && !inlineConfirm);
 
   const { onBeforeCommit } = useModalDialog({
     hostEl,
@@ -532,7 +537,9 @@ export function App({
       ? dropScreenshot
       : step.name === "marking" && step.fromComposing
         ? cancelEditMarkup
-        : requestDismiss;
+        : step.name === "error" && step.retry
+          ? retry
+          : requestDismiss;
 
   const dialogLabel = dialogLabelFor(step.name, kind);
 
@@ -642,6 +649,9 @@ export function App({
               onDirtyChange={setFormDirty}
               draftScope={draftScope}
               active={!parked}
+              confirmDiscard={confirmingDiscard && step.name === "composing"}
+              onKeepEditing={cancelDiscard}
+              onConfirmDiscard={confirmDiscard}
               caption={caption}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
@@ -666,6 +676,9 @@ export function App({
               onDirtyChange={setFormDirty}
               draftScope={draftScope}
               active={!parked}
+              confirmDiscard={confirmingDiscard && step.name === "requesting"}
+              onKeepEditing={cancelDiscard}
+              onConfirmDiscard={confirmDiscard}
               caption={caption}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
@@ -673,7 +686,7 @@ export function App({
           </div>
         </FormHiddenContext.Provider>
       )}
-      {confirmingDiscard && !parked && (
+      {confirmingDiscard && !parked && !inlineConfirm && (
         <DiscardConfirmPanel position={corner} onKeep={cancelDiscard} onDiscard={confirmDiscard} />
       )}
       {/* One slot for every result, so "Sending…" turning into "Thanks" is
@@ -696,7 +709,7 @@ export function App({
           kind="error"
           message={step.message}
           position={corner}
-          onClose={requestDismiss}
+          onClose={components.Result ? requestDismiss : confirmDiscard}
           onRetry={step.retry ? retry : undefined}
         />
       ) : null}
