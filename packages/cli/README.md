@@ -76,6 +76,7 @@ anything but `localhost`.
 | `tellfix whoami` | Who is logged in, to which server; checks the token still works |
 | `tellfix project list` | The projects you can see, with how many reports each has |
 | `tellfix project view [<id or name>]` | One project: its key, team and allowed domains |
+| `tellfix project create <name>` | Create a new project and print its ID and key |
 | `tellfix issue list` | A project's reports, newest first |
 | `tellfix issue view <id>` | One report in full: text, page, browser, console errors, the steps the user took, and its files saved to disk |
 | `tellfix issue update <id>...` | Change status or priority, or close with a reason |

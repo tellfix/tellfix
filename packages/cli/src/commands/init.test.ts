@@ -33,11 +33,18 @@ const SHOP = project(P1, "Shop", "pk_shop");
 const BLOG = project(P2, "Blog", "pk_blog");
 
 function tellfix(projects: Project[]) {
+  const created: Project[] = [];
   return (call: Call): Answer => {
     if (call.headers.authorization !== "Bearer tfx_saved") return { status: 401, body: { error: "Unauthorized" } };
+    if (call.method === "POST" && call.path === "/api/projects") {
+      const body = call.body as { name: string };
+      const made = project(P1, body.name, `pk_${body.name.toLowerCase().replaceAll(/[^a-z0-9]/g, "")}`);
+      created.push(made);
+      return { status: 201, body: made };
+    }
     // The list leaves the key out, as it may: init fetches the project for it.
     if (call.path === "/api/projects") return { status: 200, body: projects.map((p) => ({ ...p, key: undefined })) };
-    const one = projects.find((p) => call.path === `/api/projects/${p.id}`);
+    const one = [...projects, ...created].find((p) => call.path === `/api/projects/${p.id}`);
     if (one) return { status: 200, body: one };
     return { status: 404, body: { error: "Not found" } };
   };
@@ -336,8 +343,75 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     expect(picked.disk.get(`${CWD}/index.html`)).toContain('data-project="pk_blog"');
 
     const unsure = app({ "index.html": "<body></body>" }, [SHOP, BLOG]);
+    unsure.interactive = true;
     expect(await run(["init", "--yes"], unsure)).toBe(EXIT.usage);
+    expect(unsure.asked).toEqual([]);
     expect(unsure.stderr[0]).toBe("error: Which project? This account has more than one");
+  });
+
+  it("creates a project inline at an interactive terminal when the account has none, defaulting to package.json name", async () => {
+    const io = app(
+      {
+        "package.json": pkg({ vite: "7.0.0" }, { name: "acme-shop" }),
+        "src/main.ts": 'import "./style.css";\n',
+      },
+      [],
+    );
+    io.interactive = true;
+    io.answers = ["", "", "y"];
+    expect(await run(["init"], io)).toBe(EXIT.ok);
+    expect(io.asked).toEqual(["Create one now? [Y/n] ", "Project name [acme-shop]: ", "Write this change? [y/N] "]);
+    expect(io.calls.some((call) => call.method === "POST" && call.path === "/api/projects")).toBe(true);
+    expect(io.calls.find((call) => call.method === "POST")?.body).toEqual({ name: "acme-shop" });
+    expect(io.disk.get(`${CWD}/src/main.ts`)).toContain('init({ projectKey: "pk_acmeshop" });');
+    expect(io.stderr).toContain(`Created project acme-shop (${P1}).`);
+  });
+
+  it("never prompts to create a project with --dry-run or --yes at a terminal", async () => {
+    for (const flag of ["--dry-run", "--yes"]) {
+      const io = app({ "index.html": "<body></body>" }, []);
+      io.interactive = true;
+      io.answers = ["y", "Shop"];
+      expect(await run(["init", flag], io)).toBe(EXIT.failure);
+      expect(io.asked).toEqual([]);
+      expect(io.calls.map((call) => call.method)).toEqual(["GET"]);
+      expect(io.stderr.at(-1)).toContain("tellfix project create");
+    }
+  });
+
+  it("defaults the inline project name to the folder name without package.json, and lets the user override it", async () => {
+    const io = app({ "index.html": "<body></body>" }, []);
+    io.interactive = true;
+    io.answers = ["y", "My Store", "y"];
+    expect(await run(["init"], io)).toBe(EXIT.ok);
+    expect(io.asked).toEqual(["Create one now? [Y/n] ", "Project name [shop]: ", "Write this change? [y/N] "]);
+    expect(io.calls.find((call) => call.method === "POST")?.body).toEqual({ name: "My Store" });
+    expect(io.disk.get(`${CWD}/index.html`)).toContain('data-project="pk_mystore"');
+  });
+
+  it("exits non-zero with project create hint and client.url when declining inline creation, non-interactive, or --json", async () => {
+    const declined = app({ "index.html": "<body></body>" }, [], "https://tellfix.example.com");
+    declined.interactive = true;
+    declined.answers = ["n"];
+    expect(await run(["init"], declined)).toBe(EXIT.failure);
+    expect(declined.stderr.at(-2)).toBe("error: This account has no projects yet");
+    expect(declined.stderr.at(-1)).toContain("tellfix project create <name>");
+    expect(declined.stderr.at(-1)).toContain("https://tellfix.example.com");
+
+    const nonInteractive = app({ "index.html": "<body></body>" }, [], "https://tellfix.example.com");
+    expect(await run(["init", "--yes"], nonInteractive)).toBe(EXIT.failure);
+    expect(nonInteractive.asked).toEqual([]);
+    expect(nonInteractive.stderr[0]).toBe("error: This account has no projects yet");
+    expect(nonInteractive.stderr[1]).toContain("tellfix project create <name>");
+    expect(nonInteractive.stderr[1]).toContain("https://tellfix.example.com");
+
+    const jsonMode = app({ "index.html": "<body></body>" }, []);
+    jsonMode.interactive = true;
+    expect(await run(["init", "--json", "--yes"], jsonMode)).toBe(EXIT.failure);
+    expect(jsonMode.asked).toEqual([]);
+    expect(jsonMode.stdout).toEqual([]);
+    expect(jsonMode.stderr[1]).toContain("tellfix project create <name>");
+    expect(jsonMode.stderr[1]).toContain("https://app.tellfix.app");
   });
 
   it("needs a login, and takes no arguments", async () => {
