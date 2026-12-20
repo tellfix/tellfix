@@ -17,6 +17,7 @@ import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { useModules } from "../lib/modules";
@@ -24,6 +25,7 @@ import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { DestinationDataProvider } from "../lib/use-destination-data";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
 type SettingsTab = "general" | "install" | "destinations" | "tools";
@@ -75,7 +77,7 @@ function ProjectName({
           {busy ? "Saving…" : "Save"}
         </Button>
       </form>
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -208,6 +210,7 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
 
 export function Settings() {
   const { project, projects, setProject, removeProject } = useProject();
+  usePageTitle(project ? `Settings · ${project.name}` : null);
   const { has } = useModules();
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");
@@ -404,7 +407,20 @@ export function Settings() {
             hint="Pick where your app runs, add Tellfix there, then check the connection below."
           >
             <div className="space-y-4">
-              <InstallSnippet projectKey={project.key} projectId={project.id} />
+              <InstallSnippet
+                projectKey={project.key}
+                projectId={project.id}
+                allowedOrigins={project.allowedOrigins}
+                manageDomainsAction={
+                  <button
+                    type="button"
+                    onClick={() => selectTab("general")}
+                    className="shrink-0 font-bold text-emphasis underline underline-offset-4 focus-ring"
+                  >
+                    Manage domains
+                  </button>
+                }
+              />
               <VerifyInstallPanel project={project} onProjectChange={setProject} />
             </div>
           </SettingsSection>

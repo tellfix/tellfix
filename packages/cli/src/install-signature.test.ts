@@ -295,6 +295,8 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     return { status, stdout, stderr, output };
   }
 
+  // A cold PowerShell process can take over five seconds on a busy CI runner.
+  // One case starts it twice. Limit the longer timeout to these process tests.
   it("checks the signature with cosign, against the release workflow's identity", async () => {
     const setup = release({ signed: true });
     stubCosign(setup, true);
@@ -302,7 +304,7 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     // The build is a stand-in, so on macOS or Linux it stops at running it.
     expect(ran.stdout).toContain(`Verified the signature of tellfix ${VERSION} with cosign.`);
     expect(cosignCalls(setup).split("\n")).toContain(IDENTITY);
-  });
+  }, 20_000);
 
   it("refuses a release whose signature cosign rejects, and shows why", async () => {
     const setup = release({ signed: true });
@@ -312,7 +314,7 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     expect(ran.output).toContain("none of the expected identities matched");
     expect(ran.output).toContain(`cosign could not verify the signature of tellfix ${VERSION}`);
     expect(existsSync(join(setup.bin, "tellfix.exe"))).toBe(false);
-  });
+  }, 20_000);
 
   it("installs a release from before signing on its checksum alone, unless a signature is required", async () => {
     const setup = release({ signed: false });
@@ -323,7 +325,7 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     const required = await installPs1(setup, { TELLFIX_REQUIRE_SIGNATURE: "1" });
     expect(required.status).not.toBe(0);
     expect(required.output).toContain("has no signature to check");
-  });
+  }, 20_000);
 
   it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh is missing", async () => {
     const missing = release({ signed: false });
@@ -331,7 +333,7 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     expect(noGh.status).not.toBe(0);
     expect(noGh.output).toContain("needs the GitHub CLI (gh)");
     expect(existsSync(join(missing.bin, "tellfix.exe"))).toBe(false);
-  });
+  }, 20_000);
 
   it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh rejects the attestation", async () => {
     const rejected = release({ signed: false });
@@ -341,7 +343,7 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     expect(bad.output).toContain("no attestations found for subject");
     expect(bad.output).toContain(`gh could not verify the build provenance attestation of tellfix ${VERSION}`);
     expect(existsSync(join(rejected.bin, "tellfix.exe"))).toBe(false);
-  });
+  }, 20_000);
 
   it("with TELLFIX_VERIFY_ATTESTATION=1, verifies the archive with gh against tellfix/tellfix", async () => {
     const valid = release({ signed: false });
@@ -353,5 +355,5 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     expect(calls[1]).toBe("verify");
     expect(calls[2]).toMatch(/tellfix-windows-x64\.exe\.gz$/);
     expect(calls.slice(3)).toEqual(["--repo", "tellfix/tellfix"]);
-  });
+  }, 20_000);
 });

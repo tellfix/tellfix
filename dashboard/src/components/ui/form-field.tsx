@@ -1,6 +1,7 @@
 import { useId, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { StatusBanner } from "./status-banner";
 
 export interface FormFieldControlProps {
   id: string;
@@ -81,9 +82,9 @@ export function FormField({
         </p>
       )}
       {hasError && (
-        <p id={errorId} role="alert" className={cn("mt-2 text-xs text-error", errorClassName)}>
+        <StatusBanner id={errorId} className={cn("mt-2 text-xs", errorClassName)}>
           {error}
-        </p>
+        </StatusBanner>
       )}
     </div>
   );

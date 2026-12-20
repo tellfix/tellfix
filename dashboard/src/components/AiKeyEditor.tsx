@@ -2,6 +2,7 @@ import { useState } from "react";
 import { KeyRound } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 
 /** The project's own OpenAI key, which lets duplicate detection compare what
  *  reports mean. Write-only: once saved, only that there is one shows. */
@@ -83,7 +84,7 @@ export function AiKeyEditor({
           </button>
         </form>
       )}
-      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

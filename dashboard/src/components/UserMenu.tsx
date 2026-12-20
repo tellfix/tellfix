@@ -47,10 +47,12 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
   const initial = userInitial(user?.name, user?.email);
   const { has } = useModules();
 
+  const hasVisibleName = !compact && Boolean(name);
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
-        aria-label="Account menu"
+        aria-label={hasVisibleName ? undefined : "Account menu"}
         className={
           compact
             ? "grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-interactive focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
@@ -66,8 +68,9 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm text-emphasis">{name}</span>
               {user?.email && user.name && <span className="block truncate text-xs text-muted">{user.email}</span>}
+              {hasVisibleName && <span className="sr-only"> (Account menu)</span>}
             </span>
-            <EllipsisVertical className="h-4 w-4 shrink-0 text-muted" />
+            <EllipsisVertical aria-hidden className="h-4 w-4 shrink-0 text-muted" />
           </>
         )}
       </DropdownMenuTrigger>

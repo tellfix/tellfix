@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Mic, Pause, Play, Square, Trash2, X } from "./icons.tsx";
+import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { startAudioRecording, type AudioRecorder } from "@tellfix/core";
 import { downsample, peakLevel, sampleLevels } from "../lib/multiband.ts";
 import { useMultibandVolume } from "../lib/use-multiband.ts";
@@ -308,9 +309,16 @@ export function VoiceNote({
   useEffect(() => {
     onPhaseRef.current = onPhaseChange;
   }, [onPhaseChange]);
+  const { announce } = useLiveAnnouncer();
+
   useEffect(() => {
     onPhaseRef.current?.(shown);
   }, [shown]);
+
+  useEffect(
+    () => (shown === "requesting" ? announce("Waiting for the microphone...", "polite") : undefined),
+    [shown, announce],
+  );
 
   const recorded = shown === "recorded";
   const live = shown === "recording" || shown === "stopping";

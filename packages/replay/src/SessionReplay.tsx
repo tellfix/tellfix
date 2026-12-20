@@ -475,7 +475,7 @@ export function SessionReplay({
   return (
     <>
       {error && (
-        <div role="alert" className="bb-replay__error">
+        <div role="alert" aria-live="assertive" className="bb-replay__error">
           <p className="bb-replay__error-text">{error}</p>
           {retryable && (
             <button type="button" className="bb-replay__retry" onClick={() => setAttempt((n) => n + 1)}>

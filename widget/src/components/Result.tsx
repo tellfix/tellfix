@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CompactActionButton } from "./Buttons.tsx";
 import { Check, X } from "./icons.tsx";
+import { DiscardStrip } from "./DiscardStrip.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 
 const SUCCESS_DISMISS_MS = 3000;
@@ -39,12 +40,30 @@ export function Result({
   onClose,
   onRetry,
 }: ResultProps) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const tryAgainRef = useRef<HTMLButtonElement>(null);
+  const wasConfirmingRef = useRef(false);
+  const confirming = kind === "error" && !!onRetry && confirmDiscard;
+
   // success is a confirmation, not a decision - dismiss itself. Errors stay.
   useEffect(() => {
     if (kind !== "success" || !onClose) return;
     const t = setTimeout(onClose, SUCCESS_DISMISS_MS);
     return () => clearTimeout(t);
   }, [kind, onClose]);
+
+  useLayoutEffect(() => {
+    if (wasConfirmingRef.current && !confirming) {
+      tryAgainRef.current?.focus();
+    }
+    wasConfirmingRef.current = confirming;
+  }, [confirming]);
+
+  const handleDismiss = () => {
+    if (onRetry) setConfirmDiscard(true);
+    else onClose?.();
+  };
+
   return (
     <div
       tabIndex={-1}
@@ -79,16 +98,28 @@ export function Result({
             <X className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? "Something went wrong"}</span>
           </p>
-          <div className="mt-3 flex gap-3">
-            {onRetry && (
-              <CompactActionButton onClick={onRetry} className="text-emphasis hover:text-default">
-                Try again
+          {confirming ? (
+            <DiscardStrip
+              message="Discard this draft?"
+              onKeep={() => setConfirmDiscard(false)}
+              onDiscard={() => {
+                setConfirmDiscard(false);
+                onClose?.();
+              }}
+              className="mt-3"
+            />
+          ) : (
+            <div className="mt-3 flex gap-3">
+              {onRetry && (
+                <CompactActionButton ref={tryAgainRef} onClick={onRetry} className="text-emphasis hover:text-default">
+                  Try again
+                </CompactActionButton>
+              )}
+              <CompactActionButton onClick={handleDismiss} className="text-muted hover:text-emphasis">
+                Dismiss
               </CompactActionButton>
-            )}
-            <CompactActionButton onClick={onClose} className="text-muted hover:text-emphasis">
-              Dismiss
-            </CompactActionButton>
-          </div>
+            </div>
+          )}
         </div>
       )}
     </div>

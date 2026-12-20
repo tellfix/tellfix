@@ -10,6 +10,7 @@ import { createAppRouter, preloadPages } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { initAnalytics, trackPageview } from "./lib/analytics";
 import { movedTo } from "./lib/moved-host";
+import { LiveAnnouncerProvider } from "./components/ui/live-announcer";
 import { TooltipProvider } from "./components/ui/tooltip";
 
 const moved = movedTo(window.location);
@@ -42,9 +43,11 @@ if (moved) {
     <StrictMode>
       <ErrorBoundary>
         <SessionProvider>
-          <TooltipProvider>
-            <RouterProvider router={router} />
-          </TooltipProvider>
+          <LiveAnnouncerProvider>
+            <TooltipProvider>
+              <RouterProvider router={router} />
+            </TooltipProvider>
+          </LiveAnnouncerProvider>
           {/* One for the app, at the root so a toast outlives the screen that raised
               it. Dark like the page (Sonner doesn't follow it), on our surfaces,
               a raised panel with no border. */}

@@ -42,6 +42,7 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
+import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-group";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
@@ -81,6 +82,7 @@ import {
 } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
@@ -120,7 +122,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
 }
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
+  return <h2 className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</h2>;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -273,14 +275,14 @@ const ReportRow = memo(function ReportRow({
         {triage && (
           <Tip label={statusLabel(issue.status)}>
             <span className="flex">
-              <StatusDot status={issue.status} />
+              <StatusDot status={issue.status} srLabel />
             </span>
           </Tip>
         )}
         {triage && issue.priority !== "none" && (
           <Tip label={`${priorityLabel(issue.priority)} priority`}>
             <span className="flex">
-              <PriorityIcon priority={issue.priority} />
+              <PriorityIcon priority={issue.priority} srLabel />
             </span>
           </Tip>
         )}
@@ -652,6 +654,7 @@ function removeFromPages(
 
 export function Reports() {
   const { project, projects, setProject } = useProject();
+  usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
@@ -1480,6 +1483,7 @@ export function Reports() {
   // All view with nothing anywhere: no snippet (it's per-project).
   const isAllProjectsEmpty =
     !project &&
+    !tabCounts?.all &&
     !query.trim() &&
     !debouncedQuery &&
     hiddenProjects.size === 0 &&
@@ -1503,6 +1507,7 @@ export function Reports() {
   const singleProjectCount = project ? projectReportCount(project) : undefined;
   const isProjectEmpty =
     Boolean(project) &&
+    !tabCounts?.all &&
     !query.trim() &&
     !debouncedQuery &&
     issues !== null &&
@@ -1510,6 +1515,30 @@ export function Reports() {
     (singleProjectCount === 0 || (singleProjectCount === undefined && activeTab === "all"));
 
   if (isProjectEmpty && project) {
+    const handleSampleCreated = (created: Issue) => {
+      setCounts((prev) => {
+        const byStatus = prev?.byProject[project.id];
+        if (!prev || !byStatus) return prev;
+        const status = created.status;
+        return {
+          ...prev,
+          byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
+        };
+      });
+      setResult((prev) => {
+        if (!prev || prev.scope !== scope) return prev;
+        const existing = prev.pages[project.id];
+        const page: ProjectPage = existing
+          ? {
+              ...existing,
+              issues: [created, ...existing.issues],
+              total: existing.total === null ? null : existing.total + 1,
+            }
+          : firstPage({ issues: [created], next: null, total: 1 });
+        return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
+      });
+    };
+
     return (
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
@@ -1522,36 +1551,31 @@ export function Reports() {
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
             <div className="flex flex-col gap-6 lg:col-span-7">
-              <InstallSnippet projectKey={project.key} projectId={project.id} />
-              <VerifyInstallPanel project={project} onProjectChange={setProject} showSettingsLink />
+              <InstallSnippet
+                projectKey={project.key}
+                projectId={project.id}
+                allowedOrigins={project.allowedOrigins}
+                manageDomainsAction={
+                  <Link
+                    to={`/projects/${project.id}/settings?tab=general`}
+                    className="shrink-0 font-bold text-emphasis underline underline-offset-4"
+                  >
+                    Manage domains
+                  </Link>
+                }
+              />
+              <VerifyInstallPanel
+                project={project}
+                onProjectChange={setProject}
+                showSampleAction={false}
+                showSettingsLink
+              />
             </div>
             <div className="lg:col-span-5">
               <PreviewCapturePanel
                 projectId={project.id}
                 projectName={project.name}
-                onSampleCreated={(created) => {
-                  setCounts((prev) => {
-                    const byStatus = prev?.byProject[project.id];
-                    if (!prev || !byStatus) return prev;
-                    const status = created.status;
-                    return {
-                      ...prev,
-                      byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
-                    };
-                  });
-                  setResult((prev) => {
-                    if (!prev || prev.scope !== scope) return prev;
-                    const existing = prev.pages[project.id];
-                    const page: ProjectPage = existing
-                      ? {
-                          ...existing,
-                          issues: [created, ...existing.issues],
-                          total: existing.total === null ? null : existing.total + 1,
-                        }
-                      : firstPage({ issues: [created], next: null, total: 1 });
-                    return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
-                  });
-                }}
+                onSampleCreated={handleSampleCreated}
               />
             </div>
           </div>
@@ -1848,28 +1872,28 @@ export function Reports() {
 
         {triageOn && (tabCounts ? tabCounts.all > 0 : countsFailed) && (
           <div className="mt-5 flex flex-wrap items-center gap-1">
-            {TRIAGE_TABS.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                aria-pressed={activeTab === t.key}
-                className={cn(
-                  "border-b-2 px-3 py-2 text-sm",
-                  activeTab === t.key
-                    ? "border-current text-emphasis"
-                    : "border-transparent text-muted hover:text-emphasis",
-                )}
-              >
-                {tabCounts ? (
-                  <>
-                    {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
-                  </>
-                ) : (
-                  t.label
-                )}
-              </button>
-            ))}
+            <FilterToggleGroup
+              aria-label="Filter reports by status"
+              value={activeTab}
+              onValueChange={setTab}
+              className="gap-1"
+            >
+              {TRIAGE_TABS.map((t) => (
+                <FilterToggleItem
+                  key={t.key}
+                  value={t.key}
+                  className="rounded-none border-b-2 border-transparent px-3 py-2 text-sm text-muted hover:text-emphasis data-[state=on]:border-current data-[state=on]:bg-transparent data-[state=on]:text-emphasis"
+                >
+                  {tabCounts ? (
+                    <>
+                      {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
+                    </>
+                  ) : (
+                    t.label
+                  )}
+                </FilterToggleItem>
+              ))}
+            </FilterToggleGroup>
             <div className="ml-auto flex flex-wrap items-center gap-2 pb-1">
               {collaborationOn && project && members.length > 0 && (
                 <Select
