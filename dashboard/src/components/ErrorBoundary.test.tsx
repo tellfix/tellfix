@@ -103,6 +103,7 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     expect(retry).toBeDefined();
     expect(reload).toBeDefined();
 
+    expect(host.querySelectorAll('a[href="/"]')).toHaveLength(1);
     const homeLink = host.querySelector<HTMLAnchorElement>('a[href="/"]');
     expect(homeLink?.textContent?.trim()).toBe("Go to projects");
     const supportLink = host.querySelector<HTMLAnchorElement>('a[href="https://tellfix.app/support"]');
@@ -260,6 +261,25 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     expect(router.state.location.state).toEqual({ queue });
   });
 
+  it("hides the support link when VITE_SUPPORT_URL is unset while keeping the home link", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockSupportUrl = null;
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId", element: <Crasher shouldThrow />, errorElement: <RouteErrorFallback /> }],
+      { initialEntries: ["/projects/p1"] },
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => {
+      root.render(<RouterProvider router={router} />);
+    });
+
+    expect(host.querySelector('a[href="/"]')?.textContent?.trim()).toBe("Go to projects");
+    expect(host.querySelector('a[target="_blank"]')).toBeNull();
+  });
+
   it("navigates to projects when Go to projects is clicked in RouteErrorFallback", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const router = createMemoryRouter(
@@ -282,34 +302,40 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     });
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Render boom");
-    const projectsLink = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Go to projects");
-    expect(projectsLink?.getAttribute("href")).toBe("/");
+    const projectsLinks = host.querySelectorAll<HTMLAnchorElement>('a[href="/"]');
+    expect(projectsLinks).toHaveLength(1);
+    expect(projectsLinks[0]?.textContent?.trim()).toBe("Go to projects");
 
     await act(async () => {
-      projectsLink?.click();
+      projectsLinks[0]?.click();
     });
 
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Projects home");
   });
 
-  it("hides the support link when VITE_SUPPORT_URL is unset while keeping the home link", async () => {
+  it("offers a single way home when a chunk still fails after reloading", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    mockSupportUrl = null;
+    function ChunkFailure(): never {
+      throw new Error("Failed to fetch dynamically imported module");
+    }
     const router = createMemoryRouter(
-      [{ path: "/projects/:projectId", element: <Crasher shouldThrow />, errorElement: <RouteErrorFallback /> }],
+      [{ path: "/projects/:projectId", element: <ChunkFailure />, errorElement: <RouteErrorFallback /> }],
       { initialEntries: ["/projects/p1"] },
     );
-
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
     roots.push(root);
-
-    await act(async () => {
-      root.render(<RouterProvider router={router} />);
-    });
-
-    expect(host.querySelector('a[href="/"]')?.textContent?.trim()).toBe("Go to projects");
-    expect(host.querySelector('a[target="_blank"]')).toBeNull();
+    sessionStorage.setItem("tellfix:chunk-reload", String(Date.now()));
+    try {
+      await act(async () => {
+        root.render(<RouterProvider router={router} />);
+      });
+      const links = host.querySelectorAll('a[href="/"]');
+      expect(links).toHaveLength(1);
+      expect(links[0]?.textContent?.trim()).toBe("Go to projects");
+    } finally {
+      sessionStorage.removeItem("tellfix:chunk-reload");
+    }
   });
 });
