@@ -644,6 +644,8 @@ export interface TriageStore {
   /** Applies one triage patch to every listed issue as `planTriageWrite`
    *  decides, atomically: the issues and their activity events are all
    *  written, or (when the patch is rejected for any of them) none are.
+   *  When assigning, check membership in the same transaction and throw
+   *  InvalidAssigneeError if any target team no longer includes the user.
    *  Returns the issues that exist, after the change. */
   apply(ids: readonly string[], patch: IssueTriagePatch, actorId: string | null): Promise<IssueRecord[]>;
   /** Oldest first. */

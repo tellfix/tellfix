@@ -743,6 +743,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     }
     forgetIssue(id);
     forgetIssueLists();
+    // The deletion still invalidates caches if the user has already left.
+    if (!mounted.current) return;
     setConfirmDelete(false);
     setDeleting(false);
     toast("Report deleted");

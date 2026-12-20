@@ -1,6 +1,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { MemoryRouter, Outlet, Route, Routes, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
 
@@ -517,6 +517,15 @@ describe("IssueDetailPane page link", () => {
 });
 
 describe("IssueDetailPane permanent delete and triage gating", () => {
+  function Back() {
+    const navigate = useNavigate();
+    return (
+      <button type="button" onClick={() => void navigate(-1)}>
+        Browser back
+      </button>
+    );
+  }
+
   function renderWithRole(
     issueId: string,
     opts: { role?: "owner" | "admin" | "member"; modules?: typeof ALL_TEST_MODULES } = {},
@@ -533,8 +542,10 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       root.render(
         <ModulesContext.Provider value={opts.modules ?? ALL_TEST_MODULES}>
           <TooltipProvider>
-            <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+            <MemoryRouter initialEntries={["/previous", `/projects/p1/issues/${issueId}`]}>
+              <Back />
               <Routes>
+                <Route path="/previous" element={<div>Previous page</div>} />
                 <Route element={<Outlet context={outlet} />}>
                   <Route path="/projects/:projectId" element={<div data-testid="project-inbox">Inbox</div>} />
                   <Route
@@ -595,6 +606,90 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
 
     expect(del).toHaveBeenCalledWith(id);
     expect(host.querySelector('[data-testid="project-inbox"]')).not.toBeNull();
+  });
+
+  it("invalidates the deleted report without navigating away after Back", async () => {
+    const id = "iss_del_after_back";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const del = vi.spyOn(api, "deleteIssue").mockImplementation(async () => {
+      await pending;
+      return { ok: true, deleted: 1 };
+    });
+    prefetchIssue(id);
+    await flush();
+    const host = renderWithRole(id);
+    await flush();
+    expect(cachedIssue(id)?.id).toBe(id);
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Delete report"]')?.click());
+    const button = (label: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+    act(() => button("Delete permanently")?.click());
+    expect(del).toHaveBeenCalledWith(id);
+    act(() => button("Browser back")?.click());
+    await flush();
+    expect(host.textContent).toContain("Previous page");
+    finish();
+    await flush();
+    expect(cachedIssue(id)).toBeUndefined();
+    expect(host.textContent).toContain("Previous page");
+  });
+
+  it("posts the first internal comment inline and keeps Activity in chronological order", async () => {
+    const id = "iss_internal_note";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([
+      { id: "e2", issueId: id, kind: "priority", from: "medium", to: "high", createdAt: "2026-07-01T03:00:00.000Z" },
+      { id: "e1", issueId: id, kind: "status", from: "new", to: "open", createdAt: "2026-07-01T01:00:00.000Z" },
+    ]);
+    const body = "Reproduced on staging";
+    const post = vi.spyOn(api, "createIssueComment").mockResolvedValue({
+      id: "c1",
+      issueId: id,
+      author: { id: "u1", name: "Alex Rivera" },
+      body,
+      mentionedUserIds: [],
+      createdAt: "2026-07-01T02:00:00.000Z",
+      updatedAt: "2026-07-01T02:00:00.000Z",
+    });
+    const host = renderWithRole(id, { role: "member" });
+    await flush();
+    const panel = host.querySelector('section[aria-label="Discussion and activity"]')!;
+    const selected = () => panel.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+    expect(selected()).toBe("Activity 3");
+    const note = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="New comment"]')!;
+    expect(note.form?.textContent).toContain("Internal only");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(note, body);
+      note.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => note.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
+    await flush();
+    expect(post).toHaveBeenCalledWith(id, { body, mentionedUserIds: undefined });
+    expect(selected()).toBe("Activity 4");
+    expect(note.value).toBe("");
+    const items = [...panel.querySelectorAll('ol[aria-label="Report activity"] > li')].map((item) => item.textContent);
+    expect(items).toHaveLength(4);
+    expect(items[0]).toContain("Reported");
+    expect(items[1]).toContain("changed status");
+    expect(items[2]).toContain("Internal only · Alex Rivera");
+    expect(items[2]).toContain(body);
+    expect(items[3]).toContain("changed priority");
   });
 
   it("hides the Delete button for non-admin team members", async () => {

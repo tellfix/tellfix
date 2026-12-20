@@ -1139,6 +1139,12 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     expect(await store.teams.removeMember(team.id, member.id, owner.id)).toBe("done");
     expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
     expect((await store.issues.get(otherIssue.id))?.assigneeId).toBe(member.id);
+    // A bulk write validated before removal must fail atomically after it.
+    await expect(
+      store.triage.apply([otherIssue.id, teamIssue.id], { assigneeId: member.id, priority: "high" }, owner.id),
+    ).rejects.toThrow("Assignee must be a member");
+    expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
+    expect((await store.issues.get(otherIssue.id))?.priority).toBe("none");
   });
 }
 

@@ -39,7 +39,7 @@ import {
 } from "../db/schema/index.ts";
 import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
-import { planTriageWrite } from "./issue-triage.ts";
+import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
 import { isUniqueViolation, TagConflictError } from "./tag-conflict.ts";
 import { leavesNoOwner, mayManage } from "./team-rules.ts";
@@ -557,14 +557,37 @@ export function createPostgresStore(db: DB): FullStore {
       async apply(ids, patch, actorId) {
         if (ids.length === 0) return [];
         return db.transaction(async (tx) => {
+          // Removal deletes the membership before clearing assignments. Lock
+          // in the same order, so a concurrent removal either wins here or
+          // clears our assignment after this transaction commits.
+          const assignee = patch.assigneeId;
+          const targets = [...new Set(ids)];
+          const assignable =
+            typeof assignee === "string"
+              ? await tx
+                  .select({ id: issues.id })
+                  .from(issues)
+                  .innerJoin(projects, eq(projects.id, issues.projectId))
+                  .innerJoin(
+                    teamMembers,
+                    and(eq(teamMembers.teamId, projects.teamId), eq(teamMembers.userId, assignee)),
+                  )
+                  .where(inArray(issues.id, targets))
+                  .orderBy(asc(teamMembers.teamId))
+                  .for("key share", { of: teamMembers })
+              : null;
           // Locked, in id order so two bulk edits can't deadlock, and so two
           // people triaging at once log a true from → to.
           const rows = await tx
             .select()
             .from(issues)
-            .where(inArray(issues.id, [...new Set(ids)]))
+            .where(inArray(issues.id, targets))
             .orderBy(asc(issues.id))
             .for("update");
+          if (assignable) {
+            const allowed = new Set(assignable.map((row) => row.id));
+            if (rows.some((row) => !allowed.has(row.id))) throw new InvalidAssigneeError();
+          }
           const now = new Date();
           const writes: Array<{
             current: (typeof rows)[number];

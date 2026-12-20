@@ -1,5 +1,5 @@
 import type { CreatedInvite, Project, ReceivedInvite, Team, TeamInvite, TeamMember } from "@tellfix/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { signInAllowed } from "../src/auth/allowed.ts";
@@ -283,6 +283,32 @@ describe("members and roles", () => {
     const res = await as(admin, `/api/teams/${teamId}`, rename);
     expect(res.status).toBe(200);
     expect(((await res.json()) as Team).name).toBe("Acme");
+  });
+
+  it.each(["single", "bulk"])("rejects a %s assignment when the member leaves after validation", async (mode) => {
+    const { admin, member, project, teamId } = await team();
+    const issue = await makeIssue(project.id);
+    const store = getStore();
+    const write = store.triage.apply.bind(store.triage);
+    const spy = vi.spyOn(store.triage, "apply").mockImplementationOnce(async (...args) => {
+      expect(await store.teams.removeMember(teamId, member.id, admin.id)).toBe("done");
+      return write(...args);
+    });
+    try {
+      const patch = { assigneeId: member.id, priority: "high" };
+      const single = mode === "single";
+      const result = await as(admin, single ? `/api/issues/${issue.id}` : "/api/issues", {
+        method: "PATCH",
+        ...json(single ? patch : { ids: [issue.id], patch }),
+      });
+      expect(spy).toHaveBeenCalledOnce();
+      expect(result.status).toBe(400);
+      expect(await result.json()).toMatchObject({ error: "Assignee must be a member of the project's team" });
+      expect(await store.issues.get(issue.id)).toMatchObject({ assigneeId: null, priority: "none" });
+      expect(await store.triage.listEvents(issue.id)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("clears a removed member's issue assignments in that team without deleting issues", async () => {

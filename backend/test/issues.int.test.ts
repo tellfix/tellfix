@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { getStore } from "../src/store/index.ts";
@@ -355,6 +355,34 @@ describe("permanent issue deletion", () => {
     expect(ownerRes.status).toBe(200);
     expect(await ownerRes.json()).toEqual({ ok: true, deleted: 1 });
     expect(await getStore().issues.get(i2.id)).toBeNull();
+  });
+
+  it.each(["single", "bulk"])("removes a crop uploaded during %s deletion", async (mode) => {
+    const owner = await makeUser();
+    const project = await makeProject(owner.id);
+    const id = crypto.randomUUID();
+    const crop = `${project.id}/${id}/crop.png`;
+    await makeIssue(project.id, { id, screenshotKey: `${project.id}/${id}/screenshot.png` });
+    const { getStorage } = await import("../src/storage/index.ts");
+    const storage = getStorage();
+    const { triage } = getStore();
+    const remove = triage.deleteIssues.bind(triage);
+    const spy = vi.spyOn(triage, "deleteIssues").mockImplementationOnce(async (ids) => {
+      // The original media list has already been read and deleted.
+      await storage.put(crop, new Uint8Array([1, 2, 3]), "image/png");
+      return remove(ids);
+    });
+    try {
+      const cookie = await authCookie(owner.id);
+      const res =
+        mode === "single" ? await del(`/api/issues/${id}`, cookie) : await del("/api/issues", cookie, { ids: [id] });
+      expect(res.status).toBe(200);
+      expect(spy).toHaveBeenCalledOnce();
+      expect(await getStore().issues.get(id)).toBeNull();
+      await expect(storage.read!(crop)).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("deletes all media files before removing the issue row and cascades events, comments, ingest keys, and duplicate links", async () => {
