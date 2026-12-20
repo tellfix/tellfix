@@ -1,6 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CommentOverlay } from "./CommentOverlay.tsx";
 import { Composer } from "./Composer.tsx";
 import { FeatureComposer } from "./FeatureComposer.tsx";
 import { readConfig } from "../lib/config.ts";
@@ -12,6 +13,7 @@ import {
   saveReporterEmail,
   saveReporterName,
 } from "../lib/email.ts";
+import { PANEL_MAX_HEIGHT } from "../lib/position.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,26 +95,67 @@ describe("Composer email and name capture", () => {
     expect(host.querySelector('input[autocomplete="name"]')).toBeNull();
   });
 
-  it("blocks submission until a valid email is entered when emailMode is required", () => {
+  it("labels required and optional email fields clearly and validates on blur", () => {
+    const reqHost = mount(
+      <Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} emailMode="required" />,
+    );
+    const reqLabel = reqHost.querySelector("label");
+    expect(reqLabel?.textContent).toBe("Your email (required)");
+    const reqInput = reqHost.querySelector<HTMLInputElement>('input[type="email"]');
+    expect(reqInput).not.toBeNull();
+    act(() => {
+      reqInput?.focus();
+      reqInput?.blur();
+    });
+    expect(reqHost.querySelector('[role="alert"]')?.textContent).toBe("Email is required");
+
+    const optHost = mount(
+      <Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} emailMode="optional" />,
+    );
+    expect(optHost.querySelector("label")?.textContent).toBe("Your email (optional)");
+  });
+
+  it("validates required email on Send click and Cmd/Ctrl+Enter, focuses the input, and clears live once valid", () => {
     const onSubmit = vi.fn();
     const host = mount(
       <Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} emailMode="required" />,
     );
-    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
+    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"));
     expect(emailInput).not.toBeNull();
-    expect(sendBtn.disabled).toBe(true);
+    expect(sendBtn).toBeDefined();
+    if (!emailInput || !sendBtn) return;
 
-    setInputValue(emailInput, "invalid-email");
-    act(() => {
-      emailInput.focus();
-      emailInput.blur();
-    });
-    expect(sendBtn.disabled).toBe(true);
-    expect(host.textContent).toContain("Enter a valid email address");
+    const scrollSpy = vi.fn();
+    emailInput.scrollIntoView = scrollSpy;
 
-    setInputValue(emailInput, "alex@company.com");
+    // Send stays enabled for email validation; clicking reveals the error and focuses the email field.
     expect(sendBtn.disabled).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Email is required");
+    expect(emailInput.getAttribute("aria-invalid")).toBe("true");
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+    expect(document.activeElement).toBe(emailInput);
+
+    // Typing an invalid address updates the message live; Cmd/Ctrl+Enter re-focuses without submitting.
+    setInputValue(emailInput, "invalid-email");
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Enter a valid email address");
+    scrollSpy.mockClear();
+    act(() => {
+      sendBtn.focus();
+      sendBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+    expect(document.activeElement).toBe(emailInput);
+
+    // Correcting the address clears the alert immediately and allows submission.
+    setInputValue(emailInput, "alex@company.com");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(emailInput.getAttribute("aria-invalid")).toBeNull();
     act(() => sendBtn.click());
     expect(onSubmit).toHaveBeenCalledWith("", null, "alex@company.com");
   });
@@ -122,10 +165,13 @@ describe("Composer email and name capture", () => {
     const host = mount(
       <Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} emailMode="optional" showName />,
     );
-    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const nameInput = host.querySelector<HTMLInputElement>('input[autocomplete="name"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
+    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    const nameInput = host.querySelector<HTMLInputElement>('input[autocomplete="name"]');
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"));
+    expect(emailInput).not.toBeNull();
     expect(nameInput).not.toBeNull();
+    expect(sendBtn).toBeDefined();
+    if (!emailInput || !nameInput || !sendBtn) return;
 
     setInputValue(emailInput, "alex@company.com");
     setInputValue(nameInput, "  Alex Rivera ");
@@ -133,25 +179,33 @@ describe("Composer email and name capture", () => {
     expect(onSubmit).toHaveBeenCalledWith("", null, "alex@company.com", "Alex Rivera");
   });
 
-  it("allows empty email when optional, but blocks invalid non-empty email", () => {
+  it("allows empty email when optional, and validates invalid non-empty email on submit", () => {
     const onSubmit = vi.fn();
     const host = mount(
       <Composer position="bottom-right" onCancel={() => {}} onSubmit={onSubmit} emailMode="optional" />,
     );
-    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"))!;
+    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send"));
+    expect(emailInput).not.toBeNull();
+    expect(sendBtn).toBeDefined();
+    if (!emailInput || !sendBtn) return;
+
     expect(sendBtn.disabled).toBe(false);
 
     setInputValue(emailInput, "not-valid");
-    expect(sendBtn.disabled).toBe(true);
+    expect(sendBtn.disabled).toBe(false);
+    act(() => sendBtn.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Enter a valid email address");
+    expect(document.activeElement).toBe(emailInput);
 
     setInputValue(emailInput, "");
-    expect(sendBtn.disabled).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     act(() => sendBtn.click());
     expect(onSubmit).toHaveBeenCalledWith("", null);
   });
 
-  it("enforces required email and passes optional name in FeatureComposer", () => {
+  it("validates required email on submit and Cmd/Ctrl+Enter in FeatureComposer", () => {
     const onSubmit = vi.fn();
     const host = mount(
       <FeatureComposer
@@ -164,18 +218,145 @@ describe("Composer email and name capture", () => {
         showName
       />,
     );
-    const textarea = host.querySelector("textarea")!;
-    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
-    const nameInput = host.querySelector<HTMLInputElement>('input[autocomplete="name"]')!;
-    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send idea"))!;
+    const textarea = host.querySelector("textarea");
+    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    const nameInput = host.querySelector<HTMLInputElement>('input[autocomplete="name"]');
+    const sendBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Send idea"));
+    expect(textarea).not.toBeNull();
+    expect(emailInput).not.toBeNull();
+    expect(nameInput).not.toBeNull();
+    expect(sendBtn).toBeDefined();
+    if (!textarea || !emailInput || !nameInput || !sendBtn) return;
 
-    setInputValue(textarea, "Dark mode toggle");
+    const scrollSpy = vi.fn();
+    emailInput.scrollIntoView = scrollSpy;
+
+    // Disabled while content is empty.
     expect(sendBtn.disabled).toBe(true);
 
+    // Enabled once content is entered, even before email is filled.
+    setInputValue(textarea, "Dark mode toggle");
+    expect(sendBtn.disabled).toBe(false);
+
+    // Cmd/Ctrl+Enter reveals the required error and focuses the email field.
+    act(() => {
+      textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Email is required");
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+    expect(document.activeElement).toBe(emailInput);
+
+    // Fixing the email clears the error and submits with optional name.
     setInputValue(emailInput, "user@acme.io");
     setInputValue(nameInput, "Jordan");
-    expect(sendBtn.disabled).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     act(() => sendBtn.click());
     expect(onSubmit).toHaveBeenCalledWith("Dark mode toggle", null, undefined, "user@acme.io", "Jordan");
+  });
+
+  it("validates email on submit in CommentOverlay, keeps Send comment pinned below a scrollable body, and repositions on resize", () => {
+    let roCallback: ResizeObserverCallback | null = null;
+    const disconnectSpy = vi.fn();
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        disconnectSpy();
+      }
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    const prevHeight = window.innerHeight;
+    Object.defineProperty(window, "innerHeight", { value: 480, configurable: true });
+
+    const target = document.createElement("button");
+    target.textContent = "Upgrade to Team plan";
+    target.getBoundingClientRect = () =>
+      ({ left: 100, top: 200, width: 160, height: 36, right: 260, bottom: 236, x: 100, y: 200 }) as DOMRect;
+    document.body.appendChild(target);
+
+    const onSubmit = vi.fn();
+    try {
+      const host = mount(
+        <CommentOverlay
+          onPick={() => ({ element: 'button "Upgrade to Team plan"', quote: "Upgrade to Team plan" })}
+          onUnpick={() => {}}
+          onSubmit={onSubmit}
+          onCancel={() => {}}
+          emailMode="required"
+          showName
+        />,
+      );
+      host.setAttribute("data-tellfix-host", "");
+
+      act(() => target.click());
+
+      const dialog = host.querySelector<HTMLElement>('[role="dialog"]');
+      expect(dialog).not.toBeNull();
+      if (!dialog) return;
+
+      // Flex-column dialog capped to safe viewport height with a scrollable body and pinned footer.
+      expect(dialog.className).toContain("flex-col");
+      expect(dialog.className).toContain(PANEL_MAX_HEIGHT);
+      const scrollBody = dialog.querySelector<HTMLElement>(".overflow-y-auto.overscroll-contain");
+      expect(scrollBody).not.toBeNull();
+      expect(scrollBody?.className).toContain("min-h-0");
+      expect(scrollBody?.className).toContain("flex-1");
+
+      const textarea = dialog.querySelector("textarea");
+      const emailInput = dialog.querySelector<HTMLInputElement>('input[type="email"]');
+      const sendBtn = Array.from(dialog.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Send comment"),
+      );
+      expect(textarea).not.toBeNull();
+      expect(emailInput).not.toBeNull();
+      expect(sendBtn).toBeDefined();
+      if (!textarea || !emailInput || !sendBtn) return;
+
+      expect(sendBtn.className).toContain("shrink-0");
+      expect(sendBtn.disabled).toBe(true);
+
+      const scrollSpy = vi.fn();
+      emailInput.scrollIntoView = scrollSpy;
+
+      setInputValue(textarea, "Button wraps awkwardly on narrow screens");
+      expect(sendBtn.disabled).toBe(false);
+
+      // Clicking Send comment with an invalid email reveals the alert and focuses the email field.
+      setInputValue(emailInput, "alex@company");
+      act(() => sendBtn.click());
+      expect(onSubmit).not.toHaveBeenCalled();
+      expect(dialog.querySelector('[role="alert"]')?.textContent).toBe("Enter a valid email address");
+      expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+      expect(document.activeElement).toBe(emailInput);
+
+      // Simulate ResizeObserver firing after the error expands the popover height.
+      dialog.getBoundingClientRect = () =>
+        ({ left: 100, top: 244, width: 320, height: 420, right: 420, bottom: 664, x: 100, y: 244 }) as DOMRect;
+      act(() => {
+        roCallback?.([], {} as ResizeObserver);
+      });
+      // placePopover clamps top to viewport.height - height - 8 = 480 - 420 - 8 = 52px.
+      expect(dialog.style.top).toBe("52px");
+
+      // Correcting the email clears the error and submits cleanly.
+      setInputValue(emailInput, "alex@company.com");
+      expect(dialog.querySelector('[role="alert"]')).toBeNull();
+      act(() => {
+        textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+      });
+      expect(onSubmit).toHaveBeenCalledWith("Button wraps awkwardly on narrow screens", null, "alex@company.com");
+
+      act(() => roots.splice(0).forEach((r) => r.unmount()));
+      expect(disconnectSpy).toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "innerHeight", { value: prevHeight, configurable: true });
+      vi.unstubAllGlobals();
+      target.remove();
+    }
   });
 });

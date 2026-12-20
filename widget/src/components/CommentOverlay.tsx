@@ -3,7 +3,7 @@ import type { CommentTarget, PageComment } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
-import { isEmailReady } from "../lib/email.ts";
+import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
@@ -12,6 +12,7 @@ import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField, NameField } from "./EmailField.tsx";
+import { PANEL_MAX_HEIGHT } from "../lib/position.ts";
 import { useReporterContact } from "../lib/reporter-contact.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
@@ -362,13 +363,28 @@ function Popover({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const emailInputRef = useRef<HTMLInputElement>(null);
   const wasConfirmingRef = useRef(false);
-  // Measured once, before it paints: it opens afresh for every pick, and its
-  // size doesn't change while it is open.
+  const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  // Measured before paint and tracked via ResizeObserver so dynamic content
+  // (validation errors, DiscardStrip) keeps the popover inside viewport bounds.
   const [size, setSize] = useState({ width: 320, height: 240 });
   useLayoutEffect(() => {
-    const r = ref.current?.getBoundingClientRect();
-    if (r?.width && r.height) setSize({ width: r.width, height: r.height });
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      if (r.width && r.height) {
+        setSize((prev) =>
+          prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height },
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => {
     if (wasConfirmingRef.current && !confirmDropVoice) {
@@ -387,12 +403,17 @@ function Popover({
   useEffect(() => {
     onVoiceBusyChange(voiceBusy);
   }, [voiceBusy, onVoiceBusyChange]);
-  const ready = (!!text.trim() || !!audio) && !voiceBusy && isEmailReady(emailMode, email);
+  const ready = (!!text.trim() || !!audio) && !voiceBusy;
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
   const submit = () => {
     if (!ready) return;
+    if (!isEmailReady(emailMode, email)) {
+      setEmailSubmitAttempted(true);
+      focusInvalidEmail(emailInputRef.current);
+      return;
+    }
     if (confirmDropVoice) onKeepVoice();
     dropMicRequest();
     onSubmit();
@@ -428,10 +449,10 @@ function Popover({
         ref={ref}
         role="dialog"
         aria-labelledby={title}
-        className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
+        className={`fixed z-[2147483647] flex ${PANEL_MAX_HEIGHT} w-80 max-w-[calc(100%-1rem)] flex-col rounded-2xl bg-elevated p-4 shadow-3xl`}
         style={{ left, top }}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
             e.preventDefault();
             submit();
           }
@@ -442,7 +463,7 @@ function Popover({
           titleId={title}
           onClose={onBack}
           closeLabel="Pick something else"
-          className="mb-2"
+          className="mb-2 shrink-0"
         />
 
         {confirmDropVoice && (
@@ -453,43 +474,56 @@ function Popover({
             onKeep={onKeepVoice}
             onDiscard={onConfirmBack}
             dismissPriority={30}
-            className="mb-2"
+            className="mb-2 shrink-0"
           />
         )}
 
-        {comment.quote ? (
-          <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
-            &ldquo;{comment.quote}&rdquo;
-          </blockquote>
-        ) : (
-          visibleName(comment.element) && (
-            <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
-          )
-        )}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {comment.quote ? (
+            <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
+              &ldquo;{comment.quote}&rdquo;
+            </blockquote>
+          ) : (
+            visibleName(comment.element) && (
+              <p className="mb-2 text-xs text-muted [overflow-wrap:anywhere]">{visibleName(comment.element)}</p>
+            )
+          )}
 
-        <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-          <textarea
-            ref={textareaRef}
-            value={text}
-            maxLength={10000}
-            autoFocus
-            aria-label="Your comment"
-            onChange={(e) => onText(e.target.value)}
-            placeholder="What should change here?"
-            className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
-          />
-          {/* Saying it instead of typing it, or as well. */}
-          <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
+          <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
+            <textarea
+              ref={textareaRef}
+              value={text}
+              maxLength={10000}
+              autoFocus
+              aria-label="Your comment"
+              onChange={(e) => onText(e.target.value)}
+              placeholder="What should change here?"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
+            />
+            {/* Saying it instead of typing it, or as well. */}
+            <VoiceNote key={voiceKey} onChange={onAudio} onPhaseChange={setVoice} prompt="Or say it" />
+          </div>
+
+          {emailMode !== "off" && (
+            <EmailField
+              ref={emailInputRef}
+              mode={emailMode}
+              value={email}
+              onChange={onEmail}
+              showError={emailSubmitAttempted}
+            />
+          )}
+          {showName && <NameField value={name} onChange={onName} />}
         </div>
-
-        {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
-        {showName && <NameField value={name} onChange={onName} />}
 
         <button
           type="button"
+          onMouseDown={(e) => {
+            if (!isEmailReady(emailMode, email)) e.preventDefault();
+          }}
           onClick={submit}
           disabled={!ready}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
+          className="mt-3 flex w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
         >
           <Send className="h-4 w-4" /> Send comment
         </button>

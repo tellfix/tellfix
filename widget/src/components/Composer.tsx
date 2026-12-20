@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
@@ -9,7 +9,7 @@ import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
-import { isEmailReady } from "../lib/email.ts";
+import { focusInvalidEmail, isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
@@ -100,6 +100,8 @@ export function Composer({
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
+  const [emailSubmitAttempted, setEmailSubmitAttempted] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
@@ -170,13 +172,15 @@ export function Composer({
     if (showConfirm) keepEditing();
     if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
   };
-  const canSend =
-    !voiceBusy &&
-    (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
-    isEmailReady(emailMode, email);
+  const canSend = !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
 
   const submit = () => {
     if (!canSend) return;
+    if (!isEmailReady(emailMode, email)) {
+      setEmailSubmitAttempted(true);
+      focusInvalidEmail(emailInputRef.current);
+      return;
+    }
     if (showConfirm) keepEditing();
     dropMicRequest();
     const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
@@ -285,10 +289,21 @@ export function Composer({
         </CompactActionButton>
       )}
 
-      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+      {emailMode !== "off" && (
+        <EmailField
+          ref={emailInputRef}
+          mode={emailMode}
+          value={email}
+          onChange={setEmail}
+          showError={emailSubmitAttempted}
+        />
+      )}
       {showName && <NameField value={name} onChange={setName} />}
 
       <button
+        onMouseDown={(e) => {
+          if (!isEmailReady(emailMode, email)) e.preventDefault();
+        }}
         onClick={submit}
         disabled={!canSend}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
