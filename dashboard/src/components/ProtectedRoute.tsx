@@ -77,8 +77,8 @@ function WithModules() {
 
   if (!modules) return <PageLoading />;
   return (
-    <ModulesContext.Provider value={modules}>
+    <ModulesContext value={modules}>
       <Outlet />
-    </ModulesContext.Provider>
+    </ModulesContext>
   );
 }

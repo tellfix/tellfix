@@ -196,7 +196,7 @@ export function TellfixWidget({
   return createPortal(
     // a host's own launcher waits for the stylesheet, as it always has
     <Suspense fallback={ownLauncher ? null : idleLauncher}>
-      <ShortcutModeContext.Provider value={shortcutMode}>
+      <ShortcutModeContext value={shortcutMode}>
         <WidgetUi
           tellfix={tellfix}
           hostEl={host.element}
@@ -215,7 +215,7 @@ export function TellfixWidget({
           onFixedClose={clearFixed}
           draftScope={optInScope ?? "default"}
         />
-      </ShortcutModeContext.Provider>
+      </ShortcutModeContext>
     </Suspense>,
     host.container,
   );
