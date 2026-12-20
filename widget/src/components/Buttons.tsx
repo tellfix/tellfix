@@ -1,6 +1,6 @@
-import type { ComponentPropsWithoutRef } from "react";
+import type { ComponentProps } from "react";
 
-export type IconButtonProps = ComponentPropsWithoutRef<"button">;
+export type IconButtonProps = ComponentProps<"button">;
 
 /** Shared icon-only button enforcing a 24x24 CSS px minimum hit target
  *  (WCAG 2.2 SC 2.5.8 / Technique C42). */
@@ -16,7 +16,7 @@ export function IconButton({ type = "button", className, ...props }: IconButtonP
   );
 }
 
-export type CompactActionButtonProps = ComponentPropsWithoutRef<"button">;
+export type CompactActionButtonProps = ComponentProps<"button">;
 
 /** Shared compact text action button enforcing a 24x24 CSS px minimum hit
  *  target (WCAG 2.2 SC 2.5.8 / Technique C42). */

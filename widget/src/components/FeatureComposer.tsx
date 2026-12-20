@@ -3,6 +3,7 @@ import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
 import { Camera, ImageOff, Send } from "./icons.tsx";
+import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField } from "./EmailField.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
@@ -53,6 +54,12 @@ export interface FeatureComposerProps {
   /** False while the form is put away with its draft: a voice note being
    *  recorded stops and keeps its clip. */
   active?: boolean;
+  /** Controlled inline discard confirmation state when managed by App. */
+  confirmDiscard?: boolean;
+  /** Dismiss the controlled inline confirmation and keep editing. */
+  onKeepEditing?: () => void;
+  /** Confirm discarding the draft when managed by App. */
+  onConfirmDiscard?: () => void;
 }
 
 /** The feature-request form. Words lead, typed or spoken: an idea is told, not
@@ -72,6 +79,9 @@ export function FeatureComposer({
   onDirtyChange,
   draftScope,
   active = true,
+  confirmDiscard,
+  onKeepEditing,
+  onConfirmDiscard,
 }: FeatureComposerProps) {
   const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
@@ -95,21 +105,52 @@ export function FeatureComposer({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
+  const hasShot = !!screenshotUrl || !!capturePending;
+  const [localConfirm, setLocalConfirm] = useState(false);
+  const controlledConfirm = confirmDiscard !== undefined;
+  const standaloneDirty = dirty || hasShot;
+  const showConfirm = controlledConfirm ? confirmDiscard : localConfirm && standaloneDirty;
+
+  const requestClose = () => {
+    if (controlledConfirm) {
+      onCancel();
+      return;
+    }
+    if (standaloneDirty) setLocalConfirm(true);
+    else onCancel();
+  };
+
+  const keepEditing = () => {
+    if (controlledConfirm) onKeepEditing?.();
+    else setLocalConfirm(false);
+  };
+
+  const handleConfirmDiscard = () => {
+    if (controlledConfirm) {
+      (onConfirmDiscard ?? onCancel)();
+    } else {
+      setLocalConfirm(false);
+      onCancel();
+    }
+  };
+
   const handleTextChange = (next: string) => {
     setText(next);
+    if (showConfirm) keepEditing();
     if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text: next, importance });
   };
 
   const toggleImportance = (value: Importance) => {
     const next = importance === value ? undefined : value;
     setImportance(next);
+    if (showConfirm) keepEditing();
     if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "feature", text, importance: next });
   };
   const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
-  const hasShot = !!screenshotUrl || !!capturePending;
 
   const submit = () => {
     if (!canSend) return;
+    if (showConfirm) keepEditing();
     dropMicRequest();
     const trimmed = email.trim();
     if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
@@ -126,8 +167,11 @@ export function FeatureComposer({
         }
       }}
     >
-      <PanelHeader title="Suggest a feature" onClose={onCancel} />
+      <PanelHeader title="Suggest a feature" onClose={requestClose} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+      {showConfirm && (
+        <DiscardStrip message="Discard this draft?" onKeep={keepEditing} onDiscard={handleConfirmDiscard} />
+      )}
 
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
         <textarea

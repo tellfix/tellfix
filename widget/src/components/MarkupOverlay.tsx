@@ -20,6 +20,7 @@ import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool }
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
+import { DiscardStrip } from "./DiscardStrip.tsx";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 import { MarkupToolbar } from "./MarkupToolbar.tsx";
@@ -472,7 +473,6 @@ export function MarkupOverlay({
   return (
     <EnsureDismissLayerProvider>
       <MarkupDismissLayer onCancel={requestCancel} />
-      <ConfirmDismissLayer active={confirming} onDismiss={keepEditing} />
       <AnchorDismissLayer active={anchor !== null} onDismiss={cancelAnchor} />
       <div
         ref={surfaceRef}
@@ -640,33 +640,17 @@ export function MarkupOverlay({
           this screen. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
           {confirming ? (
-            <div
-              role="alertdialog"
-              aria-label="Discard your marks?"
-              onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-            >
-              <span className="text-sm text-default">Discard your marks?</span>
-              <button
-                type="button"
-                autoFocus
-                onClick={keepEditing}
-                className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
-              >
-                Keep editing
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setConfirmDiscard(false);
-                  setTyping(null);
-                  onCancel();
-                }}
-                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
-              >
-                Discard
-              </button>
-            </div>
+            <DiscardStrip
+              message="Discard your marks?"
+              onKeep={keepEditing}
+              onDiscard={() => {
+                setConfirmDiscard(false);
+                setTyping(null);
+                onCancel();
+              }}
+              dismissPriority={35}
+              className="pointer-events-auto shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
+            />
           ) : capturePending ? (
             // Static words, not a spinner: nothing in the widget moves.
             <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
@@ -735,13 +719,6 @@ export function MarkupOverlay({
 
 function MarkupDismissLayer({ onCancel }: { onCancel: () => void }) {
   useDismissLayer(true, onCancel, 10);
-  return null;
-}
-
-/** Above the canvas, the anchor and the text box: Escape at the question
- *  keeps editing. */
-function ConfirmDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: () => void }) {
-  useDismissLayer(active, onDismiss, 35);
   return null;
 }
 

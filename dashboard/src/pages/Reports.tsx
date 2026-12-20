@@ -1439,6 +1439,7 @@ export function Reports() {
   // All view with nothing anywhere: no snippet (it's per-project).
   const isAllProjectsEmpty =
     !project &&
+    !tabCounts?.all &&
     !query.trim() &&
     !debouncedQuery &&
     hiddenProjects.size === 0 &&
@@ -1462,6 +1463,7 @@ export function Reports() {
   const singleProjectCount = project ? projectReportCount(project) : undefined;
   const isProjectEmpty =
     Boolean(project) &&
+    !tabCounts?.all &&
     !query.trim() &&
     !debouncedQuery &&
     issues !== null &&
@@ -1469,6 +1471,30 @@ export function Reports() {
     (singleProjectCount === 0 || (singleProjectCount === undefined && activeTab === "all"));
 
   if (isProjectEmpty && project) {
+    const handleSampleCreated = (created: Issue) => {
+      setCounts((prev) => {
+        const byStatus = prev?.byProject[project.id];
+        if (!prev || !byStatus) return prev;
+        const status = created.status;
+        return {
+          ...prev,
+          byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
+        };
+      });
+      setResult((prev) => {
+        if (!prev || prev.scope !== scope) return prev;
+        const existing = prev.pages[project.id];
+        const page: ProjectPage = existing
+          ? {
+              ...existing,
+              issues: [created, ...existing.issues],
+              total: existing.total === null ? null : existing.total + 1,
+            }
+          : firstPage({ issues: [created], next: null, total: 1 });
+        return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
+      });
+    };
+
     return (
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
@@ -1481,36 +1507,31 @@ export function Reports() {
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
             <div className="flex flex-col gap-6 lg:col-span-7">
-              <InstallSnippet projectKey={project.key} projectId={project.id} />
-              <VerifyInstallPanel project={project} onProjectChange={setProject} showSettingsLink />
+              <InstallSnippet
+                projectKey={project.key}
+                projectId={project.id}
+                allowedOrigins={project.allowedOrigins}
+                manageDomainsAction={
+                  <Link
+                    to={`/projects/${project.id}/settings?tab=general`}
+                    className="shrink-0 font-bold text-emphasis underline underline-offset-4"
+                  >
+                    Manage domains
+                  </Link>
+                }
+              />
+              <VerifyInstallPanel
+                project={project}
+                onProjectChange={setProject}
+                showSampleAction={false}
+                showSettingsLink
+              />
             </div>
             <div className="lg:col-span-5">
               <PreviewCapturePanel
                 projectId={project.id}
                 projectName={project.name}
-                onSampleCreated={(created) => {
-                  setCounts((prev) => {
-                    const byStatus = prev?.byProject[project.id];
-                    if (!prev || !byStatus) return prev;
-                    const status = created.status;
-                    return {
-                      ...prev,
-                      byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
-                    };
-                  });
-                  setResult((prev) => {
-                    if (!prev || prev.scope !== scope) return prev;
-                    const existing = prev.pages[project.id];
-                    const page: ProjectPage = existing
-                      ? {
-                          ...existing,
-                          issues: [created, ...existing.issues],
-                          total: existing.total === null ? null : existing.total + 1,
-                        }
-                      : firstPage({ issues: [created], next: null, total: 1 });
-                    return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
-                  });
-                }}
+                onSampleCreated={handleSampleCreated}
               />
             </div>
           </div>

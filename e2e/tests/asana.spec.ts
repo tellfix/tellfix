@@ -30,7 +30,7 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
 
   await test.step("deny on Asana's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Asana", exact: true }).click();
     await dorothy.say("starts connecting Asana, then denies it on Asana's screen");
     await card.getByRole("button", { name: "Connect Asana" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix would like to access your Asana account" })).toBeVisible();
@@ -66,7 +66,6 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
     await dorothy.say("Asana has the webhook Tellfix added to the project");
     await expect(page.getByText("Webhooks: 1")).toBeVisible();
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -149,7 +148,6 @@ test("a report becomes an Asana task, and its status syncs both ways", async ({ 
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

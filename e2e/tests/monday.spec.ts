@@ -30,7 +30,7 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
 
   await test.step("decline on monday's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Monday.com", exact: true }).click();
     await mary.say("starts connecting Monday.com, then declines on monday's screen");
     await card.getByRole("button", { name: "Connect Monday.com" }).click();
     await expect(
@@ -71,7 +71,6 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await mary.say("monday has the webhook Tellfix added to the board");
     await expect(page.getByText("Webhooks: 1")).toBeVisible();
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -160,7 +159,6 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

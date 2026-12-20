@@ -1,11 +1,15 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { EARLY_SNIPPET_HASH, EARLY_TAG } from "../lib/snippet";
-import { InstallSnippet } from "./InstallSnippet";
+import { InstallSnippet, type InstallSnippetProps } from "./InstallSnippet";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView = () => {};
+});
 
 const roots: Root[] = [];
 afterEach(() => {
@@ -13,37 +17,124 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function mount(projectId?: string) {
+function mount(props: Partial<InstallSnippetProps> = {}) {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(InstallSnippet, { projectKey: "pk_abc123", projectId })));
+  act(() => root.render(createElement(InstallSnippet, { projectKey: "pk_abc123", ...props })));
   return host;
 }
 
+function chooseOption(host: HTMLElement, ariaLabel: string, optionLabel: string) {
+  const trigger = host.querySelector<HTMLButtonElement>(`button[role="combobox"][aria-label="${ariaLabel}"]`);
+  if (!trigger) throw new Error(`Missing combobox: ${ariaLabel}`);
+  act(() => void trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  const item = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === optionLabel);
+  if (!item) throw new Error(`Missing option: ${optionLabel}`);
+  act(() => void item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+}
+
+function selectTab(tab: HTMLButtonElement | undefined) {
+  if (!tab) throw new Error("Missing install tab");
+  act(() => {
+    tab.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true }));
+    tab.click();
+  });
+}
+
 describe("InstallSnippet", () => {
-  it("shows the project's tag first, open, with a tab per channel the self-hosted server can take", () => {
-    // Tests run against a local API: the hosted-only WordPress plugin is left out.
-    const host = mount("p-1");
+  it("renders all six shipped install tabs with HTML Script selected first", () => {
+    const host = mount({ projectId: "p-1" });
     const tabs = [...host.querySelectorAll('[role="tab"]')].map((el) => el.textContent);
-    expect(tabs).toEqual(["HTML", "CLI", "Shopify", "GTM"]);
+    expect(tabs).toEqual([
+      "HTML Script",
+      "React & Next.js",
+      "Vue, Svelte & Vite",
+      "CLI",
+      "CMS & Tag Managers",
+      "Browser Extension",
+    ]);
     const first = host.querySelector("code");
     expect(first?.textContent).toContain('data-project="pk_abc123"');
     expect(first?.closest("details")).toBeNull();
   });
 
-  it("switches to CLI and other channel tabs and hides early-errors outside HTML", () => {
-    const host = mount("p-1");
+  it("updates HTML data-* attributes and React/framework SDK props when widget options change", () => {
+    const host = mount({ projectId: "p-1" });
+
+    chooseOption(host, "Position", "Top left");
+    chooseOption(host, "Theme", "Light");
+    chooseOption(host, "Trigger mode", "Manual trigger");
+    chooseOption(host, "Console capture", "All console logs");
+
+    const checkboxes = [...host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    const [featureBox, networkBox] = checkboxes;
+    expect(featureBox).toBeDefined();
+    expect(networkBox).toBeDefined();
+
+    act(() => {
+      featureBox?.click();
+      networkBox?.click();
+    });
+
+    const htmlCode = host.querySelector("code")?.textContent ?? "";
+    expect(htmlCode).toContain('data-position="top-left"');
+    expect(htmlCode).toContain('data-theme="light"');
+    expect(htmlCode).toContain('data-mode="mount"');
+    expect(htmlCode).toContain('data-feature-requests="off"');
+    expect(htmlCode).toContain('data-network="off"');
+    expect(htmlCode).toContain('data-console="all"');
+
     const tab = (label: string) =>
       [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === label);
-    act(() => tab("CLI")?.click());
+
+    selectTab(tab("React & Next.js"));
+    const reactCode = host.querySelector("code")?.textContent ?? "";
+    expect(reactCode).toContain('position="top-left"');
+    expect(reactCode).toContain('theme="light"');
+    expect(reactCode).toContain('trigger="manual"');
+    expect(reactCode).toContain("featureRequests={false}");
+    expect(reactCode).toContain('trail={{ network: false, console: "all" }}');
+
+    selectTab(tab("Vue, Svelte & Vite"));
+    const frameworkCode = host.querySelector("code")?.textContent ?? "";
+    expect(frameworkCode).toContain('position: "top-left"');
+    expect(frameworkCode).toContain('theme: "light"');
+    expect(frameworkCode).toContain('trigger: "manual"');
+    expect(frameworkCode).toContain("featureRequests: false");
+    expect(frameworkCode).toContain('trail: { network: false, console: "all" }');
+  });
+
+  it("switches to CLI, CMS sub-providers, and Browser Extension tabs and hides early-errors outside HTML", () => {
+    const host = mount({ projectId: "p-1" });
+    const tab = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent === label);
+
+    selectTab(tab("CLI"));
     const cli = host.querySelector("code")?.textContent ?? "";
     expect(cli).toContain("npx -y @tellfix/cli login --url ");
     expect(cli).toContain("npx -y @tellfix/cli init --project p-1 --url ");
     expect(host.querySelector("details")).toBeNull();
 
-    act(() => tab("GTM")?.click());
+    selectTab(tab("CMS & Tag Managers"));
     expect(host.querySelector("code")?.textContent).toContain("project=pk_abc123");
+    const radio = (label: string) =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((b) => b.textContent === label);
+    act(() => radio("Segment")?.click());
+    expect(host.querySelector("code")?.textContent).toContain("Segment");
+
+    selectTab(tab("Browser Extension"));
+    expect(host.querySelector("code")?.textContent).toContain("browser extension");
+  });
+
+  it("shows allowed-domain prerequisites inline when allowedOrigins is provided", () => {
+    const restricted = mount({ allowedOrigins: ["https://app.acme.com"] });
+    expect(restricted.textContent).toContain("Allowed domains:");
+    expect(restricted.textContent).toContain("https://app.acme.com");
+
+    const open = mount({ allowedOrigins: [] });
+    expect(open.textContent).toContain("Allowed domains:");
+    expect(open.textContent).toContain("Any site can load the widget right now");
   });
 
   it("offers the early-errors snippet folded away, with the CSP hash that allows it", () => {
@@ -58,14 +149,14 @@ describe("InstallSnippet", () => {
   });
 
   it("links tabs to tabpanels with ARIA attributes, roving tabIndex, and arrow/Home/End navigation", async () => {
-    const host = mount("p-1");
+    const host = mount({ projectId: "p-1" });
     const tablist = host.querySelector('[role="tablist"]');
     expect(tablist?.getAttribute("aria-label")).toBe("Choose an install channel");
 
     const tabs = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
-    expect(tabs.length).toBe(4);
-    const [htmlTab, cliTab, shopifyTab, gtmTab] = tabs;
-    if (!htmlTab || !cliTab || !shopifyTab || !gtmTab) throw new Error("Expected 4 tabs");
+    expect(tabs.length).toBe(6);
+    const [htmlTab, reactTab, , , cmsTab, extensionTab] = tabs;
+    if (!htmlTab || !reactTab || !cmsTab || !extensionTab) throw new Error("Expected 6 tabs");
 
     // Active tab has aria-selected="true" and aria-controls matches active tabpanel id
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
@@ -87,23 +178,23 @@ describe("InstallSnippet", () => {
       await Promise.resolve();
     });
     expect(htmlTab.tabIndex).toBe(0);
-    expect(cliTab.tabIndex).toBe(-1);
+    expect(reactTab.tabIndex).toBe(-1);
 
     await press(htmlTab, "ArrowRight");
-    expect(document.activeElement).toBe(cliTab);
-    expect(cliTab.getAttribute("aria-selected")).toBe("true");
-    expect(cliTab.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(reactTab);
+    expect(reactTab.getAttribute("aria-selected")).toBe("true");
+    expect(reactTab.tabIndex).toBe(0);
     expect(htmlTab.tabIndex).toBe(-1);
 
-    await press(cliTab, "End");
-    expect(document.activeElement).toBe(gtmTab);
-    expect(gtmTab.getAttribute("aria-selected")).toBe("true");
+    await press(reactTab, "End");
+    expect(document.activeElement).toBe(extensionTab);
+    expect(extensionTab.getAttribute("aria-selected")).toBe("true");
 
-    await press(gtmTab, "ArrowLeft");
-    expect(document.activeElement).toBe(shopifyTab);
-    expect(shopifyTab.getAttribute("aria-selected")).toBe("true");
+    await press(extensionTab, "ArrowLeft");
+    expect(document.activeElement).toBe(cmsTab);
+    expect(cmsTab.getAttribute("aria-selected")).toBe("true");
 
-    await press(shopifyTab, "Home");
+    await press(cmsTab, "Home");
     expect(document.activeElement).toBe(htmlTab);
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
   });

@@ -253,6 +253,55 @@ describe("useDestinationData", () => {
     }
   });
 
+  it("supports an explicit value override on DestinationDataProvider without triggering an extra fetch", async () => {
+    const firstState = makeState("override-first");
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(firstState);
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const reload = vi.fn();
+    const retry = vi.fn();
+
+    let childValue: ReturnType<typeof useDestinationData> | undefined;
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() =>
+      root.render(
+        createElement(
+          DestinationDataProvider,
+          {
+            teamId: "team-1",
+            projectId: "proj-1",
+            value: {
+              data: { state: firstState, destinations: [] },
+              error: null,
+              reload,
+              retry,
+            },
+          },
+          createElement(DataHarness, {
+            teamId: "team-1",
+            projectId: "proj-1",
+            onValue: (v) => {
+              childValue = v;
+            },
+          }),
+        ),
+      ),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(getIntegrations).not.toHaveBeenCalled();
+    expect(listDestinations).not.toHaveBeenCalled();
+    expect(childValue?.data).toEqual({ state: firstState, destinations: [] });
+    expect(childValue?.error).toBeNull();
+    childValue?.reload();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it("cancels in-flight fetches and clears stale data and error when provider projectId changes", async () => {
     const firstProj = deferred<IntegrationsState>();
     const secondProj = deferred<IntegrationsState>();

@@ -1,16 +1,21 @@
-import { createContext, useContext, type ComponentProps } from "react";
+import { useRef, type ComponentProps } from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 
 import { cn } from "@/lib/utils";
 
-const TabsActivationContext = createContext<((value: string) => void) | undefined>(undefined);
-
-function Tabs({ className, onValueChange, ...props }: ComponentProps<typeof TabsPrimitive.Root>) {
-  return (
-    <TabsActivationContext.Provider value={onValueChange}>
-      <TabsPrimitive.Root data-slot="tabs" className={cn(className)} onValueChange={onValueChange} {...props} />
-    </TabsActivationContext.Provider>
-  );
+function Tabs({ onValueChange, ...props }: ComponentProps<typeof TabsPrimitive.Root>) {
+  // Radix focuses the trigger on mousedown. In controlled mode, both focus
+  // and mousedown can request the same change before React commits it.
+  const pending = useRef<string | null>(null);
+  function change(value: string) {
+    if (pending.current === value) return;
+    pending.current = value;
+    queueMicrotask(() => {
+      pending.current = null;
+    });
+    onValueChange?.(value);
+  }
+  return <TabsPrimitive.Root data-slot="tabs" onValueChange={change} {...props} />;
 }
 
 function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.List>) {
@@ -23,19 +28,10 @@ function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.L
   );
 }
 
-function TabsTrigger({ className, onClick, value, disabled, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
-  const onValueChange = useContext(TabsActivationContext);
+function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
-      value={value}
-      disabled={disabled}
-      onClick={(event) => {
-        onClick?.(event);
-        if (!event.defaultPrevented && !disabled) {
-          onValueChange?.(value);
-        }
-      }}
       className={cn(
         "h-7 rounded-md px-2.5 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-default",
         "data-[state=active]:bg-interactive-hover data-[state=active]:font-bold data-[state=active]:text-emphasis",

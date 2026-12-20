@@ -3,6 +3,7 @@ import { useNavigate } from "react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
+import { FormField } from "./ui/form-field";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import { groupByTeam, newProjectTeam } from "../lib/team";
@@ -23,6 +24,7 @@ export function ProjectSwitcher({
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const listboxId = useId();
@@ -48,6 +50,7 @@ export function ProjectSwitcher({
     setCreating(false);
     setName("");
     setDomain("");
+    setDomainError(null);
     setError(null);
     if (restoreFocus) triggerRef.current?.focus();
   }
@@ -112,13 +115,13 @@ export function ProjectSwitcher({
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
+    setError(null);
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
     if (domain.trim() && !origin) {
-      setError("Enter a domain like myapp.com or *.myapp.com");
+      setDomainError("Enter a domain like myapp.com or *.myapp.com");
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const teamId = newProjectTeam(current, projects);
       const project = await api.createProject({
@@ -243,44 +246,54 @@ export function ProjectSwitcher({
           <div className="pt-1">
             {creating ? (
               <form onSubmit={create} className="space-y-2.5 p-2.5">
-                <div className="space-y-1">
-                  <label htmlFor="new-project-name" className="block text-xs text-muted">
-                    Project name
-                  </label>
-                  <input
-                    id="new-project-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Project name"
-                    autoFocus
-                    disabled={busy}
-                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="new-project-domain" className="block text-xs text-muted">
-                    Domain (optional) - e.g. myapp.com or *.myapp.com
-                  </label>
-                  <input
-                    id="new-project-domain"
-                    value={domain}
-                    onChange={(e) => {
-                      setDomain(e.target.value);
-                      setError(null);
-                    }}
-                    placeholder="myapp.com or *.myapp.com"
-                    disabled={busy}
-                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={busy || !name.trim()}
-                  className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
+                <FormField label="Project name" className="space-y-1" labelClassName="block text-xs text-muted">
+                  {(control) => (
+                    <input
+                      {...control}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Project name"
+                      autoFocus
+                      disabled={busy}
+                      className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error"
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  label="Domain (optional) - e.g. myapp.com or *.myapp.com"
+                  className="space-y-1"
+                  labelClassName="block text-xs text-muted"
+                  error={domainError}
+                  errorClassName="mt-2.5 px-0.5 text-xs text-error"
                 >
-                  {busy ? "Creating…" : "Create project"}
-                </button>
-                {error && <p className="px-0.5 text-xs text-error">{error}</p>}
+                  {(control) => (
+                    <div className="space-y-2.5">
+                      <input
+                        {...control}
+                        value={domain}
+                        onChange={(e) => {
+                          setDomain(e.target.value);
+                          setDomainError(null);
+                        }}
+                        placeholder="myapp.com or *.myapp.com"
+                        disabled={busy}
+                        className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !name.trim()}
+                        className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        {busy ? "Creating…" : "Create project"}
+                      </button>
+                    </div>
+                  )}
+                </FormField>
+                {error && (
+                  <p role="alert" className="mt-2.5 px-0.5 text-xs text-error">
+                    {error}
+                  </p>
+                )}
               </form>
             ) : (
               <button
