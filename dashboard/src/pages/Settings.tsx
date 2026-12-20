@@ -406,7 +406,20 @@ export function Settings() {
             hint="Pick where your app runs, add Tellfix there, then check the connection below."
           >
             <div className="space-y-4">
-              <InstallSnippet projectKey={project.key} projectId={project.id} />
+              <InstallSnippet
+                projectKey={project.key}
+                projectId={project.id}
+                allowedOrigins={project.allowedOrigins}
+                manageDomainsAction={
+                  <button
+                    type="button"
+                    onClick={() => selectTab("general")}
+                    className="shrink-0 font-bold text-emphasis underline underline-offset-4 focus-ring"
+                  >
+                    Manage domains
+                  </button>
+                }
+              />
               <VerifyInstallPanel project={project} onProjectChange={setProject} />
             </div>
           </SettingsSection>

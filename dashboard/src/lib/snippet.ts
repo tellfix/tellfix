@@ -6,20 +6,150 @@ export const WIDGET_SRC = "https://app.tellfix.app/widget.js";
  *  widget's feature-request form. Needs the install tag on the page. */
 export const FEATURE_BUTTON_SNIPPET = `<button data-tellfix="feature">Request a feature</button>`;
 
-/** The one-line install tag a customer pastes before `</body>`. */
-export function snippetFor(projectKey: string, endpoint: string): string {
-  return `<script src="${WIDGET_SRC}" data-project="${projectKey}" data-endpoint="${endpoint}"></script>`;
+const OPEN_BUTTON = '<button type="button" data-tellfix="open">Send feedback</button>';
+
+export type WidgetPosition = "bottom-right" | "bottom-left" | "top-right" | "top-left";
+export type WidgetThemeOption = "dark" | "light" | "system";
+export type WidgetTriggerMode = "floating" | "manual";
+export type WidgetConsoleCapture = "warn" | "all";
+
+/** Interactive widget configuration options surfaced in the install hub,
+ *  matching `widget/src/lib/config.ts` and `@tellfix/web` SDK props. */
+export interface WidgetSnippetOptions {
+  position: WidgetPosition;
+  theme: WidgetThemeOption;
+  trigger: WidgetTriggerMode;
+  featureRequests: boolean;
+  network: boolean;
+  console: WidgetConsoleCapture;
+}
+
+export const DEFAULT_WIDGET_OPTIONS: Readonly<WidgetSnippetOptions> = {
+  position: "bottom-right",
+  theme: "dark",
+  trigger: "floating",
+  featureRequests: true,
+  network: true,
+  console: "warn",
+};
+
+function resolveOptions(options?: Partial<WidgetSnippetOptions>): WidgetSnippetOptions {
+  return { ...DEFAULT_WIDGET_OPTIONS, ...options };
+}
+
+function htmlOptionAttributes(options: WidgetSnippetOptions): string[] {
+  const attrs: string[] = [];
+  if (options.position !== DEFAULT_WIDGET_OPTIONS.position) attrs.push(`data-position="${options.position}"`);
+  if (options.theme !== DEFAULT_WIDGET_OPTIONS.theme) attrs.push(`data-theme="${options.theme}"`);
+  if (options.trigger === "manual") attrs.push('data-mode="mount"');
+  if (!options.featureRequests) attrs.push('data-feature-requests="off"');
+  if (!options.network) attrs.push('data-network="off"');
+  if (options.console === "all") attrs.push('data-console="all"');
+  return attrs;
+}
+
+function trailOptionEntries(options: WidgetSnippetOptions): string[] {
+  const entries: string[] = [];
+  if (!options.network) entries.push("network: false");
+  if (options.console === "all") entries.push('console: "all"');
+  return entries;
+}
+
+/** The install script tag a customer pastes before `</body>`, with any
+ *  non-default `data-*` attributes matching `widget/src/lib/config.ts`. */
+export function snippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
+  const resolved = resolveOptions(options);
+  const extra = htmlOptionAttributes(resolved);
+  const attrs = [`src="${WIDGET_SRC}"`, `data-project="${projectKey}"`, `data-endpoint="${endpoint}"`, ...extra];
+  const script = `<script ${attrs.join(" ")}></script>`;
+  return resolved.trigger === "manual" ? `${OPEN_BUTTON}\n${script}` : script;
+}
+
+/** React & Next.js snippet using `@tellfix/web/react`'s `<Tellfix />` component. */
+export function reactSnippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
+  const resolved = resolveOptions(options);
+  const props: string[] = [`projectKey="${projectKey}"`];
+  if (endpoint !== CLOUD_ENDPOINT) props.push(`endpoint="${endpoint}"`);
+  if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) props.push(`position="${resolved.position}"`);
+  if (resolved.theme !== DEFAULT_WIDGET_OPTIONS.theme) props.push(`theme="${resolved.theme}"`);
+  if (resolved.trigger === "manual") props.push('trigger="manual"');
+  if (!resolved.featureRequests) props.push("featureRequests={false}");
+  const trail = trailOptionEntries(resolved);
+  if (trail.length > 0) props.push(`trail={{ ${trail.join(", ")} }}`);
+
+  const tag =
+    props.length <= 2
+      ? `<Tellfix ${props.join(" ")} />`
+      : ["<Tellfix", ...props.map((prop) => `  ${prop}`), "/>"].join("\n");
+
+  if (resolved.trigger === "manual") {
+    return [
+      "// npm install @tellfix/web",
+      "// Save as Feedback.tsx and render <Feedback /> in your app.",
+      '"use client";',
+      'import { Tellfix, useTellfix } from "@tellfix/web/react";',
+      "",
+      "export function Feedback() {",
+      "  const { open } = useTellfix();",
+      "  return (",
+      "    <>",
+      ...tag.split("\n").map((line) => `      ${line}`),
+      '      <button type="button" onClick={open}>Send feedback</button>',
+      "    </>",
+      "  );",
+      "}",
+    ].join("\n");
+  }
+
+  return ["// npm install @tellfix/web", 'import { Tellfix } from "@tellfix/web/react";', "", tag].join("\n");
+}
+
+/** Vue, Svelte & Vite snippet using `@tellfix/web`'s `init()`. */
+export function frameworkSnippetFor(
+  projectKey: string,
+  endpoint: string,
+  options?: Partial<WidgetSnippetOptions>,
+): string {
+  const resolved = resolveOptions(options);
+  const entries: string[] = [`projectKey: "${projectKey}"`];
+  if (endpoint !== CLOUD_ENDPOINT) entries.push(`endpoint: "${endpoint}"`);
+  if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) entries.push(`position: "${resolved.position}"`);
+  if (resolved.theme !== DEFAULT_WIDGET_OPTIONS.theme) entries.push(`theme: "${resolved.theme}"`);
+  if (resolved.trigger === "manual") entries.push('trigger: "manual"');
+  if (!resolved.featureRequests) entries.push("featureRequests: false");
+  const trail = trailOptionEntries(resolved);
+  if (trail.length > 0) entries.push(`trail: { ${trail.join(", ")} }`);
+
+  const call =
+    entries.length === 1
+      ? `init({ ${entries[0]} });`
+      : ["init({", ...entries.map((entry) => `  ${entry},`), "});"].join("\n");
+
+  const lines = ["// npm install @tellfix/web", 'import { init } from "@tellfix/web";', ""];
+  if (resolved.trigger === "manual") {
+    lines.push(
+      `const tellfix = ${call}`,
+      'const button = document.createElement("button");',
+      'button.type = "button";',
+      'button.textContent = "Send feedback";',
+      'button.addEventListener("click", () => tellfix.open());',
+      "document.body.appendChild(button);",
+    );
+  } else {
+    lines.push(call);
+  }
+  return lines.join("\n");
 }
 
 /** Where a customer can add Tellfix. Web channels ship first; native mobile
  *  SDKs add their own entries when they ship. */
 export type InstallPlatform =
   | "web"
+  | "react"
+  | "framework"
   | "cli"
+  | "cms"
   | "extension"
-  | "wordpress"
-  | "shopify"
-  | "gtm"
   | "ios"
   | "android"
   | "react-native"
@@ -31,6 +161,18 @@ const NATIVE_PLATFORMS: ReadonlySet<InstallPlatform> = new Set(["ios", "android"
  *  (the WordPress plugin hard-codes it) are offered only when the dashboard
  *  talks to it. */
 export const CLOUD_ENDPOINT = "https://app.tellfix.app/ingest";
+
+export type CmsProvider = "gtm" | "shopify" | "wordpress" | "segment";
+
+export interface CmsProviderTab {
+  id: CmsProvider;
+  label: string;
+  file: string;
+  cloudOnly?: boolean;
+  copyLabel?: string;
+  supportsOptions?: boolean;
+  code(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string;
+}
 
 export interface InstallTab {
   platform: InstallPlatform;
@@ -44,10 +186,11 @@ export interface InstallTab {
   cloudOnly?: boolean;
   /** Copy button label override; defaults to "Copy snippet". */
   copyLabel?: string;
+  /** True when widget configuration controls apply to this channel. */
+  supportsOptions?: boolean;
   /** The code or steps to paste, with the project's key and endpoint filled
-   *  in (and its id, for the CLI), and any permission the host app must add
-   *  (the microphone, for voice notes). */
-  code(projectKey: string, endpoint: string, projectId?: string): string;
+   *  in (and its id, for the CLI), and any widget configuration options. */
+  code(projectKey: string, endpoint: string, projectId?: string, options?: Partial<WidgetSnippetOptions>): string;
 }
 
 /** The CLI's login and `init`, by project id (ids never need shell quoting,
@@ -69,20 +212,129 @@ function wordpressSteps(projectKey: string): string {
 /** A Custom HTML tag for Google Tag Manager: the template isn't in the
  *  Community Template Gallery yet. widget.js reads its settings from its own
  *  query string when a loader can't set data-* attributes. */
-function gtmTag(projectKey: string, endpoint: string): string {
+export function gtmSnippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
+  const resolved = resolveOptions(options);
+  const queryParts: string[] = [`project=${encodeURIComponent(projectKey)}`];
+  if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) {
+    queryParts.push(`position=${encodeURIComponent(resolved.position)}`);
+  }
+  if (resolved.theme !== DEFAULT_WIDGET_OPTIONS.theme) {
+    queryParts.push(`theme=${encodeURIComponent(resolved.theme)}`);
+  }
+  if (resolved.trigger === "manual") {
+    queryParts.push("mode=mount");
+  }
+  if (!resolved.featureRequests) {
+    queryParts.push("feature-requests=off");
+  }
+  if (!resolved.network) {
+    queryParts.push("network=off");
+  }
+  if (resolved.console === "all") {
+    queryParts.push("console=all");
+  }
   return [
+    ...(resolved.trigger === "manual" ? [OPEN_BUTTON] : []),
     "<script>",
     "  (function () {",
     '    var tag = document.createElement("script");',
-    `    tag.src = "${WIDGET_SRC}?project=${encodeURIComponent(projectKey)}&endpoint=" + encodeURIComponent("${endpoint}");`,
+    `    tag.src = "${WIDGET_SRC}?${queryParts.join("&")}&endpoint=" + encodeURIComponent("${endpoint}");`,
     "    document.head.appendChild(tag);",
     "  })();",
     "</script>",
   ].join("\n");
 }
 
+function segmentSteps(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
+  return [
+    "On pages using Segment Analytics.js, paste this alongside it before </body>.",
+    "",
+    snippetFor(projectKey, endpoint, options),
+  ].join("\n");
+}
+
+function extensionSteps(_projectKey: string, endpoint: string): string {
+  const install =
+    endpoint === CLOUD_ENDPOINT
+      ? ["Install the Tellfix browser extension for Chrome or Firefox."]
+      : [
+          "Build the browser extension for your server from the Tellfix repository root.",
+          "pnpm install --frozen-lockfile",
+          `TELLFIX_API_URL="${endpoint.replace(/\/ingest$/, "")}" pnpm -F @tellfix/extension build`,
+          "In Chrome, enable Developer mode at chrome://extensions and load extension/dist/chrome unpacked.",
+          "In Firefox, open about:debugging > This Firefox > Load Temporary Add-on and select extension/dist/firefox/manifest.json.",
+        ];
+  return [
+    ...install,
+    "Click the Tellfix toolbar button and sign in.",
+    "Select your project by name and report a bug on the current page.",
+  ].join("\n");
+}
+
+const CMS_PROVIDERS: readonly CmsProviderTab[] = [
+  {
+    id: "gtm",
+    label: "Google Tag Manager",
+    file: "Google Tag Manager: Custom HTML tag",
+    supportsOptions: true,
+    code: gtmSnippetFor,
+  },
+  {
+    id: "shopify",
+    label: "Shopify",
+    file: "layout/theme.liquid, before </body>",
+    supportsOptions: true,
+    code: snippetFor,
+  },
+  {
+    id: "wordpress",
+    label: "WordPress",
+    file: "WordPress admin",
+    cloudOnly: true,
+    copyLabel: "Copy steps",
+    supportsOptions: false,
+    code: (projectKey) => wordpressSteps(projectKey),
+  },
+  {
+    id: "segment",
+    label: "Segment",
+    file: "Segment Analytics.js",
+    copyLabel: "Copy instructions",
+    supportsOptions: true,
+    code: segmentSteps,
+  },
+];
+
+/** CMS and tag-manager adapters offered inside the CMS & Tag Managers tab. */
+export function cmsProviders(endpoint = CLOUD_ENDPOINT): CmsProviderTab[] {
+  return CMS_PROVIDERS.filter((provider) => !provider.cloudOnly || endpoint === CLOUD_ENDPOINT);
+}
+
 const INSTALL_TABS: readonly InstallTab[] = [
-  { platform: "web", label: "HTML", file: "index.html", shipped: true, code: snippetFor },
+  {
+    platform: "web",
+    label: "HTML Script",
+    file: "index.html",
+    shipped: true,
+    supportsOptions: true,
+    code: (projectKey, endpoint, _projectId, options) => snippetFor(projectKey, endpoint, options),
+  },
+  {
+    platform: "react",
+    label: "React & Next.js",
+    file: "app/layout.tsx or App.tsx",
+    shipped: true,
+    supportsOptions: true,
+    code: (projectKey, endpoint, _projectId, options) => reactSnippetFor(projectKey, endpoint, options),
+  },
+  {
+    platform: "framework",
+    label: "Vue, Svelte & Vite",
+    file: "src/main.ts",
+    shipped: true,
+    supportsOptions: true,
+    code: (projectKey, endpoint, _projectId, options) => frameworkSnippetFor(projectKey, endpoint, options),
+  },
   {
     platform: "cli",
     label: "CLI",
@@ -91,27 +343,22 @@ const INSTALL_TABS: readonly InstallTab[] = [
     copyLabel: "Copy commands",
     code: cliCommand,
   },
-  // Hidden until it is listed on the Chrome Web Store and Firefox Add-ons:
-  // there is nothing yet for a customer to install.
-  { platform: "extension", label: "Extension", file: "Chrome & Firefox", shipped: false, code: () => "" },
   {
-    platform: "wordpress",
-    label: "WordPress",
-    file: "WordPress admin",
+    platform: "cms",
+    label: "CMS & Tag Managers",
+    file: "Google Tag Manager: Custom HTML tag",
     shipped: true,
-    cloudOnly: true,
+    supportsOptions: true,
+    code: (projectKey, endpoint, _projectId, options) => gtmSnippetFor(projectKey, endpoint, options),
+  },
+  {
+    platform: "extension",
+    label: "Browser Extension",
+    file: "Chrome & Firefox",
+    shipped: true,
     copyLabel: "Copy steps",
-    code: wordpressSteps,
+    code: extensionSteps,
   },
-  // The app isn't on the Shopify App Store yet; the tag in the theme does the same job.
-  {
-    platform: "shopify",
-    label: "Shopify",
-    file: "layout/theme.liquid, before </body>",
-    shipped: true,
-    code: snippetFor,
-  },
-  { platform: "gtm", label: "GTM", file: "Google Tag Manager: Custom HTML tag", shipped: true, code: gtmTag },
 ];
 
 /** The tabs to offer: those whose channel or SDK has shipped, HTML first,
@@ -126,6 +373,7 @@ export function installTabs(tabs: readonly InstallTab[] = INSTALL_TABS, endpoint
 export function nativeSdkShipped(tabs: readonly InstallTab[] = INSTALL_TABS): boolean {
   return installTabs(tabs).some((tab) => NATIVE_PLATFORMS.has(tab.platform));
 }
+
 /** The optional first line of `<head>` that keeps console errors from before
  *  the widget loads (packages/core/src/early.ts). The same for every project. */
 export const EARLY_TAG = `<script>${EARLY_SNIPPET}</script>`;

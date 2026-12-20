@@ -8,6 +8,7 @@ import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
+import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField } from "./EmailField.tsx";
@@ -69,23 +70,35 @@ export function CommentOverlay({
   const [hover, setHover] = useState<Element | null>(null);
   const [text, setText] = useState("");
   const [audio, setAudio] = useState<Blob | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [confirmDropVoice, setConfirmDropVoice] = useState(false);
   const [email, setEmail] = useState(defaultEmail);
   const lastPickedRef = useRef<CommentTarget | null>(null);
   const pickBarButtonRef = useRef<HTMLButtonElement>(null);
   useViewportTick();
 
+  const hasVoice = audio !== null || voiceBusy;
+  const confirmingDropVoice = confirmDropVoice && hasVoice;
+
   const unpick = () => {
     if (picked) lastPickedRef.current = picked.target;
     setPicked(null);
+    setConfirmDropVoice(false);
+    setVoiceBusy(false);
     // The voice note was about what was picked; the words can stay.
     setAudio(null);
     onUnpick();
   };
 
+  const requestUnpick = () => {
+    if (hasVoice) setConfirmDropVoice(true);
+    else unpick();
+  };
+
   // App passes inline arrows: keep them out of the listeners' deps.
-  const handlers = useRef({ onPick, onCancel, unpick });
+  const handlers = useRef({ onPick, onCancel, requestUnpick });
   useEffect(() => {
-    handlers.current = { onPick, onCancel, unpick };
+    handlers.current = { onPick, onCancel, requestUnpick };
   });
 
   // Picking. Listening on window in the capture phase, ahead of anything the
@@ -106,7 +119,7 @@ export function CommentOverlay({
         if (isTellfixEvent(e)) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        if (e.isTrusted) handlers.current.unpick();
+        if (e.isTrusted) handlers.current.requestUnpick();
       };
       for (const type of HELD) window.addEventListener(type, hold, true);
       window.addEventListener("click", onClick, true);
@@ -191,8 +204,12 @@ export function CommentOverlay({
           hidden={hidden}
           onText={setText}
           onAudio={setAudio}
+          onVoiceBusyChange={setVoiceBusy}
           onEmail={setEmail}
-          onBack={unpick}
+          confirmDropVoice={confirmingDropVoice}
+          onKeepVoice={() => setConfirmDropVoice(false)}
+          onBack={requestUnpick}
+          onConfirmBack={unpick}
           onSubmit={() => {
             if ((text.trim() || audio) && isEmailReady(emailMode, email)) {
               const trimmed = email.trim();
@@ -300,8 +317,12 @@ function Popover({
   hidden,
   onText,
   onAudio,
+  onVoiceBusyChange,
   onEmail,
+  confirmDropVoice,
+  onKeepVoice,
   onBack,
+  onConfirmBack,
   onSubmit,
 }: {
   anchor: Rect;
@@ -313,11 +334,17 @@ function Popover({
   hidden: boolean;
   onText: (text: string) => void;
   onAudio: (audio: Blob | null) => void;
+  onVoiceBusyChange: (busy: boolean) => void;
   onEmail: (email: string) => void;
+  confirmDropVoice: boolean;
+  onKeepVoice: () => void;
   onBack: () => void;
+  onConfirmBack: () => void;
   onSubmit: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const wasConfirmingRef = useRef(false);
   // Measured once, before it paints: it opens afresh for every pick, and its
   // size doesn't change while it is open.
   const [size, setSize] = useState({ width: 320, height: 240 });
@@ -325,6 +352,12 @@ function Popover({
     const r = ref.current?.getBoundingClientRect();
     if (r?.width && r.height) setSize({ width: r.width, height: r.height });
   }, []);
+  useLayoutEffect(() => {
+    if (wasConfirmingRef.current && !confirmDropVoice) {
+      textareaRef.current?.focus();
+    }
+    wasConfirmingRef.current = confirmDropVoice;
+  }, [confirmDropVoice]);
   const { left, top } = placePopover(anchor, size, { width: window.innerWidth, height: window.innerHeight });
   const title = useId();
   // Send waits while the voice note is recording or handing over its clip,
@@ -333,12 +366,16 @@ function Popover({
   const [voice, setVoice] = useState<VoiceNotePhase>("idle");
   const [voiceKey, setVoiceKey] = useState(0);
   const voiceBusy = voice === "recording" || voice === "stopping";
+  useEffect(() => {
+    onVoiceBusyChange(voiceBusy);
+  }, [voiceBusy, onVoiceBusyChange]);
   const ready = (!!text.trim() || !!audio) && !voiceBusy && isEmailReady(emailMode, email);
   const dropMicRequest = () => {
     if (voice === "requesting") setVoiceKey((k) => k + 1);
   };
   const submit = () => {
     if (!ready) return;
+    if (confirmDropVoice) onKeepVoice();
     dropMicRequest();
     onSubmit();
   };
@@ -390,6 +427,18 @@ function Popover({
           className="mb-2"
         />
 
+        {confirmDropVoice && (
+          <DiscardStrip
+            message="Drop voice note?"
+            keepLabel="Keep"
+            discardLabel="Drop"
+            onKeep={onKeepVoice}
+            onDiscard={onConfirmBack}
+            dismissPriority={30}
+            className="mb-2"
+          />
+        )}
+
         {comment.quote ? (
           <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">
             &ldquo;{comment.quote}&rdquo;
@@ -402,6 +451,7 @@ function Popover({
 
         <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
           <textarea
+            ref={textareaRef}
             value={text}
             maxLength={10000}
             autoFocus
