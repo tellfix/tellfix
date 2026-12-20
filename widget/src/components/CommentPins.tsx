@@ -3,6 +3,7 @@ import { boxOf, onScreen, placePopover, useViewportTick, type Rect } from "../li
 import { pageOf, pinElement, visibleName, type CommentPin } from "../lib/comment-pins.ts";
 import { getTabbableElements, useFocusTrap } from "../lib/modal-focus.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
+import { CompactActionButton } from "./Buttons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 
 const PIN = 24;
@@ -190,13 +191,9 @@ function PinCard({
       </p>
       <div className="mt-3 flex items-center justify-between gap-2">
         <span className="text-xs text-muted">Sent</span>
-        <button
-          type="button"
-          onClick={onRemove}
-          className="rounded-md text-xs text-muted focus-ring hover:text-emphasis"
-        >
+        <CompactActionButton onClick={onRemove} className="text-muted hover:text-emphasis">
           Remove pin
-        </button>
+        </CompactActionButton>
       </div>
     </div>
   );
