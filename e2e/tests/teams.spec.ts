@@ -35,11 +35,11 @@ async function ownerWithProject(owner: Person, project: string, team: string): P
 async function invite(owner: Person, email: string, role: "Member" | "Admin" = "Member"): Promise<string> {
   const { page } = owner;
   await owner.say(`invites ${email} as ${role}`);
-  await page.getByLabel("Email address").fill(email);
+  await page.getByLabel("Email addresses").fill(email);
   await page.getByRole("combobox", { name: "Role", exact: true }).click();
   await page.getByRole("option", { name: role, exact: true }).click();
   await page.getByRole("button", { name: "Invite", exact: true }).click();
-  await expect(page.getByText("This deployment doesn't send email.")).toBeVisible();
+  await expect(page.getByText("1 invite created (email delivery off).")).toBeVisible();
   const link = await page.locator("code").filter({ hasText: "/invite/" }).textContent();
   if (!link) throw new Error("no invite link shown");
   await owner.say("copies the invite link to send by chat");
@@ -190,7 +190,7 @@ test("a Team with no projects left stays reachable, and an Admin restocks it", a
     await expect(owner.page.getByRole("heading", { name: "Create a project in Studio" })).toBeVisible();
 
     await owner.say("still reaches the empty team");
-    await owner.page.getByRole("link", { name: "Manage Studio" }).click();
+    await owner.page.getByRole("link", { name: "Invite teammates to Studio" }).click();
     await expect(owner.page).toHaveURL(/\/teams\//);
     await expect(memberRow(owner.page, admin.email)).toBeVisible();
   });
