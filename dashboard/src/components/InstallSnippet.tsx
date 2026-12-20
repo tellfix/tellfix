@@ -9,6 +9,7 @@ import {
   EARLY_SNIPPET_HASH,
   EARLY_TAG,
   installTabs,
+  NATIVE_PLATFORMS,
   type CmsProvider,
   type InstallPlatform,
   type WidgetConsoleCapture,
@@ -153,12 +154,17 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
           for websites.
         </p>
       )}
-      {tab.platform !== "ios" &&
-        tab.platform !== "android" &&
-        tab.platform !== "react-native" &&
-        allowedOrigins !== undefined && (
-          <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
-        )}
+      {tab.platform === "flutter" && (
+        <p className="text-sm text-muted">
+          Add the local plugin and rebuild for Android or iOS. Wrap sensitive widgets in TellfixMask.{" "}
+          <a className="underline" href="/install/flutter">
+            Flutter install guide
+          </a>
+        </p>
+      )}
+      {!NATIVE_PLATFORMS.has(tab.platform) && allowedOrigins !== undefined && (
+        <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
+      )}
 
       {tab.platform === "web" && (
         <details className="group text-sm">

@@ -1,0 +1,12 @@
+.dart_tool/
+.flutter-plugins*
+build/
+pubspec.lock
+*.iml
+.gradle/
+.kotlin/
+local.properties
+ios/tellfix/Native/
+.swiftpm/
+.build/
+android/sdk/

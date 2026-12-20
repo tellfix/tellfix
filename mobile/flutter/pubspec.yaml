@@ -1,0 +1,31 @@
+name: tellfix
+description: Collect bug reports and feature requests with masked Flutter screenshots, native markup, voice notes and recent logs on Android and iOS.
+version: 0.1.0
+homepage: https://tellfix.app
+repository: https://github.com/tellfix/tellfix/tree/main/mobile/flutter
+issue_tracker: https://github.com/tellfix/tellfix/issues
+
+environment:
+  sdk: ^3.14.0
+  flutter: '>=3.50.0'
+
+dependencies:
+  meta: ^1.19.0
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  material_ui: ^1.1.0
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  pigeon: 31.1.0
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: app.tellfix.flutter
+        pluginClass: TellfixPlugin
+      ios:
+        pluginClass: TellfixPlugin
