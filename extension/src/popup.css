@@ -37,6 +37,7 @@
 body {
   margin: 0;
   width: 320px;
+  max-width: 100vw;
   background: var(--bg);
   color: var(--text);
 }
@@ -396,4 +397,21 @@ footer.is-empty {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  button,
+  select,
+  .radio-option {
+    min-height: 44px;
+  }
+
+  select {
+    font-size: 16px;
+  }
+
+  footer,
+  .footer-actions {
+    flex-wrap: wrap;
+  }
 }

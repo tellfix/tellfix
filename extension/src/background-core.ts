@@ -46,8 +46,7 @@ interface OpenedTab {
 export interface BackgroundDeps {
   ext: ExtensionApi;
   api: Api;
-  /** "Tellfix for Chrome" or "Tellfix for Firefox": the token's name in the
-   *  dashboard's list. */
+  /** The token's name in the dashboard, e.g. "Tellfix for Safari". */
   clientName: string;
   /** The Tellfix dashboard, for zero-project onboarding, until a sign-in
    *  says where it is (a self-hosted API and dashboard can differ). */
@@ -338,6 +337,8 @@ export function createBackground({
   async function capture(sender: MessageSender, key: string): Promise<{ dataUrl: string }> {
     const { tab } = await openedOn(sender, key);
     if (!tab.active) throw new Error("Switch back to the tab to take its screenshot.");
+    // A rejected source tells the widget to render the viewport from the DOM.
+    if (!ext.tabs.captureVisibleTab) throw new Error("Tab screenshots are unavailable in this browser.");
     const recent = (captures.get(tab.id) ?? []).filter((at) => now() - at < 60_000);
     if (recent.length >= CAPTURES_PER_MINUTE)
       throw new Error("That's a lot of screenshots: wait a minute and try again.");
@@ -346,6 +347,10 @@ export function createBackground({
       return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
     } catch {
       await sleep(CAPTURE_RETRY_MS);
+      // Safari can deny capture. Never retry on a newly active tab.
+      const currentTab = await ext.tabs.get(tab.id);
+      if (!currentTab.active || currentTab.windowId !== tab.windowId)
+        throw new Error("Switch back to the tab to take its screenshot.");
       return { dataUrl: await ext.tabs.captureVisibleTab(tab.windowId, { format: "png" }) };
     }
   }
@@ -437,7 +442,11 @@ export function reportForm(projectKey: string, wire: WireReport): FormData {
     const session = dataUrlToBlob(wire.session);
     form.append("session", session, session.type.includes("gzip") ? "session.json.gz" : "session.json");
   }
-  if (wire.audio) form.append("audio", dataUrlToBlob(wire.audio), "voice.webm");
+  if (wire.audio) {
+    const audio = dataUrlToBlob(wire.audio);
+    // Safari's MediaRecorder can produce MP4 instead of WebM.
+    form.append("audio", audio, audio.type === "audio/mp4" ? "voice.m4a" : "voice.webm");
+  }
   return form;
 }
 
