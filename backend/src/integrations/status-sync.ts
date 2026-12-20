@@ -1,4 +1,4 @@
-import type { IntegrationProvider, IssueStatus, IssueTriagePatch } from "@tellfix/shared";
+import type { IntegrationProvider, IssueStatus, IssueTriagePatch, StatusSyncProvider } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import type {
@@ -60,7 +60,9 @@ type SetSide = (status: IssueStatus) => Promise<SetResult>;
 
 /** What a tool gives the sync. */
 export interface StatusSync {
-  provider: IntegrationProvider;
+  /** A tool that syncs has to be listed in `StatusSyncProvider`, which
+   *  `@tellfix/pricing` reads for plan copy. */
+  provider: StatusSyncProvider;
   /** Whether this deployment can reach the tool at all. */
   available(deps: Deps): boolean;
   /**

@@ -10,9 +10,66 @@
 // as long as the subscription stays active, and `business` was never sold
 // publicly but the backend once took it.
 
-import type { BillingPeriod, PlanId } from "@tellfix/shared";
+import type { BillingPeriod, IntegrationProvider, PlanId, StatusSyncProvider } from "@tellfix/shared";
 
 export type { BillingPeriod, PlanId };
+
+// Every tool a report can be sent to, in the order shown on plan cards. The
+// Record keys come from IntegrationProvider and StatusSyncProvider, so adding
+// a destination or a status sync in @tellfix/shared fails the type check here
+// until it is listed.
+const INTEGRATION_NAMES: Record<IntegrationProvider, string> = {
+  github: "GitHub Issues",
+  "azure-devops": "Azure DevOps",
+  gitlab: "GitLab",
+  jira: "Jira",
+  linear: "Linear",
+  shortcut: "Shortcut",
+  clickup: "ClickUp",
+  trello: "Trello",
+  asana: "Asana",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
+  notion: "Notion",
+  monday: "Monday.com",
+  basecamp: "Basecamp",
+  wrike: "Wrike",
+  teamwork: "Teamwork",
+  slack: "Slack",
+  teams: "Microsoft Teams",
+  discord: "Discord",
+  webhook: "Webhooks",
+};
+
+const SYNCS_STATUS: Record<StatusSyncProvider, true> = {
+  github: true,
+  "azure-devops": true,
+  gitlab: true,
+  jira: true,
+  linear: true,
+  shortcut: true,
+  clickup: true,
+  trello: true,
+  asana: true,
+  zendesk: true,
+  intercom: true,
+  notion: true,
+  monday: true,
+  basecamp: true,
+  wrike: true,
+  teamwork: true,
+};
+
+/** `["A", "B", "C"]` -> `"A, B & C"`. */
+function listNames(names: string[]): string {
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} & ${names[names.length - 1]}`;
+}
+
+function integrationNames(syncing: boolean): string[] {
+  return (Object.entries(INTEGRATION_NAMES) as [IntegrationProvider, string][])
+    .filter(([provider]) => provider in SYNCS_STATUS === syncing)
+    .map(([, name]) => name);
+}
 
 /** The tiers anyone can buy today. */
 export type TierId = "starter" | "team" | "agency";
@@ -60,7 +117,8 @@ export const EVERY_PLAN_INCLUDES: readonly string[] = [
   "Unlimited seats & pageviews",
   "Voice notes, screen recording & session replay",
   "Screenshot with the broken area highlighted",
-  "Every integration: GitHub, Azure DevOps, Jira, Linear, Shortcut, Slack & more",
+  `${listNames(integrationNames(true))} (two-way status sync)`,
+  listNames(integrationNames(false)),
   "MCP server, CLI & agent install",
 ];
 

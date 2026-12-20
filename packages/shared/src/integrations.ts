@@ -20,6 +20,30 @@ export type IntegrationProvider =
   | "wrike"
   | "teamwork";
 
+/** The trackers with two-way status sync: a report and the item it was sent
+ *  as move between done and not done together. The backend's syncs
+ *  (backend/src/integrations/syncs.ts) can only be for these, and the
+ *  plan catalogue (@tellfix/pricing) says which tools sync from this list. */
+export type StatusSyncProvider = Extract<
+  IntegrationProvider,
+  | "github"
+  | "azure-devops"
+  | "linear"
+  | "shortcut"
+  | "gitlab"
+  | "jira"
+  | "clickup"
+  | "trello"
+  | "asana"
+  | "notion"
+  | "zendesk"
+  | "intercom"
+  | "monday"
+  | "basecamp"
+  | "wrike"
+  | "teamwork"
+>;
+
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved

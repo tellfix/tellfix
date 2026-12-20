@@ -51,6 +51,17 @@ describe("the tiers (issue #422)", () => {
       expect(plan.features.join(" ")).toContain("MCP server, CLI & agent install");
       expect(plan.features.join(" ")).toContain("Unlimited seats");
     }
+    const synced = STARTER.features.find((f) => f.endsWith("(two-way status sync)"));
+    expect(synced).toBeDefined();
+    const syncedIndex = synced ? STARTER.features.indexOf(synced) : -1;
+    const others = STARTER.features[syncedIndex + 1];
+    expect(others).toBeDefined();
+    expect(synced).toContain("GitHub Issues");
+    expect(synced).toContain("Teamwork");
+    for (const tool of ["Slack", "Microsoft Teams", "Discord", "Webhooks"]) {
+      expect(synced).not.toContain(tool);
+      expect(others).toContain(tool);
+    }
   });
 
   it("offers two months free on annual", () => {

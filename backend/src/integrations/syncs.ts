@@ -86,7 +86,7 @@ export async function pushStatusBatch(
     if (crossed.length === 0) return;
     const active = SYNCS.filter((s) => s.provider !== opts.except && s.available(deps));
     if (active.length === 0) return;
-    const syncByProvider = new Map(active.map((s) => [s.provider, s]));
+    const syncByProvider = new Map<IntegrationProvider, StatusSync>(active.map((s) => [s.provider, s]));
 
     const startWithinMs = opts.startWithinMs ?? START_WITHIN_MS;
     const deadline = Date.now() + startWithinMs;

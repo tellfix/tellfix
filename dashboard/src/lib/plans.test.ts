@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { DESTINATION_PROVIDERS } from "./destinations";
 import { PLAN_OPTIONS, annualSavingsPercent, displayPriceCents, formatUsd, planOption } from "./plans";
 
 const byId = (id: string) => PLAN_OPTIONS.find((p) => p.id === id)!;
@@ -28,6 +29,44 @@ describe("plan catalogue", () => {
 
   it("marks Agency's white-label as coming soon", () => {
     expect(byId("agency").comingSoon).toContain("White-label widget");
+  });
+
+  it("names every tool a report can be sent to, and claims two-way sync only for the trackers that have it", () => {
+    for (const plan of PLAN_OPTIONS) {
+      const synced = plan.features.find((f) => f.endsWith("(two-way status sync)"));
+      expect(synced, plan.id).toBeDefined();
+      const syncedIndex = synced ? plan.features.indexOf(synced) : -1;
+      const others = plan.features[syncedIndex + 1];
+      expect(others, plan.id).toBeDefined();
+      for (const tracker of [
+        "GitHub Issues",
+        "Azure DevOps",
+        "GitLab",
+        "Jira",
+        "Linear",
+        "Shortcut",
+        "ClickUp",
+        "Trello",
+        "Asana",
+        "Zendesk",
+        "Intercom",
+        "Notion",
+        "Monday.com",
+        "Basecamp",
+        "Wrike",
+        "Teamwork",
+      ]) {
+        expect(synced, `${plan.id}: ${tracker}`).toContain(tracker);
+      }
+      for (const tool of ["Slack", "Microsoft Teams", "Discord", "Webhooks"]) {
+        expect(synced, `${plan.id}: ${tool}`).not.toContain(tool);
+        expect(others, `${plan.id}: ${tool}`).toContain(tool);
+      }
+      // A tool added to the destination picker shows up in the plan without a copy edit.
+      for (const { name } of DESTINATION_PROVIDERS) {
+        expect(`${synced}\n${others}`, `${plan.id}: ${name}`).toContain(name);
+      }
+    }
   });
 });
 
