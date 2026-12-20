@@ -1,7 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 
 import {
-  API_URL,
   DASHBOARD_URL,
   FAKE_CLICKUP_APP,
   FAKE_CLICKUP_PORT,
@@ -12,6 +11,12 @@ import {
   FAKE_ASANA_APP,
   FAKE_ASANA_PORT,
   FAKE_ASANA_URL,
+  FAKE_ZENDESK_APP,
+  FAKE_ZENDESK_PORT,
+  FAKE_ZENDESK_URL,
+  FAKE_INTERCOM_APP,
+  FAKE_INTERCOM_PORT,
+  FAKE_INTERCOM_URL,
   FAKE_NOTION_APP,
   FAKE_NOTION_PORT,
   FAKE_NOTION_URL,
@@ -27,6 +32,7 @@ import {
   FAKE_GITLAB_PORT,
   FAKE_GITLAB_URL,
   FAKE_SLACK_URL,
+  API_URL,
   PARTS_API_URL,
   PARTS_BACKEND_LOG,
   PARTS_DASHBOARD_PORT,
@@ -141,6 +147,31 @@ export default defineConfig({
         FAKE_ASANA_CLIENT_SECRET: FAKE_ASANA_APP.clientSecret,
         // Under a minute: every call the backend makes refreshes the token first.
         FAKE_ASANA_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-zendesk.ts",
+      cwd: "../backend",
+      url: `${FAKE_ZENDESK_URL}/admin/oauth`,
+      env: {
+        FAKE_ZENDESK_PORT: String(FAKE_ZENDESK_PORT),
+        FAKE_ZENDESK_CLIENT_ID: FAKE_ZENDESK_APP.clientId,
+        FAKE_ZENDESK_CLIENT_SECRET: FAKE_ZENDESK_APP.clientSecret,
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-intercom.ts",
+      cwd: "../backend",
+      url: `${FAKE_INTERCOM_URL}/apps`,
+      env: {
+        FAKE_INTERCOM_PORT: String(FAKE_INTERCOM_PORT),
+        FAKE_INTERCOM_CLIENT_ID: FAKE_INTERCOM_APP.clientId,
+        FAKE_INTERCOM_CLIENT_SECRET: FAKE_INTERCOM_APP.clientSecret,
+        FAKE_INTERCOM_WEBHOOK_URL: `${API_URL}/webhooks/intercom`,
       },
       reuseExistingServer: false,
       timeout: 60_000,

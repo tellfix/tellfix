@@ -24,6 +24,8 @@ export interface ComposerProps {
   position: Position;
   /** Throw the report away and close. */
   onCancel: () => void;
+  /** Return to the markup overlay to adjust screenshot annotations. */
+  onEditMarkup?: () => void;
   /** Send the report with what the user typed, the voice note, and their
    *  optional email. Send is held while a voice note is still recording. */
   onSubmit: (text: string, audio: Blob | null, email?: string) => void;
@@ -55,6 +57,7 @@ export function Composer({
   captureFailed,
   position,
   onCancel,
+  onEditMarkup,
   onSubmit,
   caption,
   emailMode = "off",
@@ -110,9 +113,23 @@ export function Composer({
     (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
     isEmailReady(emailMode, email);
 
+  const submit = () => {
+    if (!canSend) return;
+    dropMicRequest();
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+    else onSubmit(text, audio);
+  };
+
   return (
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
     >
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Send feedback</span>
@@ -159,11 +176,22 @@ export function Composer({
           <SessionNote voice={voiceCaptured} />
         </>
       ) : screenshotUrl ? (
-        <img
-          src={screenshotUrl}
-          alt="Captured screenshot"
-          className="mb-3 max-h-44 w-full rounded-lg bg-background object-contain"
-        />
+        <div className="relative mb-3 overflow-hidden rounded-lg">
+          <img
+            src={screenshotUrl}
+            alt="Captured screenshot"
+            className="max-h-44 w-full bg-background object-contain"
+          />
+          {onEditMarkup && (
+            <button
+              type="button"
+              onClick={onEditMarkup}
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+            >
+              <Pencil className="h-3 w-3" /> Edit markup
+            </button>
+          )}
+        </div>
       ) : sessionReady ? (
         <SessionNote voice={voiceCaptured} />
       ) : null}
@@ -209,12 +237,7 @@ export function Composer({
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
 
       <button
-        onClick={() => {
-          dropMicRequest();
-          const trimmed = email.trim();
-          if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
-          else onSubmit(text, audio);
-        }}
+        onClick={submit}
         disabled={!canSend}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >

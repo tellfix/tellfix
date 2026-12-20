@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   canSessionRecord,
+  captureShortcut,
   type CommentTarget,
   type FixedReports,
   type Tellfix,
@@ -35,6 +36,7 @@ import { panelClass, type Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
+import { useShortcutMode } from "./lib/shortcut-mode.ts";
 import { FormHiddenContext, useDismissLayer } from "./lib/use-dismiss-layer.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
@@ -56,6 +58,7 @@ export function App({
   featureRequests,
   commentsForAgent = true,
   draggable = true,
+  pageShortcuts = true,
   components = {},
   caption,
   emailCapture = "off",
@@ -77,6 +80,10 @@ export function App({
   commentsForAgent?: boolean;
   /** Whether the end user may drag the launcher to another corner. */
   draggable?: boolean;
+  /** Whether Alt+Shift+F, S and R may open the widget or start a capture
+   *  from the page: false for a user who hasn't opted in. The mode they are
+   *  in (`useShortcutMode`, off when the host says so) decides as well. */
+  pageShortcuts?: boolean;
   /** The host's own screens, in place of ours, step by step. */
   components?: WidgetComponents;
   /** A line under each panel's title: which project reports go to. */
@@ -169,6 +176,9 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
+  /** The latest screenshot marks, kept so re-editing from Composer restores them. */
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [recordingPaused, setRecordingPaused] = useState(false);
   const [commentPicked, setCommentPicked] = useState(false);
 
   // Closing the store notifies the listener below, which resets: the guard
@@ -181,6 +191,8 @@ export function App({
       setConfirmingDiscard(false);
       draft.cancel();
       pointed.current = null;
+      setMarks([]);
+      setRecordingPaused(false);
       setCommentPicked(false);
       formDirty.current = false;
       marked.current = false;
@@ -227,18 +239,30 @@ export function App({
     (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
 
   const startMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) draft.captureScreenshot();
+    if (dispatch({ type: "mark" })) {
+      setMarks([]);
+      draft.captureScreenshot();
+    }
   }, [draft, dispatch]);
+
+  const editMarkup = useCallback(() => {
+    dispatch({ type: "mark" });
+  }, [dispatch]);
+
+  const cancelEditMarkup = useCallback(() => {
+    dispatch({ type: "cancelMark" });
+  }, [dispatch]);
 
   const retryCapture = useCallback(() => {
     draft.captureScreenshot();
   }, [draft]);
 
   const onMarksDone = useCallback(
-    (marks: Mark[]) => {
+    (nextMarks: Mark[]) => {
       if (!dispatch({ type: "marked" })) return;
-      marked.current = marks.length > 0;
-      draft.markUp(marks);
+      marked.current = nextMarks.length > 0;
+      setMarks(nextMarks);
+      draft.markUp(nextMarks);
     },
     [draft, dispatch],
   );
@@ -276,6 +300,7 @@ export function App({
   const dropScreenshot = useCallback(() => {
     if (!dispatch({ type: "dropScreenshot" })) return;
     marked.current = false;
+    setMarks([]);
     draft.cancel();
   }, [draft, dispatch]);
 
@@ -284,6 +309,7 @@ export function App({
       const { run } = flowRef.current;
       // Once: the cap and the user's click can both get here.
       if (!dispatch({ type: "stop", recording: rec })) return;
+      setRecordingPaused(false);
       try {
         await rec.stop();
         dispatch({ type: "stopped", run });
@@ -307,6 +333,7 @@ export function App({
       dispatch({ type: "open" });
       return;
     }
+    setRecordingPaused(false);
     dispatch({ type: "record", recording: rec });
     const { run } = flowRef.current;
     // A recorder that never loads says so now, not after a minute of clock.
@@ -314,6 +341,36 @@ export function App({
       dispatch({ type: "failed", run, message: reason(e, "Couldn't start recording"), retry: false });
     });
   }, [draft, dispatch, finishRecording]);
+
+  // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
+  // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
+  // the user's). They start a report only from idle or the chooser, and bring
+  // back one a host's close() put away, as the launcher would.
+  const [shortcutMode] = useShortcutMode();
+  const captureMode = pageShortcuts ? shortcutMode : "off";
+  useEffect(() => {
+    if (captureMode === "off") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = captureShortcut(e, captureMode);
+      if (!action || (action === "record" && !canSessionRecord())) return;
+      if (parkedRef.current) {
+        e.preventDefault();
+        ui.open();
+        return;
+      }
+      if (!canStart(flowRef.current)) return;
+      if (action === "open") {
+        if (flowRef.current.step.name !== "idle") return;
+        e.preventDefault();
+        ui.open();
+      } else {
+        e.preventDefault();
+        ui.start(action);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [captureMode, ui]);
 
   // The fixed notice counts as told once it is on screen, so the next page
   // view doesn't repeat it, and it goes once the widget opens over it. One
@@ -479,7 +536,11 @@ export function App({
       step.name === "error" ||
       step.name === "marking");
   const onModalDismiss =
-    step.name === "marking" && kind === "feature" ? dropScreenshot : requestDismiss;
+    step.name === "marking" && kind === "feature"
+      ? dropScreenshot
+      : step.name === "marking" && step.fromComposing
+        ? cancelEditMarkup
+        : requestDismiss;
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -520,17 +581,25 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
+          shortcuts={captureMode !== "off"}
           caption={caption}
         />
       )}
       {step.name === "marking" && !parked && (
         <MarkupOverlay
-          screenshotUrl={report.screenshotUrl ?? undefined}
+          screenshotUrl={report.baseScreenshotUrl ?? report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
+          initialMarks={step.fromComposing ? marks : undefined}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : reset}
+          onCancel={
+            kind === "feature"
+              ? dropScreenshot
+              : step.fromComposing
+                ? cancelEditMarkup
+                : reset
+          }
         />
       )}
       {step.name === "recording" && (
@@ -538,9 +607,17 @@ export function App({
           annotations={step.recording.annotations}
           onStop={() => void finishRecording(step.recording)}
           onCancel={reset}
-          maxMs={RECORDING_MAX_MS}
+          maxMs={step.recording.maxMs}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
+          paused={recordingPaused}
+          onPauseToggle={() => {
+            const rec = step.recording;
+            if (rec.isPaused()) rec.resume();
+            else rec.pause();
+            // what the recording says: neither does anything once it is finishing
+            setRecordingPaused(rec.isPaused());
+          }}
         />
       )}
       {flow.comment && showForm && (
@@ -570,6 +647,7 @@ export function App({
             captureFailed={report.screenshotFailed}
             position={corner}
             onCancel={requestDismiss}
+            onEditMarkup={!report.hasSession ? editMarkup : undefined}
             onSubmit={(text, audio, email) => void send({ text, audio, email })}
             onDirtyChange={setFormDirty}
             draftScope={draftScope}

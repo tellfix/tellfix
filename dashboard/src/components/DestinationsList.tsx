@@ -4,6 +4,8 @@ import type { IntegrationProvider, Project } from "@tellfix/shared";
 import { DESTINATION_PROVIDERS, destinationSummary } from "../lib/destinations";
 import { useDestinationData } from "../lib/use-destination-data";
 import { AsanaDestination } from "./AsanaDestination";
+import { IntercomDestination } from "./IntercomDestination";
+import { ZendeskDestination } from "./ZendeskDestination";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { DiscordDestination, TeamsDestination } from "./ChatDestination";
 import { ClickupDestination } from "./ClickupDestination";
@@ -108,6 +110,26 @@ function DestinationFormPanel({ provider, project }: { provider: IntegrationProv
       return (
         <AsanaDestination
           key={`asana:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "zendesk":
+      return (
+        <ZendeskDestination
+          key={`zendesk:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "intercom":
+      return (
+        <IntercomDestination
+          key={`intercom:${project.id}`}
           projectId={project.id}
           projectName={project.name}
           teamId={project.team.id}

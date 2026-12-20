@@ -58,6 +58,7 @@ import type {
   AsanaRef,
   MondayBoardDetail,
   MondayRef,
+  SupportRef,
   NotionDataSource,
   NotionSchema,
   TrelloRef,
@@ -497,6 +498,22 @@ export const api = {
   mondayBoards: (connectionId: string) => req<MondayRef[]>(`/api/integrations/connections/${connectionId}/monday-boards`),
   mondayBoard: (connectionId: string, boardId: string) =>
     req<MondayBoardDetail>(`/api/integrations/connections/${connectionId}/monday-boards/${encodeURIComponent(boardId)}`),
+  /** Returns the Zendesk account's own authorize url to send the browser to. */
+  startZendeskInstall: (projectId: string, subdomain: string) =>
+    req<{ url: string }>("/api/integrations/zendesk/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId, subdomain }),
+    }),
+  /** The groups a Zendesk connection's tickets can be assigned to. */
+  zendeskGroups: (connectionId: string) => req<SupportRef[]>(`/api/integrations/connections/${connectionId}/zendesk-groups`),
+  /** Returns Intercom's authorize url to send the browser to. */
+  startIntercomInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/intercom/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  /** The teams (team inboxes) of an Intercom connection's workspace. */
+  intercomTeams: (connectionId: string) => req<SupportRef[]>(`/api/integrations/connections/${connectionId}/intercom-teams`),
   /** Returns Notion's authorize url to send the browser to. */
   startNotionInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/notion/install", {

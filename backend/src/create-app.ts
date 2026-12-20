@@ -38,6 +38,8 @@ import { unsubscribeRoute } from "./routes/unsubscribe.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
   asanaWebhook,
+  intercomWebhook,
+  zendeskWebhook,
   azureDevopsWebhook,
   clickupWebhook,
   dodoWebhook,
@@ -112,6 +114,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", clickupWebhook);
     app.route("/webhooks", trelloWebhook);
     app.route("/webhooks", asanaWebhook);
+    app.route("/webhooks", zendeskWebhook);
+    app.route("/webhooks", intercomWebhook);
     app.route("/webhooks", notionWebhook);
     app.route("/webhooks", mondayWebhook);
   }
