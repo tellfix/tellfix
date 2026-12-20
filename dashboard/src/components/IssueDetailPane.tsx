@@ -11,6 +11,7 @@ import {
   Inbox,
   Lightbulb,
   RotateCcw,
+  Sparkles,
   ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,7 +34,9 @@ import "@tellfix/replay/styles.css";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { cachedShareUrl, formatAiHandoff } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
+import { useFlash } from "../lib/flash";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
@@ -266,6 +269,12 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
+  const [shareUrlState, setShareUrlState] = useState<{ issueId: string; url: string | null }>(() => ({
+    issueId,
+    url: cachedShareUrl(issueId),
+  }));
+  const shareUrl = shareUrlState.issueId === issueId ? shareUrlState.url : cachedShareUrl(issueId);
+  const [copiedForAi, flashCopiedForAi] = useFlash(1500);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -912,24 +921,51 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {(triageOn || has("shares")) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            {triageOn ? (
-              <TriageBar
-                issue={issue}
-                busy={triage.busy}
-                error={triage.error}
-                notifyReporter={notifyReporter}
-                onNotifyReporterChange={setNotifyReporter}
-                onChange={(patch) => void changeTriage(patch)}
-                onQuick={quickTriage}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {triageOn ? (
+            <TriageBar
+              issue={issue}
+              busy={triage.busy}
+              error={triage.error}
+              notifyReporter={notifyReporter}
+              onNotifyReporterChange={setNotifyReporter}
+              onChange={(patch) => void changeTriage(patch)}
+              onQuick={quickTriage}
+            />
+          ) : (
+            <div />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                if (navigator.clipboard?.writeText) {
+                  void navigator.clipboard.writeText(formatAiHandoff(issue, shareUrl)).then(flashCopiedForAi);
+                }
+              }}
+            >
+              {copiedForAi ? (
+                <>
+                  <Check className="size-3.5" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-3.5" />
+                  Copy for AI
+                </>
+              )}
+            </Button>
+            {has("shares") && (
+              <ShareLinkPopover
+                key={issue.id}
+                issueId={issue.id}
+                onShareUrlChange={(url) => setShareUrlState({ issueId: issue.id, url })}
               />
-            ) : (
-              <div />
             )}
-            {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
           </div>
-        )}
+        </div>
         {issue.duplicateOf && (
           <div
             className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-elevated px-3.5 py-2.5"

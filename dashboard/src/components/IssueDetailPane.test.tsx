@@ -7,7 +7,7 @@ import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
 import { api, ApiError } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { pageLabel } from "../lib/issue";
-import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
@@ -46,6 +46,7 @@ vi.mock("@tellfix/replay", () => ({
 }));
 
 const TEST_MODULES = new Set(ALL_MODULES);
+const ALL_TEST_MODULES = new Set(EVERY_MODULE);
 const roots: Root[] = [];
 const linkIds: string[] = [];
 
@@ -507,5 +508,99 @@ describe("IssueDetailPane page link", () => {
     const link = web.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
     expect(link?.getAttribute("href")).toBe("https://acme.test/checkout");
     expect(link?.textContent).toBe("CheckoutViewController");
+  });
+});
+
+describe("IssueDetailPane Copy for AI", () => {
+  it("copies an MCP get_issue handoff prompt and includes the share link while active", async () => {
+    const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const issue = makeIssue("iss_ai_handoff");
+    linkIds.push(issue.id);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    vi.spyOn(api, "getIssueShare").mockResolvedValue({ share: null });
+    vi.spyOn(api, "createIssueShare").mockResolvedValue({
+      share: {
+        id: "sh_ai",
+        issueId: issue.id,
+        includeReporter: false,
+        createdAt: "2026-12-18T10:00:00Z",
+        token: "tfs_ai_token",
+        url: "https://app.tellfix.dev/share/tfs_ai_token",
+      },
+    });
+    vi.spyOn(api, "revokeIssueShare").mockResolvedValue({ revoked: true });
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <ModulesContext.Provider value={ALL_TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={[`/projects/p1/issues/${issue.id}`]}>
+              <Routes>
+                <Route element={<Outlet context={OUTLET} />}>
+                  <Route
+                    path="/projects/:projectId/issues/:issueId"
+                    element={<IssueDetailPane issueId={issue.id} projectId="p1" />}
+                  />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    await flush();
+
+    const copyAiBtn = () =>
+      Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Copy for AI"))!;
+
+    // Before sharing: copies prompt with issue ID and get_issue, no share link.
+    await act(async () => {
+      copyAiBtn().click();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("iss_ai_handoff"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("get_issue"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("Share link:"));
+
+    // Enable share link through the Share popover.
+    const shareBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Share")!;
+    await act(async () => {
+      shareBtn.click();
+    });
+    const createBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Create link"))!;
+    await act(async () => {
+      createBtn.click();
+    });
+
+    // While share link is active: Copy for AI includes it.
+    await act(async () => {
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("Copy for AI") || b.textContent?.includes("Copied"))!
+        .click();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(
+      expect.stringContaining("Share link: https://app.tellfix.dev/share/tfs_ai_token"),
+    );
+
+    // After revoking: Copy for AI omits the revoked share link.
+    const revokeBtn = Array.from(host.querySelectorAll("button")).find((b) => b.textContent?.includes("Revoke link"))!;
+    await act(async () => {
+      revokeBtn.click();
+    });
+    await act(async () => {
+      Array.from(host.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("Copy for AI") || b.textContent?.includes("Copied"))!
+        .click();
+    });
+    expect(writeText).toHaveBeenLastCalledWith(expect.not.stringContaining("tfs_ai_token"));
   });
 });

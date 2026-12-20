@@ -10,12 +10,14 @@ import { fileResponse } from "../lib/file-response.ts";
 import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
 import { toIssueShare, toSharedIssue } from "../lib/serialize.ts";
 import {
+  formatSharedIssueMarkdown,
   isSharedFileKind,
   newShareToken,
   sharedFileUrl,
   type SharedFileKind,
   shareUrl,
   shareWorks,
+  wantsMarkdown,
 } from "../lib/shares.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import { isValidStorageKey, type Storage } from "../storage/types.ts";
@@ -220,7 +222,11 @@ export const sharedRoute = new Hono<AppEnv>()
     if (!live) return c.json({ error: "Not found" }, 404);
     const { options } = c.get("deps");
     const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, c.req.param("token"), kind);
-    return c.json<SharedIssue>(toSharedIssue(live.issue, live.project, fileUrl, live.share.includeReporter));
+    const shared = toSharedIssue(live.issue, live.project, fileUrl, live.share.includeReporter);
+    if (wantsMarkdown(c.req.query("format"), c.req.header("accept"))) {
+      return c.text(formatSharedIssueMarkdown(shared), 200, { "Content-Type": "text/markdown; charset=utf-8" });
+    }
+    return c.json<SharedIssue>(shared);
   })
   .get("/:token/files/:kind", async (c) => {
     const tooMany = await limited(c, "files");

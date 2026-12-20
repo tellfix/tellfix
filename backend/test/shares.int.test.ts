@@ -386,4 +386,62 @@ describe("guest report share links", () => {
     ).json()) as IssueShareState;
     expect(expiredState).toEqual({ share: null });
   });
+
+  it("serves plain-text Markdown via ?format=markdown, ?format=md, or Accept: text/markdown with redaction and guest headers", async () => {
+    const { cookie, issueId, project } = await seedReport();
+    const share = await createShare(cookie, issueId);
+
+    for (const [path, headers] of [
+      [`/api/shared/${share.token}?format=markdown`, undefined],
+      [`/api/shared/${share.token}?format=md`, undefined],
+      [`/api/shared/${share.token}`, { accept: "text/markdown" }],
+    ] as const) {
+      const res = await app.request(path, headers ? { headers } : undefined);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+
+      const md = await res.text();
+      expect(md).toContain("# Checkout button freezes after applying promo code");
+      expect(md).toContain(`- **Project:** ${project.name}`);
+      expect(md).toContain(`- **Report ID:** ${issueId}`);
+      expect(md).toContain("The checkout button froze.");
+      expect(md).toContain("Cannot read properties of undefined");
+      expect(md).toContain(`/api/shared/${share.token}/files/screenshot`);
+      expect(md).toContain(`/api/shared/${share.token}/files/session`);
+      // Internal and redacted reporter details stay out.
+      expect(md).not.toContain(project.id);
+      expect(md).not.toContain("churn list");
+      expect(md).not.toContain("maya@acme.com");
+      expect(md).not.toContain("Maya Lin");
+      expect(md).not.toContain("Dana Client");
+    }
+
+    // Explicit ?format=json overrides Accept: text/markdown.
+    const jsonRes = await app.request(`/api/shared/${share.token}?format=json`, {
+      headers: { accept: "text/markdown" },
+    });
+    expect(jsonRes.status).toBe(200);
+    expect(jsonRes.headers.get("content-type")).toContain("application/json");
+
+    // Enabling includeReporter reveals reporter details in Markdown too.
+    await app.request(`/api/issues/${issueId}/share`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ includeReporter: true }),
+    });
+    const withReporterRes = await app.request(`/api/shared/${share.token}?format=markdown`);
+    expect(withReporterRes.status).toBe(200);
+    const withReporterMd = await withReporterRes.text();
+    expect(withReporterMd).toContain("Maya Lin <maya@acme.com>");
+    expect(withReporterMd).toContain("Workspace");
+    expect(withReporterMd).toContain("Dana Client");
+    expect(withReporterMd).toContain('{"email":"maya@acme.com"}');
+
+    // Revoking immediately blocks the Markdown endpoint as well.
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await app.request(`/api/shared/${share.token}?format=markdown`)).status).toBe(404);
+  });
 });

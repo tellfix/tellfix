@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Link2 } from "lucide-react";
+import { Check, ExternalLink, Link2 } from "lucide-react";
 import type { IssueShare } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { cachedShareUrl, setCachedShareUrl } from "../lib/ai-handoff";
 import { useFlash } from "../lib/flash";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
@@ -15,10 +16,6 @@ const EXPIRY_OPTIONS = [
 ] as const;
 
 const DEFAULT_EXPIRY = "30";
-
-/** Remember URLs minted in this browser session per issue so reopening the
- *  popover keeps the link copyable without ever storing the token on disk. */
-const sessionUrls = new Map<string, string>();
 
 function expiryToDays(value: string): number | null {
   if (value === "never") return null;
@@ -40,11 +37,17 @@ function formatExpiry(expiresAt: string | undefined): string {
   return `Expires ${new Date(expiresAt).toLocaleDateString()}`;
 }
 
-export function ShareLinkPopover({ issueId }: { issueId: string }) {
+export function ShareLinkPopover({
+  issueId,
+  onShareUrlChange,
+}: {
+  issueId: string;
+  onShareUrlChange?: (url: string | null) => void;
+}) {
   const [open, setOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [share, setShare] = useState<IssueShare | null>(null);
-  const [url, setUrl] = useState<string | null>(() => sessionUrls.get(issueId) ?? null);
+  const [url, setUrl] = useState<string | null>(() => cachedShareUrl(issueId));
   const [includeReporter, setIncludeReporter] = useState(false);
   const [expiry, setExpiry] = useState<string>(DEFAULT_EXPIRY);
   const [busy, setBusy] = useState(false);
@@ -52,6 +55,10 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
   const [copied, flashCopied] = useFlash(1500);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const onShareUrlChangeRef = useRef(onShareUrlChange);
+  useEffect(() => {
+    onShareUrlChangeRef.current = onShareUrlChange;
+  }, [onShareUrlChange]);
 
   // Load the share's state each time the popover opens: a teammate may have
   // revoked or replaced the link, or it may have expired, since last time.
@@ -68,10 +75,13 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
         if (current) {
           setIncludeReporter(current.includeReporter);
           setExpiry(expiryOptionFor(current));
-          setUrl(sessionUrls.get(issueId) ?? null);
+          const remembered = cachedShareUrl(issueId);
+          setUrl(remembered);
+          onShareUrlChangeRef.current?.(remembered);
         } else {
-          sessionUrls.delete(issueId);
+          setCachedShareUrl(issueId, null);
           setUrl(null);
+          onShareUrlChangeRef.current?.(null);
         }
       })
       .catch((err: Error) => {
@@ -122,7 +132,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       });
       setShare(created);
       setUrl(created.url);
-      sessionUrls.set(issueId, created.url);
+      setCachedShareUrl(issueId, created.url);
+      onShareUrlChangeRef.current?.(created.url);
       setLoaded(true);
       copyUrl(created.url);
     } catch (err) {
@@ -174,7 +185,8 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
       await api.revokeIssueShare(issueId);
       setShare(null);
       setUrl(null);
-      sessionUrls.delete(issueId);
+      setCachedShareUrl(issueId, null);
+      onShareUrlChangeRef.current?.(null);
       setIncludeReporter(false);
       setExpiry(DEFAULT_EXPIRY);
     } catch (err) {
@@ -242,7 +254,20 @@ export function ShareLinkPopover({ issueId }: { issueId: string }) {
                     </Button>
                   </div>
                 )}
-                <p className="text-xs text-muted">{formatExpiry(share.expiresAt)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-muted">{formatExpiry(share.expiresAt)}</p>
+                  {url && (
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-emphasis hover:underline underline-offset-4"
+                    >
+                      Preview
+                      <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  )}
+                </div>
               </div>
             ) : (
               <Button size="sm" className="w-full" disabled={busy} onClick={() => void handleCreate()}>
