@@ -102,7 +102,7 @@ describe("TooltipProvider and Tip", () => {
     expect(openReport).toHaveBeenCalledTimes(1);
   });
 
-  it("switches immediately when moving from one trigger to an adjacent trigger", () => {
+  it("switches immediately when moving from one trigger to an adjacent trigger", async () => {
     vi.useFakeTimers();
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
@@ -143,6 +143,8 @@ describe("TooltipProvider and Tip", () => {
     Object.defineProperty(movePrev, "pointerType", { value: "mouse" });
     act(() => {
       nextTrigger?.dispatchEvent(leaveNext);
+    });
+    await act(async () => {
       prevTrigger?.dispatchEvent(movePrev);
     });
 
