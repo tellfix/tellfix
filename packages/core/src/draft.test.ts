@@ -365,6 +365,7 @@ describe("Draft recordings", () => {
     expect(draft.getState()).toMatchObject({
       hasSession: true,
       hasVoice: true,
+      voice,
       screenshotUrl: "blob:1",
     });
     await draft.submit({});
@@ -373,6 +374,45 @@ describe("Draft recordings", () => {
     expect(sent[0]?.screenshot).toBe(baked);
     // the marks in view are the report's region, as on a screenshot
     expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 100, height: 50 });
+  });
+
+  it("drops the recording's voice on clearVoice, keeping the session", async () => {
+    const events = blob("events");
+    recorder.stop.mockResolvedValue({ session: events, audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.clearVoice();
+    expect(draft.getState()).toMatchObject({ hasSession: true, hasVoice: false, voice: null });
+    await draft.submit({ text: "typed instead" });
+    expect(sent[0]?.session).toBe(events);
+    expect(sent[0]?.audio).toBeUndefined();
+  });
+
+  it("sends a voice note recorded after clearVoice in the clip's place", async () => {
+    recorder.stop.mockResolvedValue({ session: blob("events"), audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.clearVoice();
+    const note = blob("note");
+    await draft.submit({ audio: note });
+    expect(sent[0]?.audio).toBe(note);
+  });
+
+  it("forgets the recording's voice on cancel", async () => {
+    recorder.stop.mockResolvedValue({ session: blob("events"), audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.cancel();
+    expect(draft.getState()).toMatchObject({ hasVoice: false, voice: null });
   });
 
   it("leaves the region out when nothing drawn is in view", async () => {

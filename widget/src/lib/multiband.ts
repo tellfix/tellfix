@@ -103,3 +103,27 @@ export function downsample(levels: readonly number[], count: number): number[] {
     return n === 0 ? 0 : sum / n;
   });
 }
+
+/** The quietest peak a clip is scaled against, so a clip of near silence (a
+ *  mic muted throughout) stays near the floor instead of filling the row. */
+const QUIET_PEAK = 0.02;
+
+/** A decoded clip's samples as `count` 0..1 levels, for a clip recorded
+ *  elsewhere (a session recording's voice) that has no live envelope: each
+ *  bucket's peak, against the loudest one, lifted by a sqrt as `normalizeDb`
+ *  lifts quiet speech. Silence stays at the floor. */
+export function sampleLevels(samples: Readonly<Float32Array>, count: number): number[] {
+  if (count <= 0) return [];
+  const peaks = Array.from({ length: count }, (_, i) => {
+    const from = Math.floor((i * samples.length) / count);
+    const to = Math.floor(((i + 1) * samples.length) / count);
+    let peak = 0;
+    for (let j = from; j < to; j += 1) {
+      const v = Math.abs(samples[j] ?? 0);
+      if (v > peak) peak = v;
+    }
+    return peak;
+  });
+  const scale = Math.max(peakLevel(peaks), QUIET_PEAK);
+  return peaks.map((p) => Math.sqrt(p / scale));
+}

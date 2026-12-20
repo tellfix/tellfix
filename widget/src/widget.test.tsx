@@ -670,6 +670,137 @@ describe("TellfixWidget", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("plays back the voice a recording caught, and a deleted one stays out of the report", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const sent: Report[] = [];
+    const capturing: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "rec1" };
+      },
+    };
+    const made: string[] = [];
+    const revoked: string[] = [];
+    const { createObjectURL, revokeObjectURL } = URL;
+    Object.assign(URL, {
+      createObjectURL: () => {
+        made.push(`blob:rec-${made.length + 1}`);
+        return made.at(-1);
+      },
+      revokeObjectURL: (url: string) => revoked.push(url),
+    });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    function HostRecord() {
+      const { start } = useTellfixWidget();
+      return <button onClick={() => start("record")}>Record it</button>;
+    }
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={capturing}>
+            <HostRecord />
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      act(() => hostClick("Record it"));
+      await uiReady();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
+        b.textContent?.includes("Stop"),
+      );
+      await act(async () => {
+        stop?.click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+
+      expect(shadow()?.textContent).toContain("Session recorded with voice");
+      const audio = shadow()?.querySelector("audio");
+      const voiceUrl = audio?.getAttribute("src");
+      expect(voiceUrl).toMatch(/^blob:rec-/);
+      expect(findButton("Play voice note")).toBeDefined();
+
+      act(() => findButton("Delete voice note")?.click());
+      expect(pause).toHaveBeenCalled();
+      expect(revoked).toContain(voiceUrl);
+      expect(shadow()?.querySelector("audio")).toBeNull();
+      expect(shadow()?.textContent).not.toContain("with voice");
+      expect(findButton("Record a voice note")).toBeDefined();
+
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      act(() => typeInto(textarea!, "Typed instead"));
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toBe("Typed instead");
+      expect(sent[0]?.session).toBeDefined();
+      expect(sent[0]?.audio).toBeUndefined();
+    } finally {
+      pause.mockRestore();
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    }
+  });
+
+  it("lets go of the recording's voice when the report is sent or the widget unmounts", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const made: string[] = [];
+    const revoked: string[] = [];
+    const { createObjectURL, revokeObjectURL } = URL;
+    Object.assign(URL, {
+      createObjectURL: () => {
+        made.push(`blob:rec-${made.length + 1}`);
+        return made.at(-1);
+      },
+      revokeObjectURL: (url: string) => revoked.push(url),
+    });
+    function HostRecord() {
+      const { start } = useTellfixWidget();
+      return <button onClick={() => start("record")}>Record it</button>;
+    }
+    const record = async () => {
+      act(() => hostClick("Record it"));
+      await uiReady();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
+        b.textContent?.includes("Stop"),
+      );
+      await act(async () => {
+        stop?.click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      return shadow()?.querySelector("audio")?.getAttribute("src");
+    };
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <HostRecord />
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      const first = await record();
+      expect(first).toMatch(/^blob:rec-/);
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(revoked).toContain(first);
+
+      act(() => findButton("Close")?.click());
+      const second = await record();
+      expect(second).toMatch(/^blob:rec-/);
+      expect(revoked).not.toContain(second);
+      act(() => root.unmount());
+      expect(revoked).toContain(second);
+      root = createRoot(container);
+    } finally {
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    }
+  });
 });
 
 describe("TellfixWidget flow", () => {

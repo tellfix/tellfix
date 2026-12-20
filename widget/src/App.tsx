@@ -253,6 +253,8 @@ export function App({
     dispatch({ type: "cancelMark" });
   }, [dispatch]);
 
+  const clearVoice = useCallback(() => draft.clearVoice(), [draft]);
+
   const retryCapture = useCallback(() => {
     draft.captureScreenshot();
   }, [draft]);
@@ -638,47 +640,53 @@ export function App({
         </FormHiddenContext.Provider>
       )}
       {kind === "bug" && !flow.comment && showForm && (
-        <div hidden={formHidden}>
-          <Composer
-            screenshotUrl={report.screenshotUrl ?? undefined}
-            sessionReady={report.hasSession}
-            voiceCaptured={report.hasVoice}
-            capturePending={report.screenshotPending}
-            captureFailed={report.screenshotFailed}
-            position={corner}
-            onCancel={requestDismiss}
-            onEditMarkup={!report.hasSession ? editMarkup : undefined}
-            onSubmit={(text, audio, email) => void send({ text, audio, email })}
-            onDirtyChange={setFormDirty}
-            draftScope={draftScope}
-            active={!parked}
-            caption={caption}
-            emailMode={effectiveEmailMode}
-            defaultEmail={savedEmail}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <Composer
+              screenshotUrl={report.screenshotUrl ?? undefined}
+              sessionReady={report.hasSession}
+              voiceCaptured={report.hasVoice}
+              voiceClip={report.voice ?? undefined}
+              onDeleteVoice={clearVoice}
+              capturePending={report.screenshotPending}
+              captureFailed={report.screenshotFailed}
+              position={corner}
+              onCancel={requestDismiss}
+              onEditMarkup={!report.hasSession ? editMarkup : undefined}
+              onSubmit={(text, audio, email) => void send({ text, audio, email })}
+              onDirtyChange={setFormDirty}
+              draftScope={draftScope}
+              active={!parked}
+              caption={caption}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {kind === "feature" && showForm && (
-        <div hidden={formHidden}>
-          <FeatureComposer
-            screenshotUrl={report.screenshotUrl ?? undefined}
-            capturePending={report.screenshotPending}
-            captureFailed={report.screenshotFailed}
-            position={corner}
-            onScreenshot={startMarkup}
-            onRemoveScreenshot={dropScreenshot}
-            onCancel={requestDismiss}
-            onSubmit={(text, audio, importance, email) =>
-              void send({ text, audio, kind: "feature", importance, email })
-            }
-            onDirtyChange={setFormDirty}
-            draftScope={draftScope}
-            active={!parked}
-            caption={caption}
-            emailMode={effectiveEmailMode}
-            defaultEmail={savedEmail}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <FeatureComposer
+              screenshotUrl={report.screenshotUrl ?? undefined}
+              capturePending={report.screenshotPending}
+              captureFailed={report.screenshotFailed}
+              position={corner}
+              onScreenshot={startMarkup}
+              onRemoveScreenshot={dropScreenshot}
+              onCancel={requestDismiss}
+              onSubmit={(text, audio, importance, email) =>
+                void send({ text, audio, kind: "feature", importance, email })
+              }
+              onDirtyChange={setFormDirty}
+              draftScope={draftScope}
+              active={!parked}
+              caption={caption}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {confirmingDiscard && !parked && (
         <DiscardConfirmPanel

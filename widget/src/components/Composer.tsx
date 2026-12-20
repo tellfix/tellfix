@@ -16,6 +16,12 @@ export interface ComposerProps {
   sessionReady?: boolean;
   /** The recording caught the user's voice, so the composer needn't ask for it. */
   voiceCaptured?: boolean;
+  /** That voice, played back in the form so the user can hear what goes out,
+   *  and delete it to record a note in its place. Unset, the form only says a
+   *  voice was caught. */
+  voiceClip?: Blob;
+  /** The user deleted `voiceClip`: leave it out of the report. */
+  onDeleteVoice?: () => void;
   /** Screenshot still rasterising - the composer opens without waiting for it. */
   capturePending?: boolean;
   /** The screenshot could not be taken. The report still goes out with words. */
@@ -53,6 +59,8 @@ export function Composer({
   screenshotUrl,
   sessionReady,
   voiceCaptured,
+  voiceClip,
+  onDeleteVoice,
   capturePending,
   captureFailed,
   position,
@@ -73,7 +81,7 @@ export function Composer({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
   // The record flow already captures voice, so the composer only offers a mic
-  // when there isn't one attached already.
+  // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
   const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
   // Whether the textarea takes focus when it opens. Not when it opens beside
@@ -200,9 +208,11 @@ export function Composer({
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-        {!voiceDone && (
+        {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={voiceKey}
+            clip={voiceDone ? voiceClip : undefined}
+            onDeleteClip={onDeleteVoice}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             onError={onVoiceError}
