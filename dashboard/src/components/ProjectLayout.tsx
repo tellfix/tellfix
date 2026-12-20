@@ -123,13 +123,7 @@ export function ProjectLayout() {
   if (error) {
     return (
       <main id="main-content" tabIndex={-1} className="focus-ring-none">
-        <LoadError variant="page" message={error} onRetry={retry}>
-          <div className="mt-4">
-            <Link to="/" className="text-sm text-emphasis underline underline-offset-4">
-              Back to projects
-            </Link>
-          </div>
-        </LoadError>
+        <LoadError variant="page" message={error} onRetry={retry} backLink={{ to: "/", label: "Back to projects" }} />
       </main>
     );
   }
