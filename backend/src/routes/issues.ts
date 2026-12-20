@@ -5,12 +5,12 @@ import type { IssueStatus, IssueTriagePatch, SimilarIssue } from "@tellfix/share
 import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
 import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
-import { issueAccess, issuesAccess } from "../lib/access.ts";
+import { issueAccess, issuesAccess, getAccessCache, inHistory } from "../lib/access.ts";
 import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
 import { issueFileKeys } from "../lib/retention.ts";
 import { runInBackground } from "../runtime/background.ts";
-import { issueTitle, toDelivery, toIssue, toIssueEvent, toIssues } from "../lib/serialize.ts";
+import { reportLinks, issueTitle, toDelivery, toIssue, toIssueEvent, toIssues } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
 import { InvalidAssigneeError, triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
@@ -212,7 +212,8 @@ export const issuesRoute = new Hono<AppEnv>()
     const [issue] = await enrichIssues(deps, [access.issue], {
       deliveriesByIssue: sent ? new Map([[access.issue.id, sent]]) : undefined,
       sentryOrgByIssue: new Map([[access.issue.id, access.project.sentryOrg]]),
-      duplicateTargets: true,
+      limitedHistory: access.benefits.since !== undefined,
+      duplicateTargets: (target) => inHistory(target, access.benefits.since),
       teamIds: [access.project.teamId],
     });
     return c.json(issue);
@@ -223,16 +224,19 @@ export const issuesRoute = new Hono<AppEnv>()
   .get("/:id/similar", async (c) => {
     const access = await issueAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
-    const { store, storage } = c.get("deps");
+    const { store } = c.get("deps");
     const candidates = await store.issues.listSimilarityCandidates(access.issue.projectId, {
       status: OPEN_STATUSES,
+      since: access.benefits.since,
       kind: access.issue.kind,
       limit: CANDIDATE_LIMIT,
     });
     const found = findSimilar(access.issue, candidates);
     const fullRows = found.length > 0 ? await store.issues.getMany(found.map((f) => f.row.id)) : [];
     const org = access.project.sentryOrg;
-    const issues = await toIssues(fullRows, storage, { sentryOrg: org });
+    const issues = await toIssues(fullRows, reportLinks(c.get("deps"), access.benefits.since !== undefined), {
+      sentryOrg: org,
+    });
     const byId = new Map(issues.map((issue) => [issue.id, issue]));
     const similar: SimilarIssue[] = found.flatMap(({ row, score, reasons }) => {
       const issue = byId.get(row.id);
@@ -309,7 +313,8 @@ export const triageRoute = new Hono<AppEnv>()
     const [enriched] = await enrichIssues(deps, [row], {
       deliveriesByIssue: await deliveriesForIssues(deps.store, [row.id]),
       sentryOrgByIssue: new Map([[row.id, access.project.sentryOrg]]),
-      duplicateTargets: true,
+      limitedHistory: access.benefits.since !== undefined,
+      duplicateTargets: (target) => inHistory(target, access.benefits.since),
       teamIds: [access.project.teamId],
     });
     return c.json(enriched);
@@ -391,7 +396,11 @@ export const triageRoute = new Hono<AppEnv>()
       await enrichIssues(deps, updated, {
         deliveriesByIssue: await deliveriesByIssue,
         sentryOrgByIssue: sentryOrgs,
-        duplicateTargets: true,
+        limitedHistory: affectedProjects.some((p) => getAccessCache(c).teamAccess.get(p.teamId)?.since !== undefined),
+        duplicateTargets: (target) => {
+          const project = access.projects.get(target.projectId);
+          return !!project && inHistory(target, getAccessCache(c).teamAccess.get(project.teamId)?.since);
+        },
         teamIds: affectedProjects.map((p) => p.teamId),
       }),
     );
@@ -419,7 +428,9 @@ export const triageRoute = new Hono<AppEnv>()
     const targetIds = [...new Set(events.flatMap((e) => (e.kind === "duplicate_of" && e.to ? [e.to] : [])))];
     const targetRows = targetIds.length > 0 ? await store.issues.getMany(targetIds) : [];
     const targetTitles = new Map(
-      targetRows.filter((t) => t.projectId === access.issue.projectId).map((t) => [t.id, issueTitle(t)]),
+      targetRows
+        .filter((t) => t.projectId === access.issue.projectId && inHistory(t, access.benefits.since))
+        .map((t) => [t.id, issueTitle(t)]),
     );
     return c.json(
       events.map((e) => {
@@ -479,7 +490,7 @@ export const issueFeatureRoute = new Hono<AppEnv>().put("/:id/feature", async (c
   await features.attach(issue.id, featureId);
   const row = await store.issues.get(issue.id);
   if (!row) return c.json({ error: "Not found" }, 404);
-  return c.json(await toIssue(row, c.get("deps").storage));
+  return c.json(await toIssue(row, reportLinks(c.get("deps"), access.benefits.since !== undefined)));
 });
 
 /** Send an issue to its destinations now, and answer with every delivery of

@@ -68,9 +68,12 @@ describe("the tiers (issue #422)", () => {
     for (const plan of TIERS) expect(annualMonthsFree(plan)).toBe(2);
   });
 
-  it("shows only Starter and Team publicly while white-label is unbuilt", () => {
+  it("keeps Agency off the public list and describes available widget branding", () => {
     expect(PUBLIC_PLANS.map((p) => p.id)).toEqual(["starter", "team"]);
-    expect(AGENCY.comingSoon).toContain("White-label widget");
+    expect(planHighlights(STARTER)).toContain("“Powered by Tellfix” on the widget");
+    expect(planHighlights(TEAM)).toContain("Remove “Powered by Tellfix”");
+    expect(planHighlights(AGENCY)).toContain("Custom widget branding");
+    expect(TIERS.flatMap((plan) => plan.comingSoon)).toEqual([]);
     for (const plan of PUBLIC_PLANS) {
       expect(planHighlights(plan).join(" ")).not.toMatch(/white-label|coming soon/i);
     }

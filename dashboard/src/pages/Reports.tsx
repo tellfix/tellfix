@@ -1545,7 +1545,11 @@ export function Reports() {
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
           <header className="space-y-1.5">
-            <h1 className="text-2xl font-bold tracking-tight text-emphasis">Waiting for the first report</h1>
+            <h1 className="text-2xl font-bold tracking-tight text-emphasis">
+              {project.historyMonths
+                ? `No reports in the last ${project.historyMonths} months`
+                : "Waiting for the first report"}
+            </h1>
             <p className="text-sm text-muted">
               Install the widget on your app, verify the connection, or preview capture right here.
             </p>
@@ -1766,6 +1770,7 @@ export function Reports() {
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Reports</h1>
             <span className="text-xs text-muted">
               {tabCounts ? tabCounts.all : countsFailed && totalCount !== null ? totalCount : "…"}
+              {project?.historyMonths && ` · Last ${project.historyMonths} months`}
             </span>
           </div>
           {hasReports && (

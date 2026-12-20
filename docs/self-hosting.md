@@ -1136,6 +1136,22 @@ The dashboard sends no analytics unless it is built with `VITE_POSTHOG_KEY`
 PostHog, EU cloud by default). Tellfix's own key is not committed, so a copy
 you build reports to no one. If you set one, say so in your privacy policy.
 
+## Report history and widget branding
+
+Without billing, the dashboard shows all stored reports. Project admins can
+keep the “Powered by Tellfix” link, hide the footer, or replace it with plain
+text under Settings → Widget branding. Changes take effect on page reload
+with a widget that supports branding.
+
+With billing enabled, the active owners of each team determine its history
+and widget options. The longest history and most flexible branding apply
+independently. Trials use Starter limits. Legacy subscriptions keep access to
+all stored reports. History uses the report creation date, including the
+original date on imports, and counts back calendar months in UTC. A plan
+change can hide or restore reports, guest links and saved branding preferences.
+It never deletes data. Files already downloaded or copied into another service
+remain there.
+
 ## Keeping reports for a set time
 
 `RETENTION_DAYS=365` deletes each report a year after it arrives, with its
