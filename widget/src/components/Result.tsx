@@ -1,5 +1,8 @@
+import { useEffect } from "react";
 import { Check, X } from "./icons.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
+
+const SUCCESS_DISMISS_MS = 3000;
 
 /** After Send: sending, sent, or failed. Also what shows while a recording
  *  finishes. */
@@ -17,8 +20,8 @@ export interface ResultProps {
   thanks?: string;
   /** The viewport corner it sits in. */
   position: Position;
-  /** Close the widget. Unset while sending. Success and error panels remain
-   *  open until the user activates Close/Dismiss or presses Escape. */
+  /** Close the widget. Unset while sending. The built-in success closes
+   *  itself after a few seconds. On an error this throws the report away. */
   onClose?: () => void;
   /** On an error, go back and try again with the report as it was: the built-in
    *  flow returns to the form with what the user typed and said still in it.
@@ -35,6 +38,12 @@ export function Result({
   onClose,
   onRetry,
 }: ResultProps) {
+  // success is a confirmation, not a decision - dismiss itself. Errors stay.
+  useEffect(() => {
+    if (kind !== "success" || !onClose) return;
+    const t = setTimeout(onClose, SUCCESS_DISMISS_MS);
+    return () => clearTimeout(t);
+  }, [kind, onClose]);
   return (
     <div
       tabIndex={-1}

@@ -47,14 +47,17 @@ function HostButton() {
   return <button onClick={open}>Open feedback</button>;
 }
 
+/** Pins as App renders them: gone with the last one. */
 function PinsHarness({ initialPins }: { initialPins: CommentPin[] }) {
   const [pins, setPins] = useState(initialPins);
   return (
     <div>
-      <CommentPins
-        pins={pins}
-        onRemove={(id) => setPins((prev) => prev.filter((p) => p.id !== id))}
-      />
+      {pins.length > 0 && (
+        <CommentPins
+          pins={pins}
+          onRemove={(id) => setPins((prev) => prev.filter((p) => p.id !== id))}
+        />
+      )}
       <Launcher position="bottom-right" onClick={() => {}} />
     </div>
   );
@@ -388,7 +391,7 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(host.getAttribute("aria-label")).toBe("Idea sent");
   });
 
-  it("traps focus inside CommentOverlay Popover and restores focus to picked element or PickBar on close", () => {
+  it("heads the CommentOverlay Popover with an h2 and restores focus to the picked element or PickBar on close", () => {
     const pageEl = document.createElement("div");
     pageEl.innerHTML = `<button id="focusable-target">Buy now</button><p id="text-target">Plain paragraph</p>`;
     document.body.appendChild(pageEl);
@@ -415,31 +418,10 @@ describe("widget keyboard accessibility and live regions", () => {
 
       // Pick focusable button
       act(() => buy.click());
+      // The widget's own modal trap holds Tab here (comment.test.tsx); the
+      // popover adds no second one.
       const dialog = container.querySelector<HTMLElement>('[role="dialog"]');
-      expect(dialog?.getAttribute("aria-modal")).toBe("true");
       expect(dialog?.querySelector("h2")?.textContent?.trim()).toBe("Comment");
-
-      const closeBtn = dialog!.querySelector<HTMLButtonElement>(
-        'button[aria-label="Pick something else"]',
-      )!;
-      const micBtn = dialog!.querySelector<HTMLButtonElement>(
-        'button[aria-label="Record a voice note"]',
-      )!;
-
-      // Tab forward from last enabled control wraps to first control (closeBtn)
-      act(() => micBtn.focus());
-      act(() => {
-        micBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-      });
-      expect(document.activeElement).toBe(closeBtn);
-
-      // Shift+Tab from first control wraps to last enabled control
-      act(() => {
-        closeBtn.dispatchEvent(
-          new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
-        );
-      });
-      expect(document.activeElement).toBe(micBtn);
 
       // Escape restores focus to the focusable picked element (#focusable-target)
       act(() => {
@@ -481,61 +463,81 @@ describe("widget keyboard accessibility and live regions", () => {
       { id: "p2", text: "Second note", comment: { element: 'button "Beta"' }, element: b, selector: "#pin-el-b", page: here },
     ];
 
-    try {
+    // Inside a shadow root, as the widget renders pins.
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const shadowRoot = host.attachShadow({ mode: "open" });
+    const pinsRoot = createRoot(shadowRoot);
+    const buttonNamed = (label: string) =>
+      Array.from(shadowRoot.querySelectorAll("button")).find((btn) =>
+        (btn.getAttribute("aria-label") ?? btn.textContent?.trim() ?? "").startsWith(label),
+      )!;
+    const tab = (from: HTMLElement) =>
       act(() => {
-        root.render(<PinsHarness initialPins={initialPins} />);
+        from.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true }),
+        );
       });
-      const pin1 = container.querySelector<HTMLButtonElement>('button[aria-label^="Comment 1"]')!;
+
+    try {
+      act(() => pinsRoot.render(<PinsHarness initialPins={initialPins} />));
+      const pin1 = buttonNamed("Comment 1");
       act(() => pin1.click());
 
-      const card = container.querySelector<HTMLElement>('[role="dialog"]')!;
+      const card = shadowRoot.querySelector<HTMLElement>('[role="dialog"]')!;
       expect(card.getAttribute("aria-modal")).toBe("true");
       expect(card.querySelector("h2")?.textContent?.trim()).toBe("Comment 1");
 
-      const closeBtn = card.querySelector<HTMLButtonElement>('button[aria-label="Close comment"]')!;
-      const removeBtn = Array.from(card.querySelectorAll("button")).find((btn) =>
-        btn.textContent?.includes("Remove pin"),
-      )!;
-      expect(document.activeElement).toBe(closeBtn);
+      const closeBtn = buttonNamed("Close comment");
+      const removeBtn = buttonNamed("Remove pin");
+      expect(shadowRoot.activeElement).toBe(closeBtn);
 
       // Tab wraps between closeBtn and removeBtn
       act(() => removeBtn.focus());
-      act(() => {
-        removeBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
-      });
-      expect(document.activeElement).toBe(closeBtn);
+      tab(removeBtn);
+      expect(shadowRoot.activeElement).toBe(closeBtn);
+
+      // Focus that strays outside the card is pulled back in
+      act(() => buttonNamed("Send feedback").focus());
+      expect(shadowRoot.activeElement).toBe(closeBtn);
 
       // Escape restores focus to trigger pin 1
       act(() => {
-        card.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        card.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true, cancelable: true }),
+        );
       });
-      expect(document.activeElement).toBe(pin1);
+      expect(shadowRoot.activeElement).toBe(pin1);
+
+      // Clicking the open card's own pin closes it with focus on that pin. The
+      // press focuses the pin first, and the trap pulls that back to the card.
+      act(() => pin1.click());
+      expect(shadowRoot.activeElement).toBe(buttonNamed("Close comment"));
+      act(() => pin1.focus());
+      act(() => pin1.click());
+      expect(shadowRoot.querySelector('[role="dialog"]')).toBeNull();
+      expect(shadowRoot.activeElement).toBe(pin1);
 
       // Re-open pin 1 and remove it -> focus moves to remaining pin (pin 2)
       act(() => pin1.click());
-      const remove1 = Array.from(container.querySelectorAll("button")).find((btn) =>
-        btn.textContent?.includes("Remove pin"),
-      )!;
-      act(() => remove1.click());
-      const remainingPin = container.querySelector<HTMLButtonElement>('button[aria-label^="Comment 1"]')!;
+      act(() => buttonNamed("Remove pin").click());
+      const remainingPin = buttonNamed("Comment 1");
       expect(remainingPin.getAttribute("aria-label")).toContain("Second note");
-      expect(document.activeElement).toBe(remainingPin);
+      expect(shadowRoot.activeElement).toBe(remainingPin);
 
       // Remove the last pin -> focus moves to Launcher instead of document.body
       act(() => remainingPin.click());
-      const removeLast = Array.from(container.querySelectorAll("button")).find((btn) =>
-        btn.textContent?.includes("Remove pin"),
-      )!;
-      act(() => removeLast.click());
-      const launcherBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Send feedback"]')!;
-      expect(document.activeElement).toBe(launcherBtn);
+      act(() => buttonNamed("Remove pin").click());
+      expect(shadowRoot.activeElement).toBe(buttonNamed("Send feedback"));
     } finally {
+      act(() => pinsRoot.unmount());
+      host.remove();
       a.remove();
       b.remove();
     }
   });
 
-  it("moves Launcher with arrow keys and announces corners, and moves with one click in Chooser", () => {
+  it("moves Launcher with arrow keys and announces each corner it moves to", () => {
     let pos: Position = "bottom-right";
     const onMove = vi.fn((next: Position) => {
       pos = next;
@@ -561,27 +563,15 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(onMove).toHaveBeenCalledWith("top-left");
     expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Top left");
 
-    // Single-click corner selector inside Chooser
-    const chooserMove = vi.fn();
+
+    // Already at the left edge: ArrowLeft goes nowhere and says nothing new.
+    renderLauncher();
+    onMove.mockClear();
     act(() => {
-      root.render(
-        <Chooser
-          position="top-left"
-          canRecord
-          onScreenshot={() => {}}
-          onRecord={() => {}}
-          onMove={chooserMove}
-          onCancel={() => {}}
-        />,
-      );
+      btn.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
     });
-    const topRightBtn = container.querySelector<HTMLButtonElement>(
-      'button[aria-label="Move to Top right"]',
-    )!;
-    expect(topRightBtn).not.toBeNull();
-    act(() => topRightBtn.click());
-    expect(chooserMove).toHaveBeenCalledWith("top-right");
-    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain("Top right");
+    expect(onMove).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toBe("Feedback button moved to Top left");
   });
 
   it("supports keyboard annotation in MarkupOverlay and RecordOverlay without pointer events", () => {
@@ -695,25 +685,5 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     expect(recordedMarks).toHaveLength(1);
     expect(recordedMarks[0]?.kind).toBe("box");
-  });
-
-  it("keeps Result success open until manually dismissed by Close", () => {
-    vi.useFakeTimers();
-    try {
-      const onClose = vi.fn();
-      act(() => {
-        root.render(<Result kind="success" position="bottom-right" onClose={onClose} />);
-      });
-      act(() => vi.advanceTimersByTime(10000));
-      expect(onClose).not.toHaveBeenCalled();
-
-      const closeBtn = Array.from(container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === "Close",
-      )!;
-      act(() => closeBtn.click());
-      expect(onClose).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

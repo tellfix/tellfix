@@ -7,8 +7,17 @@ import {
   CLICKUP_INSTALL_NOTICE,
   TRELLO_INSTALL_NOTICE,
   ASANA_INSTALL_NOTICE,
+  NOTION_INSTALL_NOTICE,
+  notionInstallResult,
+  notionSuggestedMapping,
   asanaFeatureSection,
   asanaInstallResult,
+  INTERCOM_INSTALL_NOTICE,
+  intercomInstallResult,
+  ZENDESK_INSTALL_NOTICE,
+  zendeskInstallResult,
+  zendeskSubdomain,
+  zendeskTags,
   trelloDoneList,
   trelloInstallResult,
   trelloLabelName,
@@ -721,5 +730,82 @@ describe("Asana setup", () => {
     expect(asanaFeatureSection([{ id: "x", name: "Ideas" }])?.id).toBe("x");
     expect(asanaFeatureSection([{ id: "x", name: "Untitled section" }])).toBeUndefined();
     expect(asanaFeatureSection([{ id: "x", name: "Bug requests" }])).toBeUndefined();
+  });
+});
+
+describe("Zendesk and Intercom setup", () => {
+  it("cites a Zendesk ticket by its number, and says a report was sent to Intercom", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "zendesk", externalId: "101", url: "https://acme.zendesk.com/agent/tickets/101" }),
+    ).toEqual({ text: "Zendesk #101", tone: "ok", href: "https://acme.zendesk.com/agent/tickets/101" });
+    const url = "https://app.intercom.com/a/inbox/ws1/inbox/conversation/7001";
+    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({ text: "Sent to Intercom", tone: "ok", href: url });
+  });
+
+  it("reads how each sign-in ended", () => {
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=connected"))).toBe("connected");
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=other"))).toBeNull();
+    expect(intercomInstallResult(new URLSearchParams("intercom=cancelled"))).toBe("cancelled");
+    expect(intercomInstallResult(new URLSearchParams("zendesk=cancelled"))).toBeNull();
+    expect(ZENDESK_INSTALL_NOTICE.error.error).toBe(true);
+    expect(INTERCOM_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("takes a Zendesk address however it is typed, and nothing that names another host", () => {
+    for (const typed of ["acme", " Acme ", "acme.zendesk.com", "https://acme.zendesk.com/agent/tickets/1"]) {
+      expect(zendeskSubdomain(typed)).toBe("acme");
+    }
+    for (const typed of ["", "acme.example.com", "a b", "-acme", "acme.zendesk.com.evil.test", "user@evil.test"]) {
+      expect(zendeskSubdomain(typed)).toBeNull();
+    }
+  });
+
+  it("splits Zendesk tags into words, once each", () => {
+    expect(zendeskTags(" Feedback, web  feedback ")).toEqual(["feedback", "web"]);
+    expect(zendeskTags("")).toEqual([]);
+  });
+});
+
+describe("Notion setup", () => {
+  it("says a report was sent to Notion, linking the page", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "notion", externalId: "p1", url: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54" }),
+    ).toEqual({ text: "Sent to Notion", tone: "ok", href: "https://www.notion.so/1429989fe8ac4effbc8f57f56486db54" });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(notionInstallResult(new URLSearchParams("notion=connected"))).toBe("connected");
+    expect(notionInstallResult(new URLSearchParams("notion=cancelled"))).toBe("cancelled");
+    expect(notionInstallResult(new URLSearchParams("notion=other"))).toBeNull();
+    expect(notionInstallResult(new URLSearchParams("asana=connected"))).toBeNull();
+    expect(NOTION_INSTALL_NOTICE.error.error).toBe(true);
+    expect(NOTION_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a mapping: the title, the status with its Complete and To-do options, and selects named like a kind and an importance", () => {
+    const schema = {
+      id: "ds",
+      name: "Bugs",
+      properties: [
+        { id: "t", name: "Name", type: "title" as const },
+        {
+          id: "s",
+          name: "Status",
+          type: "status" as const,
+          options: [
+            { id: "a", name: "Not started", group: "To-do" },
+            { id: "b", name: "In progress", group: "In progress" },
+            { id: "c", name: "Shipped", group: "Complete" },
+          ],
+        },
+        { id: "k", name: "Type", type: "select" as const, options: [] },
+        { id: "p", name: "Priority", type: "multi_select" as const, options: [] },
+        { id: "x", name: "Tags", type: "multi_select" as const, options: [] },
+      ],
+    };
+    expect(notionSuggestedMapping(schema)).toEqual({ titleId: "t", statusId: "s", doneId: "c", openId: "a", kindId: "k", importanceId: "p" });
+    // Without groups, by name; nothing to suggest leaves picks empty.
+    const plain = { id: "ds", name: "Ideas", properties: [{ id: "t", name: "Name", type: "title" as const }] };
+    expect(notionSuggestedMapping(plain)).toEqual({ titleId: "t", statusId: "", doneId: "", openId: "", kindId: "", importanceId: "" });
   });
 });

@@ -48,6 +48,9 @@ export const POSITION_LABELS: Readonly<Record<Position, string>> = {
 
 export type ArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
 
+export const isArrowDirection = (key: string): key is ArrowDirection =>
+  key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight";
+
 /** Corner reached by nudging `current` with an arrow key. */
 export function adjacentCorner(current: Position, key: ArrowDirection): Position {
   const [v, h] = edges(current);

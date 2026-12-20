@@ -5,7 +5,7 @@ import { isTellfixEvent } from "../lib/shadow-host.ts";
 import { boxOf, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { isEmailReady } from "../lib/email.ts";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
-import { deepActiveElement, useFocusTrap } from "../lib/modal-focus.ts";
+import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
@@ -350,8 +350,6 @@ function Popover({
     e.stopPropagation();
   };
 
-  useFocusTrap(ref, { active: !hidden, restoreFocus: false });
-
   return (
     <>
       <div
@@ -374,7 +372,6 @@ function Popover({
       <div
         ref={ref}
         role="dialog"
-        aria-modal="true"
         aria-labelledby={title}
         className="fixed z-[2147483647] w-80 max-w-[calc(100%-1rem)] rounded-2xl bg-elevated p-4 shadow-3xl"
         style={{ left, top }}

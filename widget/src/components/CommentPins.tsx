@@ -1,16 +1,12 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { boxOf, onScreen, placePopover, useViewportTick, type Rect } from "../lib/anchor.ts";
 import { pageOf, pinElement, visibleName, type CommentPin } from "../lib/comment-pins.ts";
-import { useFocusTrap } from "../lib/modal-focus.ts";
+import { getTabbableElements, useFocusTrap } from "../lib/modal-focus.ts";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 
 const PIN = 24;
 const CARD = { width: 288, height: 180 };
-
-type PendingFocus =
-  | { kind: "pin"; id: string }
-  | { kind: "after-remove"; nextIds: string[] };
 
 /** The comments made in this session, each a numbered pin at the top-right
  *  corner of what it is about, on the page it was left on. They follow
@@ -28,62 +24,37 @@ export function CommentPins({
   const [open, setOpen] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const pendingFocusRef = useRef<PendingFocus | null>(null);
+  // Where focus goes when the open card closes: its pin, or after a
+  // removal the next pin left. Null after a click outside, which already
+  // put focus where the user clicked.
+  const restoreTo = useRef<HTMLElement | null>(null);
   const here = pageOf();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
 
+  const toggle = (id: string) => {
+    restoreTo.current = buttons.current.get(id) ?? null;
+    setOpen(open === id ? null : id);
+  };
+
   const close = (id: string, restoreFocus = true) => {
-    if (restoreFocus) pendingFocusRef.current = { kind: "pin", id };
+    restoreTo.current = restoreFocus ? (buttons.current.get(id) ?? null) : null;
     setOpen(null);
   };
 
-  const handleRemove = (id: string) => {
-    const visibleIds = pins.filter((p) => p.page === here).map((p) => p.id);
-    const idx = visibleIds.indexOf(id);
-    const nextIds: string[] = [];
-    if (idx !== -1) {
-      for (let j = idx + 1; j < visibleIds.length; j++) {
-        const candidate = visibleIds[j];
-        if (candidate) nextIds.push(candidate);
-      }
-      for (let j = idx - 1; j >= 0; j--) {
-        const candidate = visibleIds[j];
-        if (candidate) nextIds.push(candidate);
-      }
-    }
-    pendingFocusRef.current = { kind: "after-remove", nextIds };
+  const remove = (id: string) => {
+    // The pin after it, else the one before. With none left, the widget's
+    // first control outside the pins: the launcher, the pick bar while
+    // commenting, or the open panel.
+    const ids = pins.map((p) => p.id);
+    const i = ids.indexOf(id);
+    const nearest = [...ids.slice(i + 1), ...ids.slice(0, i).reverse()];
+    const next = nearest.map((n) => buttons.current.get(n)).find((b) => b !== undefined);
+    const root = rootRef.current?.getRootNode();
+    restoreTo.current =
+      next ?? (root instanceof ShadowRoot ? (getTabbableElements(root)[0] ?? null) : null);
     setOpen(null);
     onRemove(id);
   };
-
-  // Runs after PinCard unmounts (so useFocusTrap's focusin guard is detached).
-  useLayoutEffect(() => {
-    const pending = pendingFocusRef.current;
-    if (!pending) return;
-    pendingFocusRef.current = null;
-
-    if (pending.kind === "pin") {
-      buttons.current.get(pending.id)?.focus();
-      return;
-    }
-
-    for (const nextId of pending.nextIds) {
-      const btn = buttons.current.get(nextId);
-      if (btn && btn.isConnected) {
-        btn.focus();
-        return;
-      }
-    }
-
-    // No remaining pins: move focus to PickBar (while commenting) or Launcher.
-    const rootNode = rootRef.current?.getRootNode();
-    if (rootNode instanceof ShadowRoot || rootNode instanceof Document) {
-      const fallback =
-        rootNode.querySelector<HTMLElement>('button[aria-label="Stop commenting"]') ??
-        rootNode.querySelector<HTMLElement>('button[aria-label="Send feedback"]');
-      fallback?.focus();
-    }
-  }, [open, pins]);
 
   return (
     // Marked so the widget's focus handling (lib/modal-focus.ts) leaves pins out.
@@ -112,7 +83,7 @@ export function CommentPins({
               aria-expanded={expanded}
               aria-label={`Comment ${n}: ${pin.text}`}
               title={pin.text}
-              onClick={() => setOpen(expanded ? null : pin.id)}
+              onClick={() => toggle(pin.id)}
               className="fixed z-[2147483645] flex h-6 w-6 items-center justify-center rounded-full border-2 border-default bg-brand text-xs font-bold text-on-brand shadow-3xl focus-ring hover:bg-brand-hover"
               style={{ left: at.x, top: at.y }}
             >
@@ -126,7 +97,8 @@ export function CommentPins({
                 viewport={viewport}
                 getTrigger={() => buttons.current.get(pin.id) ?? null}
                 onClose={(restoreFocus) => close(pin.id, restoreFocus)}
-                onRemove={() => handleRemove(pin.id)}
+                onRemove={() => remove(pin.id)}
+                restoreFocus={() => restoreTo.current}
               />
             )}
           </div>
@@ -144,6 +116,7 @@ function PinCard({
   getTrigger,
   onClose,
   onRemove,
+  restoreFocus,
 }: {
   pin: CommentPin;
   n: number;
@@ -152,6 +125,8 @@ function PinCard({
   getTrigger: () => HTMLButtonElement | null;
   onClose: (restoreFocus: boolean) => void;
   onRemove: () => void;
+  /** Where focus goes when the card closes, asked as it closes. */
+  restoreFocus: () => HTMLElement | null;
 }) {
   const title = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -174,7 +149,7 @@ function PinCard({
   }, [pin.id, pin.text, pin.comment.quote, viewport.width, viewport.height]);
 
   useDismissLayer(true, () => onCloseRef.current(true), 15);
-  useFocusTrap(ref, { restoreFocus: false });
+  useFocusTrap(ref, restoreFocus);
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {

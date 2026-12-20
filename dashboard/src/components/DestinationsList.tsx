@@ -4,6 +4,8 @@ import type { IntegrationProvider, Project } from "@tellfix/shared";
 import { DESTINATION_PROVIDERS, destinationSummary } from "../lib/destinations";
 import { useDestinationData } from "../lib/use-destination-data";
 import { AsanaDestination } from "./AsanaDestination";
+import { IntercomDestination } from "./IntercomDestination";
+import { ZendeskDestination } from "./ZendeskDestination";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { DiscordDestination, TeamsDestination } from "./ChatDestination";
 import { ClickupDestination } from "./ClickupDestination";
@@ -11,6 +13,7 @@ import { GithubDestination } from "./GithubDestination";
 import { GitlabDestination } from "./GitlabDestination";
 import { JiraDestination } from "./JiraDestination";
 import { LinearDestination } from "./LinearDestination";
+import { NotionDestination } from "./NotionDestination";
 import { ProviderMark } from "./ProviderMark";
 import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
@@ -106,6 +109,36 @@ function DestinationFormPanel({ provider, project }: { provider: IntegrationProv
       return (
         <AsanaDestination
           key={`asana:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "zendesk":
+      return (
+        <ZendeskDestination
+          key={`zendesk:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "intercom":
+      return (
+        <IntercomDestination
+          key={`intercom:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "notion":
+      return (
+        <NotionDestination
+          key={`notion:${project.id}`}
           projectId={project.id}
           projectName={project.name}
           teamId={project.team.id}

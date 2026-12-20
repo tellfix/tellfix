@@ -50,7 +50,7 @@ function isDisabled(el: HTMLElement): boolean {
 }
 
 /** Whether `el` is currently visible, enabled, and reachable via Tab. */
-export function isVisibleTabbable(el: Element | null): el is HTMLElement {
+function isVisibleTabbable(el: Element | null): el is HTMLElement {
   if (!(el instanceof HTMLElement)) return false;
   if (!el.matches(TABBABLE_SELECTOR)) return false;
   if (el.tabIndex < 0) return false;
@@ -114,6 +114,106 @@ function focusElement(el: HTMLElement | null): boolean {
   if (!el || !el.isConnected) return false;
   el.focus();
   return true;
+}
+
+/** The traps in force, innermost last. Only the innermost one handles Tab and
+ *  stray focus, so a card trapped inside the modal widget isn't fought over. */
+const traps: object[] = [];
+
+interface TrapFocusOptions {
+  /** What Tab cycles through: the widget's shadow root, or one panel. */
+  root: ShadowRoot | HTMLElement;
+  /** Focus on this node or inside it counts as inside too, such as the
+   *  widget's host element around its shadow root. */
+  boundary: Node;
+  /** Put focus back inside: when it strays, or when nothing is tabbable. */
+  focusInside: () => void;
+}
+
+/**
+ * Keep Tab / Shift+Tab cycling inside `root` and pull stray document focus
+ * back. Listens on the shadow root as well as the document, so it holds both
+ * inside the widget's shadow DOM and in light DOM. Returns the release.
+ */
+function trapFocus({ root, boundary, focusInside }: TrapFocusOptions): () => void {
+  const token = {};
+  traps.push(token);
+  const scope = root instanceof ShadowRoot ? root : root.getRootNode();
+  const shadow = scope instanceof ShadowRoot ? scope : null;
+  const handled = new WeakSet<Event>();
+  let live = true;
+  let pullingFocus = false;
+  const innermost = () => live && traps[traps.length - 1] === token;
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (!innermost()) return;
+    if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (handled.has(e)) return;
+    handled.add(e);
+
+    const tabbables = getTabbableElements(root);
+    const first = tabbables[0];
+    const last = tabbables[tabbables.length - 1];
+    if (!first || !last) {
+      e.preventDefault();
+      focusInside();
+      return;
+    }
+
+    const active = (shadow ?? document).activeElement;
+    const index = active instanceof HTMLElement ? tabbables.indexOf(active) : -1;
+
+    if (tabbables.length === 1) {
+      e.preventDefault();
+      focusElement(first);
+      return;
+    }
+
+    if (index === -1) {
+      e.preventDefault();
+      focusElement(e.shiftKey ? last : first);
+      return;
+    }
+
+    if (e.shiftKey && index === 0) {
+      e.preventDefault();
+      focusElement(last);
+    } else if (!e.shiftKey && index === tabbables.length - 1) {
+      e.preventDefault();
+      focusElement(first);
+    }
+  };
+
+  const onFocusIn = (e: FocusEvent) => {
+    if (!innermost() || pullingFocus) return;
+    if (handled.has(e)) return;
+    handled.add(e);
+    // Seen from the shadow root, a move inside it has a path that stops there.
+    const path = e.composedPath();
+    if (path.includes(root) || path.includes(boundary)) return;
+    if (e.target instanceof Node && boundary.contains(e.target)) return;
+    pullingFocus = true;
+    try {
+      focusInside();
+    } finally {
+      pullingFocus = false;
+    }
+  };
+
+  // On the shadow root too: focus moving between two controls of one shadow
+  // root never reaches the document, so the document alone can't see it.
+  shadow?.addEventListener("keydown", onKeyDown as EventListener);
+  shadow?.addEventListener("focusin", onFocusIn as EventListener, true);
+  document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("focusin", onFocusIn, true);
+  return () => {
+    live = false;
+    traps.splice(traps.indexOf(token), 1);
+    shadow?.removeEventListener("keydown", onKeyDown as EventListener);
+    shadow?.removeEventListener("focusin", onFocusIn as EventListener, true);
+    document.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("focusin", onFocusIn, true);
+  };
 }
 
 interface UseModalDialogOptions {
@@ -192,72 +292,7 @@ export function useModalDialog({
     if (!modal) return;
     const shadow = hostEl.shadowRoot;
     if (!shadow) return;
-
-    const handled = new WeakSet<Event>();
-    let live = true;
-    let pullingFocus = false;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!live) return;
-      if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (handled.has(e)) return;
-      handled.add(e);
-
-      const tabbables = getTabbableElements(shadow);
-      const first = tabbables[0];
-      const last = tabbables[tabbables.length - 1];
-      if (!first || !last) {
-        e.preventDefault();
-        focusPanel();
-        return;
-      }
-
-      const active = shadow.activeElement;
-      const index = active instanceof HTMLElement ? tabbables.indexOf(active) : -1;
-
-      if (tabbables.length === 1) {
-        e.preventDefault();
-        focusElement(first);
-        return;
-      }
-
-      if (index === -1) {
-        e.preventDefault();
-        focusElement(e.shiftKey ? last : first);
-        return;
-      }
-
-      if (e.shiftKey && index === 0) {
-        e.preventDefault();
-        focusElement(last);
-      } else if (!e.shiftKey && index === tabbables.length - 1) {
-        e.preventDefault();
-        focusElement(first);
-      }
-    };
-
-    const onFocusIn = (e: FocusEvent) => {
-      if (!live || pullingFocus) return;
-      const path = e.composedPath();
-      if (path.includes(hostEl)) return;
-      if (e.target instanceof Node && (e.target === hostEl || hostEl.contains(e.target))) return;
-      pullingFocus = true;
-      try {
-        focusPanel();
-      } finally {
-        pullingFocus = false;
-      }
-    };
-
-    shadow.addEventListener("keydown", onKeyDown as EventListener);
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("focusin", onFocusIn, true);
-    return () => {
-      live = false;
-      shadow.removeEventListener("keydown", onKeyDown as EventListener);
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("focusin", onFocusIn, true);
-    };
+    return trapFocus({ root: shadow, boundary: hostEl, focusInside: focusPanel });
   }, [hostEl, modal, focusPanel]);
 
   // Runs after panel children commit (including Launcher remount and autoFocus).
@@ -295,39 +330,29 @@ export function useModalDialog({
   return { onBeforeCommit };
 }
 
-export interface UseFocusTrapOptions {
-  /** Whether the trap is active. Default `true`. */
-  active?: boolean;
-  /** Restore focus on cleanup: `true` restores the prior active element,
-   *  `false` leaves restoration to the caller, or a function returns the target. */
-  restoreFocus?: boolean | (() => HTMLElement | null);
-}
-
 /**
- * Container-scoped focus trap for standalone `role="dialog"` surfaces such as
- * comment popovers and pin cards. Reuses `getTabbableElements`,
- * `findInitialFocusTarget`, and `deepActiveElement`, and works both inside a
- * shadow root (including inside `[data-tellfix-pins]`) and in light DOM.
+ * Focus trap for one panel that is a dialog of its own, such as a comment
+ * pin's card: focus moves in when it opens, Tab stays in `containerRef`, and
+ * when it closes focus goes to what `restoreTo` returns then, its trigger
+ * (null leaves focus alone). Asked as it closes, not as it opens, since a
+ * child's `autoFocus` has already moved focus by the time this runs. Works
+ * inside the widget's shadow DOM and in light DOM, and inside the modal
+ * widget's own trap, which leaves Tab to it while it is open.
  */
 export function useFocusTrap(
   containerRef: RefObject<HTMLElement | null>,
-  options: UseFocusTrapOptions = {},
+  restoreTo: () => HTMLElement | null,
 ): void {
-  const { active = true, restoreFocus = true } = options;
-  const restoreRef = useRef(restoreFocus);
+  const restoreRef = useRef(restoreTo);
   useLayoutEffect(() => {
-    restoreRef.current = restoreFocus;
-  }, [restoreFocus]);
+    restoreRef.current = restoreTo;
+  });
 
   useLayoutEffect(() => {
-    if (!active) return;
     const container = containerRef.current;
     if (!container) return;
 
-    const prior = deepActiveElement();
-    const savedFocus = prior && !container.contains(prior) ? prior : null;
-
-    const focusContainer = () => {
+    const focusInside = () => {
       const target = findInitialFocusTarget(container);
       if (target) {
         focusElement(target);
@@ -338,85 +363,13 @@ export function useFocusTrap(
     };
 
     const current = deepActiveElement();
-    if (!current || !container.contains(current)) {
-      focusContainer();
-    }
+    if (!current || !container.contains(current)) focusInside();
 
-    const rootNode = container.getRootNode();
-    const shadow = rootNode instanceof ShadowRoot ? rootNode : null;
-    const handled = new WeakSet<Event>();
-    let live = true;
-    let pullingFocus = false;
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!live) return;
-      if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (handled.has(e)) return;
-      handled.add(e);
-
-      const tabbables = getTabbableElements(container);
-      const first = tabbables[0];
-      const last = tabbables[tabbables.length - 1];
-      if (!first || !last) {
-        e.preventDefault();
-        focusContainer();
-        return;
-      }
-
-      const activeEl = deepActiveElement();
-      const index = activeEl ? tabbables.indexOf(activeEl) : -1;
-
-      if (tabbables.length === 1) {
-        e.preventDefault();
-        focusElement(first);
-        return;
-      }
-
-      if (index === -1) {
-        e.preventDefault();
-        focusElement(e.shiftKey ? last : first);
-        return;
-      }
-
-      if (e.shiftKey && index === 0) {
-        e.preventDefault();
-        focusElement(last);
-      } else if (!e.shiftKey && index === tabbables.length - 1) {
-        e.preventDefault();
-        focusElement(first);
-      }
-    };
-
-    const onFocusIn = (e: FocusEvent) => {
-      if (!live || pullingFocus) return;
-      const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-      if (path.includes(container)) return;
-      if (e.target instanceof Node && container.contains(e.target)) return;
-      pullingFocus = true;
-      try {
-        focusContainer();
-      } finally {
-        pullingFocus = false;
-      }
-    };
-
-    shadow?.addEventListener("keydown", onKeyDown as EventListener);
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("focusin", onFocusIn, true);
-
+    const release = trapFocus({ root: container, boundary: container, focusInside });
     return () => {
-      live = false;
-      shadow?.removeEventListener("keydown", onKeyDown as EventListener);
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("focusin", onFocusIn, true);
-
-      const restore = restoreRef.current;
-      if (typeof restore === "function") {
-        const custom = restore();
-        if (!focusElement(custom)) focusElement(savedFocus);
-      } else if (restore) {
-        focusElement(savedFocus);
-      }
+      // Released first, so its focus guard doesn't pull the restore back in.
+      release();
+      focusElement(restoreRef.current());
     };
-  }, [containerRef, active]);
+  }, [containerRef]);
 }

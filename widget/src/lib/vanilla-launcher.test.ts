@@ -122,6 +122,46 @@ describe("widget.js's own launcher", () => {
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 
+  it("moves a corner at a time with the arrow keys, says where, and remembers it", () => {
+    const onClick = launch();
+    const status = () => container.querySelector("[aria-live]");
+    const key = (k: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+      button().dispatchEvent(event);
+      return event;
+    };
+    expect(button().getAttribute("aria-keyshortcuts")).toBe("ArrowUp ArrowDown ArrowLeft ArrowRight");
+
+    expect(key("ArrowUp").defaultPrevented).toBe(true);
+    expect(button().dataset.position).toBe("top-right");
+    expect(status()?.textContent).toBe("Feedback button moved to Top right");
+    expect(handle?.corner()).toBe("top-right");
+    expect(localStorage.getItem(CORNER_KEY)).toBe("top-right");
+
+    // Already at the top: nothing moves, nothing new is said.
+    key("ArrowUp");
+    expect(button().dataset.position).toBe("top-right");
+    key("ArrowLeft");
+    expect(button().dataset.position).toBe("top-left");
+    expect(status()?.textContent).toBe("Feedback button moved to Top left");
+
+    // A modifier leaves the key to the page; back on the tag's own corner it forgets.
+    expect(key("ArrowDown", { altKey: true }).defaultPrevented).toBe(false);
+    key("ArrowDown");
+    key("ArrowRight");
+    expect(button().dataset.position).toBe("bottom-right");
+    expect(localStorage.getItem(CORNER_KEY)).toBeNull();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("takes no arrow keys and has no live region when dragging is off", () => {
+    launch(false);
+    button().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(button().dataset.position).toBe("bottom-right");
+    expect(button().hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(container.querySelector("[aria-live]")).toBeNull();
+  });
+
   it("comes and goes with show() and hide(), and is gone for good after destroy()", () => {
     launch();
     expect(button()).not.toBeNull();

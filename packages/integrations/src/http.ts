@@ -24,8 +24,11 @@ export interface JsonRequestOptions {
   method: string;
   url: string;
   headers?: Record<string, string>;
-  /** JSON-encoded unless a FormData instance (which sets its own content-type). */
+  /** JSON-encoded unless a FormData instance (which sets its own
+   *  content-type) or raw bytes, sent as they are with `contentType`. */
   body?: unknown;
+  /** A raw body's type: application/octet-stream unless set. */
+  contentType?: string;
   timeoutMs?: number;
   fetch?: FetchLike;
 }
@@ -39,14 +42,23 @@ export interface JsonResponse {
 export async function jsonRequest(opts: JsonRequestOptions): Promise<JsonResponse> {
   const doFetch = opts.fetch ?? fetch;
   const form = opts.body instanceof FormData;
+  const raw = opts.body instanceof Uint8Array;
+  const contentType = raw ? (opts.contentType ?? "application/octet-stream") : "application/json";
   const res = await doFetch(opts.url, {
     method: opts.method,
     headers: {
       // A form sets its own, with the boundary.
-      ...(opts.body !== undefined && !form ? { "content-type": "application/json" } : {}),
+      ...(opts.body !== undefined && !form ? { "content-type": contentType } : {}),
       ...opts.headers,
     },
-    body: opts.body === undefined ? undefined : form ? (opts.body as FormData) : JSON.stringify(opts.body),
+    body:
+      opts.body === undefined
+        ? undefined
+        : form
+          ? (opts.body as FormData)
+          : raw
+            ? (opts.body as Uint8Array<ArrayBuffer>)
+            : JSON.stringify(opts.body),
     signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
   });
   return { status: res.status, body: await readJson(res) };

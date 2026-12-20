@@ -3,12 +3,14 @@ import { MessageSquarePlus } from "./icons.tsx";
 import {
   adjacentCorner,
   clampOffset,
+  isArrowDirection,
   nearestCorner,
   posClass,
   POSITION_LABELS,
   type Insets,
   type Position,
 } from "../lib/position.ts";
+import { useStatus } from "../lib/use-status.ts";
 
 /** The floating button that opens the widget, shown with `trigger="floating"`. */
 export interface LauncherProps {
@@ -39,7 +41,7 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
   // The click that ends a drag is not a request to open.
   const swallowClick = useRef(false);
   const [offset, setOffset] = useState<{ dx: number; dy: number } | null>(null);
-  const [announcement, setAnnouncement] = useState("");
+  const [status, say] = useStatus();
 
   const viewport = () => ({ width: window.innerWidth, height: window.innerHeight });
 
@@ -98,19 +100,11 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (!onMove || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (
-      e.key !== "ArrowUp" &&
-      e.key !== "ArrowDown" &&
-      e.key !== "ArrowLeft" &&
-      e.key !== "ArrowRight"
-    ) {
-      return;
-    }
+    if (!onMove || e.altKey || e.ctrlKey || e.metaKey || !isArrowDirection(e.key)) return;
     e.preventDefault();
     const next = adjacentCorner(position, e.key);
     if (next === position) return;
-    setAnnouncement(`Feedback button moved to ${POSITION_LABELS[next]}`);
+    say(`Feedback button moved to ${POSITION_LABELS[next]}`);
     onMove(next);
   };
 
@@ -145,8 +139,9 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
         <MessageSquarePlus className="h-5 w-5" />
       </button>
       {onMove && (
+        // Polite, but not role="status": the fixed notice is the status here.
         <span aria-live="polite" aria-atomic="true" className="sr-only">
-          {announcement}
+          {status}
         </span>
       )}
     </>

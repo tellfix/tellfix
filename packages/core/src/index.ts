@@ -73,6 +73,7 @@ export {
   SHORTCUT_MODE_KEY,
   SHORTCUT_MODE_LABELS,
   SHORTCUT_MODES,
+  captureShortcut,
   formatAriaKeyShortcuts,
   formatShortcutHint,
   isShortcutMode,
@@ -82,6 +83,7 @@ export {
   shortcutEventKey,
   shortcutModeKey,
   shortcutModePreference,
+  type CaptureShortcut,
   type ShortcutModePreference,
 } from "./shortcuts.ts";
 export * from "./marks.ts";

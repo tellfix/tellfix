@@ -1,14 +1,7 @@
-import { useState } from "react";
 import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
-import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
-
-const CORNER_ORDER: readonly Position[] = [
-  "top-left",
-  "top-right",
-  "bottom-left",
-  "bottom-right",
-];
+import { panelClass, type Position } from "../lib/position.ts";
+import { shortcutHint } from "../lib/shortcuts.ts";
 
 /** The first panel after opening: what kind of report this is. */
 export interface ChooserProps {
@@ -27,10 +20,10 @@ export interface ChooserProps {
   /** Comment on the live page: pick an element or select text, then write
    *  about it. Unset, the option is not offered. */
   onComment?: () => void;
-  /** Move the floating widget to another viewport corner without dragging. */
-  onMove?: (corner: Position) => void;
   /** Close the widget. */
   onCancel: () => void;
+  /** Whether global capture shortcuts are enabled, to show hints in tooltips. */
+  shortcuts?: boolean;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -43,12 +36,10 @@ export function Chooser({
   onRecord,
   onFeature,
   onComment,
-  onMove,
   onCancel,
+  shortcuts = false,
   caption,
 }: ChooserProps) {
-  const [announcement, setAnnouncement] = useState("");
-
   return (
     <div
       className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}
@@ -58,6 +49,7 @@ export function Chooser({
 
       <button
         onClick={onScreenshot}
+        title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
         className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
       >
         <Camera className="h-5 w-5 shrink-0 text-emphasis" />
@@ -70,6 +62,7 @@ export function Chooser({
       {canRecord && (
         <button
           onClick={onRecord}
+          title={shortcuts ? `Record (${shortcutHint("record")})` : undefined}
           className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />
@@ -104,40 +97,6 @@ export function Chooser({
             <span className="block text-sm text-default">Tell us what you wish it did</span>
           </span>
         </button>
-      )}
-
-      {onMove && (
-        <div className="mt-3">
-          <p className="mb-1.5 text-xs text-muted">Corner position</p>
-          <div role="group" aria-label="Widget position" className="grid grid-cols-2 gap-1.5">
-            {CORNER_ORDER.map((corner) => {
-              const label = POSITION_LABELS[corner];
-              const active = corner === position;
-              return (
-                <button
-                  key={corner}
-                  type="button"
-                  aria-pressed={active}
-                  aria-label={`Move to ${label}`}
-                  onClick={() => {
-                    onMove(corner);
-                    setAnnouncement(`Widget moved to ${label}`);
-                  }}
-                  className={`rounded-lg border px-2 py-1 text-xs focus-ring ${
-                    active
-                      ? "border-interactive bg-interactive-hover font-bold text-emphasis"
-                      : "border-default text-default hover:text-emphasis"
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          <span aria-live="polite" aria-atomic="true" className="sr-only">
-            {announcement}
-          </span>
-        </div>
       )}
 
       <a

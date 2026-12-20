@@ -4,7 +4,7 @@ import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type Nav
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, IntegrationConnection, IntegrationsState, Project, ProjectDestination } from "@tellfix/shared";
 
-import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { DESTINATION_PROVIDERS, destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { api } from "../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
@@ -269,6 +269,19 @@ describe("destinationSummary and oauthCallbackProvider", () => {
         enabled: false,
         createdAt: "2026-01-01T00:00:00.000Z",
       },
+      {
+        id: "d10",
+        projectId: "p1",
+        connectionId: "c-no",
+        provider: "notion",
+        config: {
+          workspace: { id: "nw1", name: "Acme HQ" },
+          dataSource: { id: "ds1", name: "Bugs" },
+          title: { id: "title", name: "Name", type: "title" },
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
 
     expect(destinationSummary("github", destinations, connections)).toEqual({ target: "acme/web-app", status: "Sending" });
@@ -277,9 +290,42 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(destinationSummary("clickup", destinations, connections)).toEqual({ target: "Product / Engineering / Bugs", status: "Sending" });
     expect(destinationSummary("trello", destinations, connections)).toEqual({ target: "Product / Inbox", status: "Sending" });
     expect(destinationSummary("asana", destinations, connections)).toEqual({ target: "Website / Triage", status: "Paused" });
+    expect(destinationSummary("notion", destinations, connections)).toEqual({ target: "Acme HQ / Bugs", status: "Sending" });
     expect(destinationSummary("discord", destinations, connections)).toEqual({ target: "#triage-alerts", status: "Paused" });
     expect(destinationSummary("webhook", destinations, connections)).toEqual({ target: "2 endpoints", status: "Sending" });
     expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
+  });
+
+  it("summarizes Zendesk and Intercom destinations, and reads their OAuth returns", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      { id: "c-zd", provider: "zendesk", externalId: "acme", label: "acme.zendesk.com", auth: "oauth", status: "active", createdAt: at },
+      { id: "c-ic", provider: "intercom", externalId: "ws1", label: "Acme", auth: "oauth", status: "active", createdAt: at },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dz",
+        projectId: "p1",
+        connectionId: "c-zd",
+        provider: "zendesk",
+        config: { subdomain: "acme", group: { id: "1", name: "Support" }, tags: [] },
+        enabled: true,
+        createdAt: at,
+      },
+      {
+        id: "di",
+        projectId: "p1",
+        connectionId: "c-ic",
+        provider: "intercom",
+        config: { workspace: { id: "ws1", name: "Acme" }, admin: { id: "991", name: "Grace" } },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("zendesk", destinations, connections)).toEqual({ target: "acme.zendesk.com / Support", status: "Sending" });
+    expect(destinationSummary("intercom", destinations, connections)).toEqual({ target: "Acme", status: "Paused" });
+    expect(oauthCallbackProvider(new URLSearchParams("zendesk=connected"))).toBe("zendesk");
+    expect(oauthCallbackProvider(new URLSearchParams("intercom=cancelled"))).toBe("intercom");
   });
 
   it("detects OAuth callback providers from URL search params", () => {
@@ -291,6 +337,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("clickup=connected"))).toBe("clickup");
     expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
     expect(oauthCallbackProvider(new URLSearchParams("asana=connected"))).toBe("asana");
+    expect(oauthCallbackProvider(new URLSearchParams("notion=connected"))).toBe("notion");
     expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
       "tab=destinations",
@@ -416,7 +463,7 @@ describe("Settings page", () => {
 
     // Expand GitHub
     const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(13);
+    expect(configureButtons.length).toBe(DESTINATION_PROVIDERS.length);
     await act(async () => {
       configureButtons[0]?.click();
     });
@@ -489,7 +536,7 @@ describe("Settings page", () => {
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(DESTINATION_PROVIDERS.length);
 
     // Open Webhook, then Hide: the reload after it fails.
     const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
@@ -506,7 +553,7 @@ describe("Settings page", () => {
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(13);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(DESTINATION_PROVIDERS.length);
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {
