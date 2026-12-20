@@ -20,6 +20,16 @@ export function Install() {
           </Link>
         </li>
         <li>
+          <Link className="text-emphasis underline" to="/install/react-native">
+            React Native
+          </Link>
+        </li>
+        <li>
+          <Link className="text-emphasis underline" to="/install/expo">
+            Expo development builds
+          </Link>
+        </li>
+        <li>
           <a className="text-emphasis underline" href="https://tellfix.app/install">
             Web widget and integrations
           </a>
@@ -139,6 +149,99 @@ export function InstallAndroid() {
       <p>
         Choose Screenshot on a test screen. Check the masks, mark a box and send the report. In your project, verify
         that the crop matches the box.
+      </p>
+    </main>
+  );
+}
+
+export function InstallExpo() {
+  return <ReactNativeGuide expo />;
+}
+
+export function InstallReactNative() {
+  return <ReactNativeGuide expo={false} />;
+}
+
+const voicePlugin = `["@tellfix/react-native", {
+  "voiceNotes": true,
+  "microphonePermission": "Record a voice note with your bug report."
+}]`;
+
+function ReactNativeGuide({ expo }: { expo: boolean }) {
+  const snippet = installTabs()
+    .find((tab) => tab.platform === "react-native")
+    ?.code("pk_YOUR_KEY", `${API_URL}/ingest`);
+  return (
+    <main className="mx-auto max-w-2xl space-y-5 px-6 py-12 text-default">
+      <Link className="text-sm underline" to="/install">
+        Install guides
+      </Link>
+      <h1 className="text-2xl font-bold text-emphasis">Tellfix for {expo ? "Expo" : "React Native"}</h1>
+      <p>
+        Use a development build. Expo Go cannot load the native SDKs. You need React Native 0.76 or later with Expo
+        modules.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Install from source</h2>
+      <p>
+        Download the{" "}
+        <a className="underline" href="https://github.com/tellfix/tellfix">
+          Tellfix source
+        </a>
+        . At its root run <code>pnpm install</code>, then <code>cd mobile/react-native</code> and <code>pnpm pack</code>
+        . Copy the resulting tarball to your app folder.
+      </p>
+      {!expo && (
+        <p>
+          In a bare app without Expo modules, run <code>npx install-expo-modules@latest</code> first. For SDK 52, run{" "}
+          <code>npx expo install expo-asset expo-constants expo-file-system expo-font expo-keep-awake</code> so the
+          native build can find the Expo dependencies.
+        </p>
+      )}
+      <p>
+        In your app run <code>npm install ./tellfix-react-native-0.1.0.tgz</code>. Both native SDKs are included.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Choose whether to offer voice notes</h2>
+      {expo ? (
+        <>
+          <p>
+            For voice notes, add this entry to <code>expo.plugins</code> in app.json. Leave it out to skip microphone
+            permissions.
+          </p>
+          <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+            <code>{voicePlugin}</code>
+          </pre>
+          <p>
+            Run <code>npx expo install expo-dev-client</code>, <code>npx expo prebuild</code>, then{" "}
+            <code>npx expo run:ios</code> or <code>npx expo run:android</code>.
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            For voice notes, add <code>NSMicrophoneUsageDescription</code> with a purpose string to Info.plist and
+            declare <code>android.permission.RECORD_AUDIO</code> in AndroidManifest.xml.
+          </p>
+          <p>
+            Run <code>npx pod-install</code> for iOS and rebuild your native apps.
+          </p>
+        </>
+      )}
+      <h2 className="text-lg font-bold text-emphasis">Start reporting</h2>
+      <p>
+        Start once in your app entry point with the public key from Settings → Install. Check that your device can reach
+        the endpoint. If you restrict apps, include your iOS bundle ID and Android package name.
+      </p>
+      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+        <code>{snippet}</code>
+      </pre>
+      <p>
+        Wrap private views in <code>TellfixMask</code>. JavaScript errors share the last 20 log entries. Pass{" "}
+        <code>captureErrors: false</code> to disable automatic collection and <code>voiceNotes: false</code> to hide
+        recording even if your app already uses the microphone.
+      </p>
+      <p>
+        Call <code>useTellfixScreenTracking(navigationRef)</code> with your React Navigation or Expo Router container
+        ref. Open feedback, mark a screenshot and check the screen name and masks in the report.
       </p>
     </main>
   );

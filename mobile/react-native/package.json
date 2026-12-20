@@ -1,0 +1,41 @@
+{
+  "name": "@tellfix/react-native",
+  "version": "0.1.0",
+  "license": "MIT",
+  "description": "Native Tellfix feedback for React Native and Expo development builds",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "mobile/react-native"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "android/build.gradle",
+    "android/src/main",
+    "ios",
+    "expo-module.config.json",
+    "app.plugin.js",
+    "LICENSE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc && node bundle.mjs",
+    "prepack": "pnpm build",
+    "test": "bun test test"
+  },
+  "peerDependencies": {
+    "react": ">=18.3.1",
+    "react-native": ">=0.76",
+    "expo": ">=52"
+  },
+  "devDependencies": {
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "expo": "54.0.38",
+    "@types/react": "~19.1.10",
+    "typescript": "catalog:",
+    "react-test-renderer": "19.1.0"
+  }
+}

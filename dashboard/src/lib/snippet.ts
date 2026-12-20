@@ -405,6 +405,24 @@ const INSTALL_TABS: readonly InstallTab[] = [
         "// In a button action, call Tellfix.open()",
       ].join("\n"),
   },
+  {
+    platform: "react-native",
+    label: "React Native & Expo",
+    file: "App.tsx",
+    shipped: true,
+    code: (projectKey, endpoint) =>
+      [
+        'import { Tellfix } from "@tellfix/react-native";',
+        "",
+        "Tellfix.start({",
+        `  projectKey: ${JSON.stringify(projectKey)},`,
+        `  endpoint: ${JSON.stringify(endpoint)},`,
+        '  trigger: "shake",',
+        "});",
+        "",
+        "// In a button handler, call Tellfix.open()",
+      ].join("\n"),
+  },
 ];
 
 /** The tabs to offer: those whose channel or SDK has shipped, HTML first,

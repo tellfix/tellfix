@@ -1,0 +1,7 @@
+ios/Tellfix/
+android/src/main/sdk/
+android/build/
+*.tgz
+example/.expo/
+example/ios/
+example/android/

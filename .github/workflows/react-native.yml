@@ -1,0 +1,59 @@
+name: React Native SDK
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/react-native.yml
+      - mobile/react-native/**
+      - mobile/ios/Sources/**
+      - mobile/android/tellfix-android/src/main/**
+      - pnpm-lock.yaml
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  example:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: "1"
+      COCOAPODS_DISABLE_STATS: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/setup
+      - name: Install the tarball outside the workspace
+        working-directory: mobile/react-native
+        run: |
+          pnpm test
+          pnpm pack --pack-destination "$RUNNER_TEMP"
+          cp -R example "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP/example"
+          npm install --no-audit --no-fund
+          npx tsc --noEmit
+          npx expo prebuild --no-install
+          npx expo export --platform android --platform ios --no-bytecode
+      - name: Assemble the development build
+        if: runner.os == 'Linux'
+        run: |
+          cp -R mobile/react-native/android/src/test "$RUNNER_TEMP/example/node_modules/@tellfix/react-native/android/src/"
+          cd "$RUNNER_TEMP/example/android"
+          ./gradlew -PreactNativeArchitectures=x86_64 :tellfix-react-native:testDebugUnitTest :app:assembleDebug
+      - name: Build for iOS Simulator
+        if: runner.os == 'macOS'
+        run: |
+          sdk="$RUNNER_TEMP/example/node_modules/@tellfix/react-native/ios"
+          swiftc -swift-version 6 "$sdk"/Tellfix/*.swift "$sdk"/Edits.swift mobile/react-native/test/EditsTest.swift -o "$RUNNER_TEMP/edits"
+          "$RUNNER_TEMP/edits"
+          cd "$RUNNER_TEMP/example/ios"
+          pod install
+          xcodebuild -workspace TellfixDemo.xcworkspace -scheme TellfixDemo \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build

@@ -1,0 +1,23 @@
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+  namespace 'app.tellfix'
+  compileSdk rootProject.ext.compileSdkVersion
+  defaultConfig {
+    minSdk 24
+  }
+  sourceSets.main {
+    manifest.srcFile 'src/main/sdk/AndroidManifest.xml'
+    java.srcDir 'src/main/sdk/kotlin'
+    res.srcDir 'src/main/sdk/res'
+  }
+}
+
+dependencies {
+  implementation project(':expo-modules-core')
+  implementation 'com.facebook.react:react-android'
+  implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+  testImplementation "junit:junit:4.13.2"
+  testImplementation "org.json:json:20240303"
+}

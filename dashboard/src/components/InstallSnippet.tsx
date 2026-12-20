@@ -139,9 +139,25 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
         </p>
       )}
 
-      {tab.platform !== "ios" && tab.platform !== "android" && allowedOrigins !== undefined && (
-        <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
+      {tab.platform === "react-native" && (
+        <p className="text-sm text-muted">
+          Install the local package and rebuild your app. Expo Go cannot load Tellfix. See the{" "}
+          <a className="underline" href="/install/react-native">
+            React Native guide
+          </a>{" "}
+          or the{" "}
+          <a className="underline" href="/install/expo">
+            Expo guide
+          </a>
+          . If you restrict apps, include both app IDs.
+        </p>
       )}
+      {tab.platform !== "ios" &&
+        tab.platform !== "android" &&
+        tab.platform !== "react-native" &&
+        allowedOrigins !== undefined && (
+          <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
+        )}
 
       {tab.platform === "web" && (
         <details className="group text-sm">
