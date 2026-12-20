@@ -59,7 +59,7 @@ export function appUrlOf(settings: ClickupSettings): string {
 
 /** Where ClickUp sends the browser back after someone approves the app: the
  *  OAuth app's redirect URL has to be this. */
-export function clickupRedirectUri(publicUrl: string): string {
+function clickupRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/clickup/callback`;
 }
 
@@ -78,7 +78,7 @@ export function clickupCatalogFor(settings: ClickupSettings, token: string): Cli
 }
 
 /** Where one destination's webhook sends task events. */
-export function clickupWebhookUrl(publicUrl: string, connectionId: string, projectId: string): string {
+function clickupWebhookUrl(publicUrl: string, connectionId: string, projectId: string): string {
   return `${clickupWebhookPrefix(publicUrl, connectionId)}${encodeURIComponent(projectId)}`;
 }
 
@@ -137,7 +137,7 @@ export function tasksOptions(
   };
 }
 
-export type PreparedClickupDestination =
+type PreparedClickupDestination =
   | { ok: true; config: ClickupDestinationConfig; token: string }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
   | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };

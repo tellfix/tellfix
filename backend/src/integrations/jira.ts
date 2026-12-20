@@ -205,7 +205,7 @@ export function issuesOptions(
   };
 }
 
-export type PreparedJiraDestination =
+type PreparedJiraDestination =
   | { ok: true; config: JiraDestinationConfig }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
   | {
@@ -347,7 +347,7 @@ async function markRejected(deps: Deps, conn: ConnectionRecord, credentials: Con
   }
 }
 
-export type WebhookSync = "unchanged" | "registered" | "removed" | "skipped" | "failed";
+type WebhookSync = "unchanged" | "registered" | "removed" | "skipped" | "failed";
 
 /**
  * Makes the site's webhook watch exactly the projects whose destinations sync
@@ -428,7 +428,7 @@ export async function removeJiraWebhook(deps: Deps, conn: ConnectionRecord): Pro
   }
 }
 
-export interface WebhookUpkeep {
+interface WebhookUpkeep {
   refreshed: number;
   registered: number;
   failed: number;
