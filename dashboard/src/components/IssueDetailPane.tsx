@@ -34,7 +34,7 @@ import "@tellfix/replay/styles.css";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
-import { cachedShareUrl, formatAiHandoff } from "../lib/ai-handoff";
+import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
 import { useFlash } from "../lib/flash";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
@@ -269,11 +269,6 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
-  const [shareUrlState, setShareUrlState] = useState<{ issueId: string; url: string | null }>(() => ({
-    issueId,
-    url: cachedShareUrl(issueId),
-  }));
-  const shareUrl = shareUrlState.issueId === issueId ? shareUrlState.url : cachedShareUrl(issueId);
   const [copiedForAi, flashCopiedForAi] = useFlash(1500);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
@@ -939,9 +934,22 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             <Button
               size="sm"
               variant="secondary"
-              onClick={() => {
-                if (navigator.clipboard?.writeText) {
-                  void navigator.clipboard.writeText(formatAiHandoff(issue, shareUrl)).then(flashCopiedForAi);
+              onClick={async () => {
+                let url = has("shares") ? cachedShareUrl(issue.id) : null;
+                if (url) {
+                  try {
+                    const { share } = await api.getIssueShare(issue.id);
+                    url = rememberShare(issue.id, share);
+                  } catch {
+                    toast.error("Couldn't check the guest link. Try again.");
+                    return;
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(formatAiHandoff(issue, url));
+                  flashCopiedForAi();
+                } catch {
+                  toast.error("Couldn't copy to the clipboard");
                 }
               }}
             >
@@ -957,13 +965,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
                 </>
               )}
             </Button>
-            {has("shares") && (
-              <ShareLinkPopover
-                key={issue.id}
-                issueId={issue.id}
-                onShareUrlChange={(url) => setShareUrlState({ issueId: issue.id, url })}
-              />
-            )}
+            {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
           </div>
         </div>
         {issue.duplicateOf && (

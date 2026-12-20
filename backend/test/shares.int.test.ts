@@ -395,6 +395,7 @@ describe("guest report share links", () => {
       [`/api/shared/${share.token}?format=markdown`, undefined],
       [`/api/shared/${share.token}?format=md`, undefined],
       [`/api/shared/${share.token}`, { accept: "text/markdown" }],
+      [`/api/shared/${share.token}`, { accept: "application/json;q=0.2, text/markdown;q=0.8" }],
     ] as const) {
       const res = await app.request(path, headers ? { headers } : undefined);
       expect(res.status).toBe(200);
@@ -417,6 +418,16 @@ describe("guest report share links", () => {
       expect(md).not.toContain("maya@acme.com");
       expect(md).not.toContain("Maya Lin");
       expect(md).not.toContain("Dana Client");
+    }
+
+    for (const accept of [
+      "text/markdown;q=0",
+      "application/json, text/markdown;q=0",
+      "text/markdown;q=0.5, application/json",
+      "application/json, text/markdown",
+    ]) {
+      const res = await app.request(`/api/shared/${share.token}`, { headers: { accept } });
+      expect(res.headers.get("content-type")).toContain("application/json");
     }
 
     // Explicit ?format=json overrides Accept: text/markdown.

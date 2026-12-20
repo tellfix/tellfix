@@ -1,3 +1,4 @@
+import { parseAccept } from "hono/utils/accept";
 import type { SharedIssue } from "@tellfix/shared";
 
 import { randomBase64Url } from "../auth/tokens.ts";
@@ -47,7 +48,11 @@ export function wantsMarkdown(formatParam: string | undefined, acceptHeader: str
   if (fmt === "markdown" || fmt === "md") return true;
   if (fmt === "json") return false;
   if (!acceptHeader) return false;
-  return acceptHeader.split(",").some((part) => part.split(";", 1)[0]?.trim().toLowerCase() === "text/markdown");
+  // Hono orders media types by descending quality and preserves ties.
+  const preferred = parseAccept(acceptHeader.toLowerCase()).find(
+    ({ type, q }) => q > 0 && (type === "text/markdown" || type === "application/json"),
+  );
+  return preferred?.type === "text/markdown";
 }
 
 function sharedTitle(issue: SharedIssue): string {
