@@ -46,7 +46,8 @@ type ChangeActor =
   | { type: "asana" }
   | { type: "notion" }
   | { type: "zendesk" }
-  | { type: "intercom" };
+  | { type: "intercom" }
+  | { type: "monday" };
 
 /** A report's status as it was, and the report after the change. */
 export interface IssueStatusMove {
@@ -253,6 +254,7 @@ async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActo
   if (actor.type === "zendesk") return { type: "zendesk", id: null, name: "Zendesk" };
   if (actor.type === "intercom") return { type: "intercom", id: null, name: "Intercom" };
   if (actor.type === "notion") return { type: "notion", id: null, name: "Notion" };
+  if (actor.type === "monday") return { type: "monday", id: null, name: "Monday.com" };
   if (!actor.id) return { type: "user", id: null, name: null };
   try {
     const user = await deps.store.auth?.adapter().getUser?.(actor.id);

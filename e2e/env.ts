@@ -30,6 +30,8 @@ export const FAKE_ZENDESK_PORT = 8805;
 export const FAKE_INTERCOM_PORT = 8806;
 /** The fake Notion (backend/scripts/fake-notion.ts). */
 export const FAKE_NOTION_PORT = 8803;
+/** The fake monday.com (backend/scripts/fake-monday.ts). */
+export const FAKE_MONDAY_PORT = 8804;
 /** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
  *  and a dashboard in front of it: tests/parts.spec.ts. */
 export const PARTS_API_PORT = 8796;
@@ -66,6 +68,7 @@ export const FAKE_ASANA_URL = `http://localhost:${FAKE_ASANA_PORT}`;
 export const FAKE_ZENDESK_URL = `http://localhost:${FAKE_ZENDESK_PORT}`;
 export const FAKE_INTERCOM_URL = `http://localhost:${FAKE_INTERCOM_PORT}`;
 export const FAKE_NOTION_URL = `http://localhost:${FAKE_NOTION_PORT}`;
+export const FAKE_MONDAY_URL = `http://localhost:${FAKE_MONDAY_PORT}`;
 /** The API token the fake Shortcut accepts. */
 export const FAKE_SHORTCUT_TOKEN = "fake-shortcut-token";
 export const FAKE_GITLAB_URL = `http://localhost:${FAKE_GITLAB_PORT}`;
@@ -94,6 +97,14 @@ export const FAKE_NOTION_APP = {
   clientId: "fake-notion-client",
   clientSecret: "fake-notion-secret",
   webhookToken: "secret_fake-notion-webhook",
+};
+
+/** The monday.com app the fake monday knows: the backend signs in as it,
+ *  and the fake signs its webhook events' JWTs with the signing secret. */
+export const FAKE_MONDAY_APP = {
+  clientId: "fake-monday-client",
+  clientSecret: "fake-monday-secret",
+  signingSecret: "fake-monday-signing-secret",
 };
 
 /** The Slack app the fake Slack knows: the backend signs in as it, and the
@@ -181,6 +192,12 @@ export const backendEnv: Record<string, string> = {
   NOTION_CLIENT_ID: FAKE_NOTION_APP.clientId,
   NOTION_CLIENT_SECRET: FAKE_NOTION_APP.clientSecret,
   NOTION_WEBHOOK_TOKEN: FAKE_NOTION_APP.webhookToken,
+  // monday.com goes to the fake: its authorize page, token endpoint, API,
+  // item pages and board webhooks (which call the backend for the challenge).
+  MONDAY_URL: FAKE_MONDAY_URL,
+  MONDAY_CLIENT_ID: FAKE_MONDAY_APP.clientId,
+  MONDAY_CLIENT_SECRET: FAKE_MONDAY_APP.clientSecret,
+  MONDAY_SIGNING_SECRET: FAKE_MONDAY_APP.signingSecret,
   // Webhooks go to a receiver on localhost, which a shared deployment refuses.
   WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
 };

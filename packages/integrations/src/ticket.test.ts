@@ -13,6 +13,7 @@ import {
   renderTicketHtml,
   renderTicketNotion,
   type AdfNode,
+  renderTicketMonday,
   type SlackBlock,
   type Ticket,
 } from "./ticket.ts";
@@ -1089,6 +1090,28 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("gives a monday.com update the crash's stack and the last steps, as lists", () => {
+    const { body } = renderTicketMonday(ticket({ crash: { ...crash, stackHead: "<script>" }, steps }));
+    expect(body).toContain("<p><strong>Stack (first 1 of 120 lines)</strong></p>\n<ul><li>&lt;script&gt;</li></ul>");
+    expect(body).toContain("<p><strong>Last 10 of 14 steps</strong></p>\n<ul><li>");
+    expect(body).not.toContain("Step 3&quot;");
+    expect(body).toContain('<p><a href="https://app.tellfix.app/projects/p1/issues/iss_1">All 14 steps in Tellfix</a></p>');
+    expect(body).not.toContain("<pre>");
+    const none = renderTicketMonday(ticket({ text: "x" })).body;
+    expect(none).not.toContain("Stack");
+    expect(none).not.toContain("steps");
+  });
+
+  it("never leaves half an emoji in a monday.com item's name or update where a cut falls", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // The title is cut at 72 characters and the words at 20,000, each inside an emoji.
+    const words = `${"a".repeat(70)}😀${"b".repeat(19_926)}😀${"c".repeat(100)}`;
+    const { title, body } = renderTicketMonday(ticket({ text: words }));
+    expect(lone.test(title)).toBe(false);
+    expect(lone.test(body)).toBe(false);
+    expect(title.length).toBeLessThanOrEqual(72);
+  });
+
   it("says nothing of either on a report without them", () => {
     const { body } = renderTicket(ticket({ text: "x" }));
     expect(body).not.toContain("Crashed");
@@ -1307,5 +1330,54 @@ describe("renderTicketNotion", () => {
     expect(kindLabel(undefined)).toBe("Bug");
     expect(kindLabel("feature")).toBe("Feature request");
     expect(importanceLabel("nice")).toBe("Nice to have");
+  });
+});
+
+describe("renderTicketMonday", () => {
+  it("writes the report in the plainest HTML: paragraphs, a list of details, and links", () => {
+    const { title, body } = renderTicketMonday(
+      ticket({
+        text: "Total is wrong\n\nIt shows <b>NaN</b>\nagain",
+        kind: "feature",
+        importance: "critical",
+        links: { dashboard: "https://app.tellfix.app/i/1", crop: "https://api.tellfix.app/f/crop", screenshot: "https://api.tellfix.app/f/shot" },
+        metadata: { ...metadata, consoleErrors: ["TypeError: <x> is undefined"] },
+      }),
+    );
+    expect(title).toBe("Total is wrong");
+    expect(body).toContain('<p><strong>Highlighted region:</strong> <a href="https://api.tellfix.app/f/crop">View the highlighted region</a></p>');
+    expect(body).toContain("<p>Total is wrong</p>\n<p>It shows &lt;b&gt;NaN&lt;/b&gt;<br>again</p>");
+    expect(body).toContain("<li><strong>Importance:</strong> Blocking them</li>");
+    expect(body).toContain('<li><strong>Page:</strong> <a href="https://app.example.com/billing">Billing · Example</a></li>');
+    expect(body).toContain("<p><strong>1 console error</strong></p>\n<ul><li>TypeError: &lt;x&gt; is undefined</li></ul>");
+    expect(body).toContain('<a href="https://api.tellfix.app/f/shot">Full screenshot</a>');
+    expect(body).not.toMatch(/<(table|img|pre|code|details)\b/);
+  });
+
+  it("names the files the update holds as attached, and never links them publicly", () => {
+    const { body } = renderTicketMonday(
+      ticket({
+        transcript: "It broke",
+        links: {
+          dashboard: "https://app.tellfix.app/i/1",
+          crop: "https://api.tellfix.app/f/crop",
+          screenshot: "https://api.tellfix.app/f/shot",
+          video: "https://api.tellfix.app/f/video",
+          audio: "https://api.tellfix.app/f/audio",
+        },
+      }),
+      { attached: ["crop", "screenshot", "video", "audio"] },
+    );
+    expect(body).toContain("<p><strong>Highlighted region:</strong> attached below</p>");
+    expect(body).toContain("<p><strong>Screen recording:</strong> Watch the recording (attached below)</p>");
+    expect(body).toContain("Full screenshot (attached below)");
+    expect(body).toContain("Voice note (attached below)");
+    expect(body).not.toContain("api.tellfix.app/f/");
+  });
+
+  it("links nothing but web links", () => {
+    const { body } = renderTicketMonday(ticket({ metadata: { ...metadata, url: "javascript:alert(1)", title: "" } }));
+    expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
+    expect(body).not.toContain('href="javascript:');
   });
 });

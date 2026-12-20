@@ -180,6 +180,7 @@ export const provider = v.union(
   v.literal("zendesk"),
   v.literal("intercom"),
   v.literal("notion"),
+  v.literal("monday"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
 export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
@@ -349,6 +350,16 @@ export const notionConfig = v.object({
   importance: v.optional(notionAnyProperty),
   syncStatus: v.optional(v.boolean()),
 });
+const mondayLabel = v.object({ id: v.number(), name: v.string() });
+export const mondayConfig = v.object({
+  account: v.object({ id: v.string(), name: v.string(), slug: v.string() }),
+  board: named,
+  group: v.optional(named),
+  featureGroup: v.optional(named),
+  status: v.optional(v.object({ column: named, done: mondayLabel, open: v.optional(mondayLabel) })),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string() })),
+});
 export const destinationConfig = v.union(
   githubConfig,
   azureDevopsConfig,
@@ -364,6 +375,7 @@ export const destinationConfig = v.union(
   zendeskConfig,
   intercomConfig,
   notionConfig,
+  mondayConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });

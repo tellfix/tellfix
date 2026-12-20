@@ -424,6 +424,22 @@ export const env = {
   // endpoint, the API (under /v1) and the pages from one address.
   NOTION_URL: process.env.NOTION_URL ? trimTrailingSlashes(process.env.NOTION_URL) : "",
 
+  // monday.com app, made in the monday Developer Center (OAuth 2.1 with PKCE;
+  // scopes in MONDAY_SCOPES in @tellfix/integrations). Optional: without the
+  // client id, client secret and signing secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's tokens) the
+  // monday section answers 503 and the dashboard hides its Connect button. The
+  // app's redirect URL is <PUBLIC_API_URL>/api/integrations/monday/callback.
+  // The signing secret checks the JWT monday signs every webhook event with;
+  // status sync needs monday to reach <PUBLIC_API_URL>/webhooks/monday/...
+  MONDAY_CLIENT_ID: process.env.MONDAY_CLIENT_ID ?? "",
+  MONDAY_CLIENT_SECRET: process.env.MONDAY_CLIENT_SECRET ?? "",
+  MONDAY_SIGNING_SECRET: process.env.MONDAY_SIGNING_SECRET ?? "",
+  // monday.com itself unless set, e.g. to the local fake (`pnpm fake:monday`,
+  // http://localhost:8804), which serves the sign-in page, the token endpoint,
+  // the API (under /v2) and the item pages from one address.
+  MONDAY_URL: process.env.MONDAY_URL ? trimTrailingSlashes(process.env.MONDAY_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

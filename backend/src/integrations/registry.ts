@@ -9,6 +9,7 @@ import {
   githubIssues,
   gitlabIssues,
   linearIssues,
+  mondayItems,
   shortcutStories,
   jiraIssues,
   slackMessages,
@@ -31,6 +32,7 @@ import { authFor, workItemsOptions, type AzureDevopsSettings } from "./azure-dev
 import { tasksOptions, type ClickupSettings } from "./clickup.ts";
 import { gitlabAccess, issuesOptions as gitlabIssuesOptions, type GitlabSettings } from "./gitlab.ts";
 import { issuesOptions, linearAccessToken, type LinearSettings } from "./linear.ts";
+import { itemsOptions, mondayAccess, type MondaySettings } from "./monday.ts";
 import { notionAccess, pagesOptions, type NotionSettings } from "./notion.ts";
 import { openShortcut, storiesOptions, type ShortcutSettings } from "./shortcut.ts";
 import { issuesOptions as jiraIssuesOptions, jiraToken, type JiraSettings } from "./jira.ts";
@@ -71,6 +73,7 @@ export interface IntegrationsOptions {
   zendesk?: ZendeskSettings;
   intercom?: IntercomSettings;
   notion?: NotionSettings;
+  monday?: MondaySettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
@@ -97,13 +100,14 @@ export interface Integrations {
   readonly zendesk: ZendeskSettings | null;
   readonly intercom: IntercomSettings | null;
   readonly notion: NotionSettings | null;
+  readonly monday: MondaySettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
   configured(provider: IntegrationProvider): boolean;
   /** Throws when GitHub isn't configured. */
   githubApp(): GithubApp;
   /** The `Destination` that sends to a stored destination, as its connection.
    *  Throws when the connection's credentials can't be read. `store` keeps
-   *  the tokens a Linear, gitlab.com, Jira, Trello, Asana or Notion connection refreshes on the way
+   *  the tokens a Linear, gitlab.com, Jira, Trello, Asana, Notion or Monday.com connection refreshes on the way
    *  (and Jira hands a refresh to the Team's other sites signed in with it).
    *  `project`: the destination's project, whose reporter-email opt-in says
    *  whether Intercom may email the reporter. */
@@ -140,6 +144,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const zendesk = options.zendesk ?? null;
   const intercom = options.intercom ?? null;
   const notion = options.notion ?? null;
+  const monday = options.monday ?? null;
   let app: GithubApp | null = null;
 
   const integrations: Integrations = {
@@ -157,6 +162,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     zendesk,
     intercom,
     notion,
+    monday,
     configured(provider) {
       switch (provider) {
         case "github":
@@ -193,6 +199,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return intercom !== null;
         case "notion":
           return notion !== null;
+        case "monday":
+          return monday !== null;
       }
     },
     githubApp() {
@@ -298,6 +306,13 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Trello's are.
           const access = await notionAccess(notion, store, conn);
           return notionPages(pagesOptions(notion, dest.config, access.token));
+        }
+        case "monday": {
+          if (!monday) throw new Error("Monday.com is not configured");
+          if (!context) throw new Error("Monday.com needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const access = await mondayAccess(monday, store, context.publicUrl, conn);
+          return mondayItems(itemsOptions(monday, dest.config, access.token));
         }
       }
     },

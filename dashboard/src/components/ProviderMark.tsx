@@ -145,6 +145,17 @@ export function NotionMark({ className }: { className?: string }) {
   );
 }
 
+/** monday.com's mark, drawn as two slanted strokes and a dot, in one colour like the others here. */
+export function MondayMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden>
+      <path d="M2.6 18.6a2.3 2.3 0 0 1-2-3.5l4.3-6.8a2.3 2.3 0 1 1 3.9 2.5l-4.3 6.8a2.3 2.3 0 0 1-1.9 1z" />
+      <path d="M9.9 18.6a2.3 2.3 0 0 1-2-3.5l4.3-6.8a2.3 2.3 0 1 1 3.9 2.5l-4.3 6.8a2.3 2.3 0 0 1-1.9 1z" />
+      <circle cx="20.6" cy="16.3" r="2.4" />
+    </svg>
+  );
+}
+
 /** The logo of the tool a delivery or destination belongs to. */
 export function ProviderMark({ provider, className }: { provider: IntegrationProvider; className?: string }) {
   switch (provider) {
@@ -180,5 +191,7 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <IntercomMark className={className} />;
     case "notion":
       return <NotionMark className={className} />;
+    case "monday":
+      return <MondayMark className={className} />;
   }
 }

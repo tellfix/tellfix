@@ -13,6 +13,7 @@ import { GithubDestination } from "./GithubDestination";
 import { GitlabDestination } from "./GitlabDestination";
 import { JiraDestination } from "./JiraDestination";
 import { LinearDestination } from "./LinearDestination";
+import { MondayDestination } from "./MondayDestination";
 import { NotionDestination } from "./NotionDestination";
 import { ProviderMark } from "./ProviderMark";
 import { ShortcutDestination } from "./ShortcutDestination";
@@ -139,6 +140,16 @@ function DestinationFormPanel({ provider, project }: { provider: IntegrationProv
       return (
         <NotionDestination
           key={`notion:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "monday":
+      return (
+        <MondayDestination
+          key={`monday:${project.id}`}
           projectId={project.id}
           projectName={project.name}
           teamId={project.team.id}

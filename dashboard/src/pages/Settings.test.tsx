@@ -282,6 +282,19 @@ describe("destinationSummary and oauthCallbackProvider", () => {
         enabled: true,
         createdAt: "2026-01-01T00:00:00.000Z",
       },
+      {
+        id: "d11",
+        projectId: "p1",
+        connectionId: "c-mo",
+        provider: "monday",
+        config: {
+          account: { id: "a1", name: "Fabrikam", slug: "fabrikam" },
+          board: { id: "b1", name: "Website" },
+          group: { id: "g1", name: "Bugs" },
+        },
+        enabled: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
 
     expect(destinationSummary("github", destinations, connections)).toEqual({ target: "acme/web-app", status: "Sending" });
@@ -291,6 +304,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(destinationSummary("trello", destinations, connections)).toEqual({ target: "Product / Inbox", status: "Sending" });
     expect(destinationSummary("asana", destinations, connections)).toEqual({ target: "Website / Triage", status: "Paused" });
     expect(destinationSummary("notion", destinations, connections)).toEqual({ target: "Acme HQ / Bugs", status: "Sending" });
+    expect(destinationSummary("monday", destinations, connections)).toEqual({ target: "Website / Bugs", status: "Paused" });
     expect(destinationSummary("discord", destinations, connections)).toEqual({ target: "#triage-alerts", status: "Paused" });
     expect(destinationSummary("webhook", destinations, connections)).toEqual({ target: "2 endpoints", status: "Sending" });
     expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
@@ -338,6 +352,7 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
     expect(oauthCallbackProvider(new URLSearchParams("asana=connected"))).toBe("asana");
     expect(oauthCallbackProvider(new URLSearchParams("notion=connected"))).toBe("notion");
+    expect(oauthCallbackProvider(new URLSearchParams("monday=connected"))).toBe("monday");
     expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
       "tab=destinations",

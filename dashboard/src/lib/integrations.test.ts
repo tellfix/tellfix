@@ -7,11 +7,15 @@ import {
   CLICKUP_INSTALL_NOTICE,
   TRELLO_INSTALL_NOTICE,
   ASANA_INSTALL_NOTICE,
+  MONDAY_INSTALL_NOTICE,
   NOTION_INSTALL_NOTICE,
   notionInstallResult,
   notionSuggestedMapping,
   asanaFeatureSection,
   asanaInstallResult,
+  mondayFeatureGroup,
+  mondayInstallResult,
+  mondaySuggestedStatus,
   INTERCOM_INSTALL_NOTICE,
   intercomInstallResult,
   ZENDESK_INSTALL_NOTICE,
@@ -730,6 +734,38 @@ describe("Asana setup", () => {
     expect(asanaFeatureSection([{ id: "x", name: "Ideas" }])?.id).toBe("x");
     expect(asanaFeatureSection([{ id: "x", name: "Untitled section" }])).toBeUndefined();
     expect(asanaFeatureSection([{ id: "x", name: "Bug requests" }])).toBeUndefined();
+  });
+});
+
+describe("Monday.com setup", () => {
+  it("says a report was sent to Monday.com, linking the item", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "monday", externalId: "5001", url: "https://fabrikam.monday.com/boards/4001/pulses/5001" }),
+    ).toEqual({ text: "Sent to Monday.com", tone: "ok", href: "https://fabrikam.monday.com/boards/4001/pulses/5001" });
+  });
+
+  it("reads how the sign-in ended, and has something to say for each", () => {
+    expect(mondayInstallResult(new URLSearchParams("monday=connected"))).toBe("connected");
+    expect(mondayInstallResult(new URLSearchParams("monday=cancelled"))).toBe("cancelled");
+    expect(mondayInstallResult(new URLSearchParams("monday=other"))).toBeNull();
+    expect(mondayInstallResult(new URLSearchParams("asana=connected"))).toBeNull();
+    expect(MONDAY_INSTALL_NOTICE.error.error).toBe(true);
+    expect(MONDAY_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("suggests a group for feature requests by its name", () => {
+    expect(mondayFeatureGroup([{ id: "topics", name: "New" }, { id: "group_ideas", name: "Ideas" }])?.id).toBe("group_ideas");
+    expect(mondayFeatureGroup([{ id: "topics", name: "New" }])).toBeUndefined();
+  });
+
+  it("suggests the label monday marks done, else one named like it, and another label for new items", () => {
+    const column = (labels: Array<{ id: number; name: string; isDone?: boolean }>) => ({ id: "status", name: "Status", labels });
+    expect(
+      mondaySuggestedStatus(column([{ id: 0, name: "Working on it" }, { id: 1, name: "Shipped", isDone: true }, { id: 2, name: "Stuck" }])),
+    ).toEqual({ doneId: 1, openId: 0 });
+    expect(mondaySuggestedStatus(column([{ id: 1, name: "Done" }, { id: 4, name: "To do" }]))).toEqual({ doneId: 1, openId: 4 });
+    expect(mondaySuggestedStatus(column([{ id: 3, name: "Waiting" }]))).toEqual({ doneId: null, openId: 3 });
+    expect(mondaySuggestedStatus(undefined)).toEqual({ doneId: null, openId: null });
   });
 });
 

@@ -31,6 +31,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   zendesk: "Zendesk",
   intercom: "Intercom",
   notion: "Notion",
+  monday: "Monday.com",
 };
 
 type ConnectionIdentity = Pick<ConnectionRecord, "teamId" | "provider" | "externalId">;

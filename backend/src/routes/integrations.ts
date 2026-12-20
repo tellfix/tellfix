@@ -8,6 +8,8 @@ import {
   GitlabApiError,
   JiraApiError,
   LinearApiError,
+  MondayApiError,
+  type MondayCatalog,
   NotionApiError,
   type NotionCatalog,
   OAuth2Error,
@@ -63,6 +65,16 @@ import {
   type StoredJira,
 } from "../integrations/jira.ts";
 import { linearAccess, linearAppFor, linearCatalogFor, sealLinearTokens } from "../integrations/linear.ts";
+import {
+  isMondayId,
+  mondayAccess,
+  mondayAppFor,
+  mondayCatalogFor,
+  mondayPkce,
+  removeConnectionWebhooks as removeMondayWebhooks,
+  resyncConnectionWebhooks as resyncMondayWebhooks,
+  sealMondayTokens,
+} from "../integrations/monday.ts";
 import { isNotionId, notionAccess, notionAppFor, notionCatalogFor, sealNotionTokens } from "../integrations/notion.ts";
 import {
   asanaAccess,
@@ -571,6 +583,56 @@ async function notionLookup<T>(c: Context<AppEnv>, run: (catalog: NotionCatalog)
   }
 }
 
+/** How a monday.com sign-in ended, as the dashboard is told in `?monday=`. */
+type MondayInstallResult = "connected" | "cancelled" | "error";
+
+const MONDAY_UNAVAILABLE = "Monday.com is not configured on this deployment";
+const MONDAY_REJECTED = "Monday.com rejected the connection. Connect Monday.com again.";
+
+/**
+ * One lookup a monday connection the caller administers makes, as a
+ * response: its token refreshed first if it has run out, monday's own
+ * message on failure, and a rejected token (or refresh token) marks the
+ * connection. Never a 401, which the dashboard reads as its own session
+ * ending.
+ */
+async function mondayLookup<T>(c: Context<AppEnv>, run: (catalog: MondayCatalog) => Promise<T>): Promise<Response> {
+  const deps = c.get("deps");
+  const integrations = requireModule(deps.store, "integrations");
+  const conn = await integrations.getConnection(c.req.param("id") ?? "");
+  if (!conn || conn.provider !== "monday") return c.json({ error: "Not found" }, 404);
+  const access = await teamAccess(c, conn.teamId, "admin");
+  if (access instanceof Response) return access;
+  const settings = deps.integrations.monday;
+  if (!settings) return c.json({ error: MONDAY_UNAVAILABLE }, 503);
+  // A board's id is digits: anything else is no board of monday's.
+  const boardId = c.req.param("boardId");
+  if (boardId !== undefined && !isMondayId(boardId)) return c.json({ error: "Not found" }, 404);
+  if (conn.status === "needs_reauth") return c.json({ error: MONDAY_REJECTED, code: "needs_reauth" }, 409);
+  let credentials = conn.credentials;
+  try {
+    // The token first, so an unreadable or refused one is told apart from a lookup failing.
+    const fresh = await mondayAccess(settings, integrations, deps.options.publicUrl, conn);
+    credentials = fresh.credentials;
+    return c.json(await run(mondayCatalogFor(settings, fresh.token)));
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      // Not marked: restoring the right key has to be enough to heal it.
+      reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
+    }
+    // monday unreachable, or refusing our app: ours to fix, nothing marked.
+    if (err instanceof OAuth2Error) return c.json({ error: err.message }, 502);
+    if (!(err instanceof MondayApiError)) throw err;
+    if (err.status === 401) {
+      // Only the tokens this request used: a refresh on the way, or a reconnect since, sealed new ones.
+      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials });
+      return c.json({ error: MONDAY_REJECTED, code: "needs_reauth" }, 409);
+    }
+    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
+  }
+}
+
 const SLACK_UNAVAILABLE = "Slack is not configured on this deployment";
 const SLACK_REJECTED = "Slack rejected the token. Connect Slack again.";
 
@@ -580,14 +642,14 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday"]).optional(),
   /** A Zendesk sign-in's account: where its code is exchanged. */
   subdomain: z.string().optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom"
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -699,7 +761,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom" | "monday">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -712,10 +774,12 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
         : P extends "notion"
           ? NotionInstallResult
           : P extends "zendesk"
-          ? ZendeskInstallResult
-          : P extends "intercom"
-            ? IntercomInstallResult
-            : GitlabInstallResult;
+            ? ZendeskInstallResult
+            : P extends "intercom"
+              ? IntercomInstallResult
+              : P extends "monday"
+                ? MondayInstallResult
+                : GitlabInstallResult;
 
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
@@ -870,6 +934,7 @@ export const integrationsRoute = new Hono<AppEnv>()
       zendesk: { available: integrations.configured("zendesk") },
       intercom: { available: integrations.configured("intercom") },
       notion: { available: integrations.configured("notion"), webhooks: !!integrations.notion?.webhookToken },
+      monday: { available: integrations.configured("monday") },
       connections: rows.map(toConnection),
     });
   })
@@ -1447,6 +1512,58 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/notion-data-sources/:dataSourceId", (c) =>
     notionLookup(c, (catalog) => catalog.schema(c.req.param("dataSourceId"))),
   )
+  // Where to send the browser to approve our monday.com app (OAuth 2.1,
+  // which requires PKCE). The state ties what comes back to the person, Team
+  // and project that started it, and mondayPkce works the PKCE challenge
+  // out from that state.
+  .post("/monday/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.monday) return c.json({ error: MONDAY_UNAVAILABLE }, 503);
+    const state = await installState(c, "monday");
+    if (state instanceof Response) return state;
+    const { challenge } = await mondayPkce(options.secret, state);
+    return c.json({ url: mondayAppFor(integrations.monday, options.publicUrl).authorizeUrl({ state, codeChallenge: challenge }) });
+  })
+  // monday redirects the browser here once someone approves the app. The
+  // code is only worth anything with our client secret and the PKCE
+  // verifier, which only this backend can make from the state. The
+  // connection is the monday account: approving again (a revoked grant, or
+  // someone else in the account) replaces its tokens and makes it active.
+  .get("/monday/callback", async (c) => {
+    const cb = await oauthCallback(c, "monday", {
+      settings: (d) => d.integrations.monday,
+      onRefusedLog: "[integrations] monday.com sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
+
+    const store = requireModule(deps.store, "integrations");
+    let row;
+    try {
+      const { verifier } = await mondayPkce(deps.options.secret, stateToken);
+      const tokens = await mondayAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
+      const me = await mondayCatalogFor(settings, tokens.accessToken).me();
+      const identity = { teamId: state.teamId, provider: "monday" as const, externalId: me.account.id };
+      row = await store.saveConnection({
+        ...identity,
+        label: me.account.name,
+        auth: "oauth",
+        credentials: await sealMondayTokens(settings, identity, tokens),
+      });
+    } catch (err) {
+      // The tool's message only: never a token or the client secret.
+      const reason = err instanceof OAuth2Error || err instanceof MondayApiError ? err.message : err;
+      console.error("[integrations] monday.com sign-in callback failed:", reason);
+      return back("error");
+    }
+    // Connected again: an app installed again comes without its old webhooks.
+    runInBackground(c, resyncMondayWebhooks(settings, store, deps.options.publicUrl, row));
+    return back("connected");
+  })
+  // What a monday connection offers the destination pickers: its boards, and
+  // one board's groups and status columns (with their labels).
+  .get("/connections/:id/monday-boards", (c) => mondayLookup(c, (catalog) => catalog.boards()))
+  .get("/connections/:id/monday-boards/:boardId", (c) => mondayLookup(c, (catalog) => catalog.board(c.req.param("boardId"))))
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -1856,6 +1973,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     // And Zendesk's webhooks and triggers. Intercom's webhook is the app's own.
     if (conn.provider === "zendesk" && deps.integrations.zendesk && conn.status === "active") {
       await removeConnectionZendeskWebhooks(deps.store, deps.integrations.zendesk, conn);
+    }
+    // And monday's, one per destination.
+    if (conn.provider === "monday" && deps.integrations.monday && conn.status === "active") {
+      await removeMondayWebhooks(deps.integrations.monday, integrations, deps.options.publicUrl, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });
