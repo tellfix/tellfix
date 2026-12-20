@@ -1,31 +1,70 @@
+import { basename } from "node:path";
+
 import type { Project } from "@tellfix/shared";
 
 import type { Client } from "../client.ts";
 import { text, type Command, type Invocation } from "../command.ts";
 import { clientFor } from "../context.ts";
-import { CliError, usageError } from "../errors.ts";
+import { usageError } from "../errors.ts";
 import { json } from "../format.ts";
 import { detect, installCommand, type Detected, type Setup } from "../init/detect.ts";
 import { unifiedDiff } from "../init/diff.ts";
 import { editFor, hasTellfix, snippetLines, type Snippet, type Widget } from "../init/edit.ts";
-import { findProject } from "./project.ts";
+import type { Io } from "../io.ts";
+import { findProject, noProjectsError } from "./project.ts";
 
 // `tellfix init`: adds the widget to the app in the current folder. It works
 // out the framework and the file, shows the change as a diff, and writes it
 // once the person says yes (or `--yes` says it for them). What it can't edit
 // safely it prints, with the project's key filled in, for pasting by hand.
 
+/** Default project name: `package.json`'s `name`, else the current folder's name. */
+async function suggestedProjectName(io: Io): Promise<string> {
+  const pkgText = await io.files.read(io.join(io.cwd, "package.json"));
+  if (pkgText !== null) {
+    try {
+      const parsed: unknown = JSON.parse(pkgText);
+      if (typeof parsed === "object" && parsed !== null && "name" in parsed && typeof parsed.name === "string") {
+        const trimmed = parsed.name.trim();
+        if (trimmed) return trimmed;
+      }
+    } catch {
+      // fall through to folder name
+    }
+  }
+  return basename(io.cwd).trim();
+}
+
 /** The project to set up: `--project`, then TELLFIX_PROJECT, then the only
- *  one, then, with a person at the terminal, the one they pick. */
+ *  one, then, with a person at the terminal, inline creation or the one they pick. */
 async function pickProject(invocation: Invocation, client: Client): Promise<Project> {
   const { io } = invocation;
   const projects = await client.get<Project[]>("/api/projects");
   const wanted = (text(invocation, "project") ?? io.env.TELLFIX_PROJECT)?.trim();
   if (wanted) return findProject(projects, wanted);
   const [only, ...others] = projects;
-  if (!only) throw new CliError("This account has no projects yet", undefined, "Create one in the dashboard.");
+  if (!only) {
+    if (io.interactive && !invocation.json) {
+      io.err("This account has no projects yet.");
+      const answer = await io.ask("Create one now? [Y/n] ");
+      if (answer === null || !/^\s*(y(es)?)?\s*$/i.test(answer)) {
+        throw noProjectsError(client.url);
+      }
+      const suggested = await suggestedProjectName(io);
+      const entered = await io.ask(suggested ? `Project name [${suggested}]: ` : "Project name: ");
+      if (entered === null) throw noProjectsError(client.url);
+      const name = entered.trim() || suggested;
+      if (!name) {
+        throw usageError("Project name cannot be empty", "Run `tellfix project create <name>` first.");
+      }
+      const created = await client.send<Project>("POST", "/api/projects", { name });
+      io.err(`Created project ${created.name} (${created.id}).`);
+      return created;
+    }
+    throw noProjectsError(client.url);
+  }
   if (others.length === 0) return only;
-  if (io.interactive) {
+  if (io.interactive && !invocation.json) {
     io.err("Which project should the widget report to?");
     projects.forEach((project, index) => io.err(`  ${index + 1}. ${project.name} (${project.team.name})`));
     const answer = (await io.ask(`Project [1-${projects.length}]: `))?.trim();
@@ -72,7 +111,7 @@ function installFor(detected: Detected, snippet: Snippet): string | null {
 async function confirm(invocation: Invocation): Promise<boolean> {
   const { io, flags } = invocation;
   if (flags.yes) return true;
-  if (!io.interactive) {
+  if (!io.interactive || invocation.json) {
     throw usageError(
       "Nothing written: confirm the change with --yes",
       "Or see it without writing anything: --dry-run.",
@@ -124,7 +163,7 @@ export const init: Command = {
     const client = await clientFor(invocation);
     const picked = await pickProject(invocation, client);
     // The list may leave the key out; the project itself has it.
-    const project = await client.get<Project>(`/api/projects/${encodeURIComponent(picked.id)}`);
+    const project = picked.key ? picked : await client.get<Project>(`/api/projects/${encodeURIComponent(picked.id)}`);
     const widget: Widget = { key: project.key, server: client.url.replace(/\/+$/, "") };
 
     const result: Result = {
