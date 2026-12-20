@@ -28,6 +28,9 @@ import {
   teamInvites,
   teamMembers,
   teams,
+  trials,
+  billingSettings,
+  usageAlerts,
   users,
   verificationTokens,
   waitlistSignups,
@@ -1482,6 +1485,70 @@ export function createPostgresStore(db: DB): FullStore {
           return true;
         });
         return applied ? "applied" : "duplicate";
+      },
+      async trialsForEmails(emails) {
+        const keys = [...new Set(emails.map((e) => e.toLowerCase()))];
+        if (keys.length === 0) return [];
+        return db.select().from(trials).where(inArray(trials.email, keys));
+      },
+      async ensureTrial(userId, email, startedAt, endsAt) {
+        const key = email.toLowerCase();
+        const [inserted] = await db
+          .insert(trials)
+          .values({ email: key, userId, startedAt, endsAt })
+          .onConflictDoNothing({ target: trials.email })
+          .returning();
+        if (inserted) return inserted;
+        const [existing] = await db.select().from(trials).where(eq(trials.email, key)).limit(1);
+        if (!existing) throw new Error(`Trial record missing for ${key}`);
+        return existing;
+      },
+      async claimTrialTranscription(email, cap) {
+        const claimed = await db
+          .update(trials)
+          .set({ transcriptionsUsed: sql`${trials.transcriptionsUsed} + 1` })
+          .where(and(eq(trials.email, email.toLowerCase()), lt(trials.transcriptionsUsed, cap)))
+          .returning({ id: trials.id });
+        return claimed.length > 0;
+      },
+      async releaseTrialTranscription(email) {
+        await db
+          .update(trials)
+          .set({ transcriptionsUsed: sql`${trials.transcriptionsUsed} - 1` })
+          .where(and(eq(trials.email, email.toLowerCase()), gt(trials.transcriptionsUsed, 0)));
+      },
+      async countProjectsForUser(userId) {
+        const [row] = await db
+          .select({ count: count() })
+          .from(projects)
+          .innerJoin(teamMembers, eq(projects.teamId, teamMembers.teamId))
+          .where(and(eq(teamMembers.userId, userId), eq(teamMembers.role, "owner")));
+        return row?.count ?? 0;
+      },
+      async spendCapFor(userId) {
+        const [row] = await db
+          .select({ cents: billingSettings.spendCapCents })
+          .from(billingSettings)
+          .where(eq(billingSettings.userId, userId))
+          .limit(1);
+        return row?.cents ?? null;
+      },
+      async setSpendCap(userId, cents) {
+        await db
+          .insert(billingSettings)
+          .values({ userId, spendCapCents: cents })
+          .onConflictDoUpdate({
+            target: billingSettings.userId,
+            set: { spendCapCents: cents, updatedAt: new Date() },
+          });
+      },
+      async claimUsageAlert(userId, periodStart, threshold) {
+        const inserted = await db
+          .insert(usageAlerts)
+          .values({ userId, periodStart, threshold })
+          .onConflictDoNothing()
+          .returning({ userId: usageAlerts.userId });
+        return inserted.length > 0;
       },
     },
 

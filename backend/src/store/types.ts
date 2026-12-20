@@ -828,7 +828,19 @@ export interface IntegrationStore {
   applyConnectionEvent(event: ConnectionEvent): Promise<WebhookResult>;
 }
 
-/** Subscriptions, as Dodo's webhooks report them. */
+/** The one-time 14-day cardless free trial of an email address. */
+export interface TrialRecord {
+  id: string;
+  /** Lowercased: one trial per address, whichever Account holds it. */
+  email: string;
+  /** The Account that started it; null once that Account is deleted. */
+  userId: string | null;
+  startedAt: Date;
+  endsAt: Date;
+  transcriptionsUsed: number;
+}
+
+/** Subscriptions, as Dodo's webhooks report them, plus cardless trials. */
 export interface BillingStore {
   subscriptionFor(userId: string): Promise<SubscriptionRecord | null>;
   /** Subscriptions for the listed Accounts, in no particular order; accounts
@@ -840,6 +852,38 @@ export interface BillingStore {
   /** Records the webhook's id and applies it atomically: a failure leaves no
    *  record, so the sender's retry is processed rather than skipped. */
   applySubscriptionEvent(event: SubscriptionEvent): Promise<WebhookResult>;
+  /** The trials of the listed email addresses (any casing), in no particular
+   *  order; an address that never started one has none. */
+  trialsForEmails(emails: readonly string[]): Promise<TrialRecord[]>;
+  /**
+   * Starts the one-time trial of `email` for `userId` if that address has
+   * none yet, returning the existing or newly created record. Idempotent and
+   * race-safe: calling it concurrently or repeatedly never resets
+   * `startedAt`/`endsAt`, and a trial outlives its Account, so a new Account
+   * with the same address gets the old trial back.
+   */
+  ensureTrial(userId: string, email: string, startedAt: Date, endsAt: Date): Promise<TrialRecord>;
+  /**
+   * Atomically increments `transcriptionsUsed` for the address's trial while
+   * it is below `cap`. Returns true when a slot was claimed, false when the
+   * cap is reached or no trial exists.
+   */
+  claimTrialTranscription(email: string, cap: number): Promise<boolean>;
+  /** Gives back a slot `claimTrialTranscription` took, for a report that
+   *  wasn't kept. Never takes the count below zero. */
+  releaseTrialTranscription(email: string): Promise<void>;
+  /** Projects across every team `userId` owns: what a plan's project cap counts. */
+  countProjectsForUser(userId: string): Promise<number>;
+  /** The Owner's monthly cap on overage spend, in cents; null when none is set. */
+  spendCapFor(userId: string): Promise<number | null>;
+  /** Sets (or with null, clears) the monthly cap on overage spend. */
+  setSpendCap(userId: string, cents: number | null): Promise<void>;
+  /**
+   * Records that the `threshold` percent usage email for the period starting
+   * `periodStart` is being sent. True the first time only, so concurrent
+   * reports crossing the threshold together send one email.
+   */
+  claimUsageAlert(userId: string, periodStart: Date, threshold: number): Promise<boolean>;
 }
 
 /** The marketing site's early-access list. */

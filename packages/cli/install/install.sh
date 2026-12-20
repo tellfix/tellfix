@@ -7,9 +7,10 @@
 # the release's SHA-256 checksums, checks that it runs, and only then puts it
 # in ~/.tellfix/bin. It needs no Node and no root. Run it again to update.
 #
-#   TELLFIX_VERSION=0.3.0       install that version instead of the newest
-#   TELLFIX_INSTALL_DIR=<dir>   install there instead of ~/.tellfix/bin
-#   TELLFIX_REQUIRE_SIGNATURE=1 install only after cosign checks the signature
+#   TELLFIX_VERSION=0.3.0         install that version instead of the newest
+#   TELLFIX_INSTALL_DIR=<dir>     install there instead of ~/.tellfix/bin
+#   TELLFIX_REQUIRE_SIGNATURE=1   install only after cosign checks the signature
+#   TELLFIX_VERIFY_ATTESTATION=1  verify GitHub build provenance with gh
 #
 # On Windows, in PowerShell: irm https://tellfix.app/install.ps1 | iex
 
@@ -98,6 +99,17 @@ main() {
     fail "checking the download needs sha256sum or shasum, and this machine has neither"
   fi
   [ "$actual" = "$expected" ] || fail "the download does not match its checksum, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app"
+
+  if [ "${TELLFIX_VERIFY_ATTESTATION:-0}" = 1 ]; then
+    if ! command -v gh > /dev/null 2>&1; then
+      fail "verifying GitHub build provenance (TELLFIX_VERIFY_ATTESTATION=1) needs the GitHub CLI (gh), and this machine does not have it: https://cli.github.com/"
+    fi
+    if ! gh attestation verify "$tmp/$file" --repo tellfix/tellfix > "$tmp/gh.out" 2>&1; then
+      cat "$tmp/gh.out" >&2
+      fail "gh could not verify the build provenance attestation of tellfix $version (above), so it was not installed. If it keeps happening, email hello@tellfix.app"
+    fi
+    say "Verified the build provenance attestation of tellfix $version with gh."
+  fi
 
   gzip -dc "$tmp/$file" > "$tmp/tellfix"
   chmod 755 "$tmp/tellfix"

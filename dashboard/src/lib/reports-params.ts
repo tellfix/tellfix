@@ -48,11 +48,11 @@ export function parsePriorities(raw: string | null): ReadonlySet<IssuePriority> 
 }
 
 /** `?hide=p1,p2`: the projects unticked in the all-projects view. */
-export function parseHide(raw: string | null): ReadonlySet<string> {
+export function parseHide(raw: string | null, validIds?: ReadonlySet<string>): ReadonlySet<string> {
   const hide = new Set<string>();
   for (const token of raw?.split(",") ?? []) {
     const id = token.trim();
-    if (id) hide.add(id);
+    if (id && (!validIds || validIds.has(id))) hide.add(id);
   }
   return hide;
 }

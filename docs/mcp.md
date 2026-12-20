@@ -198,8 +198,8 @@ The key's public half is the `v=MCPv1` TXT record on `tellfix.app`. Raise
 `version` for each new publish; the registry refuses one it already has.
 
 Directories that test the connector (Grok, ChatGPT, Muse, Langdock) need a
-way in for their reviewers, who can't receive our sign-in emails and, with no
-free plan, can't make an account that gets anywhere. `AUTH_REVIEWER_EMAIL`
+way in for their reviewers, who can't receive our sign-in emails, so can't
+make an account at all. `AUTH_REVIEWER_EMAIL`
 signs in with the fixed 6-digit `AUTH_REVIEWER_CODE` and is sent no email
 until `AUTH_REVIEWER_UNTIL` (`backend/src/auth/reviewer.ts`), and gets past
 the paywall. Give that account a demo project only, hand reviewers the address and code, and set a

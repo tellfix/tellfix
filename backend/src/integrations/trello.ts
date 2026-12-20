@@ -64,7 +64,7 @@ export function appUrlOf(settings: TrelloSettings): string {
 
 /** Where Atlassian sends the browser back after someone approves the app:
  *  the OAuth 2.0 client's callback URL has to be this. */
-export function trelloRedirectUri(publicUrl: string): string {
+function trelloRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/trello/callback`;
 }
 
@@ -170,7 +170,7 @@ export function syncs(
   return config.doneList !== undefined && config.syncStatus !== false;
 }
 
-export type PreparedTrelloDestination =
+type PreparedTrelloDestination =
   | { ok: true; config: TrelloDestinationConfig }
   | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
   | { ok: false; rejected: boolean; unreadable?: false; status: 409 | 422 | 502; error: string };

@@ -26,6 +26,7 @@ import type {
   TeamInviteRecord,
   TeamMemberRecord,
   TeamRecord,
+  TrialRecord,
   WaitlistSignupRecord,
 } from "./types.ts";
 
@@ -487,6 +488,42 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             currentPeriodEnd: change.currentPeriodEnd?.getTime() ?? null,
             sentAt: change.sentAt.getTime(),
           },
+        });
+      },
+      async trialsForEmails(emails) {
+        if (emails.length === 0) return [];
+        return (await convex.query(api.billing.trialsForEmails, { emails: [...emails] })).map(toTrial);
+      },
+      async ensureTrial(userId, email, startedAt, endsAt) {
+        return toTrial(
+          await convex.mutation(api.billing.ensureTrial, {
+            userId,
+            email,
+            startedAt: startedAt.getTime(),
+            endsAt: endsAt.getTime(),
+          }),
+        );
+      },
+      async claimTrialTranscription(email, cap) {
+        return convex.mutation(api.billing.claimTrialTranscription, { email, cap });
+      },
+      async releaseTrialTranscription(email) {
+        await convex.mutation(api.billing.releaseTrialTranscription, { email });
+      },
+      async countProjectsForUser(userId) {
+        return convex.query(api.billing.countProjectsForUser, { userId });
+      },
+      async spendCapFor(userId) {
+        return convex.query(api.billing.spendCapFor, { userId });
+      },
+      async setSpendCap(userId, cents) {
+        await convex.mutation(api.billing.setSpendCap, { userId, cents });
+      },
+      async claimUsageAlert(userId, periodStart, threshold) {
+        return convex.mutation(api.billing.claimUsageAlert, {
+          userId,
+          periodStart: periodStart.getTime(),
+          threshold,
         });
       },
     },
@@ -965,6 +1002,14 @@ function toSubscription(
     lastEventAt: row.lastEventAt === null ? null : new Date(row.lastEventAt),
     createdAt: new Date(row.createdAt),
     updatedAt: new Date(row.updatedAt),
+  };
+}
+
+function toTrial(row: Stamped<TrialRecord, "startedAt" | "endsAt">): TrialRecord {
+  return {
+    ...row,
+    startedAt: new Date(row.startedAt),
+    endsAt: new Date(row.endsAt),
   };
 }
 
