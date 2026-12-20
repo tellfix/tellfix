@@ -689,6 +689,8 @@ export interface TriageStore {
   /** Applies one triage patch to every listed issue as `planTriageWrite`
    *  decides, atomically: the issues and their activity events are all
    *  written, or (when the patch is rejected for any of them) none are.
+   *  When assigning, check membership in the same transaction and throw
+   *  InvalidAssigneeError if any target team no longer includes the user.
    *  Returns the issues that exist, after the change. */
   apply(ids: readonly string[], patch: IssueTriagePatch, actorId: string | null): Promise<IssueRecord[]>;
   /** Oldest first. */
@@ -696,6 +698,10 @@ export interface TriageStore {
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;
+  /** Permanently deletes these issues and cascades their events, comments,
+   *  tags, shares, deliveries, and ingest keys while clearing duplicate links
+   *  on other issues. Callers delete stored media files first. */
+  deleteIssues(ids: readonly string[]): Promise<number>;
 }
 
 /** Features and the feature requests attached to them. */

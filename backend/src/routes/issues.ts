@@ -8,10 +8,11 @@ import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
+import { issueFileKeys } from "../lib/retention.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { issueTitle, toDelivery, toIssue, toIssueEvent, toIssues } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
-import { triageError } from "../store/issue-triage.ts";
+import { InvalidAssigneeError, triageError } from "../store/issue-triage.ts";
 import { requireModule } from "../store/modules.ts";
 import type { IssueRecord, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
@@ -120,6 +121,11 @@ async function validateAssignee(
   return null;
 }
 
+function assignmentFailure(error: unknown): InvalidAssigneeError {
+  if (error instanceof InvalidAssigneeError) return error;
+  throw error;
+}
+
 /** Validates the tags a patch attaches (tagIds / addTagIds) against each affected project's tag catalog. */
 async function validateTagPatch(
   c: Context<AppEnv>,
@@ -191,6 +197,11 @@ const bulkSchema = z.object({
   patch: triageSchema,
 });
 
+/** Bulk permanent deletion: up to 100 issues per request. */
+const bulkDeleteSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(100),
+});
+
 /** Reading an issue: the core. Its deliveries come along when the store keeps them. */
 export const issuesRoute = new Hono<AppEnv>()
   .get("/:id", async (c) => {
@@ -230,6 +241,24 @@ export const issuesRoute = new Hono<AppEnv>()
     return c.json(similar);
   });
 
+/** Delete known files first so a failed storage operation leaves a retryable row. */
+async function deleteReports(c: Context<AppEnv>, rows: IssueRecord[]) {
+  const { store, storage } = c.get("deps");
+  const keys = rows.flatMap(issueFileKeys);
+  if (keys.length > 0) {
+    if (!storage.delete) return c.json({ error: "File storage cannot delete files" }, 501);
+    await storage.delete(keys);
+  }
+  const deleted = await requireModule(store, "triage").deleteIssues(rows.map((row) => row.id));
+  // A background crop can finish between the access read and row deletion.
+  // After deletion the worker removes any later upload that it cannot attach.
+  const possibleCrops = rows
+    .filter((row) => !row.cropKey && row.region && row.screenshotKey?.endsWith(".png"))
+    .map((row) => `${row.projectId}/${row.id}/crop.png`);
+  if (possibleCrops.length > 0) await storage.delete?.(possibleCrops);
+  return c.json({ ok: true, deleted });
+}
+
 /** Triage: status, priority, assignee, tags and close reason, one issue or many,
  *  and the activity log. Mounted with the triage module. */
 export const triageRoute = new Hono<AppEnv>()
@@ -251,7 +280,9 @@ export const triageRoute = new Hono<AppEnv>()
     let row: IssueRecord | undefined = access.issue;
     if (hasTriageField(patch)) {
       const triage = requireModule(store, "triage");
-      [row] = await triage.apply([access.issue.id], patch, access.uid);
+      const result = await triage.apply([access.issue.id], patch, access.uid).catch(assignmentFailure);
+      if (result instanceof InvalidAssigneeError) return c.json({ error: result.message }, 400);
+      [row] = result;
       if (!row) return c.json({ error: "Not found" }, 404);
     }
     if (hasTagField(patch) && store.collaboration) {
@@ -318,8 +349,9 @@ export const triageRoute = new Hono<AppEnv>()
     if (patch instanceof Response) return patch;
     const store = c.get("store");
     const updated = hasTriageField(patch)
-      ? await requireModule(store, "triage").apply(unique, patch, access.uid)
+      ? await requireModule(store, "triage").apply(unique, patch, access.uid).catch(assignmentFailure)
       : found;
+    if (updated instanceof InvalidAssigneeError) return c.json({ error: updated.message }, 400);
     if (hasTagField(patch) && store.collaboration) {
       if (patch.tagIds !== undefined) {
         for (const id of unique) {
@@ -402,6 +434,28 @@ export const triageRoute = new Hono<AppEnv>()
         return serialized;
       }),
     );
+  })
+  .delete("/:id", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    return deleteReports(c, [access.issue]);
+  })
+  // Bulk permanent deletion of up to 100 issues for team admins and owners.
+  .delete("/", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    const parsed = bulkDeleteSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const unique = [...new Set(parsed.data.ids)];
+    const access = await issuesAccess(c, unique, "admin");
+    if (access instanceof Response) return access;
+    const found: IssueRecord[] = [];
+    for (const id of unique) {
+      const issue = access.issues.get(id);
+      if (!issue) return c.json({ error: "Not found" }, 404);
+      found.push(issue);
+    }
+    return deleteReports(c, found);
   });
 
 /** Attach a feature request to one of its project's features, or send it

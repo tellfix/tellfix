@@ -4,6 +4,7 @@ import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
+import { InvalidAssigneeError } from "./issue-triage.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
@@ -295,25 +296,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
     triage: {
       async apply(ids, patch, actorId) {
-        return (
-          await convex.mutation(api.issues.triage, {
-            ids: [...ids],
-            patch: {
-              ...(patch.status !== undefined && { status: patch.status }),
-              ...(patch.priority !== undefined && { priority: patch.priority }),
-              ...(patch.closeReason !== undefined && { closeReason: patch.closeReason }),
-              ...(patch.duplicateOf !== undefined && { duplicateOf: patch.duplicateOf }),
-              ...(patch.assigneeId !== undefined && { assigneeId: patch.assigneeId }),
-            },
-            actorId,
-          })
-        ).map(toIssue);
+        const rows = await convex.mutation(api.issues.triage, {
+          ids: [...ids],
+          patch: {
+            ...(patch.status !== undefined && { status: patch.status }),
+            ...(patch.priority !== undefined && { priority: patch.priority }),
+            ...(patch.closeReason !== undefined && { closeReason: patch.closeReason }),
+            ...(patch.duplicateOf !== undefined && { duplicateOf: patch.duplicateOf }),
+            ...(patch.assigneeId !== undefined && { assigneeId: patch.assigneeId }),
+          },
+          actorId,
+        });
+        if (rows === null) throw new InvalidAssigneeError();
+        return rows.map(toIssue);
       },
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
+      },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        return convex.mutation(api.issues.removeMany, { ids: [...ids] });
       },
     },
 

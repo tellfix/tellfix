@@ -12,6 +12,7 @@ import {
   Lightbulb,
   RotateCcw,
   Sparkles,
+  Trash2,
   ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -58,6 +59,7 @@ import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { CopyButton } from "./CopyButton";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Eyebrow } from "./Eyebrow";
@@ -270,6 +272,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   // Unticking "Notify reporter" holds for this report only: the pane stays
   // mounted as Resolve moves on, and the next report starts ticked again.
   const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
@@ -721,6 +726,39 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     });
   }, [issue, triage.busy, changeTriage]);
 
+  /** Permanently deletes this report and all attached media, then advances
+   *  the queue or returns to the report list. */
+  const deleteCurrent = useCallback(async () => {
+    if (!issue || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const id = issue.id;
+    const isFeature = issue.kind === "feature";
+    try {
+      await api.deleteIssue(id);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setDeleteError((e as Error).message);
+      setDeleting(false);
+      return;
+    }
+    forgetIssue(id);
+    forgetIssueLists();
+    // The deletion still invalidates caches if the user has already left.
+    if (!mounted.current) return;
+    setConfirmDelete(false);
+    setDeleting(false);
+    toast("Report deleted");
+    leaving.current = true;
+    const onward = queue && at ? afterTriage(queue, id, false) : null;
+    if (onward) {
+      navigate(issuePath(onward.item), { state: { queue: onward.queue } });
+    } else if (queue) {
+      navigate(queue.back, { state: { tab: queue.tab } });
+    } else {
+      navigate(`/projects/${projectId}${isFeature ? "/features" : ""}`);
+    }
+  }, [issue, deleting, queue, at, navigate, projectId]);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (notForShortcuts(e) || leaving.current) return;
@@ -973,6 +1011,21 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
               )}
             </Button>
             {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
+            {triageOn && teamAdmin && (
+              <button
+                type="button"
+                disabled={triage.busy || deleting}
+                onClick={() => {
+                  setDeleteError(null);
+                  setConfirmDelete(true);
+                }}
+                aria-label="Delete report"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+                Delete
+              </button>
+            )}
           </div>
         </div>
         {issue.duplicateOf && (
@@ -1133,7 +1186,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             members={members}
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
-            collaborationOn={collaborationOn}
+            collaborationOn={triageOn && collaborationOn}
             onCommentsChange={(next) => {
               setComments(next);
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
@@ -1189,6 +1242,18 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
+      <ConfirmDeleteDialog
+        open={confirmDelete}
+        title="Delete this report?"
+        description="This permanently removes the report, its comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => {
+          setConfirmDelete(false);
+          setDeleteError(null);
+        }}
+        onConfirm={() => void deleteCurrent()}
+      />
     </article>
   );
 }

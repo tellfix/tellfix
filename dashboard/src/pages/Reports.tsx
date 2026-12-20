@@ -28,6 +28,7 @@ import type {
 } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
+import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
@@ -47,7 +48,7 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect, type IssuePage } from "../lib/api";
-import { consumeIssuesPage } from "../lib/boot-cache";
+import { consumeIssuesPage, forgetIssueLists } from "../lib/boot-cache";
 import { providerList } from "../lib/integrations";
 import {
   failedDeliveries,
@@ -81,6 +82,7 @@ import {
   TRIAGE_TABS,
   type TriageTabKey,
 } from "../lib/triage";
+import { canAdmin } from "../lib/team";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
 import { usePageTitle } from "../lib/page-title";
 import { cn, isToday, timeAgo } from "../lib/utils";
@@ -614,6 +616,44 @@ function moveCounts(
   return next;
 }
 
+/** The counts with each deleted report removed from its status bucket. */
+function removeCounts(
+  byProject: Readonly<Record<string, StatusCounts>>,
+  removed: Iterable<{ projectId: string; status: IssueStatus }>,
+): Record<string, StatusCounts> {
+  const next = { ...byProject };
+  for (const { projectId, status } of removed) {
+    const counts = next[projectId];
+    if (!counts) continue;
+    next[projectId] = { ...counts, [status]: Math.max(0, counts[status] - 1) };
+  }
+  return next;
+}
+
+/** Drops deleted issue ids from every project's loaded pages. */
+function removeFromPages(
+  pages: Readonly<Record<string, ProjectPage>>,
+  deletedIds: ReadonlySet<string>,
+): Readonly<Record<string, ProjectPage>> {
+  let touched = false;
+  const next: Record<string, ProjectPage> = {};
+  for (const [projectId, page] of Object.entries(pages)) {
+    const kept = page.issues.filter((issue) => !deletedIds.has(issue.id));
+    const dropped = page.issues.length - kept.length;
+    if (dropped === 0) {
+      next[projectId] = page;
+      continue;
+    }
+    touched = true;
+    next[projectId] = {
+      ...page,
+      issues: kept,
+      total: page.total === null ? null : Math.max(0, page.total - dropped),
+    };
+  }
+  return touched ? next : pages;
+}
+
 export function Reports() {
   const { project, projects, setProject } = useProject();
   usePageTitle(project ? `Reports · ${project.name}` : "All reports");
@@ -658,6 +698,8 @@ export function Reports() {
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   // keyed by scope too: another project doesn't inherit this one's error
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
@@ -1643,6 +1685,70 @@ export function Reports() {
     });
   }
 
+  const canDeleteTicked = (() => {
+    if (!triageOn || ticked.length === 0) return false;
+    if (project) return canAdmin(project.team.role);
+    const projectById = new Map(projects.map((p) => [p.id, p]));
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    return ticked.every((id) => {
+      const item = issueById.get(id);
+      const proj = item ? projectById.get(item.projectId) : undefined;
+      return proj ? canAdmin(proj.team.role) : false;
+    });
+  })();
+
+  async function deleteBulk() {
+    if (bulk.busy || ticked.length === 0) return;
+    const applyScope = scope;
+    const targetIds = [...ticked];
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    setBulk({ scope: applyScope, busy: true, error: null });
+    setBulkDeleteError(null);
+    const deleted = new Set<string>();
+    const shownIds = (project ? [project] : projects).map((p) => p.id);
+    const dropDeleted = () => {
+      if (deleted.size === 0) return;
+      for (const id of deleted) forgetIssue(id);
+      forgetIssueLists();
+      const removedMeta = [...deleted].flatMap((id) => {
+        const item = issueById.get(id);
+        return item ? [{ projectId: item.projectId, status: item.status }] : [];
+      });
+      setCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              byProject: removeCounts(prev.byProject, removedMeta),
+            }
+          : prev,
+      );
+      setResult((prev) =>
+        prev && prev.scope === applyScope && !prev.error
+          ? withPages(prev, shownIds, removeFromPages(prev.pages, deleted))
+          : prev,
+      );
+    };
+    try {
+      for (const chunk of chunkIds(targetIds)) {
+        await api.deleteIssues(chunk);
+        for (const id of chunk) deleted.add(id);
+      }
+    } catch (e) {
+      dropDeleted();
+      const msg = isAuthRedirect(e) ? null : (e as Error).message;
+      setBulk({ scope: applyScope, busy: false, error: msg });
+      setBulkDeleteError(msg);
+      return;
+    }
+    dropDeleted();
+    anchorRef.current = null;
+    setTicks({ scope: applyScope, ids: new Set() });
+    setBulk(null);
+    setConfirmDelete(false);
+    setBulkDeleteError(null);
+    toast(targetIds.length === 1 ? "Deleted 1 report" : `Deleted ${targetIds.length} reports`);
+  }
+
   const hasOtherFilters =
     filter !== "all" ||
     (!project && hiddenProjects.size > 0) ||
@@ -1986,11 +2092,31 @@ export function Reports() {
           members={project ? members : undefined}
           tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onDelete={
+            canDeleteTicked
+              ? () => {
+                  setBulkDeleteError(null);
+                  setConfirmDelete(true);
+                }
+              : undefined
+          }
           onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}
         />
       )}
+      <ConfirmDeleteDialog
+        open={confirmDelete}
+        title={ticked.length === 1 ? "Delete 1 report?" : `Delete ${ticked.length} reports?`}
+        description="This permanently removes the selected reports, their comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        busy={bulk.busy}
+        error={bulkDeleteError}
+        onCancel={() => {
+          setConfirmDelete(false);
+          setBulkDeleteError(null);
+        }}
+        onConfirm={() => void deleteBulk()}
+      />
     </div>
   );
 }
