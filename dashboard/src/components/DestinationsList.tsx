@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { IntegrationProvider, Project } from "@tellfix/shared";
 
 import {
@@ -234,6 +234,7 @@ export function DestinationsList({
     admin && initialExpanded ? [initialExpanded] : [],
   );
 
+  const focusOnOpen = useRef<IntegrationProvider | null>(null);
   // Nothing loaded yet: there are no cards to show, only the way to try again.
   if (error && !data) {
     return (
@@ -289,6 +290,9 @@ export function DestinationsList({
 
   const activeProviders = DESTINATION_PROVIDERS.filter(({ provider }) => activeSet.has(provider));
   const pickedProviders = openedProviders.filter((provider) => !activeSet.has(provider));
+  // Once saved, a card belongs to the active list. Removing its last
+  // connection should return it to the picker without a page reload.
+  if (pickedProviders.length !== openedProviders.length) setOpenedProviders(pickedProviders);
   const shownProviders: IntegrationProvider[] = [
     ...activeProviders.map(({ provider }) => provider),
     ...pickedProviders,
@@ -316,7 +320,22 @@ export function DestinationsList({
           </div>
         )}
         {shownProviders.map((provider) => (
-          <DestinationFormPanel key={provider} provider={provider} project={project} />
+          <div
+            key={provider}
+            role="group"
+            aria-label={DESTINATION_PROVIDERS.find((entry) => entry.provider === provider)?.name}
+            tabIndex={-1}
+            ref={(panel) => {
+              if (!panel || focusOnOpen.current !== provider) return;
+              focusOnOpen.current = null;
+              const control = panel.querySelector<HTMLElement>(
+                "input:not(:disabled, [type=hidden]), select:not(:disabled), button:not(:disabled), a[href]",
+              );
+              (control ?? panel).focus();
+            }}
+          >
+            <DestinationFormPanel provider={provider} project={project} />
+          </div>
         ))}
         {availableToAdd.length > 0 && (
           <div className="space-y-3 rounded-xl bg-elevated px-4 py-3.5">
@@ -328,7 +347,10 @@ export function DestinationsList({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => setOpenedProviders((prev) => (prev.includes(provider) ? prev : [...prev, provider]))}
+                  onClick={() => {
+                    focusOnOpen.current = provider;
+                    setOpenedProviders((prev) => (prev.includes(provider) ? prev : [...prev, provider]));
+                  }}
                 >
                   <ProviderMark provider={provider} className="size-4" />
                   {name}

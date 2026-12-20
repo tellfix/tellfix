@@ -765,17 +765,19 @@ describe("Settings page", () => {
       .spyOn(api, "getIntegrations")
       .mockResolvedValueOnce(makeIntegrationsState([]))
       .mockResolvedValue(makeIntegrationsState([conn]));
-    vi.spyOn(api, "listDestinations").mockResolvedValueOnce([]).mockResolvedValue([dest]);
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValueOnce([]).mockResolvedValue([dest]);
     vi.spyOn(api, "addWebhook").mockResolvedValue({
       connection: conn,
       endpoint: { url: "https://hooks.example.com/catch/1/contoso", secret: "whsec_new_secret_123" },
     });
     vi.spyOn(api, "saveDestination").mockResolvedValue(dest);
 
-    const { host, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
+    const { host, button, click } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
     await flush();
 
+    button("Webhook").focus();
     await click("Webhook");
+    expect(document.activeElement).toBe(button("Add webhook"));
     await click("Add webhook");
     const urlInput = host.querySelector('input[type="url"]') as HTMLInputElement;
     await act(async () => {
@@ -783,12 +785,24 @@ describe("Settings page", () => {
       setter?.call(urlInput, "https://hooks.example.com/catch/1/contoso");
       urlInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    button("Slack").focus();
     await click("Send reports here");
     await flush();
 
+    expect(document.activeElement).toBe(button("Slack"));
     expect(getIntegrations).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain("https://hooks.example.com/catch/1/contoso");
     expect(host.textContent).toContain("whsec_new_secret_123");
+
+    getIntegrations.mockResolvedValue(makeIntegrationsState([]));
+    listDestinations.mockResolvedValue([]);
+    vi.spyOn(api, "deleteConnection").mockResolvedValue({ ok: true });
+    await click("Remove");
+    await click("Remove webhook");
+    await flush();
+    expect(button("Webhook")).toBeDefined();
+    expect(host.textContent).not.toContain("Add webhook");
+    expect(host.textContent).not.toContain("whsec_new_secret_123");
   });
 
   it("auto-selects Destinations and opens the matching provider card on OAuth callback and keeps it open after URL cleanup", async () => {
