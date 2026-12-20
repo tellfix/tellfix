@@ -20,6 +20,7 @@ import { describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
+import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 
 /** `null` means "hands off - the user is driving their own app". Everything
@@ -100,6 +101,7 @@ export function RecordOverlay({
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [statusMessage, setStatusMessage] = useStatus();
+  const { announce, hasProvider } = useLiveAnnouncer();
   const surfaceRef = useRef<HTMLDivElement>(null);
   /** Marks drawn so far this recording, per kind, so the second box drawn is
    *  "Box 2" whatever came before it. */
@@ -151,6 +153,15 @@ export function RecordOverlay({
   useEffect(() => {
     muteRef.current(muted);
   }, [muted]);
+
+  // Said once when recording starts, leaving the ticking timer outside live regions.
+  useEffect(() => {
+    if (hasProvider) {
+      announce("Recording started", "polite");
+    } else {
+      setStatusMessage("Recording started");
+    }
+  }, [announce, hasProvider, setStatusMessage]);
 
   // Said once, as the clock crosses into the last ten seconds.
   useEffect(() => {
@@ -432,7 +443,11 @@ export function RecordOverlay({
           {/* A steady red dot: recording is the one state red marks here, and
             the dot holds still, as nothing in the widget moves. */}
           <span className={`ml-1 flex items-center gap-2 text-sm ${endingSoon ? "text-error" : "text-emphasis"}`}>
-            <span className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`} />
+            <span
+              aria-hidden="true"
+              className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`}
+            />
+            <span className="sr-only">{paused ? "Recording paused" : "Recording"}</span>
             <span className="tabular-nums">
               {fmtDuration(elapsedSecs)}
               {maxSecs !== null && ` / ${fmtDuration(maxSecs)}`}

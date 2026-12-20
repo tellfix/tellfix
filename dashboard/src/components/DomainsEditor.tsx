@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Globe, Plus, X } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
 
 /** Strip the scheme for display - the chip reads "app.example.com", the
@@ -138,7 +139,7 @@ export function DomainsEditor({
           </span>
         </label>
       )}
-      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

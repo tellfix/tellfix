@@ -16,6 +16,7 @@ import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { useModules } from "../lib/modules";
@@ -73,7 +74,7 @@ function ProjectName({
           {busy ? "Saving…" : "Save"}
         </Button>
       </form>
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
     </div>
   );
 }
@@ -148,7 +149,7 @@ function DangerZone({
               Cancel
             </Button>
           </div>
-          {error && <p className="text-xs text-error">{error}</p>}
+          {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
         </form>
       ) : (
         <div className="flex items-center justify-between gap-3">

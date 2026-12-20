@@ -10,6 +10,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
+import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import { forgetProjects } from "../lib/boot-cache";
@@ -75,7 +76,7 @@ function TeamName({
       <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === name}>
         {busy ? "Saving…" : "Save"}
       </Button>
-      {error && <p className="text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="text-xs">{error}</StatusBanner>}
     </form>
   );
 }
@@ -136,15 +137,17 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
           {busy ? "Inviting…" : "Invite"}
         </Button>
       </form>
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
       {sent &&
         (sent.emailed ? (
-          <p className="mt-3 text-sm text-default">Invite emailed to {sent.invite.email}.</p>
+          <StatusBanner variant="status" className="mt-3 text-sm">
+            Invite emailed to {sent.invite.email}.
+          </StatusBanner>
         ) : (
           <div className="mt-3 space-y-2">
-            <p className="text-sm text-default">
+            <StatusBanner variant="status" className="text-sm">
               This deployment doesn't send email. Send {sent.invite.email} this link. Only that address can use it.
-            </p>
+            </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
               <code className="truncate text-xs text-default">{sent.invite.url}</code>
               <CopyButton text={sent.invite.url} label="Copy link" />

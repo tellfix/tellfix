@@ -12,6 +12,7 @@ import { reasonsLabel } from "../lib/similar";
 import { undoPatch } from "../lib/triage";
 import { Eyebrow } from "./Eyebrow";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 
 const path = (issue: Pick<Issue, "id" | "projectId">) => `/projects/${issue.projectId}/issues/${issue.id}`;
 
@@ -252,14 +253,16 @@ export function SimilarReports({
               : "flex items-center justify-between gap-3 text-xs"
           }
         >
-          <span className="text-error">{loadError}</span>
+          <StatusBanner variant="status" as="span" className="text-error">
+            {loadError}
+          </StatusBanner>
           <Button size="sm" variant="ghost" onClick={reload}>
             Retry
           </Button>
         </div>
       )}
 
-      {actionError && <p className="pt-2 text-xs text-error">{actionError}</p>}
+      {actionError && <StatusBanner className="pt-2 text-xs">{actionError}</StatusBanner>}
     </section>
   );
 }

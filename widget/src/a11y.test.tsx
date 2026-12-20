@@ -11,6 +11,7 @@ import { CommentPins } from "./components/CommentPins.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { FeatureComposer } from "./components/FeatureComposer.tsx";
 import { Launcher } from "./components/Launcher.tsx";
+import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
 import { MarkTextInput } from "./components/MarkShape.tsx";
 import { MarkupOverlay } from "./components/MarkupOverlay.tsx";
 import { MarkupToolbar } from "./components/MarkupToolbar.tsx";
@@ -667,5 +668,128 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     expect(recordedMarks).toHaveLength(1);
     expect(recordedMarks[0]?.kind).toBe("box");
+  });
+
+  it("mounts persistent empty polite and assertive live regions inside the Shadow DOM root", async () => {
+    const transport: Transport = { send: async () => ({ id: "r1" }) };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    const polite = shadow()?.querySelector('[data-tellfix-live="polite"]');
+    const assertive = shadow()?.querySelector('[data-tellfix-live="assertive"]');
+    expect(polite?.getAttribute("aria-live")).toBe("polite");
+    expect(polite?.getAttribute("aria-atomic")).toBe("true");
+    expect(polite?.textContent).toBe("");
+
+    expect(assertive?.getAttribute("role")).toBe("alert");
+    expect(assertive?.getAttribute("aria-live")).toBe("assertive");
+    expect(assertive?.getAttribute("aria-atomic")).toBe("true");
+    expect(assertive?.textContent).toBe("");
+  });
+
+  it("routes MarkupOverlay, Composer, and VoiceNote status messages through LiveAnnouncer without duplicate alerts", async () => {
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <MarkupOverlay capturePending onDone={() => {}} onCancel={() => {}} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+    const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
+    const assertive = () => container.querySelector('[data-tellfix-live="assertive"]')?.textContent?.trim() ?? "";
+    expect(polite()).toBe("Freezing the page...");
+
+    // Capture failure announces assertively once via LiveAnnouncer, with no duplicate visual role=alert
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <MarkupOverlay captureFailed onDone={() => {}} onCancel={() => {}} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+    expect(assertive()).toBe("Couldn't grab the screenshot");
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+
+    // Composer capturePending announces politely
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <Composer capturePending position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+    expect(polite()).toBe("Grabbing the screenshot...");
+
+    // VoiceNote requesting announces politely when mic permission is pending
+    const coreAudio = await import("../../packages/core/src/audio.ts");
+    const spy = vi.spyOn(coreAudio, "startAudioRecording").mockImplementation(() => new Promise(() => {}));
+    try {
+      act(() => {
+        root.render(
+          <LiveAnnouncerProvider>
+            <VoiceNote onChange={() => {}} />
+          </LiveAnnouncerProvider>,
+        );
+      });
+      const micBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Record a voice note"]');
+      act(() => {
+        micBtn?.click();
+      });
+      expect(polite()).toBe("Waiting for the microphone...");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("exposes sr-only Recording text and announces Recording started once without live-announcing timer ticks", () => {
+    vi.useFakeTimers();
+    try {
+      const annotations: Annotations = {
+        show: () => {},
+        undo: () => false,
+        count: () => 0,
+        inView: () => [],
+        clear: () => {},
+      };
+      act(() => {
+        root.render(
+          <LiveAnnouncerProvider>
+            <RecordOverlay
+              annotations={annotations}
+              onStop={() => {}}
+              micActive={() => false}
+              onMuteChange={() => {}}
+            />
+          </LiveAnnouncerProvider>,
+        );
+      });
+
+      const polite = container.querySelector('[data-tellfix-live="polite"]');
+      expect(polite?.textContent?.trim()).toBe("Recording started");
+
+      // Visually hidden "Recording" text beside the decorative red dot
+      const srLabels = Array.from(container.querySelectorAll("span.sr-only")).map((el) => el.textContent?.trim());
+      expect(srLabels).toContain("Recording");
+
+      // Ticking timer must not live inside any ARIA live region
+      const timer = container.querySelector("span.tabular-nums");
+      expect(timer?.textContent).toBe("0:00");
+      expect(timer?.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+
+      const beforeTicks = polite?.textContent;
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(timer?.textContent).toBe("0:05");
+      expect(polite?.textContent).toBe(beforeTicks);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { sentryOrgFrom } from "../lib/sentry";
 
 /** The project's Sentry organization, for links from a report to the Sentry
@@ -67,7 +68,7 @@ export function SentryOrgEditor({
           Save
         </button>
       </form>
-      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

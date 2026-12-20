@@ -5,6 +5,7 @@ import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
+import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
@@ -189,35 +190,38 @@ export function TellfixWidget({
     </>
   ) : null;
 
-  if (!wanted) {
-    if (!idleLauncher) return null;
-    return createPortal(idleLauncher, host.container);
-  }
+  if (!wanted && !idleLauncher) return null;
 
   return createPortal(
-    // a host's own launcher waits for the stylesheet, as it always has
-    <Suspense fallback={ownLauncher ? null : idleLauncher}>
-      <ShortcutModeContext.Provider value={shortcutMode}>
-        <WidgetUi
-          tellfix={tellfix}
-          hostEl={host.element}
-          // the UI draws our launcher only for `floating`
-          trigger={launcher ? "floating" : "manual"}
-          position={position}
-          featureRequests={featureRequests}
-          commentsForAgent={commentsForAgent}
-          draggable={draggable}
-          pageShortcuts={tells}
-          components={components}
-          caption={caption}
-          emailCapture={emailCapture ?? access.emailCapture ?? "off"}
-          reviewerEmail={access.reviewerEmail}
-          fixed={notice}
-          onFixedClose={clearFixed}
-          draftScope={optInScope ?? "default"}
-        />
-      </ShortcutModeContext.Provider>
-    </Suspense>,
+    <LiveAnnouncerProvider>
+      {!wanted ? (
+        idleLauncher
+      ) : (
+        // a host's own launcher waits for the stylesheet, as it always has
+        <Suspense fallback={ownLauncher ? null : idleLauncher}>
+          <ShortcutModeContext.Provider value={shortcutMode}>
+            <WidgetUi
+              tellfix={tellfix}
+              hostEl={host.element}
+              // the UI draws our launcher only for `floating`
+              trigger={launcher ? "floating" : "manual"}
+              position={position}
+              featureRequests={featureRequests}
+              commentsForAgent={commentsForAgent}
+              draggable={draggable}
+              pageShortcuts={tells}
+              components={components}
+              caption={caption}
+              emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+              reviewerEmail={access.reviewerEmail}
+              fixed={notice}
+              onFixedClose={clearFixed}
+              draftScope={optInScope ?? "default"}
+            />
+          </ShortcutModeContext.Provider>
+        </Suspense>
+      )}
+    </LiveAnnouncerProvider>,
     host.container,
   );
 }

@@ -7,6 +7,7 @@ import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
+import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_STATUSES, syncDraft } from "../lib/feature";
@@ -205,7 +206,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
           </label>
         </div>
 
-        {error && <p className="mt-4 text-sm text-error">{error}</p>}
+        {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
         <section className="mt-6">
           <Eyebrow className="block px-1 pb-2">Description</Eyebrow>

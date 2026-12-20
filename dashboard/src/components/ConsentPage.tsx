@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { Wordmark } from "./Wordmark";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 
 export function ConsentShell({ children }: { children?: ReactNode }) {
   return (
@@ -55,7 +56,7 @@ export function ConsentActions({
           {busy === "approve" ? "Approving…" : "Approve"}
         </Button>
       </div>
-      {error && <p className="mt-3 text-sm text-error">{error}</p>}
+      {error && <StatusBanner className="mt-3 text-sm">{error}</StatusBanner>}
     </>
   );
 }

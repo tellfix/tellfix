@@ -5,6 +5,7 @@ import type { Project } from "@tellfix/shared";
 
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { groupByTeam, newProjectTeam } from "../lib/team";
 import { cn, normalizeOrigin } from "../lib/utils";
 
@@ -275,7 +276,7 @@ export function ProjectSwitcher({
                 >
                   {busy ? "Creating…" : "Create project"}
                 </button>
-                {error && <p className="px-0.5 text-xs text-error">{error}</p>}
+                {error && <StatusBanner className="px-0.5 text-xs">{error}</StatusBanner>}
               </form>
             ) : (
               <button
