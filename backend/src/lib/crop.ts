@@ -112,6 +112,11 @@ export function createCropPool(opts: CropPoolOptions = {}): CropPool {
   const queue: CropJob[] = [];
   let nextId = 1;
   let runtime: WorkerRuntime | null | undefined;
+  let closed = false;
+
+  const ensureOpen = () => {
+    if (closed) throw new Error("crop worker pool closed");
+  };
 
   const removeSlot = (slot: WorkerSlot) => {
     if (slot.idleTimer) clearTimeout(slot.idleTimer);
@@ -213,14 +218,17 @@ export function createCropPool(opts: CropPoolOptions = {}): CropPool {
       viewportWidth: number,
       limits: CropLimits = CROP_LIMITS,
     ): Promise<Uint8Array | null> {
+      ensureOpen();
       if (runtime === undefined) {
         runtime = await loadWorkerRuntime();
+        ensureOpen();
       }
       const rt = runtime;
       if (!rt) {
-        // Yield a turn so callers such as acceptReport return HTTP 201 before
-        // synchronous in-process cropping runs inside waitUntil.
-        await Promise.resolve();
+        // Yield a full task. A microtask would run the decoder before the
+        // Workers fetch handler has a chance to return its response.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        ensureOpen();
         return cropRegionSync(image, region, viewportWidth, limits);
       }
       const maxWorkers = opts.maxWorkers ?? rt.defaultMaxWorkers;
@@ -242,6 +250,7 @@ export function createCropPool(opts: CropPoolOptions = {}): CropPool {
     },
 
     async close(): Promise<void> {
+      closed = true;
       const pending = queue.splice(0);
       for (const job of pending) job.reject(new Error("crop worker pool closed"));
       const current = [...slots];

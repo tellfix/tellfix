@@ -884,11 +884,11 @@ function issueTests(get: () => Store) {
     expect(issue.cropKey).toBeNull();
 
     const cropKey = `${project.id}/${issue.id}/crop.png`;
-    await store.issues.setCropKey(issue.id, cropKey);
+    await expect(store.issues.setCropKey(issue.id, cropKey)).resolves.toBe(true);
     expect((await store.issues.get(issue.id))?.cropKey).toBe(cropKey);
 
     // Unknown issue id is a no-op.
-    await expect(store.issues.setCropKey(crypto.randomUUID(), cropKey)).resolves.toBeUndefined();
+    await expect(store.issues.setCropKey(crypto.randomUUID(), cropKey)).resolves.toBe(false);
   });
 }
 

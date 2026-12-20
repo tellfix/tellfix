@@ -1,6 +1,6 @@
 import { createDeflate, deflateSync } from "node:zlib";
 import { decode, encode } from "fast-png";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CROP_LIMITS, createCropPool, cropRegion } from "./crop.ts";
 
@@ -343,6 +343,46 @@ describe("cropRegion", () => {
     expect(ticks).toBeGreaterThan(0);
     expect(maxLagMs).toBeLessThan(100);
   }, 15_000);
+
+  it("stops jobs waiting on runtime discovery and rejects later submissions after close", async () => {
+    const pool = createCropPool();
+    const image = png(16, 16);
+    const submit = () => pool.run(image, { x: 0, y: 0, width: 8, height: 8 }, 16);
+    const started = submit();
+    const closing = pool.close();
+    await expect(started).rejects.toThrow("crop worker pool closed");
+    await closing;
+    await expect(submit()).rejects.toThrow("crop worker pool closed");
+  });
+
+  it("defers in-process cropping past the response microtasks on Workers", async () => {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
+    try {
+      const fallback = await import("./crop.ts");
+      const core = await import("./crop-core.ts");
+      const cropSync = vi.spyOn(core, "cropRegionSync");
+      const pool = fallback.createCropPool();
+      const image = png(16, 16);
+      const submit = () => pool.run(image, { x: 0, y: 0, width: 8, height: 8 }, 16);
+      for (const count of [0, 1]) {
+        const nextTask = new Promise<void>((resolve) => setTimeout(resolve, 0));
+        const result = submit();
+        await nextTask;
+        expect(cropSync).toHaveBeenCalledTimes(count);
+        expect(size(await result)).toEqual({ width: 8, height: 8 });
+        expect(cropSync).toHaveBeenCalledTimes(count + 1);
+      }
+      const pending = submit();
+      await pool.close();
+      await expect(pending).rejects.toThrow("crop worker pool closed");
+      expect(cropSync).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 
   it("bounds the worker pool queue depth and rejects excess concurrent crops", async () => {
     const pool = createCropPool({ maxWorkers: 1, maxQueue: 1 });

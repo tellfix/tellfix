@@ -579,8 +579,8 @@ export interface IssueStore {
    *  read before the files are stored, so a retry stores nothing again. */
   findByIdempotencyKey(projectId: string, once: IdempotencyKey): Promise<string | null>;
   setTranscript(id: string, kind: "audio" | "video", outcome: TranscriptOutcome): Promise<void>;
-  /** Records the storage key of the cropped region image generated after ingest. */
-  setCropKey(id: string, cropKey: string): Promise<void>;
+  /** Returns false if the issue disappeared before the crop could be attached. */
+  setCropKey(id: string, cropKey: string): Promise<boolean>;
   /** Records when an automated reporter email was sent for this issue. */
   markEmailSent(id: string, kind: "receipt" | "resolution", at: Date): Promise<void>;
 }

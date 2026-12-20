@@ -462,7 +462,7 @@ export async function acceptReport(
       files.put(screenshotKey, screenshotBytes, screenshotMime);
 
       // Auto-crop the highlighted region in the background after the issue is
-      // created (best-effort, PNG only) so cropping never delays HTTP 201.
+      // created (best-effort, PNG only). Azure awaits all background tasks.
       if (feedback.region && screenshotMime === "image/png") {
         cropSource = screenshotBytes;
       }
@@ -570,7 +570,7 @@ export async function acceptReport(
     ),
   );
 
-  // In the background: transcription and region cropping must never delay or
+  // Transcription and region cropping run in the background and must never
   // fail the submission. Delivery waits for both so the ticket carries the
   // transcript and cropped region image.
   const preDelivery: Promise<void>[] = [];
@@ -702,7 +702,18 @@ async function cropAndStore(
     const cropBytes = await cropRegion(screenshot, region, viewportWidth);
     if (!cropBytes) return;
     await storage.put(cropKey, cropBytes, "image/png");
-    await store.issues.setCropKey(issueId, cropKey);
+    try {
+      if (await store.issues.setCropKey(issueId, cropKey)) return;
+    } catch (err) {
+      // A failed acknowledgement can follow a committed write. Check before
+      // removing the object, so delivery never receives a broken image link.
+      console.error("[ingest] recording region crop failed:", err);
+      if ((await store.issues.get(issueId))?.cropKey === cropKey) return;
+    }
+    // Deletion or a failed write left no row pointing to this upload. A
+    // retention sweep only sees attached files, so clean it up here.
+    if (storage.delete) await storage.delete([cropKey]);
+    else console.error("[ingest] storage cannot remove unattached crop:", cropKey);
   } catch (err) {
     console.error("[ingest] region crop failed:", err);
   }

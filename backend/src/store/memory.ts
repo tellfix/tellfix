@@ -268,8 +268,9 @@ export function createMemoryStore(): Store {
       },
       async setCropKey(id, cropKey) {
         const row = issues.find((i) => i.id === id);
-        if (!row) return;
+        if (!row) return false;
         row.cropKey = cropKey;
+        return true;
       },
       async markEmailSent(id, kind, at) {
         const row = issues.find((i) => i.id === id);

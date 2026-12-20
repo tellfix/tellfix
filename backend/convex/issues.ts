@@ -339,8 +339,9 @@ export const setCropKey = serverMutation({
       .query("issues")
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
-    if (!row) return;
+    if (!row) return false;
     await ctx.db.patch(row._id, { cropKey });
+    return true;
   },
 });
 

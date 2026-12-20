@@ -401,6 +401,44 @@ describe("POST /ingest parallel uploads and region crop", () => {
     expect(stub.stored.get(`${project.id}/${id}/crop.png`)?.contentType).toBe("image/png");
   });
 
+  it("removes a late crop when the report was deleted while the worker ran", async () => {
+    let finish!: (value: Uint8Array) => void;
+    vi.spyOn(cropModule, "cropRegion").mockReturnValueOnce(
+      new Promise<Uint8Array>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { store, project, stub, request, drainBackground } = await makeHarness();
+    const res = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await store.projects.delete(project.id);
+    expect(await store.issues.get(id)).toBeNull();
+    finish(VALID_PNG);
+    await drainBackground();
+    const key = `${project.id}/${id}/crop.png`;
+    expect(stub.deletedKeys).toEqual([key]);
+    expect(stub.stored.has(key)).toBe(false);
+  });
+
+  it.each([false, true])("keeps an upload only when the failed crop write committed (%s)", async (committed) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { store, project, stub, request, drainBackground } = await makeHarness();
+    const attach = store.issues.setCropKey.bind(store.issues);
+    vi.spyOn(store.issues, "setCropKey").mockImplementationOnce(async (id, key) => {
+      if (committed) await attach(id, key);
+      throw new Error("lost acknowledgement");
+    });
+    const res = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await drainBackground();
+    const key = `${project.id}/${id}/crop.png`;
+    expect((await store.issues.get(id))?.cropKey).toBe(committed ? key : null);
+    expect(stub.deletedKeys).toEqual(committed ? [] : [key]);
+    expect(stub.stored.has(key)).toBe(committed);
+  });
+
   it("POST /api/extension/reports returns HTTP 201 before cropRegion completes, then populates cropKey", async () => {
     let resolveCrop!: (value: Uint8Array | null) => void;
     const cropPromise = new Promise<Uint8Array | null>((resolve) => {
