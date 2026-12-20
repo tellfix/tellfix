@@ -509,8 +509,7 @@ export function App({
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
   const inlineConfirm =
-    (step.name === "composing" && !components.Composer) ||
-    (step.name === "requesting" && !components.FeatureComposer);
+    (step.name === "composing" && !components.Composer) || (step.name === "requesting" && !components.FeatureComposer);
   const formHidden = step.name !== formStep || parked || (confirmingDiscard && !inlineConfirm);
 
   const { onBeforeCommit } = useModalDialog({
