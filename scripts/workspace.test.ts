@@ -626,6 +626,59 @@ jobs:
 `),
     ).toThrow("unrecognised workflow job key");
   });
+
+  it("requires checks, test, build, e2e, and wordpress to succeed in deploy-gate and allows frameworks to succeed or be skipped", () => {
+    const deployGate = parseWorkflowWiring(read(".github/workflows/ci.yml")).find((job) => job.id === "deploy-gate");
+    expect(deployGate).toBeDefined();
+    expect(deployGate?.needs.toSorted()).toEqual(["build", "checks", "e2e", "frameworks", "test", "wordpress"]);
+
+    const step = deployGate?.steps.find((s) => s.run !== undefined);
+    expect(step).toBeDefined();
+    const expectedEnv = {
+      CHECKS: "${{ needs.checks.result }}",
+      TEST: "${{ needs.test.result }}",
+      BUILD: "${{ needs.build.result }}",
+      E2E: "${{ needs.e2e.result }}",
+      WORDPRESS: "${{ needs.wordpress.result }}",
+      FRAMEWORKS: "${{ needs.frameworks.result }}",
+    };
+    for (const [key, expr] of Object.entries(expectedEnv)) {
+      expect(step?.env.get(key), key).toBe(expr);
+    }
+
+    const script = (step?.run ?? "").replace(/^[|>][+-]?\n/, "");
+    const runGate = (overrides: Record<string, string>) =>
+      spawnSync("sh", ["-c", script], {
+        env: {
+          PATH: process.env.PATH ?? "",
+          CHECKS: "success",
+          TEST: "success",
+          BUILD: "success",
+          E2E: "success",
+          WORDPRESS: "success",
+          FRAMEWORKS: "success",
+          ...overrides,
+        },
+        encoding: "utf8",
+      });
+
+    const allSuccess = runGate({});
+    expect(allSuccess.status).toBe(0);
+    expect(allSuccess.stdout).toContain("wordpress=success");
+
+    expect(runGate({ FRAMEWORKS: "skipped" }).status).toBe(0);
+
+    for (const required of ["CHECKS", "TEST", "BUILD", "E2E", "WORDPRESS"]) {
+      for (const bad of ["failure", "skipped", "cancelled"]) {
+        const res = runGate({ [required]: bad });
+        expect(res.status, `${required}=${bad}`).not.toBe(0);
+      }
+    }
+
+    for (const bad of ["failure", "cancelled"]) {
+      expect(runGate({ FRAMEWORKS: bad }).status, `FRAMEWORKS=${bad}`).not.toBe(0);
+    }
+  });
 });
 
 describe("typecheck", () => {

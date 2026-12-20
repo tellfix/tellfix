@@ -499,11 +499,12 @@ jobs:
               - .github/workflows/**
               - packages/cli/**
 
-  # Production deploy gate: wait for the four core verification jobs to pass,
-  # plus `frameworks` whenever it ran (accepting `skipped` when its files did
-  # not change). Keeps deploy jobs' dependencies and conditions consistent.
+  # Production deploy gate: wait for the five required verification jobs
+  # (`checks`, `test`, `build`, `e2e`, and `wordpress`) to pass, plus
+  # `frameworks` whenever it ran (accepting `skipped` when its files did not
+  # change). Keeps deploy jobs' dependencies and conditions consistent.
   deploy-gate:
-    needs: [checks, test, build, e2e, frameworks]
+    needs: [checks, test, build, e2e, wordpress, frameworks]
     if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -514,10 +515,11 @@ jobs:
           TEST: ${{ needs.test.result }}
           BUILD: ${{ needs.build.result }}
           E2E: ${{ needs.e2e.result }}
+          WORDPRESS: ${{ needs.wordpress.result }}
           FRAMEWORKS: ${{ needs.frameworks.result }}
         run: |
           failed=0
-          for entry in "checks:$CHECKS" "test:$TEST" "build:$BUILD" "e2e:$E2E"; do
+          for entry in "checks:$CHECKS" "test:$TEST" "build:$BUILD" "e2e:$E2E" "wordpress:$WORDPRESS"; do
             job="${entry%%:*}"
             result="${entry#*:}"
             if [ "$result" != "success" ]; then
@@ -532,7 +534,7 @@ jobs:
           if [ "$failed" -ne 0 ]; then
             exit 1
           fi
-          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, frameworks=$FRAMEWORKS)."
+          echo "All deploy gate checks passed (checks=$CHECKS, test=$TEST, build=$BUILD, e2e=$E2E, wordpress=$WORDPRESS, frameworks=$FRAMEWORKS)."
 
   deploy-app:
     needs: [deploy-gate, changes]
