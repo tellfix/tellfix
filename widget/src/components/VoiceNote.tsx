@@ -6,6 +6,7 @@ import { downsample, peakLevel, sampleLevels } from "../lib/multiband.ts";
 import { useMultibandVolume } from "../lib/use-multiband.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { BarRow } from "./BarVisualizer.tsx";
+import { IconButton } from "./Buttons.tsx";
 import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
 /** Bars in the meter. More, thinner bars read as a waveform; a couple of dozen
@@ -397,13 +398,9 @@ export function VoiceNote({
         )}
 
         {recorded && (
-          <button
-            onClick={discard}
-            aria-label="Delete voice note"
-            className="shrink-0 rounded-md text-muted focus-ring hover:text-error"
-          >
+          <IconButton onClick={discard} aria-label="Delete voice note" className="-mr-1 text-muted hover:text-error">
             <Trash2 className="h-4 w-4" />
-          </button>
+          </IconButton>
         )}
       </div>
 

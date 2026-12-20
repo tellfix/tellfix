@@ -1,9 +1,10 @@
 import { useSession } from "@hono/auth-js/react";
-import { CreditCard, EllipsisVertical, KeyRound, LogOut } from "lucide-react";
+import { CreditCard, EllipsisVertical, KeyRound, LifeBuoy, LogOut } from "lucide-react";
 import { Link } from "react-router";
 
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
+import { SUPPORT_URL } from "../lib/support";
 import { cn, userInitial } from "../lib/utils";
 import { ShortcutModeRadioItems } from "./ShortcutModeMenu";
 import {
@@ -96,6 +97,14 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
               <CreditCard />
               Billing
             </Link>
+          </DropdownMenuItem>
+        )}
+        {SUPPORT_URL && (
+          <DropdownMenuItem asChild className={has("tokens") || has("billing") ? undefined : "mt-1"}>
+            <a href={SUPPORT_URL} target="_blank" rel="noreferrer">
+              <LifeBuoy />
+              Help &amp; support
+            </a>
           </DropdownMenuItem>
         )}
         <ShortcutModeRadioItems className="mt-2" />

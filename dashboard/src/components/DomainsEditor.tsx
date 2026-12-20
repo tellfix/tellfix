@@ -4,6 +4,7 @@ import { Globe, Plus, X } from "lucide-react";
 import { api, isAuthRedirect } from "../lib/api";
 import { StatusBanner } from "./ui/status-banner";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
+import { Button } from "./ui/button";
 
 /** Strip the scheme for display - the chip reads "app.example.com", the
  *  stored value stays a full origin ("https://app.example.com"). */
@@ -84,15 +85,17 @@ export function DomainsEditor({
           >
             <Globe className="h-3 w-3 text-muted" />
             {display(o)}
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={`Remove ${display(o)}`}
               disabled={saving}
               onClick={() => void save(remove(o))}
-              className="rounded-full p-0.5 text-muted hover:bg-interactive-hover hover:text-error"
+              className="rounded-full text-muted hover:bg-interactive-hover hover:text-error"
             >
-              <X className="h-3 w-3" />
-            </button>
+              <X className="size-3" />
+            </Button>
           </span>
         ))}
         <form

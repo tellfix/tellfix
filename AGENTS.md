@@ -8,6 +8,14 @@ change is done; while iterating, `pnpm -F <package> test`. Backend tests need
 Postgres (`backend/.env.test.example`). A change in behaviour comes with its
 test.
 
+For standalone CLI changes (`packages/cli/install/`, `packages/cli/scripts/`),
+run `pnpm -F @tellfix/cli test` for installer signature/attestation and build
+unit tests, `pnpm -F @tellfix/cli build:binaries --host` to compile this
+machine's standalone binary into `packages/cli/dist-bin/` (omit `--host` for
+all 7 targets), and `sh packages/cli/scripts/smoke.sh <site>` (or
+`pwsh -File packages/cli/scripts/smoke.ps1 <site>` on Windows) to smoke-test
+the installer end to end.
+
 `pnpm install` points git at `.githooks/` (`scripts/install-githooks.sh`;
 not in CI, and not over a `core.hooksPath` or `.git/hooks` you already use):
 pre-commit runs `pnpm lint` and `pnpm test:repo` on the working tree, and
@@ -15,7 +23,8 @@ pre-push runs `pnpm typecheck`.
 
 A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 `deploy/Caddyfile`) must pass `docker compose build migrate api web`; CI's
-`docker` job builds and smoke-tests them.
+`docker` job (scoped by the `docker` filter in `.github/workflows/ci.yml`)
+builds and smoke-tests them.
 
 CI checks only what a pull request touched. A test that reads another
 package's files without depending on it needs those paths in the `scope`

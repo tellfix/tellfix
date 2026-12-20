@@ -390,8 +390,8 @@ export function RecordOverlay({
         <div className="pointer-events-none fixed inset-0 z-[2147483647]">
           {inView.map((m) => {
             const b = boundsOf(m);
-            const left = Math.min(Math.max(b.x + b.width + 2, 4), window.innerWidth - 26);
-            const top = Math.min(Math.max(b.y - 24, 4), window.innerHeight - 26);
+            const left = Math.min(Math.max(b.x + b.width + 2, 4), window.innerWidth - 28);
+            const top = Math.min(Math.max(b.y - 24, 4), window.innerHeight - 28);
             return (
               <button
                 key={m.id}
@@ -400,7 +400,7 @@ export function RecordOverlay({
                 aria-label="Remove mark"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
-                className="pointer-events-auto absolute flex h-[22px] w-[22px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
                 style={{ left, top }}
               >
                 <X className="h-3 w-3" />
