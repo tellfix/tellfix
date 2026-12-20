@@ -7,6 +7,7 @@ import { ConsentActions, ConsentMessage, ConsentRow, ConsentShell } from "../com
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { fromBrowserExtension, shopifyStoreOf, typedUserCode, userCodeFrom } from "../lib/cli-login";
 import { timeAgo } from "../lib/utils";
@@ -68,7 +69,9 @@ function CodeForm({ mistyped, onCode }: { mistyped: boolean; onCode: (code: stri
         className="mt-8 h-12 text-center text-lg tabular-nums tracking-[0.2em]"
       />
       {mistyped && !value && (
-        <p className="mt-3 text-sm text-error">That link's code isn't one. Type the code from your terminal.</p>
+        <StatusBanner className="mt-3 text-sm">
+          That link's code isn't one. Type the code from your terminal.
+        </StatusBanner>
       )}
       <Button type="submit" className="mt-4 w-full" disabled={!code}>
         Continue

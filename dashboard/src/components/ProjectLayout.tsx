@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
-import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
+import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
 import type { BillingState, Project } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
+import { SUPPORT_URL } from "../lib/support";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { SkipLink } from "./SkipLink";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { TrialCard } from "./TrialCard";
@@ -120,20 +122,16 @@ export function ProjectLayout() {
 
   if (error) {
     return (
-      <LoadError variant="page" message={error} onRetry={retry}>
-        <div className="mt-4">
-          <Link to="/" className="text-sm text-emphasis underline underline-offset-4">
-            Back to projects
-          </Link>
-        </div>
-      </LoadError>
+      <main id="main-content" tabIndex={-1} className="focus-ring-none">
+        <LoadError variant="page" message={error} onRetry={retry} backLink={{ to: "/", label: "Back to projects" }} />
+      </main>
     );
   }
   if (!projects) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background">
+      <main id="main-content" tabIndex={-1} className="grid min-h-dvh place-items-center bg-background focus-ring-none">
         <Loading />
-      </div>
+      </main>
     );
   }
 
@@ -141,14 +139,18 @@ export function ProjectLayout() {
   const project = isAll ? null : projects.find((p) => p.id === projectId);
   if (!isAll && !project) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="grid min-h-dvh place-items-center bg-background px-6 focus-ring-none"
+      >
         <div className="text-center">
           <p className="text-sm text-default">This project doesn't exist, or isn't in a team you belong to.</p>
           <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
             Go to your projects
           </Link>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -182,6 +184,7 @@ export function ProjectLayout() {
 
   return (
     <div className="min-h-dvh bg-background lg:flex lg:h-dvh lg:overflow-hidden">
+      <SkipLink />
       <aside className="hidden lg:flex lg:w-60 lg:shrink-0 lg:flex-col">
         <div className="px-4 pb-4 pt-5">
           <Wordmark />
@@ -189,7 +192,7 @@ export function ProjectLayout() {
         <div className="px-3">
           <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
         </div>
-        <nav className="mt-4 flex flex-col gap-0.5 px-3">
+        <nav aria-label="Project navigation" className="mt-4 flex flex-col gap-0.5 px-3">
           <NavItem to={base} active={isReports} icon={<LayoutGrid />} label="Reports" count={reportCount} />
           {project && has("features") && (
             <NavItem
@@ -202,6 +205,17 @@ export function ProjectLayout() {
           )}
           {project && <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />}
           {project && has("teams") && <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />}
+          {SUPPORT_URL && (
+            <a
+              href={SUPPORT_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-muted hover:text-emphasis [&_svg]:size-4 [&_svg]:shrink-0"
+            >
+              <LifeBuoy />
+              <span className="flex-1">Help &amp; support</span>
+            </a>
+          )}
         </nav>
         <div className="mt-auto flex flex-col gap-2 p-2">
           {billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active" && (
@@ -218,17 +232,30 @@ export function ProjectLayout() {
             <div className="min-w-32 flex-1">
               <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
             </div>
-            <nav className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
+            <nav
+              aria-label="Mobile project navigation"
+              className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]"
+            >
               <MobileTab to={base} active={isReports} label="Reports" />
               {project && has("features") && <MobileTab to={`${base}/features`} active={isFeatures} label="Features" />}
               {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />}
               {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" />}
               {has("billing") && <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />}
+              {SUPPORT_URL && (
+                <a
+                  href={SUPPORT_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted hover:text-emphasis focus-visible:outline-offset-[-2px]"
+                >
+                  Support
+                </a>
+              )}
             </nav>
             <UserMenu compact />
           </div>
         </header>
-        <main className="flex min-h-0 flex-1 flex-col">
+        <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus-ring-none">
           <Outlet context={context} />
         </main>
       </div>

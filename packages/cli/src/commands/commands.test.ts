@@ -125,6 +125,14 @@ describe("whoami", () => {
     const unpaid = loggedIn(fakeIo(() => ({ status: 402, body: { error: "Subscription required" } })));
     expect(await run(["whoami"], unpaid)).toBe(EXIT.failure);
     expect(unpaid.stderr[0]).toContain("needs a plan");
+    expect(unpaid.stderr[1]).toContain(`${URL}/billing`);
+
+    const selfHosted = loggedIn(
+      fakeIo(() => ({ status: 402, body: { error: "Subscription required" } })),
+      "https://tellfix.example.com",
+    );
+    expect(await run(["whoami"], selfHosted)).toBe(EXIT.failure);
+    expect(selfHosted.stderr[1]).toContain("https://tellfix.example.com/billing");
 
     const html = loggedIn(fakeIo(() => ({ status: 200, text: "<!doctype html>" })));
     expect(await run(["whoami"], html)).toBe(EXIT.failure);
@@ -182,6 +190,8 @@ describe("project list", () => {
     expect(await run(["project", "list"], io)).toBe(EXIT.ok);
     expect(io.stdout).toEqual([]);
     expect(io.stderr[0]).toContain("No projects yet");
+    expect(io.stderr[0]).toContain("tellfix project create <name>");
+    expect(io.stderr[0]).toContain(URL);
 
     const asJson = loggedIn(fakeIo(tellfix([])));
     await run(["project", "list", "--json"], asJson);
@@ -214,6 +224,124 @@ describe("project view", () => {
     const io = loggedIn(fakeIo(tellfix()));
     expect(await run(["project", "view", "Nope"], io)).toBe(EXIT.failure);
     expect(io.stderr[0]).toBe("error: No project Nope");
+  });
+
+  it("suggests project create and includes client.url when an account has no projects", async () => {
+    const io = loggedIn(fakeIo(tellfix([])), "https://tellfix.example.com");
+    expect(await run(["project", "view"], io)).toBe(EXIT.failure);
+    expect(io.stderr[0]).toBe("error: This account has no projects yet");
+    expect(io.stderr[1]).toContain("tellfix project create <name>");
+    expect(io.stderr[1]).toContain("https://tellfix.example.com");
+  });
+});
+
+describe("project create", () => {
+  function creator() {
+    return (call: Call): Answer => {
+      if (call.headers.authorization !== "Bearer tfx_saved") return { status: 401, body: { error: "Unauthorized" } };
+      if (call.method === "POST" && call.path === "/api/projects") {
+        const body = call.body as {
+          name: string;
+          teamId?: string;
+          allowedOrigins?: string[];
+          allowedApps?: string[];
+        };
+        return {
+          status: 201,
+          body: project(P1, body.name, {
+            allowedOrigins: body.allowedOrigins ?? [],
+            allowedApps: body.allowedApps ?? [],
+            team: { id: body.teamId ?? "t1", name: "Acme", role: "owner" },
+          }),
+        };
+      }
+      return { status: 404, body: { error: "Not found" } };
+    };
+  }
+
+  it("creates a project with name, origins, apps and team, and prints its ID and key", async () => {
+    const io = loggedIn(fakeIo(creator()));
+    expect(
+      await run(
+        [
+          "project",
+          "create",
+          "Acme Web",
+          "--origin",
+          "https://acme.example",
+          "--origin",
+          "http://localhost:3000",
+          "--app",
+          "com.acme.ios,com.acme.android",
+          "--team",
+          "team-9",
+        ],
+        io,
+      ),
+    ).toBe(EXIT.ok);
+    expect(io.calls[0]).toMatchObject({
+      method: "POST",
+      path: "/api/projects",
+      body: {
+        name: "Acme Web",
+        teamId: "team-9",
+        allowedOrigins: ["https://acme.example", "http://localhost:3000"],
+        allowedApps: ["com.acme.ios", "com.acme.android"],
+      },
+    });
+    expect(io.stdout).toEqual([
+      "Acme Web",
+      `ID:       ${P1}`,
+      "Key:      pk_acmeweb",
+      "Team:     Acme (you are owner)",
+      "Domains:  https://acme.example, http://localhost:3000",
+      "Apps:     com.acme.ios, com.acme.android",
+    ]);
+  });
+
+  it("prints JSON with id and key when --json is set", async () => {
+    const io = loggedIn(fakeIo(creator()));
+    expect(await run(["project", "create", "Acme Web", "--origin", "https://acme.example", "--json"], io)).toBe(
+      EXIT.ok,
+    );
+    expect(io.calls[0]?.body).toEqual({
+      name: "Acme Web",
+      allowedOrigins: ["https://acme.example"],
+    });
+    expect(JSON.parse(io.stdout.join("\n"))).toMatchObject({
+      id: P1,
+      name: "Acme Web",
+      key: "pk_acmeweb",
+      allowedOrigins: ["https://acme.example"],
+    });
+    expect(io.stderr).toEqual([]);
+  });
+
+  it("surfaces HTTP 402 with the server billing URL", async () => {
+    const io = loggedIn(
+      fakeIo(() => ({ status: 402, body: { error: "Subscription required" } })),
+      "https://tellfix.example.com",
+    );
+    expect(await run(["project", "create", "Acme Web"], io)).toBe(EXIT.failure);
+    expect(io.stderr[0]).toContain("needs a plan");
+    expect(io.stderr[1]).toContain("https://tellfix.example.com/billing");
+  });
+
+  it("rejects missing or extra arguments and empty flag values before calling the API", async () => {
+    for (const argv of [
+      ["project", "create"],
+      ["project", "create", "   "],
+      ["project", "create", "Acme", "Web"],
+      ["project", "create", "Acme Web", "--origin", " , "],
+      ["project", "create", "Acme Web", "--origin", "https://acme.example", "--origin", ""],
+      ["project", "create", "Acme Web", "--app", "com.a.app, ,com.b.app"],
+      ["project", "create", "Acme Web", "--app", ""],
+      ["project", "create", "Acme Web", "--team", "   "],
+    ]) {
+      const io = loggedIn(fakeIo(creator()));
+      expect(await run(argv, io)).toBe(EXIT.usage);
+      expect(io.calls).toEqual([]);
+    }
   });
 });
 

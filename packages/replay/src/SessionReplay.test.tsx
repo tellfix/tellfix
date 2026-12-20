@@ -118,6 +118,9 @@ describe("SessionReplay", () => {
     act(() => root.render(<SessionReplay url="/missing.json" vw={800} vh={600} />));
     await settle();
     expect(error()).toBe("Session fetch failed (404)");
+    const errEl = container.querySelector(".bb-replay__error");
+    expect(errEl?.getAttribute("role")).toBe("alert");
+    expect(errEl?.getAttribute("aria-live")).toBe("assertive");
 
     act(() => root.render(<SessionReplay url="/b.json" vw={800} vh={600} />));
     // the old error is gone as soon as the url changes

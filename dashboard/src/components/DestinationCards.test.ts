@@ -4,10 +4,11 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { DestinationDataProvider } from "../lib/use-destination-data";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { DiscordDestination, TeamsDestination } from "./ChatDestination";
+import { ClickupDestination } from "./ClickupDestination";
 import { GithubDestination } from "./GithubDestination";
 import { GitlabDestination } from "./GitlabDestination";
 import { JiraDestination } from "./JiraDestination";
@@ -15,6 +16,7 @@ import { LinearDestination } from "./LinearDestination";
 import { ReviewLinks } from "./ReviewLinks";
 import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
+import { TrelloDestination } from "./TrelloDestination";
 import { WebhookDestination } from "./WebhookDestination";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -621,6 +623,20 @@ describe("destination card inline confirmations and per-action busy state", () =
         createElement(LinearDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
     ],
     [
+      "ClickupDestination",
+      () =>
+        createElement(ClickupDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "JiraDestination",
+      () => createElement(JiraDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
+      "TrelloDestination",
+      () =>
+        createElement(TrelloDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
+    ],
+    [
       "ShortcutDestination",
       () =>
         createElement(ShortcutDestination, { projectId: "p1", projectName: "Web App", teamId: "t1", teamName: "Core" }),
@@ -1120,6 +1136,364 @@ describe("destination card inline confirmations and per-action busy state", () =
 
     expect(host.textContent).toContain("Azure DevOps isn't set up on this deployment.");
     expect(host.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  it("ClickupDestination requires confirmation for Disconnect and Stop sending, closes on account switch, and shows busy states", async () => {
+    const connections: IntegrationConnection[] = [
+      {
+        id: "cu-1",
+        provider: "clickup",
+        externalId: "ws-1",
+        label: "Acme ClickUp",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        usedByProjects: [
+          { id: "p1", name: "Web App" },
+          { id: "p2", name: "Mobile" },
+        ],
+      },
+      {
+        id: "cu-2",
+        provider: "clickup",
+        externalId: "ws-2",
+        label: "Other ClickUp",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-02T00:00:00.000Z",
+        usedByProjects: [],
+      },
+    ];
+    const dest: ProjectDestination = {
+      id: "d-cu",
+      projectId: "p1",
+      connectionId: "cu-1",
+      provider: "clickup",
+      config: {
+        workspace: { id: "w1", name: "Acme" },
+        space: { id: "s1", name: "Product" },
+        list: { id: "l1", name: "Bugs" },
+        doneStatus: "complete",
+        tags: ["tellfix"],
+        syncStatus: false,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState(connections),
+      clickup: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "clickupWorkspaces").mockResolvedValue([{ id: "w1", name: "Acme" }]);
+    vi.spyOn(api, "clickupSpaces").mockResolvedValue([{ id: "s1", name: "Product" }]);
+    vi.spyOn(api, "clickupLists").mockResolvedValue([{ id: "l1", name: "Bugs" }]);
+    vi.spyOn(api, "clickupTags").mockResolvedValue([]);
+    vi.spyOn(api, "clickupList").mockResolvedValue({
+      id: "l1",
+      name: "Bugs",
+      space: { id: "s1", name: "Product" },
+      statuses: [
+        { name: "to do", type: "open" },
+        { name: "complete", type: "closed" },
+      ],
+    });
+    const stopGate = deferred<{ ok: true }>();
+    const deleteDest = vi.spyOn(api, "deleteDestination").mockReturnValue(stopGate.promise);
+    const disconnectGate = deferred<{ ok: true }>();
+    const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
+
+    const { host, button, findButton, click } = mount(
+      createElement(ClickupDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(findButton("Add Workspace")).not.toBeNull();
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+
+    // Clicking Disconnect opens inline confirmation and dims settings
+    await click("Disconnect");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
+    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+
+    // Switching account closes confirmation
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"][aria-label="ClickUp account"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const other = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Other ClickUp");
+    expect(other).toBeDefined();
+    await act(async () => {
+      other?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    // Switch back to Acme ClickUp
+    await act(async () => {
+      host
+        .querySelector('[role="combobox"][aria-label="ClickUp account"]')
+        ?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    const acme = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === "Acme ClickUp");
+    await act(async () => {
+      acme?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    await flush();
+    await flush();
+
+    // Stop sending confirmation and busy state
+    await click("Stop sending");
+    expect(deleteDest).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Only Web App stops sending");
+
+    const confirmStop = host.querySelector('[role="alert"] button');
+    await act(async () => {
+      (confirmStop as HTMLButtonElement).click();
+    });
+    expect(deleteDest).toHaveBeenCalledWith("p1", "clickup");
+    expect(findButton("Stopping…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+    expect(findButton("Saving…")).toBeNull();
+
+    await act(async () => {
+      stopGate.resolve({ ok: true });
+    });
+    await flush();
+
+    // Confirm Disconnect shows Disconnecting… and disables Save
+    await click("Disconnect");
+    await click("Disconnect from team");
+    expect(deleteConn).toHaveBeenCalledWith("cu-1");
+    expect(findButton("Disconnecting…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+
+    await act(async () => {
+      disconnectGate.resolve({ ok: true });
+    });
+    await flush();
+  });
+
+  it("ClickupDestination shows needs_reauth reconnect UI and hides Add Workspace", async () => {
+    const conn: IntegrationConnection = {
+      id: "cu-expired",
+      provider: "clickup",
+      externalId: "ws-1",
+      label: "Acme ClickUp",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      clickup: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const listWorkspaces = vi.spyOn(api, "clickupWorkspaces").mockResolvedValue([]);
+
+    const { host, findButton } = mount(
+      createElement(ClickupDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain("ClickUp no longer accepts Tellfix for Acme ClickUp");
+    expect(findButton("Add Workspace")).toBeNull();
+    expect(findButton("Reconnect ClickUp")).not.toBeNull();
+    expect(listWorkspaces).not.toHaveBeenCalled();
+  });
+
+  it("TrelloDestination hides Add account, requires confirmation for Disconnect and Stop sending, and shows busy states", async () => {
+    const conn: IntegrationConnection = {
+      id: "tr-1",
+      provider: "trello",
+      externalId: "mem-1",
+      label: "Acme Trello",
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [
+        { id: "p1", name: "Web App" },
+        { id: "p2", name: "Mobile" },
+      ],
+    };
+    const dest: ProjectDestination = {
+      id: "d-tr",
+      projectId: "p1",
+      connectionId: "tr-1",
+      provider: "trello",
+      config: {
+        board: { id: "b1", name: "Bugs" },
+        list: { id: "l1", name: "To Do" },
+        doneList: { id: "l2", name: "Done" },
+        labels: [],
+        syncStatus: false,
+      },
+      enabled: true,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      trello: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([dest]);
+    vi.spyOn(api, "trelloBoards").mockResolvedValue([{ id: "b1", name: "Bugs" }]);
+    vi.spyOn(api, "trelloLists").mockResolvedValue([
+      { id: "l1", name: "To Do" },
+      { id: "l2", name: "Done" },
+    ]);
+    vi.spyOn(api, "trelloLabels").mockResolvedValue([]);
+    const stopGate = deferred<{ ok: true }>();
+    const deleteDest = vi.spyOn(api, "deleteDestination").mockReturnValue(stopGate.promise);
+    const disconnectGate = deferred<{ ok: true }>();
+    const deleteConn = vi.spyOn(api, "deleteConnection").mockReturnValue(disconnectGate.promise);
+
+    const { host, button, findButton, click } = mount(
+      createElement(TrelloDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    // Trello sets showAdd={false}, so Add account is never shown
+    expect(findButton("Add account")).toBeNull();
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+
+    // Disconnect confirmation opens, dims settings, and cancels cleanly
+    await click("Disconnect");
+    expect(deleteConn).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("2 projects (Web App, Mobile)");
+    expect(button("Save").closest('[aria-hidden="true"]')).not.toBeNull();
+
+    await click("Cancel");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Save").closest('[aria-hidden="true"]')).toBeNull();
+
+    // Stop sending confirmation and busy state
+    await click("Stop sending");
+    expect(deleteDest).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Only Web App stops sending");
+
+    const confirmStop = host.querySelector('[role="alert"] button');
+    await act(async () => {
+      (confirmStop as HTMLButtonElement).click();
+    });
+    expect(deleteDest).toHaveBeenCalledWith("p1", "trello");
+    expect(findButton("Stopping…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+    expect(findButton("Saving…")).toBeNull();
+
+    await act(async () => {
+      stopGate.resolve({ ok: true });
+    });
+    await flush();
+
+    // Confirming Disconnect shows Disconnecting… and disables Save
+    await click("Disconnect");
+    await click("Disconnect from team");
+    expect(deleteConn).toHaveBeenCalledWith("tr-1");
+    expect(findButton("Disconnecting…")).not.toBeNull();
+    expect(button("Save").disabled).toBe(true);
+
+    await act(async () => {
+      disconnectGate.resolve({ ok: true });
+    });
+    await flush();
+  });
+
+  it("TrelloDestination shows needs_reauth reconnect UI", async () => {
+    const conn: IntegrationConnection = {
+      id: "tr-expired",
+      provider: "trello",
+      externalId: "mem-1",
+      label: "Acme Trello",
+      auth: "oauth",
+      status: "needs_reauth",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([conn]),
+      trello: { available: true },
+    });
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    const listBoards = vi.spyOn(api, "trelloBoards").mockResolvedValue([]);
+
+    const { host, findButton } = mount(
+      createElement(TrelloDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain("Trello no longer accepts Tellfix for Acme Trello");
+    expect(findButton("Add account")).toBeNull();
+    expect(findButton("Reconnect Trello")).not.toBeNull();
+    expect(listBoards).not.toHaveBeenCalled();
+  });
+
+  it("JiraDestination reloads into needs_reauth reconnect UI when usePick receives needs_reauth", async () => {
+    const activeConn: IntegrationConnection = {
+      id: "ji-1",
+      provider: "jira",
+      externalId: "cloud-1",
+      label: "acme.atlassian.net",
+      auth: "oauth",
+      status: "active",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      usedByProjects: [{ id: "p1", name: "Web App" }],
+    };
+    const expiredConn: IntegrationConnection = { ...activeConn, status: "needs_reauth" };
+
+    const getIntegrations = vi
+      .spyOn(api, "getIntegrations")
+      .mockResolvedValueOnce(makeState([activeConn]))
+      .mockResolvedValueOnce(makeState([expiredConn]));
+    vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+    vi.spyOn(api, "jiraProjects").mockRejectedValueOnce(
+      new ApiError("Token expired", 401, { error: "Token expired", code: "needs_reauth" }),
+    );
+
+    const { host, findButton } = mount(
+      createElement(JiraDestination, {
+        projectId: "p1",
+        projectName: "Web App",
+        teamId: "t1",
+        teamName: "Acme Team",
+      }),
+    );
+    await flush();
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(2);
+    expect(host.textContent).toContain("Needs reconnecting");
+    expect(host.textContent).toContain("Jira no longer accepts Tellfix on acme.atlassian.net");
+    expect(findButton("Add site")).toBeNull();
+    expect(findButton("Reconnect Jira")).not.toBeNull();
   });
 
   it("shares one getIntegrations and one listDestinations call across ChatDestination and sibling cards under DestinationDataProvider", async () => {

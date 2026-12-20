@@ -1,11 +1,22 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -31,7 +42,9 @@ interface Setup {
   site: string;
   bin: string;
   stubs: string;
+  masked: string;
   calls: string;
+  ghCalls: string;
 }
 
 /** A release laid out as tellfix.app/cli serves it, and an empty bin. */
@@ -52,7 +65,14 @@ function release({ signed }: { signed: boolean }): Setup {
   if (signed) writeFileSync(join(dir, "SHA256SUMS.sigstore.json"), "{}\n");
   const stubs = join(root, "stubs");
   mkdirSync(stubs);
-  return { site, bin: join(root, "bin"), stubs, calls: join(root, "cosign-calls") };
+  return {
+    site,
+    bin: join(root, "bin"),
+    stubs,
+    masked: join(root, "masked"),
+    calls: join(root, "cosign-calls"),
+    ghCalls: join(root, "gh-calls"),
+  };
 }
 
 /** A cosign that records its arguments and passes or fails verify-blob. */
@@ -65,10 +85,38 @@ function stubCosign(setup: Setup, verifies: boolean): void {
   chmodSync(script, 0o755);
 }
 
-/** This machine's PATH without any real cosign, with the stubs first. */
+/** A gh CLI that records its arguments and passes or fails attestation verify. */
+function stubGh(setup: Setup, verifies: boolean): void {
+  const script = join(setup.stubs, "gh");
+  writeFileSync(
+    script,
+    `#!/bin/sh\nprintf '%s\\n' "$@" >> '${setup.ghCalls}'\n${verifies ? "exit 0" : "echo 'Error: no attestations found for subject' >&2\nexit 1"}\n`,
+  );
+  chmodSync(script, 0o755);
+}
+
+/** This machine's PATH without any real cosign or gh, with the stubs first. */
 function path(setup: Setup): string {
-  const rest = (process.env.PATH ?? "").split(delimiter).filter((dir) => dir && !existsSync(join(dir, "cosign")));
-  return [setup.stubs, ...rest].join(delimiter);
+  const dirs = [setup.stubs];
+  let masked = 0;
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (!dir) continue;
+    if (!existsSync(join(dir, "cosign")) && !existsSync(join(dir, "gh"))) {
+      dirs.push(dir);
+      continue;
+    }
+    const clean = join(setup.masked, `dir-${masked}`);
+    masked += 1;
+    if (!existsSync(clean)) {
+      mkdirSync(clean, { recursive: true });
+      for (const entry of readdirSync(dir)) {
+        if (entry === "cosign" || entry === "gh") continue;
+        symlinkSync(join(dir, entry), join(clean, entry));
+      }
+    }
+    dirs.push(clean);
+  }
+  return dirs.join(delimiter);
 }
 
 function installSh(setup: Setup, env: Record<string, string> = {}) {
@@ -87,6 +135,10 @@ function installSh(setup: Setup, env: Record<string, string> = {}) {
 
 function cosignCalls(setup: Setup): string {
   return existsSync(setup.calls) ? readFileSync(setup.calls, "utf8") : "";
+}
+
+function ghCalls(setup: Setup): string {
+  return existsSync(setup.ghCalls) ? readFileSync(setup.ghCalls, "utf8") : "";
 }
 
 describe("install.sh signature check", () => {
@@ -157,6 +209,47 @@ describe("install.sh signature check", () => {
     const required = installSh(setup, { TELLFIX_SKIP_SIGNATURE: "1", TELLFIX_REQUIRE_SIGNATURE: "1" });
     expect(required.status).toBe(1);
   });
+
+  it("with TELLFIX_VERIFY_ATTESTATION=1, verifies the downloaded archive with gh against tellfix/tellfix", () => {
+    const setup = release({ signed: false });
+    stubGh(setup, true);
+    const ran = installSh(setup, { TELLFIX_VERIFY_ATTESTATION: "1" });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(ran.installed).toBe(true);
+    expect(ran.stdout).toContain(`Verified the build provenance attestation of tellfix ${VERSION} with gh.`);
+    const calls = ghCalls(setup).trim().split("\n");
+    expect(calls[0]).toBe("attestation");
+    expect(calls[1]).toBe("verify");
+    expect(calls[2]).toMatch(/tellfix-[a-z0-9-]+\.gz$/);
+    expect(calls.slice(3)).toEqual(["--repo", "tellfix/tellfix"]);
+  });
+
+  it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh rejects the attestation", () => {
+    const setup = release({ signed: false });
+    stubGh(setup, false);
+    const ran = installSh(setup, { TELLFIX_VERIFY_ATTESTATION: "1" });
+    expect(ran.status).toBe(1);
+    expect(ran.installed).toBe(false);
+    expect(ran.stderr).toContain("no attestations found for subject");
+    expect(ran.stderr).toContain(`gh could not verify the build provenance attestation of tellfix ${VERSION}`);
+  });
+
+  it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh is missing", () => {
+    const setup = release({ signed: false });
+    const ran = installSh(setup, { TELLFIX_VERIFY_ATTESTATION: "1" });
+    expect(ran.status).toBe(1);
+    expect(ran.installed).toBe(false);
+    expect(ran.stderr).toContain("needs the GitHub CLI (gh)");
+  });
+
+  it("without TELLFIX_VERIFY_ATTESTATION=1, does not invoke gh even when installed", () => {
+    const setup = release({ signed: false });
+    stubGh(setup, false);
+    const ran = installSh(setup);
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(ran.installed).toBe(true);
+    expect(ghCalls(setup)).toBe("");
+  });
 });
 
 // install.ps1 is Windows', but its signature check runs before anything
@@ -197,9 +290,13 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
-    return { status, stdout, stderr };
+    // PowerShell 7's ConciseView wraps long exception lines at 80 columns with ANSI codes and "     | " prefixes.
+    const output = stripVTControlCharacters(`${stdout}${stderr}`).replace(/\r?\n\s*\|\s*/g, " ");
+    return { status, stdout, stderr, output };
   }
 
+  // A cold PowerShell process can take over five seconds on a busy CI runner.
+  // One case starts it twice. Limit the longer timeout to these process tests.
   it("checks the signature with cosign, against the release workflow's identity", async () => {
     const setup = release({ signed: true });
     stubCosign(setup, true);
@@ -207,17 +304,17 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     // The build is a stand-in, so on macOS or Linux it stops at running it.
     expect(ran.stdout).toContain(`Verified the signature of tellfix ${VERSION} with cosign.`);
     expect(cosignCalls(setup).split("\n")).toContain(IDENTITY);
-  });
+  }, 20_000);
 
   it("refuses a release whose signature cosign rejects, and shows why", async () => {
     const setup = release({ signed: true });
     stubCosign(setup, false);
     const ran = await installPs1(setup);
     expect(ran.status).not.toBe(0);
-    expect(`${ran.stdout}${ran.stderr}`).toContain("none of the expected identities matched");
-    expect(`${ran.stdout}${ran.stderr}`).toContain(`cosign could not verify the signature of tellfix ${VERSION}`);
+    expect(ran.output).toContain("none of the expected identities matched");
+    expect(ran.output).toContain(`cosign could not verify the signature of tellfix ${VERSION}`);
     expect(existsSync(join(setup.bin, "tellfix.exe"))).toBe(false);
-  });
+  }, 20_000);
 
   it("installs a release from before signing on its checksum alone, unless a signature is required", async () => {
     const setup = release({ signed: false });
@@ -227,6 +324,36 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     );
     const required = await installPs1(setup, { TELLFIX_REQUIRE_SIGNATURE: "1" });
     expect(required.status).not.toBe(0);
-    expect(`${required.stdout}${required.stderr}`).toContain("has no signature to check");
-  });
+    expect(required.output).toContain("has no signature to check");
+  }, 20_000);
+
+  it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh is missing", async () => {
+    const missing = release({ signed: false });
+    const noGh = await installPs1(missing, { TELLFIX_VERIFY_ATTESTATION: "1" });
+    expect(noGh.status).not.toBe(0);
+    expect(noGh.output).toContain("needs the GitHub CLI (gh)");
+    expect(existsSync(join(missing.bin, "tellfix.exe"))).toBe(false);
+  }, 20_000);
+
+  it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh rejects the attestation", async () => {
+    const rejected = release({ signed: false });
+    stubGh(rejected, false);
+    const bad = await installPs1(rejected, { TELLFIX_VERIFY_ATTESTATION: "1" });
+    expect(bad.status).not.toBe(0);
+    expect(bad.output).toContain("no attestations found for subject");
+    expect(bad.output).toContain(`gh could not verify the build provenance attestation of tellfix ${VERSION}`);
+    expect(existsSync(join(rejected.bin, "tellfix.exe"))).toBe(false);
+  }, 20_000);
+
+  it("with TELLFIX_VERIFY_ATTESTATION=1, verifies the archive with gh against tellfix/tellfix", async () => {
+    const valid = release({ signed: false });
+    stubGh(valid, true);
+    const ok = await installPs1(valid, { TELLFIX_VERIFY_ATTESTATION: "1" });
+    expect(ok.stdout).toContain(`Verified the build provenance attestation of tellfix ${VERSION} with gh.`);
+    const calls = ghCalls(valid).trim().split("\n");
+    expect(calls[0]).toBe("attestation");
+    expect(calls[1]).toBe("verify");
+    expect(calls[2]).toMatch(/tellfix-windows-x64\.exe\.gz$/);
+    expect(calls.slice(3)).toEqual(["--repo", "tellfix/tellfix"]);
+  }, 20_000);
 });

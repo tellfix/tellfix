@@ -6,6 +6,7 @@ import type { ReceivedInvite } from "@tellfix/shared";
 import { ConsentMessage, ConsentShell } from "../components/ConsentPage";
 import { Button } from "../components/ui/button";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { ApiError, api, isAuthRedirect } from "../lib/api";
 import { landingFor } from "../lib/invites";
 import { logout } from "../lib/logout";
@@ -81,7 +82,7 @@ export function Invite() {
             <Button className="mt-8 w-full" onClick={() => void accept()} disabled={busy}>
               {busy ? "Joining…" : `Join ${state.invite.teamName}`}
             </Button>
-            {error && <p className="mt-3 text-sm text-error">{error}</p>}
+            {error && <StatusBanner className="mt-3 text-sm">{error}</StatusBanner>}
           </>
         ))}
 

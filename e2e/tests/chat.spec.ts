@@ -95,7 +95,7 @@ async function postsIn(
 
   await test.step(`add ${p.name}`, async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: p.name, exact: true }).click();
     await ada.say(`pastes the URL the ${p.name} channel gave her`);
     await card.getByRole("button", { name: `Add ${p.name}` }).click();
     await card.getByLabel("URL", { exact: true }).fill(p.url);
@@ -134,7 +134,6 @@ async function postsIn(
 
   await test.step("pause it", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
     await card.getByLabel("Send every new report").uncheck();
     await card.getByRole("button", { name: "Save" }).click();
     await expect(card.getByText("Paused", { exact: true })).toBeVisible();
@@ -142,7 +141,7 @@ async function postsIn(
 
   await test.step("remove it", async () => {
     await card.getByRole("button", { name: "Remove" }).click();
-    await expect(card.getByRole("button", { name: `Add ${p.name}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: p.name, exact: true })).toBeVisible();
   });
 
   await ada.context.close();

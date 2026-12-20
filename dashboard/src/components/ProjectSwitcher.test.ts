@@ -132,4 +132,29 @@ describe("ProjectSwitcher keyboard navigation", () => {
     expect(host.querySelector('[role="listbox"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("exposes accessible trigger name, named listbox linked via aria-controls, and role=none on option wrappers", () => {
+    const { host, trigger } = mount(PROJECTS[0] ?? null);
+    expect(trigger.textContent?.trim()).toMatch(/^Alpha/);
+    expect(trigger.textContent).toContain("switch project");
+    expect(trigger.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+
+    act(() => trigger.click());
+
+    const listbox = host.querySelector<HTMLUListElement>('[role="listbox"]');
+    expect(listbox).not.toBeNull();
+    expect(listbox?.getAttribute("aria-label")).toBe("Projects");
+    expect(listbox?.id).toBeTruthy();
+    expect(trigger.getAttribute("aria-controls")).toBe(listbox?.id);
+
+    const options = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'));
+    expect(options.length).toBe(4);
+    for (const option of options) {
+      expect(option.parentElement?.tagName).toBe("LI");
+      expect(option.parentElement?.getAttribute("role")).toBe("none");
+      for (const icon of option.querySelectorAll("svg")) {
+        expect(icon.getAttribute("aria-hidden")).toBe("true");
+      }
+    }
+  });
 });

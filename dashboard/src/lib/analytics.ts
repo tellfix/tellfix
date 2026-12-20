@@ -78,6 +78,8 @@ function scrubProps(props: Props | undefined): Props | undefined {
   if (!props) return props;
   const out: Props = {};
   for (const [name, value] of Object.entries(props)) {
+    // PostHog adds document.title to pageviews. It can contain report text.
+    if (name === "title") continue;
     // The page they came from can carry anything in its query string.
     // $referring_domain (the host alone) stays.
     if (name.includes("referrer")) continue;

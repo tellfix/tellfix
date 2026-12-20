@@ -1,7 +1,7 @@
-import { AlertCircle, CheckCircle2, Radio, RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, Radio, RefreshCw, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router";
-import type { Project, ProjectInstallStatus } from "@tellfix/shared";
+import type { Issue, Project, ProjectInstallStatus } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { canAdmin } from "../lib/team";
@@ -13,6 +13,7 @@ const POLL_INTERVAL_MS = 5000;
 interface VerifyInstallPanelProps {
   project: Project;
   onProjectChange?: (project: Project) => void;
+  showSampleAction?: boolean;
   showSettingsLink?: boolean;
   /** How often to ask again while the tab is visible; 0 asks once. */
   pollIntervalMs?: number;
@@ -23,19 +24,25 @@ function listed(origins: readonly string[], origin: string): boolean {
   return origins.some((o) => o.toLowerCase() === origin.toLowerCase());
 }
 
-/** Live install verification panel backed by GET /api/projects/:id/install-status.
- *  Shows the latest widget access ping that got in (origin and time), and a
- *  ping turned away by the allowed domains when it is newer than that, with
- *  an "Add origin" shortcut for admins. */
-export function VerifyInstallPanel({
+/** Only a widget ping verifies installation. Reset all pending results when
+ *  navigating between projects, even if a request completes after the switch. */
+export function VerifyInstallPanel(props: VerifyInstallPanelProps) {
+  return <ProjectInstallPanel key={props.project.id} {...props} />;
+}
+
+function ProjectInstallPanel({
   project,
   onProjectChange,
+  showSampleAction = true,
   showSettingsLink = false,
   pollIntervalMs = POLL_INTERVAL_MS,
 }: VerifyInstallPanelProps) {
   const [status, setStatus] = useState<ProjectInstallStatus | null>(null);
   const [checking, setChecking] = useState(false);
   const [addingOrigin, setAddingOrigin] = useState(false);
+  const [creatingSample, setCreatingSample] = useState(false);
+  const [sampleReport, setSampleReport] = useState<Issue | null>(null);
+  const [sampleError, setSampleError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const admin = canAdmin(project.team.role);
@@ -79,6 +86,22 @@ export function VerifyInstallPanel({
     setChecking(false);
   }
 
+  async function handleCreateSample() {
+    if (creatingSample) return;
+    setCreatingSample(true);
+    setSampleReport(null);
+    setSampleError(null);
+    try {
+      setSampleReport(await api.createSampleReport(project.id));
+    } catch (e) {
+      if (!isAuthRedirect(e)) {
+        setSampleError((e as Error).message || "Could not create the sample report.");
+      }
+    } finally {
+      setCreatingSample(false);
+    }
+  }
+
   const lastOk = status?.lastOk ?? null;
   const lastBlocked = status?.lastBlocked ?? null;
   // A ping turned away matters only while it is the latest word: once a page
@@ -110,12 +133,14 @@ export function VerifyInstallPanel({
 
   return (
     <section aria-label="Verify install" className="rounded-xl bg-elevated p-5">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-bold text-emphasis">Verify install</h2>
-        <Button type="button" variant="secondary" size="sm" onClick={() => void checkAgain()} disabled={checking}>
-          <RefreshCw aria-hidden className="h-3.5 w-3.5" />
-          {checking ? "Checking..." : "Check again"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={() => void checkAgain()} disabled={checking}>
+            <RefreshCw aria-hidden className="h-3.5 w-3.5" />
+            {checking ? "Checking..." : "Check again"}
+          </Button>
+        </div>
       </div>
 
       <div className="mt-3 space-y-2.5 text-sm">
@@ -183,6 +208,43 @@ export function VerifyInstallPanel({
           </div>
         )}
       </div>
+      {showSampleAction && (
+        <div className="mt-5 space-y-2">
+          <p className="text-xs text-muted">
+            Preview a report in your inbox. This skips the widget and integrations, so it won’t verify your install.
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleCreateSample()}
+            disabled={creatingSample}
+          >
+            <Send aria-hidden className="h-3.5 w-3.5" />
+            {creatingSample ? "Creating sample report..." : "Create sample report"}
+          </Button>
+          {sampleReport && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-default">
+              <span className="flex items-center gap-1.5">
+                <CheckCircle2 aria-hidden className="h-3.5 w-3.5 shrink-0 text-emphasis" />
+                <span>Sample report created.</span>
+              </span>
+              <Link
+                to={`/projects/${project.id}/issues/${sampleReport.id}`}
+                className="font-bold text-emphasis underline underline-offset-4"
+              >
+                View sample report
+              </Link>
+            </div>
+          )}
+
+          {sampleError && (
+            <p role="alert" className="text-xs text-error">
+              {sampleError}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }

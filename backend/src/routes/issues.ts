@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { IssueStatus, IssueTriagePatch, SimilarIssue } from "@tellfix/shared";
 
 import { deliverIssue, takesNewReports } from "../integrations/dispatch.ts";
-import { pushStatusEverywhere } from "../integrations/syncs.ts";
+import { pushStatusBatch, pushStatusEverywhere } from "../integrations/syncs.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
@@ -334,18 +334,13 @@ export const triageRoute = new Hono<AppEnv>()
       }
     }
     const deps = c.get("deps");
-    runInBackground(
-      c,
-      Promise.all(updated.map((row) => pushStatusEverywhere(deps, before.get(row.id) ?? row.status, row))),
+    const moves = updated.map((row) => ({ from: before.get(row.id) ?? row.status, issue: row }));
+    const deliveriesByIssue = deliveriesForIssues(
+      deps.store,
+      updated.map((row) => row.id),
     );
-    runInBackground(
-      c,
-      sendIssueStatusEvents(
-        deps,
-        updated.map((row) => ({ from: before.get(row.id) ?? row.status, issue: row })),
-        { type: "user", id: uid },
-      ),
-    );
+    runInBackground(c, pushStatusBatch(deps, moves, { deliveriesByIssue }));
+    runInBackground(c, sendIssueStatusEvents(deps, moves, { type: "user", id: uid }));
     if (notifyReporter !== false) {
       const newlyResolved = updated.filter((row) => before.get(row.id) !== "resolved" && row.status === "resolved");
       if (newlyResolved.length > 0) {
@@ -362,10 +357,7 @@ export const triageRoute = new Hono<AppEnv>()
     }
     return c.json(
       await enrichIssues(deps, updated, {
-        deliveriesByIssue: await deliveriesForIssues(
-          deps.store,
-          updated.map((r) => r.id),
-        ),
+        deliveriesByIssue: await deliveriesByIssue,
         sentryOrgByIssue: sentryOrgs,
         duplicateTargets: true,
         teamIds: affectedProjects.map((p) => p.teamId),
