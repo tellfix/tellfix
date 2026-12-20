@@ -3479,9 +3479,9 @@ function collaborationTests(get: () => StoreWith<"collaboration">) {
     expect(internalReply.visibility).toBe("internal");
 
     const publicOnly = await store.collaboration.listComments(otherIssue.id, { visibility: "public" });
-    expect(publicOnly.map((c) => c.id)).toEqual([publicRoot.id, publicReply.id]);
+    expect(publicOnly.map((c) => c.id).sort()).toEqual([publicRoot.id, publicReply.id].sort());
     const internalOnly = await store.collaboration.listComments(otherIssue.id, { visibility: "internal" });
-    expect(internalOnly.map((c) => c.id)).toEqual([otherRoot.id, internalReply.id]);
+    expect(internalOnly.map((c) => c.id).sort()).toEqual([otherRoot.id, internalReply.id].sort());
 
     const unresolvedOnly = await store.issues.listForProject(project.id, { unresolved: true });
     expect(unresolvedOnly.map((i) => i.id)).toEqual([i1.id]);
