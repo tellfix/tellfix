@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Outlet, useMatches } from "react-router";
 
-import {
-  formatPageTitle,
-  PageTitleContext,
-  routeTitleFromMatches,
-  type PageTitleController,
-} from "../lib/page-title";
+import { formatPageTitle, PageTitleContext, routeTitleFromMatches, type PageTitleController } from "../lib/page-title";
 
 /** Coordinates route-level `handle.title` metadata with page-level `usePageTitle` overrides. */
 export function PageTitleProvider({ children }: { children: ReactNode }) {

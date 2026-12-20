@@ -1,13 +1,7 @@
 import { cn } from "../lib/utils";
 
 /** First focus stop on pages with navigation: reveals on keyboard focus and jumps to `#main-content`. */
-export function SkipLink({
-  href = "#main-content",
-  className,
-}: {
-  href?: string;
-  className?: string;
-}) {
+export function SkipLink({ href = "#main-content", className }: { href?: string; className?: string }) {
   return (
     <a
       href={href}
