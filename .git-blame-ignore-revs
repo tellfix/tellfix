@@ -1,2 +1,4 @@
-# One-time baseline repository formatting with Biome
+# One-time baseline repository formatting with Biome: the first run, then the
+# run again on the main it merged (that merge took main's files back).
 0e65d4612cf3909893a13c4d4d999b5264a7196d
+6970b1f3ffb111563973aeedffcbfa15a8fafee8
