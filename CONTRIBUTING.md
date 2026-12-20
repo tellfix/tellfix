@@ -8,8 +8,14 @@ shape before you spend time on it.
 
 The README's "Work on it" section gets you a running API and dashboard. Then:
 
-- `pnpm verify` must pass before a change is done. It runs lint, the
-  repository's rules (`scripts/`), typecheck, every test and the build.
+- `pnpm install` automatically configures Git to use `.githooks/` (via
+  `scripts/install-githooks.sh`; skipped in CI or if you already have a
+  `core.hooksPath` or `.git/hooks` hooks). `pre-commit` runs `pnpm format:check`,
+  `pnpm lint`, and `pnpm test:repo`; `pre-push` runs `pnpm typecheck`. You can
+  run `.githooks/pre-commit` manually at any time.
+- `pnpm verify` must pass before a change is done (and before opening a PR). It
+  runs format check, lint, the repository's rules (`scripts/`), typecheck, every
+  test and the build.
 - While iterating, `pnpm -F <package> test` runs one package's tests.
 - Backend tests need Postgres. The defaults are in
   `backend/.env.test.example`.
