@@ -93,6 +93,33 @@ describe("<Tellfix />", () => {
     expect(console.error).toBe(originalConsoleError);
   });
 
+  it("lets explicit capture props turn off the guest fields enabled by project access", async () => {
+    const project: Transport = {
+      ...transport,
+      access: async () => ({ show: true, review: "none", emailCapture: "required", nameCapture: true }),
+    };
+    const render = (props: Pick<TellfixProps, "nameCapture" | "emailCapture">) =>
+      act(() => {
+        root.render(
+          <Tellfix transport={project} trigger="manual" {...props}>
+            <HostButton />
+          </Tellfix>,
+        );
+      });
+
+    render({});
+    await settle();
+    act(() => controls().start("feature"));
+    await shows((l) => l === "Send idea");
+    expect(shadow()?.querySelector('input[autocomplete="name"]')).toBeTruthy();
+    expect(shadow()?.querySelector('input[type="email"][required]')).toBeTruthy();
+
+    render({ nameCapture: false, emailCapture: "off" });
+    await shows((l) => l === "Send idea");
+    expect(shadow()?.querySelector('input[autocomplete="name"]')).toBeNull();
+    expect(shadow()?.querySelector('input[type="email"]')).toBeNull();
+  });
+
   it("passes draggable on to the widget: off, the launcher keeps the host's corner", async () => {
     // a corner this visitor dragged the launcher to on an earlier visit
     localStorage.setItem("tellfix:launcher-corner", "top-left");

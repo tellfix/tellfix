@@ -334,6 +334,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     { text, audio, kind = "bug", importance, forAgent, email, name }: SubmitInput,
     r: number,
   ): Promise<SubmitResult> => {
+    // A sign-in during capture must not link the guest's contact fields to a new account.
+    const hostIdentity = ctx.identity();
     const screenshot = await pickScreenshot(pending, shot);
     stillLive(r);
     const body = text?.trim() || undefined;
@@ -347,7 +349,6 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           : "Nothing to send - record a note or add a description",
       );
     }
-    const hostIdentity = ctx.identity();
     const hostEmail = hostIdentity?.email?.trim();
     const hostName = hostIdentity?.name?.trim();
     const capturedEmail = email?.trim();

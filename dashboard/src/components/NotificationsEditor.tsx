@@ -171,7 +171,7 @@ export function NotificationsEditor({
           onChange={(sendResolutionEmail) => void patch({ sendResolutionEmail })}
         />
 
-        <form onSubmit={saveReplyTo}>
+        <form noValidate onSubmit={saveReplyTo}>
           <label className="block text-sm text-emphasis" htmlFor={`reply-to-email-${project.id}`}>
             Reply-to email
           </label>

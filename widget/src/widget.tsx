@@ -216,6 +216,7 @@ export function TellfixWidget({
               caption={caption}
               emailCapture={emailCapture ?? access.emailCapture ?? "off"}
               nameCapture={nameCapture ?? access.nameCapture ?? false}
+              accessPending={access.pending}
               reviewerEmail={access.reviewerEmail}
               reviewerName={access.reviewerName}
               fixed={notice}
@@ -234,6 +235,7 @@ export function TellfixWidget({
  *  check says about email capture and any verified review link. */
 function useAccess(tellfix: Tellfix | null): {
   show: boolean;
+  pending?: boolean;
   emailCapture?: EmailCaptureMode;
   nameCapture?: boolean;
   reviewerEmail?: string;
@@ -276,7 +278,7 @@ function useAccess(tellfix: Tellfix | null): {
       reviewerName: answer.reviewerName,
     };
   }
-  return { show: !tellfix.holdForAccess() };
+  return { show: !tellfix.holdForAccess(), pending: true };
 }
 
 const optedOutOnServer = () => false;

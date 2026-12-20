@@ -245,6 +245,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async setCropKey(id, cropKey) {
         return convex.mutation(api.issues.setCropKey, { id, cropKey });
       },
+      async claimResolutionEmail(ids, at) {
+        return convex.mutation(api.issues.resolutionEmailClaim, { ids, at: at.getTime(), release: false });
+      },
+      async releaseResolutionEmail(ids, at) {
+        await convex.mutation(api.issues.resolutionEmailClaim, { ids, at: at.getTime(), release: true });
+      },
       async markEmailSent(id, kind, at) {
         await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },

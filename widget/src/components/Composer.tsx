@@ -4,6 +4,7 @@ import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
+import { useReporterContact } from "../lib/reporter-contact.ts";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
@@ -98,8 +99,7 @@ export function Composer({
   );
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
-  const [email, setEmail] = useState(defaultEmail);
-  const [name, setName] = useState(defaultName);
+  const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;

@@ -52,6 +52,8 @@ export function Tellfix({
   position,
   theme,
   featureRequests,
+  emailCapture,
+  nameCapture,
   optIn,
   optInLink,
   draggable,
@@ -83,6 +85,8 @@ export function Tellfix({
             position={position}
             theme={theme}
             featureRequests={featureRequests}
+            emailCapture={emailCapture}
+            nameCapture={nameCapture}
             optIn={optIn}
             optInLink={optInLink}
             optInScope={optInScope}

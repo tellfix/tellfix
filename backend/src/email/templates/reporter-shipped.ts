@@ -6,23 +6,19 @@ import { escapeHtml, renderEmailLayout, type RenderedEmail } from "./layout.ts";
 
 export interface ReporterShippedEmailInput {
   projectName: string;
-  featureTitle: string;
-  featureDescription?: string | null;
-  /** The project's own words (`resolutionMessage`), shown after the feature
-   *  summary; null for none. Plain text. */
+  /** The project's reporter-facing resolution message. Never include internal
+   *  feature details, which can come directly from another reporter's text. */
   message?: string | null;
   unsubscribeUrl: string;
 }
 
 export function reporterShippedEmail(input: ReporterShippedEmailInput): RenderedEmail {
-  const { projectName, featureTitle, unsubscribeUrl } = input;
-  const description = input.featureDescription?.trim() ? truncate(input.featureDescription.trim(), 280) : null;
+  const { projectName, unsubscribeUrl } = input;
   const message = input.message?.trim() || null;
-  const subject = `Feature shipped in ${projectName}: ${truncate(featureTitle.trim(), 80)}`;
+  const subject = `A feature you requested has shipped in ${projectName}`;
 
   const text = [
-    `Good news: the ${projectName} team shipped a feature you requested: ${featureTitle.trim()}.`,
-    ...(description ? ["", description] : []),
+    `The ${projectName} team shipped a feature you requested.`,
     ...(message ? ["", message] : []),
     "",
     `Thanks for helping shape ${projectName}.`,
@@ -35,13 +31,8 @@ export function reporterShippedEmail(input: ReporterShippedEmailInput): Rendered
                   A feature you requested has shipped
                 </h1>
                 <p style="margin:0 0 20px;font-size:15px;line-height:1.6;color:#a3a3a3;">
-                  The <strong style="color:#fafafa;">${escapeHtml(projectName)}</strong> team shipped <strong style="color:#fafafa;">${escapeHtml(featureTitle.trim())}</strong>.
+                  The <strong style="color:#fafafa;">${escapeHtml(projectName)}</strong> team shipped a feature you requested.
                 </p>
-                ${
-                  description
-                    ? `<div style="margin:0 0 16px;padding:14px 16px;background:#0a0a0a;border:1px solid #262626;border-radius:10px;font-size:14px;line-height:1.6;color:#e5e5e5;">${escapeHtml(description)}</div>`
-                    : ""
-                }
                 ${
                   message
                     ? `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#e5e5e5;white-space:pre-line;">${escapeHtml(message)}</p>`
@@ -54,8 +45,4 @@ export function reporterShippedEmail(input: ReporterShippedEmailInput): Rendered
   });
 
   return { subject, html, text };
-}
-
-function truncate(value: string, max: number): string {
-  return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }

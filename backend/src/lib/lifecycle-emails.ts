@@ -3,6 +3,7 @@ import type { Deps, ResolvedOptions } from "../deps.ts";
 import { reporterReceiptEmail } from "../email/templates/reporter-receipt.ts";
 import { reporterResolvedEmail } from "../email/templates/reporter-resolved.ts";
 import { reporterShippedEmail } from "../email/templates/reporter-shipped.ts";
+import type { EmailMessage } from "../email/types.ts";
 import { teamAlertEmail } from "../email/templates/team-alert.ts";
 import type { IssueStatusMove } from "../integrations/webhook-events.ts";
 import type { FeatureRecord, IssueRecord, ProjectRecord } from "../store/types.ts";
@@ -173,6 +174,19 @@ async function sendTeamAlerts(
   );
 }
 
+/** Concurrent status changes can both see the same unsent reports. Reserve
+ *  them before contacting the mailer, without holding DB locks during I/O. */
+async function sendResolutionOnce(deps: Deps, ids: string[], message: EmailMessage): Promise<void> {
+  const at = new Date();
+  if (!(await deps.store.issues.claimResolutionEmail(ids, at))) return;
+  try {
+    await deps.emailer.send(message);
+  } catch (err) {
+    await deps.store.issues.releaseResolutionEmail(ids, at);
+    throw err;
+  }
+}
+
 /** Sends the reporter resolution email when an issue transitions to `resolved`,
  *  once per report: resolving it again after a reopen sends nothing more.
  *  Runs in the background and never throws. */
@@ -196,12 +210,11 @@ export async function sendResolutionEmail(
       unsubscribeUrl: unsubscribeUrl(deps.options, project.id, normalized),
     });
     const replyTo = replyToFor(deps, project);
-    await deps.emailer.send({
+    await sendResolutionOnce(deps, [issue.id], {
       to: normalized,
       ...rendered,
       ...(replyTo && { replyTo }),
     });
-    await deps.store.issues.markEmailSent(issue.id, "resolution", new Date());
   } catch (err) {
     console.error(`[email] resolution email failed for issue ${issue.id}:`, err);
   }
@@ -214,14 +227,13 @@ export async function sendResolutionEmail(
 export async function sendFeatureShippedEmails(
   deps: Deps,
   project: ProjectRecord,
-  feature: Pick<FeatureRecord, "id" | "title" | "description">,
+  feature: Pick<FeatureRecord, "id">,
 ): Promise<void> {
   if (!project.sendResolutionEmail) return;
   try {
     const attached = await deps.store.issues.listForProject(project.id, { featureId: feature.id });
     const byEmail = new Map<string, string[]>();
     for (const issue of attached) {
-      if (issue.resolutionEmailSentAt) continue;
       const raw = issue.metadata.identity?.email?.trim();
       if (!raw || !isValidEmail(raw)) continue;
       const normalized = normalizeEmail(raw);
@@ -238,18 +250,14 @@ export async function sendFeatureShippedEmails(
           if (await deps.store.projects.isEmailUnsubscribed(project.id, email)) return;
           const rendered = reporterShippedEmail({
             projectName: project.name,
-            featureTitle: feature.title,
-            featureDescription: feature.description,
             message: project.resolutionMessage,
             unsubscribeUrl: unsubscribeUrl(deps.options, project.id, email),
           });
-          await deps.emailer.send({
+          await sendResolutionOnce(deps, issueIds, {
             to: email,
             ...rendered,
             ...(replyTo && { replyTo }),
           });
-          const sentAt = new Date();
-          await Promise.all(issueIds.map((id) => deps.store.issues.markEmailSent(id, "resolution", sentAt)));
         } catch (err) {
           console.error(`[email] shipped email failed for feature ${feature.id}:`, err);
         }

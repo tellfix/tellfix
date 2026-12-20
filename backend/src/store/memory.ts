@@ -352,6 +352,21 @@ export function createMemoryStore(): Store {
         row.cropKey = cropKey;
         return true;
       },
+      async claimResolutionEmail(ids, at) {
+        const wanted = new Set(ids);
+        const rows = issues.filter((issue) => wanted.has(issue.id));
+        if (rows.length === 0 || rows.length !== wanted.size || rows.some((row) => row.resolutionEmailSentAt))
+          return false;
+        for (const row of rows) row.resolutionEmailSentAt = new Date(at);
+        return true;
+      },
+      async releaseResolutionEmail(ids, at) {
+        const wanted = new Set(ids);
+        for (const row of issues) {
+          if (wanted.has(row.id) && row.resolutionEmailSentAt?.getTime() === at.getTime())
+            row.resolutionEmailSentAt = null;
+        }
+      },
       async markEmailSent(id, kind, at) {
         const row = issues.find((i) => i.id === id);
         if (!row) return;

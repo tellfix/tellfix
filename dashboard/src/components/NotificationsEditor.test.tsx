@@ -175,24 +175,19 @@ describe("NotificationsEditor", () => {
 
     const replyInput = host.querySelector<HTMLInputElement>("#reply-to-email-proj_1")!;
     expect(replyInput.value).toBe("support@acme.test");
-    const replyForm = replyInput.closest("form")!;
+    const saveReplyTo = replyInput.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
 
     setInputValue(replyInput, "not-valid");
-    await act(async () => {
-      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
+    await act(async () => saveReplyTo.click());
     expect(host.textContent).toContain("Enter a valid reply-to email address.");
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
 
     setInputValue(replyInput, "Help@Acme.Test");
-    await act(async () => {
-      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
+    await act(async () => saveReplyTo.click());
     expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: "help@acme.test" });
 
     setInputValue(replyInput, "   ");
-    await act(async () => {
-      replyForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
+    await act(async () => saveReplyTo.click());
     expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: null });
   });
 });

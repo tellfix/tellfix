@@ -635,6 +635,11 @@ export interface IssueStore {
   setTranscript(id: string, kind: "audio" | "video", outcome: TranscriptOutcome): Promise<void>;
   /** Returns false if the issue disappeared before the crop could be attached. */
   setCropKey(id: string, cropKey: string): Promise<boolean>;
+  /** Reserve a single notification for a recipient's reports atomically.
+   *  Fails if any id is missing or already claimed/sent. Keep the timestamp
+   *  on success, release only this attempt's marks on a mailer error. */
+  claimResolutionEmail(ids: string[], at: Date): Promise<boolean>;
+  releaseResolutionEmail(ids: string[], at: Date): Promise<void>;
   /** Records when an automated reporter email was sent for this issue. */
   markEmailSent(id: string, kind: "receipt" | "resolution", at: Date): Promise<void>;
 }

@@ -5,6 +5,7 @@ import { CompactActionButton } from "./Buttons.tsx";
 import { Camera, ImageOff, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
+import { useReporterContact } from "../lib/reporter-contact.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -99,8 +100,7 @@ export function FeatureComposer({
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
-  const [email, setEmail] = useState(defaultEmail);
-  const [name, setName] = useState(defaultName);
+  const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while

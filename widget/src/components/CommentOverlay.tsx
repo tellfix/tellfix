@@ -12,6 +12,7 @@ import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField, NameField } from "./EmailField.tsx";
+import { useReporterContact } from "../lib/reporter-contact.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
 /** Comment mode: pick something on the live page, then say what is wrong
@@ -78,8 +79,7 @@ export function CommentOverlay({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [confirmDropVoice, setConfirmDropVoice] = useState(false);
-  const [email, setEmail] = useState(defaultEmail);
-  const [name, setName] = useState(defaultName);
+  const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const lastPickedRef = useRef<CommentTarget | null>(null);
   const pickBarButtonRef = useRef<HTMLButtonElement>(null);
   useViewportTick();

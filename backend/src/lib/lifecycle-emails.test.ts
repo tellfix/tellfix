@@ -424,7 +424,7 @@ describe("email capture & lifecycle emails integration", () => {
     expect(sent.map((e) => e.to)).toEqual(["customer@example.com"]);
   });
 
-  it("uses project replyToEmail on receipt, resolution, and shipped emails", async () => {
+  it("uses project replyToEmail on receipt and resolution emails", async () => {
     const store = createMemoryStore();
     const project = await store.projects.create({
       teamId: "t1",
@@ -460,6 +460,7 @@ describe("email capture & lifecycle emails integration", () => {
       allowedOrigins: [],
       sendResolutionEmail: true,
       replyToEmail: "product@acme.test",
+      resolutionMessage: "Enjoy <the update>!",
     });
     const feature = {
       id: "feat_dark_mode",
@@ -470,7 +471,11 @@ describe("email capture & lifecycle emails integration", () => {
     const id1 = await base.issues.create({ ...issueInput("iss_f1", project.id, "alice@example.com"), kind: "feature" });
     const id2 = await base.issues.create({ ...issueInput("iss_f2", project.id, "ALICE@example.com"), kind: "feature" });
     const id3 = await base.issues.create({ ...issueInput("iss_f3", project.id, "bob@example.com"), kind: "feature" });
-    const attached = new Set<string>([id1, id2, id3]);
+    const other = await base.issues.create({
+      ...issueInput("iss_other", project.id, "eve@example.com"),
+      kind: "feature",
+    });
+    const attached = new Set<string>([id1, id2, id3, other]);
     const store: Store = {
       ...base,
       issues: {
@@ -492,22 +497,23 @@ describe("email capture & lifecycle emails integration", () => {
     const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
     await sendFeatureShippedEmails(deps, project, feature);
 
-    // Alice gets exactly 1 email despite 2 attached requests; Bob gets none
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.to).toBe("alice@example.com");
-    expect(sent[0]?.replyTo).toBe("product@acme.test");
-    expect(sent[0]?.html).toContain("/unsubscribe/");
-    expect(sent[0]?.html).toContain("Dark &lt;script&gt;mode&lt;/script&gt;");
-    expect(sent[0]?.html).not.toContain("<script>");
-    expect(sent[0]?.html).not.toContain("/projects/");
-    expect(sent[0]?.text).not.toContain("/projects/");
+    expect(sent.map((message) => message.to).sort()).toEqual(["alice@example.com", "eve@example.com"]);
+    for (const message of sent) {
+      expect(message.replyTo).toBe("product@acme.test");
+      expect(message.html).toContain("/unsubscribe/");
+      expect(message.html).toContain("Enjoy &lt;the update&gt;!");
+      expect(message.html).toContain("Acme &lt;Web&gt;");
+      const content = [message.subject, message.text, message.html].join("\n");
+      expect(content).not.toMatch(/Dark|Switch themes|Broken modal|\/projects\//);
+      expect(content).not.toContain(message.to === "eve@example.com" ? "alice@example.com" : "eve@example.com");
+    }
 
     // Both of Alice's issues are marked so toggling status again does not resend
     expect((await store.issues.get(id1))?.resolutionEmailSentAt).toBeInstanceOf(Date);
     expect((await store.issues.get(id2))?.resolutionEmailSentAt).toBeInstanceOf(Date);
 
     await sendFeatureShippedEmails(deps, project, feature);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(2);
 
     // Disabled sendResolutionEmail sends nothing
     const disabledProject = { ...project, sendResolutionEmail: false };
@@ -517,6 +523,55 @@ describe("email capture & lifecycle emails integration", () => {
     });
     attached.add(id4);
     await sendFeatureShippedEmails(deps, disabledProject, feature);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("prevents overlapping shipped sends and permits a retry after a mailer failure", async () => {
+    const store = createMemoryStore();
+    const project = await store.projects.create({
+      teamId: "t1",
+      name: "Acme",
+      key: "pk_ship_race",
+      allowedOrigins: [],
+      sendResolutionEmail: true,
+    });
+    const id = await store.issues.create({
+      ...issueInput("iss_race", project.id, "alice@example.com"),
+      kind: "feature",
+    });
+    const list = store.issues.listForProject.bind(store.issues);
+    store.issues.listForProject = (projectId) => list(projectId);
+    const feature = { id: "feat_race" };
+    const { emailer, sent } = fakeEmailer();
+    const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
+    const failed = fakeEmailer({ fail: true });
+    await sendFeatureShippedEmails({ ...deps, emailer: failed.emailer }, project, feature);
+    expect((await store.issues.get(id))?.resolutionEmailSentAt).toBeNull();
+
+    let signalStarted!: () => void;
+    let finish!: () => void;
+    const started = new Promise<void>((resolve) => {
+      signalStarted = resolve;
+    });
+    const sentGate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const slow = {
+      async send(message: EmailMessage) {
+        signalStarted();
+        await sentGate;
+        return emailer.send(message);
+      },
+    };
+    const first = sendFeatureShippedEmails({ ...deps, emailer: slow }, project, feature);
+    await started;
+    await sendFeatureShippedEmails(deps, project, feature);
+    expect(sent).toHaveLength(0);
+    finish();
+    await first;
+    expect(sent).toHaveLength(1);
+    await store.issues.create({ ...issueInput("iss_late", project.id, "ALICE@example.com"), kind: "feature" });
+    await sendFeatureShippedEmails(deps, project, feature);
     expect(sent).toHaveLength(1);
   });
 });

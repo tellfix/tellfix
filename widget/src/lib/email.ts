@@ -34,12 +34,14 @@ export function loadReporterEmail(scope?: string): string {
   }
 }
 
-/** Remembers a valid email in localStorage for this project so returning visitors do not retype it. */
+/** Remembers a valid email for this project. A blank field forgets the previous value. */
 export function saveReporterEmail(value: string, scope?: string): void {
   const trimmed = value.trim();
-  if (!isValidEmail(trimmed)) return;
+  if (trimmed && !isValidEmail(trimmed)) return;
   try {
-    window.localStorage.setItem(storageKey(EMAIL_STORAGE_PREFIX, scope), trimmed);
+    const key = storageKey(EMAIL_STORAGE_PREFIX, scope);
+    if (trimmed) window.localStorage.setItem(key, trimmed);
+    else window.localStorage.removeItem(key);
   } catch {
     // Storage unavailable (sandboxed iframe, private mode): ignore.
   }
@@ -54,12 +56,13 @@ export function loadReporterName(scope?: string): string {
   }
 }
 
-/** Remembers a non-empty guest name in localStorage for this project. */
+/** Remembers a guest name for this project. A blank field forgets the previous value. */
 export function saveReporterName(value: string, scope?: string): void {
   const trimmed = value.trim().slice(0, MAX_NAME_LENGTH);
-  if (!trimmed) return;
   try {
-    window.localStorage.setItem(storageKey(NAME_STORAGE_PREFIX, scope), trimmed);
+    const key = storageKey(NAME_STORAGE_PREFIX, scope);
+    if (trimmed) window.localStorage.setItem(key, trimmed);
+    else window.localStorage.removeItem(key);
   } catch {
     // Storage unavailable (sandboxed iframe, private mode): ignore.
   }

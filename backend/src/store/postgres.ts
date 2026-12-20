@@ -648,6 +648,27 @@ export function createPostgresStore(db: DB): FullStore {
         const [row] = await db.update(issues).set({ cropKey }).where(eq(issues.id, id)).returning({ id: issues.id });
         return row !== undefined;
       },
+      async claimResolutionEmail(ids, at) {
+        if (ids.length === 0) return false;
+        return db.transaction(async (tx) => {
+          // Lock overlapping groups in the same order before testing any timestamp.
+          const rows = await tx
+            .select({ sent: issues.resolutionEmailSentAt })
+            .from(issues)
+            .where(inArray(issues.id, ids))
+            .orderBy(asc(issues.id))
+            .for("update");
+          if (rows.length !== new Set(ids).size || rows.some((row) => row.sent)) return false;
+          await tx.update(issues).set({ resolutionEmailSentAt: at }).where(inArray(issues.id, ids));
+          return true;
+        });
+      },
+      async releaseResolutionEmail(ids, at) {
+        await db
+          .update(issues)
+          .set({ resolutionEmailSentAt: null })
+          .where(and(inArray(issues.id, ids), eq(issues.resolutionEmailSentAt, at)));
+      },
       async markEmailSent(id, kind, at) {
         await db
           .update(issues)
