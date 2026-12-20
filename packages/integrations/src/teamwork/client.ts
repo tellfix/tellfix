@@ -24,14 +24,15 @@ const RETRIES = 2;
 
 /** One DNS label: letters, digits and inner hyphens. */
 const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
-/** A site on Teamwork's own domains: `<site>.teamwork.com` (US) or
- *  `<site>.eu.teamwork.com` (EU). */
-const TEAMWORK_SITE = new RegExp(`^${LABEL}\\.(?:eu\\.)?teamwork\\.com$`);
+/** A site on Teamwork's own domains: `<site>.teamwork.com` (US),
+ *  `<site>.eu.teamwork.com` (EU), or `<site>.teamworkpm.net`, where sites
+ *  made before Teamwork Projects moved to teamwork.com still are. */
+const TEAMWORK_SITE = new RegExp(`^${LABEL}\\.(?:(?:eu\\.)?teamwork\\.com|teamworkpm\\.net)$`);
 
-/** Whether `host` is a Teamwork site: `<site>.teamwork.com` or
- *  `<site>.eu.teamwork.com`, with no port. The only hosts a token goes to;
- *  any other name, even one that starts with a Teamwork site's
- *  (`acme.teamwork.com.example`), is refused. */
+/** Whether `host` is a Teamwork site: `<site>.teamwork.com`,
+ *  `<site>.eu.teamwork.com` or `<site>.teamworkpm.net`, with no port. The
+ *  only hosts a token goes to; any other name, even one that starts with a
+ *  Teamwork site's (`acme.teamwork.com.example`), is refused. */
 export function isTeamworkSiteHost(host: string): boolean {
   return TEAMWORK_SITE.test(host);
 }
@@ -60,7 +61,7 @@ export function teamworkApiBase(apiEndPoint: string, baseUrl?: string): string {
     return own.origin;
   }
   if (url.protocol !== "https:" || url.port !== "" || !isTeamworkSiteHost(url.hostname)) {
-    throw new Error("Refusing a Teamwork site that isn't on teamwork.com");
+    throw new Error("Refusing a Teamwork site that isn't on Teamwork's domains");
   }
   return url.origin;
 }

@@ -10,6 +10,7 @@ describe("teamworkApiBase", () => {
     expect(teamworkApiBase("https://acme.teamwork.com/")).toBe("https://acme.teamwork.com");
     expect(teamworkApiBase("https://acme.eu.teamwork.com/")).toBe("https://acme.eu.teamwork.com");
     expect(teamworkApiBase("https://ACME-2.teamwork.com")).toBe("https://acme-2.teamwork.com");
+    expect(teamworkApiBase("https://acme.teamworkpm.net/")).toBe("https://acme.teamworkpm.net");
   });
   it("refuses anything a token shouldn't go to", () => {
     for (const bad of [
@@ -43,10 +44,11 @@ describe("teamworkApiBase", () => {
 });
 
 describe("isTeamworkSiteHost", () => {
-  it("takes a site on teamwork.com or eu.teamwork.com, nothing else", () => {
+  it("takes a site on teamwork.com, eu.teamwork.com or the older teamworkpm.net, nothing else", () => {
     expect(isTeamworkSiteHost("acme.teamwork.com")).toBe(true);
     expect(isTeamworkSiteHost("acme.eu.teamwork.com")).toBe(true);
-    for (const bad of ["teamwork.com", "acme.teamwork.com.evil.example", "acme.teamwork.com:443", "acme.teamworkpm.net", "x.y.teamwork.com", "acme.teamwork.co"]) {
+    expect(isTeamworkSiteHost("acme.teamworkpm.net")).toBe(true);
+    for (const bad of ["teamwork.com", "acme.teamwork.com.evil.example", "acme.teamwork.com:443", "acme.teamworkpm.net.evil.example", "x.y.teamwork.com", "acme.teamwork.co", "teamworkpm.net"]) {
       expect(isTeamworkSiteHost(bad), bad).toBe(false);
     }
   });

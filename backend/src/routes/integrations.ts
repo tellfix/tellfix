@@ -1897,7 +1897,7 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Teamwork redirects the browser here once someone approves the app. The
   // code is only worth anything with our client secret. The connection is
   // the Teamwork user on the site they chose, with that site's API base
-  // (`installation.apiEndPoint`, checked to be on teamwork.com): approving
+  // (`installation.apiEndPoint`, checked to be on Teamwork's own domains): approving
   // again (a revoked token) replaces its token and makes it active.
   .get("/teamwork/callback", async (c) => {
     const cb = await oauthCallback(c, "teamwork", {

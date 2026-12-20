@@ -733,8 +733,9 @@ Teamwork's App Login Flow sends people to
 `https://www.teamwork.com/launchpad/login` and exchanges the code at
 `https://www.teamwork.com/launchpad/v1/token.json` (JSON; no scopes, no
 PKCE). The token doesn't expire and there is no refresh token. The answer
-names the installation and its `apiEndPoint` (`https://<site>.teamwork.com/`
-or, for an EU site, `https://<site>.eu.teamwork.com/`): Tellfix seals the
+names the installation and its `apiEndPoint` (`https://<site>.teamwork.com/`,
+for an EU site `https://<site>.eu.teamwork.com/`, or an older site's
+`https://<site>.teamworkpm.net/`): Tellfix seals the
 token with that site with `INTEGRATIONS_ENCRYPTION_KEY`, and sends the token
 only there, over HTTPS. A site on any other host (a custom domain, or
 anything that only looks like Teamwork's, such as

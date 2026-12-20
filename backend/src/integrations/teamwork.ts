@@ -385,13 +385,28 @@ export async function resyncConnectionWebhooks(
         );
         // Kept, or none made: nothing to save.
         if (!config.webhook || config.webhook.keyHash === destination.config.webhook?.keyHash) continue;
-        await store.saveDestination({
-          projectId: destination.projectId,
-          connectionId: conn.id,
-          provider: "teamwork",
-          config,
-          enabled: destination.enabled,
-        });
+        const kept = new Set(destination.config.webhook?.ids);
+        const made = config.webhook.ids.filter((id) => !kept.has(id));
+        // Saved by someone else while Teamwork was asked (the card, just
+        // after the reconnect): theirs stands, and these webhooks go.
+        const now = (await store.listDestinationsByConnection(conn.id)).find((d) => d.id === destination.id);
+        if (!now || JSON.stringify(now.config) !== JSON.stringify(destination.config) || now.enabled !== destination.enabled) {
+          await removeWebhooks(settings, conn, made);
+          continue;
+        }
+        try {
+          await store.saveDestination({
+            projectId: destination.projectId,
+            connectionId: conn.id,
+            provider: "teamwork",
+            config,
+            enabled: destination.enabled,
+          });
+        } catch (err) {
+          // Webhooks just made, that nothing stored names, would never be removed.
+          await removeWebhooks(settings, conn, made);
+          throw err;
+        }
         if (obsolete) await removeWebhooks(settings, obsolete.conn, obsolete.webhookIds);
       } catch (err) {
         console.error(`[integrations] could not check the Teamwork webhooks of destination ${destination.id}:`, errorText(err));

@@ -190,7 +190,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && attach) {
     const task = tasks.find((t) => t.id === Number(attach[1]));
     if (!task) return send(res, 404, { MESSAGE: "Task not found" });
-    const refs = ((json.task as { pendingFileAttachments?: string[] } | undefined)?.pendingFileAttachments ?? []);
+    // A comma-separated string, as Teamwork's v1 takes lists.
+    const listed = (json.task as { pendingFileAttachments?: unknown } | undefined)?.pendingFileAttachments;
+    if (listed !== undefined && typeof listed !== "string") return send(res, 400, { MESSAGE: "pendingFileAttachments must be a string" });
+    const refs = (listed ?? "").split(",").filter(Boolean);
     const ids: string[] = [];
     for (const ref of refs) {
       const slot = pending.get(ref);

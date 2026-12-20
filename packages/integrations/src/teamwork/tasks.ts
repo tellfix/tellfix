@@ -83,7 +83,8 @@ async function attachImage(options: TeamworkTasksOptions, taskId: string, ticket
       ...via(options),
       method: "POST",
       path: `/tasks/${seg(taskId)}/files.json`,
-      json: { task: { pendingFileAttachments: [ref], pendingFileAttachmentsCategoryIds: "0", updateFiles: true, removeOtherFiles: false } },
+      // v1 takes its lists as comma-separated strings, the refs' as the categories'.
+      json: { task: { pendingFileAttachments: ref, pendingFileAttachmentsCategoryIds: "0", updateFiles: true, removeOtherFiles: false } },
     });
     if (res.status !== 200 && res.status !== 201) {
       console.error(`[integrations] Teamwork would not attach ${file.name}: ${teamworkErrorMessage(res.status, res.body)}`);

@@ -8,7 +8,7 @@ import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { pushStatus } from "../src/integrations/status-sync.ts";
-import { newWebhookKey, teamworkGrant, teamworkWebhookToken, webhookKeyHash } from "../src/integrations/teamwork.ts";
+import { newWebhookKey, resyncConnectionWebhooks, teamworkGrant, teamworkWebhookToken, webhookKeyHash } from "../src/integrations/teamwork.ts";
 import { teamworkSync } from "../src/integrations/teamwork-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
@@ -174,6 +174,34 @@ describe("connecting Teamwork", () => {
       const [dest] = await stored.destinations();
       expect(dest?.provider === "teamwork" && dest.config.webhook?.ids).toEqual([...tw.hooks.keys()]);
     });
+  });
+
+  it("leaves a destination saved while the reconnect's check ran as it was saved, and removes the webhooks the check made", async () => {
+    const tw = fakeTeamwork();
+    const { me, project, headers } = await setup();
+    const conn = await makeTeamworkConnection(me.id);
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(200);
+    const [kept, lost] = [...tw.hooks.keys()];
+    tw.hooks.delete(lost!);
+    const [saved] = await stored.destinations();
+    if (saved?.provider !== "teamwork") throw new Error("no destination");
+    // The check read the destination before the card saved it with Features.
+    const before = { ...saved, config: { ...saved.config, tasklist: { id: TW_LISTS.features, name: "Feature requests" } } };
+    const integrations = getStore().integrations;
+    let reads = 0;
+    const racing = new Proxy(integrations, {
+      get(target, prop) {
+        if (prop === "listDestinationsByConnection") {
+          return async (id: string) => (reads++ === 0 ? [before] : integrations.listDestinationsByConnection(id));
+        }
+        const value: unknown = Reflect.get(target, prop);
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    await resyncConnectionWebhooks(settings(), racing, testEnv.PUBLIC_API_URL!, conn);
+    const [after] = await stored.destinations();
+    expect(after?.config).toEqual(saved.config);
+    expect([...tw.hooks.keys()]).toEqual([kept]);
   });
 
   it("makes webhooks on reconnect for a syncing destination saved while Teamwork wouldn't add them", async () => {

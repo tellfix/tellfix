@@ -68,7 +68,7 @@ describe("teamworkTasks", () => {
     expect(fetch.calls[3]).toMatchObject({
       method: "POST",
       url: `${apiBase}/tasks/501/files.json`,
-      body: { task: { pendingFileAttachments: ["tf_abc"], pendingFileAttachmentsCategoryIds: "0", updateFiles: true, removeOtherFiles: false } },
+      body: { task: { pendingFileAttachments: "tf_abc", pendingFileAttachmentsCategoryIds: "0", updateFiles: true, removeOtherFiles: false } },
     });
   });
 

@@ -197,7 +197,10 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
     const files = /^\/tasks\/(\d+)\/files\.json$/.exec(p);
     if (method === "POST" && files) {
       if (!tasks.has(files[1]!)) return { status: 404, body: { MESSAGE: "Task not found" } };
-      const refs = ((body?.task as { pendingFileAttachments?: string[] } | undefined)?.pendingFileAttachments ?? []);
+      // A comma-separated string, as Teamwork's v1 takes lists.
+      const listed = (body?.task as { pendingFileAttachments?: unknown } | undefined)?.pendingFileAttachments;
+      if (listed !== undefined && typeof listed !== "string") return { status: 400, body: { MESSAGE: "pendingFileAttachments must be a string" } };
+      const refs = (listed ?? "").split(",").filter(Boolean);
       for (const ref of refs) {
         const up = uploads.get(ref);
         if (!up || up.bytes === undefined) return { status: 400, body: { MESSAGE: `Pending file ${ref} not found` } };
