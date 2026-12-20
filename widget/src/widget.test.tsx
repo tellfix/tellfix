@@ -1989,8 +1989,13 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     // Sending clears the saved draft
     await act(async () => {
       findButton("Send")?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    const deadline = Date.now() + 3_000;
+    while (!shadow()?.textContent?.includes("Thanks! Feedback sent.") && Date.now() < deadline) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
     expect(shadow()?.textContent).toContain("Thanks! Feedback sent.");
     expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
 
