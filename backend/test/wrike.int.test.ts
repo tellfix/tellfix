@@ -285,7 +285,7 @@ describe("Wrike pickers", () => {
     expect(await get(`wrike-spaces/${WR_SPACE}/folders`)).toEqual([
       { id: WR_FOLDERS.bugs, name: "Bugs", project: false },
       { id: WR_FOLDERS.web, name: "Web", project: false },
-      { id: WR_FOLDERS.ideas, name: "Web / Ideas", project: false },
+      { id: WR_FOLDERS.ideas, name: "Web / Ideas", project: false, parentId: WR_FOLDERS.web },
       { id: WR_FOLDERS.roadmap, name: "Roadmap", project: true },
     ]);
   });
@@ -463,6 +463,44 @@ describe("saving a Wrike destination", () => {
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("active");
   });
 
+  it("puts one webhook on a feature folder's outer folder, as Wrike's are recursive, and still syncs the inner one's tasks", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    const res = await put(headers, project.id, conn.id, { ...input, folderId: WR_FOLDERS.web });
+    expect(res.status).toBe(200);
+    expect([...wr.hooks.values()].map((h) => h.folder)).toEqual([WR_FOLDERS.web]);
+    const saved = (await res.json()) as { config: { webhook?: { hooks: { folderId: string }[] } } };
+    expect(saved.config.webhook?.hooks.map((h) => h.folderId)).toEqual([WR_FOLDERS.web]);
+    // Saving again keeps it.
+    const [first] = [...wr.hooks.keys()];
+    await put(headers, project.id, conn.id, { ...input, folderId: WR_FOLDERS.web });
+    expect([...wr.hooks.keys()]).toEqual([first]);
+
+    // A feature request lands in Web / Ideas; completing it there resolves the report.
+    const issue = await makeIssue(project.id, { screenshotKey: null, kind: "feature" });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const task = wr.tasks.get(delivery!.externalId!)!;
+    expect(task.folder).toBe(WR_FOLDERS.ideas);
+    task.customStatusId = WR_STATUS.completed;
+    const hook = wr.hooks.get(first!)!;
+    expect((await sendWrikeEvents(hook, [statusEvent(task, hook, WR_STATUS.new)])).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+  });
+
+  it("makes all of a destination's webhooks or none: one Wrike won't add removes the ones just made", async () => {
+    const wr = fakeWrike();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    wr.failHookFolders.add(WR_FOLDERS.ideas);
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
+    expect(wr.handshakes).toHaveLength(1);
+    expect(wr.hooks.size).toBe(0);
+  });
+
   it("still saves when Wrike won't add the webhook, without one", async () => {
     fakeWrike({ failWebhooks: true });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -594,6 +632,18 @@ describe("delivering to Wrike", () => {
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
     expect(failed?.status).toBe("failed");
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+  });
+
+  it("marks an expired connection whose host this server no longer takes, without refreshing there", async () => {
+    const wr = fakeWrike();
+    const { me, project } = await setup();
+    // Connected through another Wrike (WRIKE_URL changed since).
+    const conn = await makeWrikeConnection(me.id, { expiresAt: Date.now() - 1000, host: "localhost:8808" });
+    await makeWrikeDestination(project.id, conn);
+    const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
+    expect(failed?.status).toBe("failed");
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
+    expect(wr.refreshes()).toEqual([]);
   });
 
   it("sends a test report through the saved destination and links its task", async () => {

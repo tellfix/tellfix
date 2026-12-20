@@ -11,7 +11,6 @@ import {
   wrikeFeatureFolder,
   wrikeFolderLabel,
   wrikeInstallResult,
-  wrikeWebhooksComplete,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useInstallCard } from "../lib/use-install-card";
@@ -272,9 +271,8 @@ function TaskSettings({
   const ready = !!(space && folder);
   const draftKey = JSON.stringify([space, folder, featureFolder, syncStatus]);
   const loadError = spaces.error ?? folders.error;
-  // Saved to sync, but Wrike wouldn't add a webhook on every folder it files
-  // into: tasks there don't tell Tellfix when they change.
-  const webhookMissing = !!destination && syncsStatus(saved) && !wrikeWebhooksComplete(saved);
+  // Saved to sync, but Wrike wouldn't add the webhooks that say when a task changes.
+  const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
 
   function save() {
     if (!ready) return;

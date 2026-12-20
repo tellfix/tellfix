@@ -679,7 +679,8 @@ report moves its task to its own workflow's standard Completed status (the
 legacy `status=Completed` when the workflow can't be found), and reopening it
 moves the task to the workflow's standard Active status. For the way back,
 saving the destination adds a webhook (`events=[TaskStatusChanged]`,
-`recursive`) to each folder it files into, all at one address,
+`recursive`) to each folder it files into (only the outer one when one is
+inside the other, as a recursive webhook covers both), all at one address,
 `<PUBLIC_API_URL>/webhooks/wrike/<connection id>/<project id>/<key>`, with a
 secret: HMAC-SHA256 of the address's parts keyed with
 `INTEGRATIONS_ENCRYPTION_KEY`. Wrike checks the secret with a handshake while
@@ -693,7 +694,7 @@ bounced back. A paused destination still syncs, and a task completed in
 Wrike sends the reporter the resolution email, once, as a dashboard Resolve
 does. Wrike only delivers to ports 80 and 443, so `PUBLIC_API_URL` must be
 reachable from Wrike there; without that the destination still saves, without
-webhooks, and the card says sync back from Wrike isn't working yet. Wrike
+webhooks (they are all made or none are), and the card says sync back from Wrike isn't working yet. Wrike
 suspends a webhook after three failed deliveries (or one 4xx answer other
 than 408 and 429); saving the destination again, or connecting Wrike again,
 turns it back on, or makes a new one if Wrike deleted it. Changing folders, turning sync

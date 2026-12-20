@@ -41,7 +41,7 @@ describe("wrike catalog", () => {
     });
     expect(await wrike({ token: "t", apiBase, fetch }).folders("SP1")).toEqual([
       { id: "F1", name: "Web", project: false },
-      { id: "F2", name: "Web / Bugs", project: false },
+      { id: "F2", name: "Web / Bugs", project: false, parentId: "F1" },
       { id: "P1", name: "Launch", project: true },
     ]);
     expect(fetch.calls[0]!.url).toBe(`${apiBase}/spaces/SP1/folders`);
@@ -56,8 +56,12 @@ describe("wrike catalog", () => {
           { id: "F9", title: "Loose", scope: "WsFolder" },
         ],
         "SP1",
-      ).map((f) => f.name),
-    ).toEqual(["Web", "Web / Bugs", "Loose"]);
+      ),
+    ).toEqual([
+      { id: "F1", name: "Web", project: false },
+      { id: "F2", name: "Web / Bugs", project: false, parentId: "F1" },
+      { id: "F9", name: "Loose", project: false },
+    ]);
   });
 
   it("reads the account's and the space's workflows, once each", async () => {

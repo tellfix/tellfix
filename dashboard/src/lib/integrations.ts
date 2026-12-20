@@ -24,7 +24,6 @@ import type {
   SlackChannelRef,
   WebhookDestinationConfig,
   WebhookEventType,
-  WrikeDestinationConfig,
 } from "@tellfix/shared";
 
 import { ApiError } from "./api";
@@ -386,17 +385,6 @@ export const WRIKE_INSTALL_NOTICE: Record<WrikeInstallResult, { text: string; er
 /** The folder or project feature requests go to unless someone picks: one
  *  named for them, as Asana's sections are. */
 export const wrikeFeatureFolder = asanaFeatureSection;
-
-/** Whether a saved Wrike destination has a webhook on every folder it files
- *  into (bugs', and feature requests' when they go elsewhere). */
-export function wrikeWebhooksComplete(
-  config: Pick<WrikeDestinationConfig, "folder" | "featureFolder" | "webhook"> | undefined,
-): boolean {
-  if (!config) return false;
-  const folders = new Set([config.folder.id, ...(config.featureFolder ? [config.featureFolder.id] : [])]);
-  const hooked = new Set(config.webhook?.hooks.map((h) => h.folderId));
-  return [...folders].every((f) => hooked.has(f));
-}
 
 /** A folder as the pickers show it: its path, and whether it is a project. */
 export function wrikeFolderLabel(folder: { name: string; project: boolean }): string {

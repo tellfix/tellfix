@@ -13,7 +13,7 @@ import {
   type WrikeIdentity,
   type WrikeTasksOptions,
 } from "@tellfix/integrations";
-import type { DestinationInputs, WrikeDestinationConfig, WrikeWebhookRef } from "@tellfix/shared";
+import type { DestinationInputs, WrikeDestinationConfig, WrikeFolderRef, WrikeWebhookRef } from "@tellfix/shared";
 
 import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
@@ -141,9 +141,13 @@ export async function wrikeGrant(
       // A grant is refreshed at its own data centre's host, which is kept
       // beside the pair and never changes: read it off the connection.
       const { host } = await openStoredTokens<StoredWrikeTokens>(settings.encryptionKey, conn);
+      const at = host ?? (settings.url ? new URL(settings.url).host : WRIKE_DEFAULT_HOST);
+      // Never a refresh token, or our client secret, to a host this server
+      // doesn't take (WRIKE_URL changed since): only connecting again helps.
+      if (!hostAllowed(settings, at)) throw foreignHost();
       try {
         // The host it names again is the one it was refreshed at: the stored one stays.
-        const tokens = await app.refresh(refreshToken, host ?? (settings.url ? new URL(settings.url).host : WRIKE_DEFAULT_HOST));
+        const tokens = await app.refresh(refreshToken, at);
         return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt };
       } catch (err) {
         if (err instanceof OAuth2Error && err.rejected) throw new WrikeApiError(401, { errorDescription: err.message });
@@ -157,9 +161,22 @@ export async function wrikeGrant(
   } catch {
     // Connected through another Wrike (WRIKE_URL changed): only connecting
     // again gets a grant this server will use.
-    throw new WrikeApiError(401, { errorDescription: "the connection's Wrike host isn't this server's" });
+    throw foreignHost();
   }
   return { token: access.token, apiBase, credentials: access.credentials };
+}
+
+function hostAllowed(settings: WrikeSettings, host: string): boolean {
+  try {
+    wrikeApiBase(host, settings.url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function foreignHost(): WrikeApiError {
+  return new WrikeApiError(401, { errorDescription: "the connection's Wrike host isn't this server's" });
 }
 
 export function wrikeCatalogFor(grant: WrikeGrant): WrikeCatalog {
@@ -209,9 +226,10 @@ export function tasksOptions(config: WrikeDestinationConfig, grant: WrikeGrant):
   };
 }
 
-/** As other tools', with the grant it used: adding the webhooks needs it next. */
+/** As other tools', with the grant it used and the space's folders: adding
+ *  the webhooks needs them next. */
 export type PreparedWrikeDestination =
-  | { ok: true; config: WrikeDestinationConfig; grant: WrikeGrant }
+  | { ok: true; config: WrikeDestinationConfig; grant: WrikeGrant; folders: WrikeFolderRef[] }
   | Extract<PreparedDestination<WrikeDestinationConfig>, { ok: false }>;
 
 /** Why a token couldn't be had, as `prepareWrikeDestination` answers. A
@@ -270,6 +288,7 @@ export async function prepareWrikeDestination(
     return {
       ok: true,
       grant,
+      folders,
       config: {
         space,
         folder: { id: folder.id, name: folder.name },
@@ -293,21 +312,45 @@ export function destinationFolders(config: Pick<WrikeDestinationConfig, "folder"
 }
 
 /**
+ * The folders a destination's webhooks go on: each it files into, except one
+ * inside another of them (by the space's tree, `folders`). A webhook is
+ * recursive, so the outer one already tells Tellfix about the inner one's
+ * tasks, and a second would deliver each change twice. Without the tree,
+ * every folder.
+ */
+export function webhookFolders(config: Pick<WrikeDestinationConfig, "folder" | "featureFolder">, folders: readonly WrikeFolderRef[] | null): string[] {
+  const own = destinationFolders(config);
+  if (!folders || own.length < 2) return own;
+  const parentOf = new Map(folders.map((f) => [f.id, f.parentId]));
+  const inside = (id: string) => {
+    const seen = new Set<string>();
+    for (let up = parentOf.get(id); up && !seen.has(up); up = parentOf.get(up)) {
+      if (own.includes(up)) return true;
+      seen.add(up);
+    }
+    return false;
+  };
+  return own.filter((id) => !inside(id));
+}
+
+/**
  * The webhooks a destination about to be saved needs, given what it
  * replaces (`previous`, the project's Wrike destination and its connection,
  * if any): with sync on, the previous ones when they are the same
  * connection's, on the same folders, and Wrike still has them (a suspended
- * one is turned back on); else new ones at a new address, one per folder.
- * With sync off, none. Returns the config to save and the webhooks to
- * remove once it is saved (the previous ones, when they aren't kept). A
- * webhook Wrike won't make (an address it can't reach, a failed handshake,
- * a user who can't) is logged and left out, so the destination still saves;
- * saving again tries again.
+ * one is turned back on); else new ones at a new address, one per folder
+ * (`webhookFolders`: none inside another; `folders` is the space's tree,
+ * read here when not given). With sync off, none. Returns the config to save
+ * and the webhooks to remove once it is saved (the previous ones, when they
+ * aren't kept). New webhooks are all made or none are: when Wrike won't make
+ * one (an address it can't reach, a failed handshake, a user who can't), it
+ * is logged, the ones just made are removed, and the destination saves
+ * without webhooks, which its card warns about; saving again tries again.
  */
 export async function syncWebhook(
   settings: WrikeSettings,
   publicUrl: string,
-  target: { projectId: string; conn: ConnectionRecord; config: WrikeDestinationConfig; grant: WrikeGrant },
+  target: { projectId: string; conn: ConnectionRecord; config: WrikeDestinationConfig; grant: WrikeGrant; folders?: WrikeFolderRef[] },
   previous: { destination: WrikeDestination; connection: ConnectionRecord } | null,
 ): Promise<{ config: WrikeDestinationConfig; obsolete: { conn: ConnectionRecord; webhookIds: string[] } | null }> {
   const { projectId, conn, grant } = target;
@@ -316,7 +359,14 @@ export async function syncWebhook(
   const before = previous?.destination.config.webhook;
   const syncing = config.syncStatus !== false;
   const catalog = wrikeCatalogFor(grant);
-  const folders = destinationFolders(config);
+  let tree = target.folders ?? null;
+  if (!tree && syncing && destinationFolders(config).length > 1) {
+    tree = await catalog.folders(config.space.id).catch((err: unknown) => {
+      console.error(`[integrations] could not read Wrike space ${config.space.id}'s folders:`, errorText(err));
+      return null;
+    });
+  }
+  const folders = webhookFolders(config, tree);
   const sameFolders =
     before !== undefined &&
     before.hooks.length === folders.length &&
@@ -328,15 +378,27 @@ export async function syncWebhook(
     const url = wrikeWebhookUrl(publicUrl, conn.id, projectId, key);
     const secret = wrikeWebhookSecret(settings, conn.id, projectId, key);
     const hooks: WrikeWebhookRef["hooks"] = [];
+    let complete = true;
     for (const folderId of folders) {
       try {
         const made = await catalog.addWebhook(folderId, url, secret);
         hooks.push({ id: made.id, folderId });
       } catch (err) {
         console.error(`[integrations] Wrike would not add the webhook for folder ${folderId}:`, errorText(err));
+        complete = false;
+        break;
       }
     }
-    if (hooks.length > 0) config.webhook = { hooks, keyHash: webhookKeyHash(key) };
+    if (complete && hooks.length > 0) {
+      config.webhook = { hooks, keyHash: webhookKeyHash(key) };
+    } else {
+      // Not some folders syncing and others silently not: none, and the card says so.
+      for (const hook of hooks) {
+        await catalog.deleteWebhook(hook.id).catch((err: unknown) => {
+          console.error(`[integrations] could not remove Wrike webhook ${hook.id}:`, errorText(err));
+        });
+      }
+    }
   }
   const obsolete = before && previous && before.hooks.length > 0 ? { conn: previous.connection, webhookIds: before.hooks.map((h) => h.id) } : null;
   return { config, obsolete };

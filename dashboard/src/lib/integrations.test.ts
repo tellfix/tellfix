@@ -13,7 +13,6 @@ import {
   wrikeFeatureFolder,
   wrikeFolderLabel,
   wrikeInstallResult,
-  wrikeWebhooksComplete,
   basecampFeatureTodolist,
   basecampInstallResult,
   NOTION_INSTALL_NOTICE,
@@ -900,17 +899,5 @@ describe("Wrike setup", () => {
     expect(wrikeFeatureFolder([{ id: "1", name: "Bugs", project: false }])).toBeUndefined();
     expect(wrikeFolderLabel({ name: "Roadmap", project: true })).toBe("Roadmap (project)");
     expect(wrikeFolderLabel({ name: "Web / Bugs", project: false })).toBe("Web / Bugs");
-  });
-
-  it("says a destination's webhooks are complete only with one on every folder it files into", () => {
-    const folder = { id: "F1", name: "Bugs" };
-    const featureFolder = { id: "F2", name: "Ideas" };
-    expect(wrikeWebhooksComplete(undefined)).toBe(false);
-    expect(wrikeWebhooksComplete({ folder })).toBe(false);
-    expect(wrikeWebhooksComplete({ folder, webhook: { hooks: [{ id: "W1", folderId: "F1" }] } })).toBe(true);
-    expect(wrikeWebhooksComplete({ folder, featureFolder, webhook: { hooks: [{ id: "W1", folderId: "F1" }] } })).toBe(false);
-    expect(
-      wrikeWebhooksComplete({ folder, featureFolder, webhook: { hooks: [{ id: "W1", folderId: "F1" }, { id: "W2", folderId: "F2" }] } }),
-    ).toBe(true);
   });
 });

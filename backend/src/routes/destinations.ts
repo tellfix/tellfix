@@ -772,7 +772,7 @@ export const destinationsRoute = new Hono<AppEnv>()
       const { config, obsolete } = await syncWrikeWebhook(
         settings,
         publicUrl,
-        { projectId: access.project.id, conn, config: prepared.config, grant: prepared.grant },
+        { projectId: access.project.id, conn, config: prepared.config, grant: prepared.grant, folders: prepared.folders },
         previous ?? null,
       );
       let row;

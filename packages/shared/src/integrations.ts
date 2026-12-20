@@ -575,6 +575,8 @@ export interface WrikeRef {
 export interface WrikeFolderRef extends WrikeRef {
   /** A Wrike project rather than a plain folder. */
   project: boolean;
+  /** The folder or project it is in; absent at the top of the space. */
+  parentId?: string;
 }
 
 /** The webhooks Wrike tells Tellfix about status changes through: one on
