@@ -15,6 +15,7 @@ import type {
   Store,
   SubscriptionRecord,
   TeamMemberProfile,
+  TrialRecord,
   TeamRecord,
   TeamStore,
 } from "../store/types.ts";
@@ -26,6 +27,8 @@ interface SeededFixture {
   projects: ProjectRecord[];
   issues: IssueRecord[];
   subscriptions: Map<string, SubscriptionRecord>;
+  /** By lowercased email. */
+  trials: Map<string, TrialRecord>;
 }
 
 function makeSubscription(userId: string, status: SubscriptionRecord["status"] = "active"): SubscriptionRecord {
@@ -180,7 +183,7 @@ function seedMultiTeamFixture(opts: {
     }
   }
 
-  return { teams, memberships, projects, issues, subscriptions };
+  return { teams, memberships, projects, issues, subscriptions, trials: new Map() };
 }
 
 function buildInstrumentedApp(
@@ -199,6 +202,7 @@ function buildInstrumentedApp(
     teamGet: 0,
     subscriptionFor: 0,
     subscriptionsForUsers: 0,
+    trialsForEmails: 0,
     projectsListForTeams: 0,
     projectsGet: 0,
     issuesGetMany: 0,
@@ -257,6 +261,22 @@ function buildInstrumentedApp(
     }),
     countUsageForUser: vi.fn(async () => 0),
     applySubscriptionEvent: vi.fn(async () => "applied" as const),
+    trialsForEmails: vi.fn(async (emails: readonly string[]) => {
+      counts.trialsForEmails++;
+      return [...new Set(emails.map((e) => e.toLowerCase()))].flatMap((e) => {
+        const trial = fixture.trials.get(e);
+        return trial ? [trial] : [];
+      });
+    }),
+    ensureTrial: vi.fn(async () => {
+      throw new Error("no trial starts in these tests: every user here has a Team");
+    }),
+    claimTrialTranscription: vi.fn(async () => false),
+    releaseTrialTranscription: vi.fn(async () => {}),
+    countProjectsForUser: vi.fn(async () => 0),
+    spendCapFor: vi.fn(async () => null),
+    setSpendCap: vi.fn(async () => {}),
+    claimUsageAlert: vi.fn(async () => false),
   };
 
   const store = {
@@ -309,6 +329,8 @@ function buildInstrumentedApp(
     exemptEmails: opts.exemptEmails ?? [],
     reviewerEmail: opts.reviewerEmail ?? null,
     disabled: false,
+    trialTranscriptionCap: 100,
+    reportUsage: vi.fn(async () => {}),
   };
 
   const deps = {
@@ -365,6 +387,8 @@ describe("batched billing queries & per-request access memoization", () => {
     expect(counts.listForUser).toBe(1);
     expect(counts.ownersForTeams).toBe(1);
     expect(counts.subscriptionsForUsers).toBe(1);
+    // The user's own trial, then every Owner's in one batch.
+    expect(counts.trialsForEmails).toBe(2);
     expect(counts.members).toBe(0);
     // Only the user's own personal subscription check in requireSubscription.
     expect(counts.subscriptionFor).toBe(1);
@@ -514,6 +538,15 @@ describe("batched billing queries & per-request access memoization", () => {
       memberEmail: "invited@acme.test",
       paidTeamIndices: [0],
     });
+    // Their own trial is over, so only the Team can let them in.
+    fixture.trials.set("invited@acme.test", {
+      id: "trial_invited",
+      email: "invited@acme.test",
+      userId: "invited_1",
+      startedAt: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000),
+      endsAt: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000),
+      transcriptionsUsed: 0,
+    });
     const { app } = buildInstrumentedApp(fixture, {
       token: { sub: "invited_1", email: "invited@acme.test" },
     });
@@ -560,8 +593,10 @@ describe("batched billing queries & per-request access memoization", () => {
     });
     expect((await projectsBench.app.request("/api/projects")).status).toBe(200);
     const projectsQueries = Object.values(projectsBench.counts).reduce((a, b) => a + b, 0);
-    // subscriptionFor + listForUser + ownersForTeams + subscriptionsForUsers + projects.listForTeams
-    expect(projectsQueries).toBe(5);
+    // subscriptionFor + their own trial + listForUser + ownersForTeams +
+    // subscriptionsForUsers + the Owners' trials + projects.listForTeams
+    expect(projectsQueries).toBe(7);
+    expect(projectsBench.counts.trialsForEmails).toBe(2);
 
     // Before, PATCH /api/issues with 50 issues made 4 calls in the paywall and
     // 6 per issue in the route: 304.
@@ -575,7 +610,9 @@ describe("batched billing queries & per-request access memoization", () => {
     });
     expect(patchRes.status).toBe(200);
     const patchQueries = Object.values(patchBench.counts).reduce((a, b) => a + b, 0);
-    // subscriptionFor + listForUser + ownersForTeams + subscriptionsForUsers + issues.getMany + projects.get + membership + team.get
-    expect(patchQueries).toBe(8);
+    // subscriptionFor + their own trial + listForUser + ownersForTeams +
+    // subscriptionsForUsers + the Owners' trials + issues.getMany +
+    // projects.get + membership + team.get
+    expect(patchQueries).toBe(10);
   });
 });

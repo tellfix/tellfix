@@ -31,6 +31,8 @@ vi.mock("../lib/logout", () => ({
 vi.mock("../lib/api", () => ({
   api: {
     listProjects: () => listProjectsMock(),
+    // ProjectLayout's trial card: never answers here.
+    getBillingState: () => new Promise(() => {}),
     listIssues: () => listIssuesMock(),
     listIssuesPage: async () => {
       const issues = await listIssuesMock();

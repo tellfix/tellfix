@@ -313,6 +313,30 @@ export default defineSchema({
     .index("by_user", ["userId"])
     .index("by_dodo_id", ["dodoSubscriptionId"]),
 
+  // One per email address (lowercased), so signing up again with the same
+  // address doesn't start a second trial. `userId` is who started it.
+  trials: defineTable({
+    id: v.string(),
+    email: v.string(),
+    userId: nullable(v.string()),
+    startedAt: v.number(),
+    endsAt: v.number(),
+    transcriptionsUsed: v.number(),
+  }).index("by_email", ["email"]),
+
+  billingSettings: defineTable({
+    userId: v.string(),
+    spendCapCents: nullable(v.number()),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
+  usageAlerts: defineTable({
+    userId: v.string(),
+    periodStart: v.number(),
+    threshold: v.number(),
+    sentAt: v.number(),
+  }).index("by_user_period_threshold", ["userId", "periodStart", "threshold"]),
+
   webhookEvents: defineTable({
     id: v.string(),
     type: v.string(),
