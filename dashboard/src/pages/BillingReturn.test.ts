@@ -64,12 +64,20 @@ function hasProjectsLink(host: HTMLElement): boolean {
   );
 }
 
+function hasWordmarkLink(host: HTMLElement): boolean {
+  return Array.from(host.querySelectorAll("header a")).some(
+    (a) => a.textContent?.trim() === "tellfix" && a.getAttribute("href") === "/",
+  );
+}
+
 describe("BillingReturn page", () => {
   it("renders waiting phase inside BillingShell with role=status, email, and Log out", async () => {
     getBillingStateMock.mockImplementation(() => new Promise(() => {}));
     const host = await renderReturn();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(host.querySelector("header")?.textContent).toContain("tellfix");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const status = host.querySelector('[role="status"]');
     expect(status?.textContent).toContain("Confirming your payment");
@@ -94,6 +102,7 @@ describe("BillingReturn page", () => {
     const host = await renderReturn();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("You’re in. Taking you to your projects…");
@@ -116,6 +125,7 @@ describe("BillingReturn page", () => {
     const host = await renderReturn();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     expect(host.textContent).toContain("Payment received, still activating");
 
@@ -149,6 +159,7 @@ describe("BillingReturn page", () => {
     const host = await renderReturn("/billing/return?status=failed");
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     expect(host.textContent).toContain("Payment didn’t go through");
     expect(getBillingStateMock).not.toHaveBeenCalled();

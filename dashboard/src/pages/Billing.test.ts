@@ -71,6 +71,12 @@ function hasProjectsLink(host: HTMLElement): boolean {
   );
 }
 
+function hasWordmarkLink(host: HTMLElement): boolean {
+  return Array.from(host.querySelectorAll("header a")).some(
+    (a) => a.textContent?.trim() === "tellfix" && a.getAttribute("href") === "/",
+  );
+}
+
 describe("Billing page", () => {
   it("shows single-plan pitch copy for new subscribers without unbilled overage pricing", async () => {
     getBillingStateMock.mockResolvedValue({
@@ -82,6 +88,8 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(host.querySelector("header")?.textContent).toContain("tellfix");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -106,6 +114,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Loading");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -122,6 +131,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Network down");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -144,6 +154,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Taking you to checkout for Pro");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     expect(findLogOutButton(host)).toBeDefined();
   });
@@ -168,6 +179,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -216,6 +228,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     expect(findLogOutButton(host)).toBeDefined();
   });
@@ -225,6 +238,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Complimentary access");
@@ -251,6 +265,7 @@ describe("Billing page", () => {
 
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(host.textContent).toContain("Log out");
     expect(host.textContent).toContain("Pro · Monthly");
@@ -312,6 +327,7 @@ describe("Billing page", () => {
 
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Covered by your team");
