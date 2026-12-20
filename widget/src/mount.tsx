@@ -121,7 +121,7 @@ export function mount(
   const root = createRoot(anchor);
   root.render(
     <TellfixProvider tellfix={tellfix}>
-      <LoaderHandoffContext.Provider value={handoff}>
+      <LoaderHandoffContext value={handoff}>
         <TellfixWidget
           trigger={trigger}
           position={position}
@@ -137,7 +137,7 @@ export function mount(
           caption={caption}
           emailCapture={emailCapture}
         />
-      </LoaderHandoffContext.Provider>
+      </LoaderHandoffContext>
     </TellfixProvider>,
   );
 

@@ -32,17 +32,27 @@ Always required: `AUTH_SECRET` (`openssl rand -base64 32`), `PUBLIC_API_URL`
 (where the backend is reachable), `AUTH_URL` (`<PUBLIC_API_URL>/api/auth`) and
 `DASHBOARD_ORIGIN`. Everything else is in `backend/src/env.ts`.
 
-There is no paywall unless Dodo Payments is set up: `DODO_API_KEY` and all
-four `DODO_PRODUCT_*`. Until then nobody could pay, so nobody is asked to
+There is no paywall unless Dodo Payments is set up: `DODO_API_KEY` and the
+six tier products (`DODO_PRODUCT_STARTER_*`, `DODO_PRODUCT_TEAM_*`,
+`DODO_PRODUCT_AGENCY_*`, each `_MONTHLY` and `_ANNUAL`). Until then nobody could pay, so nobody is asked to
 (the server logs a warning at startup) and the dashboard shows no billing
 page. `BILLING_DISABLED=true` turns the paywall off on an install that has
 them; the billing page stays, so checkout can still be tried. The rest of
 billing: `DODO_ENVIRONMENT` (`test_mode` unless `live_mode`; a key works only
 against its own environment), `DODO_WEBHOOK_SECRET` (without it every payment
-event is refused), the four product ids `DODO_PRODUCT_PRO_MONTHLY`,
-`DODO_PRODUCT_PRO_ANNUAL`, `DODO_PRODUCT_BUSINESS_MONTHLY` and
-`DODO_PRODUCT_BUSINESS_ANNUAL`, and `BILLING_EXEMPT_EMAILS` (comma-separated
-accounts let past the paywall without a subscription).
+event is refused), the tier product ids `DODO_PRODUCT_STARTER_MONTHLY`,
+`DODO_PRODUCT_STARTER_ANNUAL`, `DODO_PRODUCT_TEAM_MONTHLY`,
+`DODO_PRODUCT_TEAM_ANNUAL`, `DODO_PRODUCT_AGENCY_MONTHLY` and
+`DODO_PRODUCT_AGENCY_ANNUAL`, the optional product ids of plans no longer sold
+(`DODO_PRODUCT_PRO_MONTHLY` and `DODO_PRODUCT_PRO_ANNUAL` for the Founding plan,
+`DODO_PRODUCT_BUSINESS_MONTHLY` and `DODO_PRODUCT_BUSINESS_ANNUAL`), which only
+let their subscriptions' webhooks be read, and `BILLING_EXEMPT_EMAILS` (comma-separated
+accounts let past the paywall without a subscription). The backend sends each
+report counted toward a Starter, Team or Agency plan to Dodo as a
+`tellfix.report` usage event; a meter on each of those products turns the ones
+past its free threshold into overage, and an Owner's spend cap stops the events
+once it is reached. The Founding and Business plans have no overage: nothing is
+sent for them.
 
 | Option | Needs |
 |---|---|
@@ -1104,6 +1114,10 @@ at Tellfix's own pages, which don't cover your copy. Set it to the base URL of
 your own (the dashboard links `<VITE_LEGAL_URL>/terms` and `/privacy`), or to
 nothing (`VITE_LEGAL_URL=`) to hide the line. The Docker build hides it unless
 you set it.
+
+Set `VITE_SUPPORT_URL` to your help page to show support links in the dashboard.
+Docker hides them by default. For a build outside Docker, set `VITE_SUPPORT_URL=`
+to hide the links to Tellfix support.
 
 The dashboard sends no analytics unless it is built with `VITE_POSTHOG_KEY`
 (a PostHog project key; `VITE_POSTHOG_HOST` picks the region or your own

@@ -87,7 +87,12 @@ export function createClient(io: Io, session: Session): Client {
       );
     }
     if (res.status === 402) {
-      throw new CliError("This account needs a plan before the API answers", undefined, "Pick one in the dashboard.");
+      const billingUrl = `${url.replace(/\/+$/, "")}/billing`;
+      throw new CliError(
+        "This account needs a plan before the API answers",
+        undefined,
+        `Pick one in the dashboard at ${billingUrl}.`,
+      );
     }
     throw new CliError(errorText(res.text, res.status));
   }
