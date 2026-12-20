@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { FormField } from "./ui/form-field";
 import { api, isAuthRedirect } from "../lib/api";
 import { sentryOrgFrom } from "../lib/sentry";
 
@@ -39,35 +40,37 @@ export function SentryOrgEditor({
   }
 
   return (
-    <div>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-        className="flex items-center gap-2"
-      >
-        <input
-          value={input}
-          onChange={(e) => {
-            setInput(e.target.value);
-            setError(null);
-          }}
-          aria-label="Sentry organization"
-          placeholder="acme"
-          disabled={saving}
-          className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring disabled:opacity-50 sm:w-56 sm:flex-none"
-        />
-        <span className="hidden text-sm text-muted sm:inline">.sentry.io</span>
-        <button
-          type="submit"
-          disabled={saving || unchanged}
-          className="ml-auto flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
-        >
-          Save
-        </button>
-      </form>
-      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
-    </div>
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <FormField label="Sentry organization" hideLabel error={error} errorClassName="mt-2.5 text-xs text-error">
+        {(control) => (
+          <div className="flex items-center gap-2">
+            <input
+              {...control}
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setError(null);
+              }}
+              placeholder="acme"
+              disabled={saving}
+              className="h-8 min-w-0 flex-1 rounded-md border border-interactive px-3 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error disabled:opacity-50 sm:w-56 sm:flex-none"
+            />
+            <span className="hidden text-sm text-muted sm:inline">.sentry.io</span>
+            <button
+              type="submit"
+              disabled={saving || unchanged}
+              className="ml-auto flex h-8 items-center rounded-md border border-default px-3 text-sm text-default enabled:hover:bg-interactive-hover enabled:hover:text-emphasis disabled:opacity-50"
+            >
+              Save
+            </button>
+          </div>
+        )}
+      </FormField>
+    </form>
   );
 }

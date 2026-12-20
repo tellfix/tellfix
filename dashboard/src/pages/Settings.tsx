@@ -15,6 +15,7 @@ import { SentryOrgEditor } from "../components/SentryOrgEditor";
 import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
 import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { api, isAuthRedirect } from "../lib/api";
 import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
@@ -113,42 +114,55 @@ function DangerZone({
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {confirming ? (
-        <form onSubmit={destroy} className="space-y-3">
-          <p className="text-sm text-default">
-            Type <span className="text-emphasis">{project.name}</span> to confirm. All of its reports go with it.
-          </p>
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={project.name}
-            autoFocus
-            disabled={busy}
-          />
-          <div className="flex items-center gap-2">
-            <Button
-              type="submit"
-              variant="outline"
-              size="sm"
-              disabled={busy || name !== project.name}
-              className="text-error hover:text-error"
-            >
-              {busy ? "Deleting…" : "Delete this project"}
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setConfirming(false);
-                setName("");
-                setError(null);
-              }}
-            >
-              Cancel
-            </Button>
-          </div>
-          {error && <p className="text-xs text-error">{error}</p>}
+        <form onSubmit={destroy}>
+          <FormField
+            label={
+              <>
+                Type <span className="text-emphasis">{project.name}</span> to confirm. All of its reports go with it.
+              </>
+            }
+            className="space-y-3"
+            labelClassName="block text-sm text-default"
+            error={error}
+            errorClassName="mt-0 text-xs text-error"
+          >
+            {(control) => (
+              <div className="space-y-3">
+                <Input
+                  {...control}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={project.name}
+                  autoFocus
+                  disabled={busy}
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || name !== project.name}
+                    className="text-error hover:text-error"
+                  >
+                    {busy ? "Deleting…" : "Delete this project"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirming(false);
+                      setName("");
+                      setError(null);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            )}
+          </FormField>
         </form>
       ) : (
         <div className="flex items-center justify-between gap-3">

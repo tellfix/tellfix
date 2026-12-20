@@ -1,0 +1,458 @@
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BackendModule, FeatureDetail, Project } from "@tellfix/shared";
+
+const signInMock = vi.fn();
+
+vi.mock("@hono/auth-js/react", () => ({
+  authConfigManager: { setConfig: vi.fn() },
+  useSession: () => ({
+    status: "authenticated",
+    data: { user: { id: "u1", name: "Ada", email: "ada@example.com" } },
+  }),
+  signIn: (...args: unknown[]) => signInMock(...args),
+}));
+
+import { DomainsEditor } from "../DomainsEditor";
+import { ProjectSwitcher } from "../ProjectSwitcher";
+import { SentryOrgEditor } from "../SentryOrgEditor";
+import { api } from "../../lib/api";
+import { EVERY_MODULE, ModulesContext } from "../../lib/modules";
+import type { ProjectOutletContext } from "../../lib/useProject";
+import { FeaturePage } from "../../pages/Feature";
+import { Features } from "../../pages/Features";
+import { Home } from "../../pages/Home";
+import { Login } from "../../pages/Login";
+import { Settings } from "../../pages/Settings";
+import { Team } from "../../pages/Team";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+const FULL_MODULES: ReadonlySet<BackendModule> = new Set(EVERY_MODULE);
+const EMPTY_MODULES: ReadonlySet<BackendModule> = new Set();
+
+afterEach(() => {
+  act(() => {
+    for (const r of roots.splice(0)) r.unmount();
+  });
+  signInMock.mockReset();
+  vi.restoreAllMocks();
+  document.body.innerHTML = "";
+});
+
+function makeProject(overrides: Partial<Project> = {}): Project {
+  return {
+    id: "p1",
+    name: "Acme Web",
+    key: "pk_acme_123",
+    allowedOrigins: [],
+    allowedApps: [],
+    sentryOrg: undefined,
+    aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
+    team: { id: "t1", name: "Acme Team", role: "owner" },
+    createdAt: "2026-07-01T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function setInputValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+function mountHost() {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  return { host, root };
+}
+
+function labelForControl(host: HTMLElement, control: HTMLElement): HTMLLabelElement | null {
+  if (!control.id) return null;
+  return [...host.querySelectorAll("label")].find((label) => label.htmlFor === control.id) ?? null;
+}
+
+function describedElement(control: HTMLElement): HTMLElement | null {
+  const id = control.getAttribute("aria-describedby");
+  return id ? document.getElementById(id) : null;
+}
+
+describe("dashboard form accessibility", () => {
+  it("labels TeamName and InviteForm inputs and links validation errors in Team.tsx", async () => {
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "listInvites").mockResolvedValue([]);
+    vi.spyOn(api, "renameTeam").mockRejectedValue(new Error("Team name already taken"));
+    vi.spyOn(api, "createInvite").mockRejectedValue(new Error("Invite failed"));
+
+    const project = makeProject();
+    const context: ProjectOutletContext = {
+      project,
+      projects: [project],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/projects/p1/team"]}>
+          <Routes>
+            <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+              <Route path="team" element={<Team />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+
+    const teamNameInput = host.querySelector<HTMLInputElement>('input[maxlength="100"]');
+    expect(teamNameInput).not.toBeNull();
+    expect(labelForControl(host, teamNameInput!)?.textContent).toBe("Team name");
+    expect(teamNameInput?.hasAttribute("aria-invalid")).toBe(false);
+
+    await act(async () => {
+      setInputValue(teamNameInput!, "Renamed Team");
+    });
+    await act(async () => {
+      teamNameInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(teamNameInput?.getAttribute("aria-invalid")).toBe("true");
+    const teamAlert = describedElement(teamNameInput!);
+    expect(teamAlert?.getAttribute("role")).toBe("alert");
+    expect(teamAlert?.textContent).toBe("Team name already taken");
+
+    const inviteInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    expect(inviteInput).not.toBeNull();
+    expect(labelForControl(host, inviteInput!)?.textContent).toBe("Email address");
+
+    await act(async () => {
+      setInputValue(inviteInput!, "new@company.com");
+    });
+    await act(async () => {
+      inviteInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(inviteInput?.getAttribute("aria-invalid")).toBe("true");
+    const inviteAlert = describedElement(inviteInput!);
+    expect(inviteAlert?.getAttribute("role")).toBe("alert");
+    expect(inviteAlert?.textContent).toBe("Invite failed");
+  });
+
+  it("labels Onboarding inputs and links domain validation errors in Home.tsx", async () => {
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <ModulesContext.Provider value={EMPTY_MODULES}>
+          <MemoryRouter initialEntries={["/"]}>
+            <Home />
+          </MemoryRouter>
+        </ModulesContext.Provider>,
+      );
+    });
+    await flush();
+    await flush();
+
+    const inputs = [...host.querySelectorAll<HTMLInputElement>("form input:not([type='checkbox'])")];
+    expect(inputs).toHaveLength(2);
+    const [nameInput, domainInput] = inputs;
+    expect(labelForControl(host, nameInput!)?.textContent).toBe("Project name");
+    expect(labelForControl(host, domainInput!)?.textContent).toBe("App domain (optional)");
+    expect(domainInput?.hasAttribute("aria-invalid")).toBe(false);
+
+    await act(async () => {
+      setInputValue(nameInput!, "My App");
+      setInputValue(domainInput!, "not a valid domain!!");
+    });
+    await act(async () => {
+      domainInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(domainInput?.getAttribute("aria-invalid")).toBe("true");
+    const alert = describedElement(domainInput!);
+    expect(alert?.getAttribute("role")).toBe("alert");
+    expect(alert?.textContent).toContain("Enter a domain");
+  });
+
+  it("labels DangerZone confirmation input and links deletion errors in Settings.tsx", async () => {
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    vi.spyOn(api, "deleteProject").mockRejectedValue(new Error("Delete failed"));
+
+    const project = makeProject();
+    const context: ProjectOutletContext = {
+      project,
+      projects: [project],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <ModulesContext.Provider value={FULL_MODULES}>
+          <MemoryRouter initialEntries={["/projects/p1/settings"]}>
+            <Routes>
+              <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+                <Route path="settings" element={<Settings />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ModulesContext.Provider>,
+      );
+    });
+    await flush();
+
+    const deleteBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete project");
+    expect(deleteBtn).toBeDefined();
+    await act(async () => {
+      deleteBtn?.click();
+    });
+
+    const confirmInput = host.querySelector<HTMLInputElement>(`input[placeholder="${project.name}"]`);
+    expect(confirmInput).not.toBeNull();
+    const label = labelForControl(host, confirmInput!);
+    expect(label?.textContent).toContain(`Type ${project.name} to confirm.`);
+
+    await act(async () => {
+      setInputValue(confirmInput!, project.name);
+    });
+    await act(async () => {
+      confirmInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(confirmInput?.getAttribute("aria-invalid")).toBe("true");
+    const alert = describedElement(confirmInput!);
+    expect(alert?.getAttribute("role")).toBe("alert");
+    expect(alert?.textContent).toBe("Delete failed");
+  });
+
+  it("labels new feature input and links creation errors in Features.tsx", async () => {
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "createFeature").mockRejectedValue(new Error("Could not create feature"));
+
+    const project = makeProject();
+    const context: ProjectOutletContext = {
+      project,
+      projects: [project],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/projects/p1/features"]}>
+          <Routes>
+            <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+              <Route path="features" element={<Features />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+
+    const newFeatureBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New feature"));
+    await act(async () => {
+      newFeatureBtn?.click();
+    });
+
+    const titleInput = host.querySelector<HTMLInputElement>('input[maxlength="200"]');
+    expect(titleInput).not.toBeNull();
+    expect(labelForControl(host, titleInput!)?.textContent).toBe("New feature title");
+
+    await act(async () => {
+      setInputValue(titleInput!, "Export CSV");
+    });
+    await act(async () => {
+      titleInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(titleInput?.getAttribute("aria-invalid")).toBe("true");
+    const alert = describedElement(titleInput!);
+    expect(alert?.getAttribute("role")).toBe("alert");
+    expect(alert?.textContent).toBe("Could not create feature");
+  });
+
+  it("associates Description label with textarea in Feature.tsx", async () => {
+    const detail: FeatureDetail = {
+      id: "f1",
+      projectId: "p1",
+      title: "Dark mode",
+      description: "Add dark theme",
+      status: "planned",
+      requestCount: 1,
+      createdAt: "2026-07-01T00:00:00.000Z",
+      updatedAt: "2026-07-01T00:00:00.000Z",
+      requests: [],
+    };
+    vi.spyOn(api, "getFeature").mockResolvedValue(detail);
+    vi.spyOn(api, "listFeatures").mockResolvedValue([]);
+
+    const project = makeProject();
+    const context: ProjectOutletContext = {
+      project,
+      projects: [project],
+      setProject: vi.fn(),
+      removeProject: vi.fn(),
+      setTeamName: vi.fn(),
+    };
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/projects/p1/features/f1"]}>
+          <Routes>
+            <Route path="/projects/:projectId" element={<Outlet context={context} />}>
+              <Route path="features/:featureId" element={<FeaturePage />} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+
+    const textarea = host.querySelector<HTMLTextAreaElement>("textarea");
+    expect(textarea).not.toBeNull();
+    expect(labelForControl(host, textarea!)?.textContent).toBe("Description");
+  });
+
+  it("labels and links errors in DomainsEditor, SentryOrgEditor, and ProjectSwitcher", async () => {
+    const { host, root } = mountHost();
+    const project = makeProject();
+
+    act(() => {
+      root.render(
+        <div>
+          <DomainsEditor projectId="p1" origins={[]} onChange={vi.fn()} />
+          <SentryOrgEditor projectId="p1" sentryOrg={undefined} onChange={vi.fn()} />
+          <MemoryRouter>
+            <ProjectSwitcher current={project} projects={[project]} onCreated={vi.fn()} />
+          </MemoryRouter>
+        </div>,
+      );
+    });
+
+    // DomainsEditor
+    const domainInput = host.querySelector<HTMLInputElement>('input[placeholder="myapp.com or *.myapp.com"]');
+    expect(domainInput).not.toBeNull();
+    expect(labelForControl(host, domainInput!)?.textContent).toBe("Allowed domain");
+    await act(async () => {
+      setInputValue(domainInput!, "bad domain!!");
+    });
+    await act(async () => {
+      domainInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(domainInput?.getAttribute("aria-invalid")).toBe("true");
+    const domainAlert = describedElement(domainInput!);
+    expect(domainAlert?.getAttribute("role")).toBe("alert");
+
+    // SentryOrgEditor
+    const sentryInput = host.querySelector<HTMLInputElement>('input[placeholder="acme"]');
+    expect(sentryInput).not.toBeNull();
+    expect(labelForControl(host, sentryInput!)?.textContent).toBe("Sentry organization");
+    await act(async () => {
+      setInputValue(sentryInput!, "bad org!!");
+    });
+    await act(async () => {
+      sentryInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(sentryInput?.getAttribute("aria-invalid")).toBe("true");
+    const sentryAlert = describedElement(sentryInput!);
+    expect(sentryAlert?.getAttribute("role")).toBe("alert");
+
+    // ProjectSwitcher
+    const switcherTrigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="listbox"]');
+    await act(async () => {
+      switcherTrigger?.click();
+    });
+    const newProjectBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("New project"));
+    await act(async () => {
+      newProjectBtn?.click();
+    });
+    const psNameInput = host.querySelector<HTMLInputElement>('input[placeholder="Project name"]');
+    const psDomainInputs = host.querySelectorAll<HTMLInputElement>('input[placeholder="myapp.com or *.myapp.com"]');
+    const psDomainInput = psDomainInputs[1];
+    expect(psNameInput).not.toBeNull();
+    expect(psDomainInput).toBeDefined();
+    expect(labelForControl(host, psNameInput!)?.textContent).toBe("Project name");
+    expect(labelForControl(host, psDomainInput!)?.textContent).toContain("Domain (optional)");
+
+    await act(async () => {
+      setInputValue(psNameInput!, "New App");
+      setInputValue(psDomainInput!, "invalid domain!!");
+    });
+    await act(async () => {
+      psDomainInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(psDomainInput?.getAttribute("aria-invalid")).toBe("true");
+    const psAlert = describedElement(psDomainInput!);
+    expect(psAlert?.getAttribute("role")).toBe("alert");
+  });
+
+  it("links email sign-in errors via aria-invalid and aria-describedby in Login.tsx", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ email: "code", google: false }), { status: 200 })),
+    );
+    signInMock.mockResolvedValue({ error: "AccessDenied" });
+
+    const { host, root } = mountHost();
+    act(() => {
+      root.render(
+        <MemoryRouter initialEntries={["/login"]}>
+          <Login />
+        </MemoryRouter>,
+      );
+    });
+    await flush();
+
+    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]');
+    expect(emailInput).not.toBeNull();
+    expect(labelForControl(host, emailInput!)?.textContent).toBe("Email");
+    expect(emailInput?.hasAttribute("aria-invalid")).toBe(false);
+
+    await act(async () => {
+      setInputValue(emailInput!, "blocked@company.com");
+    });
+    await act(async () => {
+      emailInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+
+    expect(emailInput?.getAttribute("aria-invalid")).toBe("true");
+    const alert = describedElement(emailInput!);
+    expect(alert?.getAttribute("role")).toBe("alert");
+    expect(alert?.textContent).toContain("Ask a team admin to invite you");
+  });
+});

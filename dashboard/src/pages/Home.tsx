@@ -5,6 +5,7 @@ import type { Project, ReceivedInvite, Team } from "@tellfix/shared";
 
 import { Wordmark } from "../components/Wordmark";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
@@ -73,37 +74,53 @@ function Onboarding({ teams }: { teams: Team[] }) {
           One per site or app. You'll get the install snippet right after.
         </p>
         <form onSubmit={create} className="mt-8 space-y-3">
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Project name - e.g. Acme Store"
-            autoFocus
-          />
-          <Input
-            value={domain}
-            onChange={(e) => {
-              setDomain(e.target.value);
-              setError(null);
-            }}
-            placeholder="Your app's domain (optional) - e.g. myapp.com or *.myapp.com"
-          />
-          {domain.trim() && (
-            <label className="flex cursor-pointer items-center gap-2 text-sm text-default select-none">
-              <input
-                type="checkbox"
-                checked={allowLocalhost}
-                onChange={(e) => setAllowLocalhost(e.target.checked)}
-                disabled={busy}
-                className="size-4 accent-[var(--bg-brand)]"
+          <FormField label="Project name" hideLabel>
+            {(control) => (
+              <Input
+                {...control}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Project name - e.g. Acme Store"
+                autoFocus
               />
-              Also allow localhost for local testing
-            </label>
-          )}
-          <Button type="submit" className="w-full" disabled={busy || !name.trim()}>
-            {busy ? "Creating…" : "Create project"}
-          </Button>
+            )}
+          </FormField>
+          <FormField
+            label="App domain (optional)"
+            hideLabel
+            error={error}
+            errorClassName="mt-3 text-center text-sm text-error"
+          >
+            {(control) => (
+              <div className="space-y-3">
+                <Input
+                  {...control}
+                  value={domain}
+                  onChange={(e) => {
+                    setDomain(e.target.value);
+                    setError(null);
+                  }}
+                  placeholder="Your app's domain (optional) - e.g. myapp.com or *.myapp.com"
+                />
+                {domain.trim() && (
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-default select-none">
+                    <input
+                      type="checkbox"
+                      checked={allowLocalhost}
+                      onChange={(e) => setAllowLocalhost(e.target.checked)}
+                      disabled={busy}
+                      className="size-4 accent-[var(--bg-brand)]"
+                    />
+                    Also allow localhost for local testing
+                  </label>
+                )}
+                <Button type="submit" className="w-full" disabled={busy || !name.trim()}>
+                  {busy ? "Creating…" : "Create project"}
+                </Button>
+              </div>
+            )}
+          </FormField>
         </form>
-        {error && <p className="mt-3 text-center text-sm text-error">{error}</p>}
         {teams.length > 0 && (
           <ul className="mt-10 space-y-1 text-center text-xs text-muted">
             {teams.map((t) => (

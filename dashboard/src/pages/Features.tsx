@@ -12,6 +12,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
@@ -211,29 +212,40 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {newTitle !== null && (
           <form
-            className="mt-4 flex gap-2"
+            className="mt-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (newTitle.trim()) void start(newTitle.trim());
             }}
           >
-            <Input
-              autoFocus
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="What should it do? e.g. Export invoices to CSV"
-              maxLength={200}
-              disabled={busy}
-            />
-            <Button type="submit" disabled={busy || !newTitle.trim()}>
-              Create
-            </Button>
+            <FormField label="New feature title" hideLabel error={error} errorClassName="mt-4 text-sm text-error">
+              {(control) => (
+                <div className="flex gap-2">
+                  <Input
+                    {...control}
+                    autoFocus
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="What should it do? e.g. Export invoices to CSV"
+                    maxLength={200}
+                    disabled={busy}
+                  />
+                  <Button type="submit" disabled={busy || !newTitle.trim()}>
+                    Create
+                  </Button>
+                </div>
+              )}
+            </FormField>
           </form>
         )}
 
         {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
 
-        {error && <p className="mt-4 text-sm text-error">{error}</p>}
+        {newTitle === null && error && (
+          <p role="alert" className="mt-4 text-sm text-error">
+            {error}
+          </p>
+        )}
 
         {!data && !loadError && <Loading className="mt-6 block" />}
 
