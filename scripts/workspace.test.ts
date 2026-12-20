@@ -432,7 +432,7 @@ describe("steps that can't be taken back", () => {
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
   });
 
-  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+  it("never leaves a lint rule at warn and fails lint on warnings", () => {
     const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
     const all = [
       ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
@@ -440,6 +440,7 @@ describe("steps that can't be taken back", () => {
       ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
     ];
     expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
+    expect((JSON.parse(read("package.json")) as Manifest).scripts?.lint).toMatch(/\s--deny-warnings(\s|$)/);
   });
 });
 
