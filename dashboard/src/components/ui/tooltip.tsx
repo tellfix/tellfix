@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils";
  */
 export function TooltipProvider({ children }: { children: ReactNode }) {
   return (
-    // Nothing in a tooltip is clicked, so it doesn't stay up while the pointer
-    // heads its way: that would hold it open over the next control along.
-    <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={400} disableHoverableContent>
+    // Keep hoverable content enabled (Radix default) so low-vision and pointer
+    // users can move over tooltip text without dismissing it (WCAG 2.2 SC 1.4.13).
+    <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={400}>
       {children}
     </TooltipPrimitive.Provider>
   );
