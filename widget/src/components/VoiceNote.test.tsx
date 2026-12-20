@@ -476,9 +476,9 @@ describe("VoiceNote with a clip handed in", () => {
     const clip = new Blob(["voice"]);
     const render = (hidden: boolean) =>
       root.render(
-        <FormHiddenContext.Provider value={hidden}>
+        <FormHiddenContext value={hidden}>
           <VoiceNote clip={clip} onChange={() => {}} />
-        </FormHiddenContext.Provider>,
+        </FormHiddenContext>,
       );
     try {
       act(() => render(false));

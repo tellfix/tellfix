@@ -7,9 +7,10 @@
 # %LOCALAPPDATA%\tellfix\bin and adds that folder to your PATH. It needs no
 # Node and no administrator. Run it again to update.
 #
-#   $env:TELLFIX_VERSION = "0.3.0"      install that version instead of the newest
-#   $env:TELLFIX_INSTALL_DIR = "<dir>"  install there instead
-#   $env:TELLFIX_REQUIRE_SIGNATURE = "1" install only after cosign checks the signature
+#   $env:TELLFIX_VERSION = "0.3.0"        install that version instead of the newest
+#   $env:TELLFIX_INSTALL_DIR = "<dir>"    install there instead
+#   $env:TELLFIX_REQUIRE_SIGNATURE = "1"  install only after cosign checks the signature
+#   $env:TELLFIX_VERIFY_ATTESTATION = "1" verify GitHub build provenance with gh
 #
 # On macOS or Linux: curl -fsSL https://tellfix.app/install.sh | sh
 
@@ -91,6 +92,26 @@
     $actual = (Get-FileHash -Algorithm SHA256 -Path $download).Hash.ToLowerInvariant()
     if ($actual -ne $expected.ToLowerInvariant()) {
       throw 'tellfix install: the download does not match its checksum, so it was not installed. Try again; if it keeps happening, email hello@tellfix.app'
+    }
+
+    if ($env:TELLFIX_VERIFY_ATTESTATION -eq '1') {
+      $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+      if (-not $gh) {
+        throw 'tellfix install: verifying GitHub build provenance (TELLFIX_VERIFY_ATTESTATION=1) needs the GitHub CLI (gh), and this machine does not have it: https://cli.github.com/'
+      }
+      $prevEap = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        $ghOutput = & $gh.Source attestation verify $download --repo tellfix/tellfix 2>&1 | Out-String
+        $attestExit = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $prevEap
+      }
+      if ($attestExit -ne 0) {
+        [Console]::Error.WriteLine($ghOutput.Trim())
+        throw "tellfix install: gh could not verify the build provenance attestation of tellfix $version (above), so it was not installed. If it keeps happening, email hello@tellfix.app"
+      }
+      Write-Host "Verified the build provenance attestation of tellfix $version with gh."
     }
 
     $exe = Join-Path $tmp 'tellfix.exe'
