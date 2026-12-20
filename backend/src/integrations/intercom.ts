@@ -54,7 +54,7 @@ export function appUrlOf(settings: IntercomSettings): string {
 
 /** Where Intercom sends the browser back after someone installs the app:
  *  the app's redirect URL has to be this. */
-export function intercomRedirectUri(publicUrl: string): string {
+function intercomRedirectUri(publicUrl: string): string {
   return `${publicUrl}/api/integrations/intercom/callback`;
 }
 
@@ -97,7 +97,7 @@ export function conversationsOptions(
   };
 }
 
-export type PreparedIntercomDestination = PreparedDestination<IntercomDestinationConfig>;
+type PreparedIntercomDestination = PreparedDestination<IntercomDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: who the token

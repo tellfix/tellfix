@@ -57,7 +57,7 @@ export function pushStatusEverywhere(
   return Promise.all(SYNCS.filter((s) => s.provider !== except).map((s) => pushStatus(deps, s, before, issue)));
 }
 
-export interface PushStatusBatchOptions {
+interface PushStatusBatchOptions {
   /** The bulk route also needs these deliveries to build its response. */
   deliveriesByIssue?: ReturnType<typeof deliveriesForIssues>;
   /** Skip this provider (for example, the one a pulled change came from). */
