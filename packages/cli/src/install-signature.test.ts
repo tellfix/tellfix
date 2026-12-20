@@ -16,6 +16,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -289,7 +290,9 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     const status = await new Promise<number | null>((resolve) => child.on("close", resolve));
-    return { status, stdout, stderr };
+    // PowerShell 7's ConciseView wraps long exception lines at 80 columns with ANSI codes and "     | " prefixes.
+    const output = stripVTControlCharacters(`${stdout}${stderr}`).replace(/\r?\n\s*\|\s*/g, " ");
+    return { status, stdout, stderr, output };
   }
 
   it("checks the signature with cosign, against the release workflow's identity", async () => {
@@ -306,8 +309,8 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     stubCosign(setup, false);
     const ran = await installPs1(setup);
     expect(ran.status).not.toBe(0);
-    expect(`${ran.stdout}${ran.stderr}`).toContain("none of the expected identities matched");
-    expect(`${ran.stdout}${ran.stderr}`).toContain(`cosign could not verify the signature of tellfix ${VERSION}`);
+    expect(ran.output).toContain("none of the expected identities matched");
+    expect(ran.output).toContain(`cosign could not verify the signature of tellfix ${VERSION}`);
     expect(existsSync(join(setup.bin, "tellfix.exe"))).toBe(false);
   });
 
@@ -319,24 +322,28 @@ describe.skipIf(!pwsh)("install.ps1 signature check", () => {
     );
     const required = await installPs1(setup, { TELLFIX_REQUIRE_SIGNATURE: "1" });
     expect(required.status).not.toBe(0);
-    expect(`${required.stdout}${required.stderr}`).toContain("has no signature to check");
+    expect(required.output).toContain("has no signature to check");
   });
 
-  it("with TELLFIX_VERIFY_ATTESTATION=1, verifies the archive with gh and fails closed on error or missing gh", async () => {
+  it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh is missing", async () => {
     const missing = release({ signed: false });
     const noGh = await installPs1(missing, { TELLFIX_VERIFY_ATTESTATION: "1" });
     expect(noGh.status).not.toBe(0);
-    expect(`${noGh.stdout}${noGh.stderr}`).toContain("needs the GitHub CLI (gh)");
+    expect(noGh.output).toContain("needs the GitHub CLI (gh)");
+    expect(existsSync(join(missing.bin, "tellfix.exe"))).toBe(false);
+  });
 
+  it("with TELLFIX_VERIFY_ATTESTATION=1, refuses to install when gh rejects the attestation", async () => {
     const rejected = release({ signed: false });
     stubGh(rejected, false);
     const bad = await installPs1(rejected, { TELLFIX_VERIFY_ATTESTATION: "1" });
     expect(bad.status).not.toBe(0);
-    expect(`${bad.stdout}${bad.stderr}`).toContain("no attestations found for subject");
-    expect(`${bad.stdout}${bad.stderr}`).toContain(
-      `gh could not verify the build provenance attestation of tellfix ${VERSION}`,
-    );
+    expect(bad.output).toContain("no attestations found for subject");
+    expect(bad.output).toContain(`gh could not verify the build provenance attestation of tellfix ${VERSION}`);
+    expect(existsSync(join(rejected.bin, "tellfix.exe"))).toBe(false);
+  });
 
+  it("with TELLFIX_VERIFY_ATTESTATION=1, verifies the archive with gh against tellfix/tellfix", async () => {
     const valid = release({ signed: false });
     stubGh(valid, true);
     const ok = await installPs1(valid, { TELLFIX_VERIFY_ATTESTATION: "1" });
