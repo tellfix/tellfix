@@ -676,8 +676,8 @@ describe("widget keyboard accessibility and live regions", () => {
       const classes = btn!.className.split(/\s+/);
       expect(btn!.type, `${label} type`).toBe("button");
       expect(classes, `${label} focus-ring`).toContain("focus-ring");
-      const hasMinHeight = classes.includes("min-h-6") || classes.includes("h-6");
-      const hasMinWidth = classes.includes("min-w-6") || classes.includes("w-6");
+      const hasMinHeight = classes.includes("min-h-[24px]") || classes.includes("h-[24px]");
+      const hasMinWidth = classes.includes("min-w-[24px]") || classes.includes("w-[24px]");
       expect(hasMinHeight, `${label} >= 24px height (${btn!.className})`).toBe(true);
       expect(hasMinWidth, `${label} >= 24px width (${btn!.className})`).toBe(true);
     };

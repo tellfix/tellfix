@@ -8,7 +8,7 @@ export function IconButton({ type = "button", className, ...props }: IconButtonP
   return (
     <button
       type={type}
-      className={`inline-flex min-h-6 min-w-6 shrink-0 items-center justify-center rounded-md focus-ring${
+      className={`inline-flex min-h-[24px] min-w-[24px] shrink-0 items-center justify-center rounded-md focus-ring${
         className ? ` ${className}` : ""
       }`}
       {...props}
@@ -24,7 +24,7 @@ export function CompactActionButton({ type = "button", className, ...props }: Co
   return (
     <button
       type={type}
-      className={`inline-flex min-h-6 min-w-6 items-center justify-center gap-1.5 rounded-md text-xs focus-ring${
+      className={`inline-flex min-h-[24px] min-w-[24px] items-center justify-center gap-1.5 rounded-md text-xs focus-ring${
         className ? ` ${className}` : ""
       }`}
       {...props}

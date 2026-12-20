@@ -39,8 +39,8 @@ function assertChipRemoveButton(btn: HTMLButtonElement | null, label: string) {
   expect(btn!.getAttribute("data-slot")).toBe("button");
   expect(btn!.type).toBe("button");
   expect(classes).toContain("size-6");
-  expect(classes).toContain("min-h-6");
-  expect(classes).toContain("min-w-6");
+  expect(classes).toContain("min-h-[24px]");
+  expect(classes).toContain("min-w-[24px]");
   expect(classes).toContain("focus-ring");
   expect(btn!.querySelector("svg")?.getAttribute("class")).toContain("size-3");
 }
