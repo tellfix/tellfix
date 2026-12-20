@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import {
   canSessionRecord,
   captureShortcut,
+  type Box,
   type CommentTarget,
   type FixedReports,
   type Tellfix,
@@ -178,8 +179,10 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
-  /** The latest screenshot marks, kept so re-editing from Composer restores them. */
+  /** The latest screenshot marks and crop, kept so re-editing from Composer restores them. */
   const [marks, setMarks] = useState<Mark[]>([]);
+  const [crop, setCrop] = useState<Box | null>(null);
+  const [captureFullPage, setCaptureFullPage] = useState(false);
   const [recordingPaused, setRecordingPaused] = useState(false);
   const [commentPicked, setCommentPicked] = useState(false);
 
@@ -194,6 +197,8 @@ export function App({
       draft.cancel();
       pointed.current = null;
       setMarks([]);
+      setCrop(null);
+      setCaptureFullPage(false);
       setRecordingPaused(false);
       setCommentPicked(false);
       formDirty.current = false;
@@ -242,7 +247,19 @@ export function App({
     if (dispatch({ type: "mark" })) {
       setConfirmingDiscard(false);
       setMarks([]);
+      setCrop(null);
+      setCaptureFullPage(false);
       draft.captureScreenshot();
+    }
+  }, [draft, dispatch]);
+
+  const startFullPageMarkup = useCallback(() => {
+    if (dispatch({ type: "mark" })) {
+      setConfirmingDiscard(false);
+      setMarks([]);
+      setCrop(null);
+      setCaptureFullPage(true);
+      draft.captureScreenshot({ fullPage: true });
     }
   }, [draft, dispatch]);
 
@@ -257,15 +274,18 @@ export function App({
   const clearVoice = useCallback(() => draft.clearVoice(), [draft]);
 
   const retryCapture = useCallback(() => {
-    draft.captureScreenshot();
-  }, [draft]);
+    draft.captureScreenshot(captureFullPage ? { fullPage: true } : undefined);
+  }, [captureFullPage, draft]);
 
   const onMarksDone = useCallback(
-    (nextMarks: Mark[]) => {
+    (nextMarks: Mark[], nextCrop?: Box | null) => {
       if (!dispatch({ type: "marked" })) return;
-      marked.current = nextMarks.length > 0;
+      const resolvedCrop = nextCrop ?? null;
+      marked.current = nextMarks.length > 0 || resolvedCrop !== null;
       setMarks(nextMarks);
-      draft.markUp(nextMarks);
+      setCrop(resolvedCrop);
+      if (resolvedCrop) draft.markUp(nextMarks, resolvedCrop);
+      else draft.markUp(nextMarks);
     },
     [draft, dispatch],
   );
@@ -304,6 +324,8 @@ export function App({
     if (!dispatch({ type: "dropScreenshot" })) return;
     marked.current = false;
     setMarks([]);
+    setCrop(null);
+    setCaptureFullPage(false);
     draft.cancel();
   }, [draft, dispatch]);
 
@@ -605,6 +627,7 @@ export function App({
           position={corner}
           canRecord={canSessionRecord()}
           onScreenshot={startMarkup}
+          onFullPageScreenshot={startFullPageMarkup}
           onRecord={startRecord}
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
@@ -619,6 +642,8 @@ export function App({
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
           initialMarks={step.fromComposing ? marks : undefined}
+          initialCrop={step.fromComposing ? crop : undefined}
+          fullPage={captureFullPage}
           onRetryCapture={retryCapture}
           onDone={onMarksDone}
           onCancel={kind === "feature" ? dropScreenshot : step.fromComposing ? cancelEditMarkup : reset}

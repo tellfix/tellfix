@@ -1,5 +1,5 @@
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
-import { paintMarks, pixelateRegion, type Mark } from "./marks.ts";
+import { paintMarks, pixelateRegion, translateMark, type Box, type Mark } from "./marks.ts";
 import {
   flatParent,
   maskClone,
@@ -23,7 +23,14 @@ const MAX_SCALE = 2;
 
 /** Keep the viewport-sized canvas under the smallest browser limit (Safari's
  *  16.7M pixels), which a large viewport at a high scale could pass. */
-const MAX_CANVAS_PIXELS = 16_777_216;
+export const MAX_CANVAS_PIXELS = 16_777_216;
+
+/** Upper bound on tiles stitched in a single full-page capture so infinite
+ *  feeds finish predictably. */
+export const MAX_FULL_PAGE_TILES = 12;
+
+/** Upper bound on full-page capture height in CSS pixels. */
+export const MAX_FULL_PAGE_HEIGHT = 16_000;
 
 /** `@tellfix/server`'s default screenshot cap. */
 export const SCREENSHOT_BUDGET_BYTES = 5 * 1024 * 1024;
@@ -54,6 +61,11 @@ export interface ScreenshotSourceContext {
   /** The UI's own host element. A source that photographs the screen should
    *  hide it while it does, as a DOM render leaves it out of the clone. */
   exclude?: HTMLElement;
+  /** Shared across all tiles of one full-page capture so a host (such as the
+   *  browser extension) can treat the stitched run as a single capture event. */
+  captureId?: string;
+  /** Zero-based tile index within a multi-tile full-page capture. */
+  tileIndex?: number;
 }
 
 /** An image of the visible viewport, from somewhere other than the DOM. */
@@ -63,6 +75,15 @@ export function captureScale(devicePixelRatio: number, documentPixels: number, m
   if (!Number.isFinite(devicePixelRatio)) return 1;
   const fit = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(documentPixels, 1));
   return Math.max(1, Math.min(devicePixelRatio, maxScale, fit));
+}
+
+/** Scale for a full-page stitched canvas so `width * scale * height * scale`
+ *  never exceeds `MAX_CANVAS_PIXELS`, scaling below 1x on very tall pages. */
+export function fullPageScale(devicePixelRatio: number, width: number, height: number, maxScale = MAX_SCALE): number {
+  const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
+  const area = Math.max(1, width * height);
+  const fit = Math.sqrt(MAX_CANVAS_PIXELS / area);
+  return Math.min(dpr, maxScale, fit);
 }
 
 export function overBudget(
@@ -339,6 +360,13 @@ export interface CaptureViewportOptions extends ScreenshotOptions {
   loader?: CaptureLoader;
 }
 
+/** Options for bounded scroll-and-stitch full-page capture. */
+export interface CaptureFullPageOptions extends CaptureViewportOptions {
+  /** Maximum document height in CSS pixels to capture. Default `MAX_FULL_PAGE_HEIGHT`. */
+  maxHeight?: number;
+  /** Maximum number of viewport tiles to stitch. Default `MAX_FULL_PAGE_TILES`. */
+  maxTiles?: number;
+}
 /** Resolve after the next frame has painted, so UI shown just before a capture
  *  is on screen before the capture's synchronous work blocks the main thread. */
 function afterPaint(): Promise<void> {
@@ -457,12 +485,16 @@ async function viewportCanvas({
 async function sourcedCanvas(
   source: ScreenshotSource,
   { exclude, privacy }: CaptureViewportOptions,
+  tile?: { captureId: string; tileIndex: number },
 ): Promise<HTMLCanvasElement> {
   // Measured before and after the source runs, and both painted: the page
   // can move while the browser takes the picture (a late layout, a scroll),
   // and a field that was private at either moment stays covered.
   const before = screenshotCovers(privacy, exclude);
-  const shot = await source({ exclude });
+  const shot = await source({
+    exclude,
+    ...(tile && { captureId: tile.captureId, tileIndex: tile.tileIndex }),
+  });
   const covers = [...before, ...screenshotCovers(privacy, exclude)];
   const bitmap = await createImageBitmap(shot);
   const out = document.createElement("canvas");
@@ -477,6 +509,62 @@ async function sourcedCanvas(
   bitmap.close();
   paintCovers(ctx, covers, out.width / window.innerWidth);
   return out;
+}
+
+interface SavedVisibility {
+  el: HTMLElement | SVGElement;
+  value: string;
+  priority: string;
+}
+
+/** Collect every `position: fixed` or `position: sticky` element outside
+ *  `exclude` so scroll-and-stitch capture can hide them after tile 0 and
+ *  restore their exact inline visibility in `finally`. */
+function collectPinnedElements(exclude?: HTMLElement): SavedVisibility[] {
+  const pinned: SavedVisibility[] = [];
+  const root = document.body ?? document.documentElement;
+  if (!root) return pinned;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+    acceptNode(node) {
+      if (node === exclude) return NodeFilter.FILTER_REJECT;
+      if (node === document.head) return NodeFilter.FILTER_REJECT;
+      if (INVISIBLE.has((node as Element).tagName)) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const el = node as HTMLElement | SVGElement;
+    if (!("style" in el)) continue;
+    const position = getComputedStyle(el).position;
+    if (position === "fixed" || position === "sticky") {
+      pinned.push({
+        el,
+        value: el.style.getPropertyValue("visibility"),
+        priority: el.style.getPropertyPriority("visibility"),
+      });
+    }
+  }
+  return pinned;
+}
+
+function hidePinnedElements(pinned: SavedVisibility[]): void {
+  for (const item of pinned) {
+    item.el.style.setProperty("visibility", "hidden", "important");
+  }
+}
+
+function restorePinnedElements(pinned: SavedVisibility[]): void {
+  for (const item of pinned) {
+    if (item.value) item.el.style.setProperty("visibility", item.value, item.priority);
+    else item.el.style.removeProperty("visibility");
+  }
+}
+
+function newCaptureId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `fp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
 /** A PNG of what is on screen right now - the frozen page the user marks up,
@@ -497,6 +585,125 @@ export async function captureViewport(options: CaptureViewportOptions = {}): Pro
   return encodeWithinBudget(canvas, window.innerWidth, options.maxBytes);
 }
 
+/**
+ * Scroll-and-stitch full-page PNG capture bounded by `maxHeight`, `maxTiles`,
+ * `MAX_CANVAS_PIXELS`, and `SCREENSHOT_BUDGET_BYTES`.
+ *
+ * `position: fixed` and `position: sticky` elements appear on the first tile
+ * only and are hidden on subsequent tiles so headers/toolbars do not repeat.
+ * Original scroll position and element visibility are always restored in
+ * `finally`. Privacy masking (`maskedCloneHooks` + `screenshotCovers`) applies
+ * to every tile.
+ */
+async function captureTileCanvas(
+  options: CaptureFullPageOptions,
+  sourceCtx: { captureId: string; tileIndex: number },
+  useSource: boolean,
+  scale: number,
+): Promise<{ canvas: HTMLCanvasElement; sourceFailed: boolean }> {
+  if (useSource && options.source) {
+    try {
+      const canvas = await sourcedCanvas(options.source, options, sourceCtx);
+      return { canvas, sourceFailed: false };
+    } catch {
+      const canvas = await viewportCanvas({ ...options, maxScale: Math.max(1, scale) });
+      return { canvas, sourceFailed: true };
+    }
+  }
+  const canvas = await viewportCanvas({ ...options, maxScale: Math.max(1, scale) });
+  return { canvas, sourceFailed: false };
+}
+
+export async function captureFullPage(options: CaptureFullPageOptions = {}): Promise<Blob> {
+  const vw = Math.max(1, window.innerWidth);
+  const vh = Math.max(1, window.innerHeight);
+  const maxHeight = Math.max(vh, options.maxHeight ?? MAX_FULL_PAGE_HEIGHT);
+  const maxTiles = Math.max(1, options.maxTiles ?? MAX_FULL_PAGE_TILES);
+  const rawHeight = Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0, vh);
+  const targetHeight = Math.min(rawHeight, maxHeight, vh * maxTiles);
+
+  // Single-viewport page: avoid scrolling or hiding fixed chrome.
+  if (targetHeight <= vh) {
+    return captureViewport(options);
+  }
+
+  const origScrollX = window.scrollX;
+  const origScrollY = window.scrollY;
+  const scale = fullPageScale(window.devicePixelRatio, vw, targetHeight, options.maxScale);
+  const outWidth = Math.max(1, Math.floor(vw * scale));
+  const outHeight = Math.max(1, Math.floor(targetHeight * scale));
+  const out = document.createElement("canvas");
+  out.width = outWidth;
+  out.height = outHeight;
+  const outCtx = out.getContext("2d");
+  if (!outCtx) throw new Error("Canvas 2D context unavailable");
+
+  const pinned = collectPinnedElements(options.exclude);
+  const captureId = newCaptureId();
+  let useSource = Boolean(options.source);
+  let pinnedHidden = false;
+  let capturedHeightCss = 0;
+
+  try {
+    const tileCount = Math.min(maxTiles, Math.ceil(targetHeight / vh));
+    for (let tileIndex = 0; tileIndex < tileCount; tileIndex++) {
+      const tileStart = tileIndex * vh;
+      const tileEnd = Math.min(targetHeight, tileStart + vh);
+      if (tileIndex === 1 && !pinnedHidden) {
+        hidePinnedElements(pinned);
+        pinnedHidden = true;
+      }
+
+      window.scrollTo(origScrollX, tileStart);
+      await afterPaint();
+
+      const actualScrollY = window.scrollY;
+      const srcYCss = Math.max(0, tileStart - actualScrollY);
+      const sliceHeightCss = Math.min(tileEnd - tileStart, vh - srcYCss);
+      if (sliceHeightCss <= 0) break;
+
+      const { canvas: tileCanvas, sourceFailed } = await captureTileCanvas(
+        options,
+        { captureId, tileIndex },
+        useSource,
+        scale,
+      );
+      if (sourceFailed && tileIndex === 0) useSource = false;
+
+      const tileScaleY = tileCanvas.height / vh;
+      const sx = 0;
+      const sy = Math.round(srcYCss * tileScaleY);
+      const sw = tileCanvas.width;
+      const sh = Math.min(tileCanvas.height - sy, Math.max(1, Math.round(sliceHeightCss * tileScaleY)));
+      const dy = Math.round(tileStart * scale);
+      const dh = Math.min(outHeight - dy, Math.max(1, Math.round(sliceHeightCss * scale)));
+      if (sh > 0 && dh > 0) {
+        outCtx.drawImage(tileCanvas, sx, sy, sw, sh, 0, dy, outWidth, dh);
+        capturedHeightCss = Math.max(capturedHeightCss, tileStart + sliceHeightCss);
+      }
+    }
+  } finally {
+    if (pinnedHidden) restorePinnedElements(pinned);
+    window.scrollTo(origScrollX, origScrollY);
+  }
+
+  // If the page stopped scrolling early (e.g. overflow: hidden), trim unused height.
+  let finalCanvas = out;
+  const usedHeightPx = Math.max(1, Math.min(outHeight, Math.round(capturedHeightCss * scale)));
+  if (capturedHeightCss > 0 && usedHeightPx < outHeight) {
+    const trimmed = document.createElement("canvas");
+    trimmed.width = outWidth;
+    trimmed.height = usedHeightPx;
+    const tctx = trimmed.getContext("2d");
+    if (tctx) {
+      tctx.drawImage(out, 0, 0, outWidth, usedHeightPx, 0, 0, outWidth, usedHeightPx);
+      finalCanvas = trimmed;
+    }
+  }
+
+  return encodeWithinBudget(finalCanvas, Math.min(outWidth, vw), options.maxBytes, true);
+}
+
 export interface BakeOptions {
   /** Image pixels per mark unit. Default: the image's width over the
    *  viewport's, which is right for marks drawn in viewport CSS pixels over a
@@ -505,11 +712,14 @@ export interface BakeOptions {
   /** As for a screenshot: a result larger than this is redone at 1x
    *  (`width / scale`). Default 5 MB. */
   maxBytes?: number;
+  /** Optional crop rectangle in mark CSS pixels. Marks are translated by the
+   *  crop offset and painted onto the cropped output canvas. */
+  crop?: Box | null;
 }
 
 /**
- * Flatten marks onto an image and return it as a PNG. With no marks the image
- * comes back as is.
+ * Flatten marks (and optional crop) onto an image and return it as a PNG.
+ * With no marks and no crop the image comes back as is.
  *
  * This runs once, on the way out of the markup step, rather than on every
  * stroke: the marks are vectors until here, so drawing stays instant and
@@ -518,29 +728,58 @@ export interface BakeOptions {
 export async function bakeMarks(
   shot: Blob,
   marks: Mark[],
-  { scale: given, maxBytes }: BakeOptions = {},
+  { scale: given, maxBytes, crop }: BakeOptions = {},
 ): Promise<Blob> {
-  if (marks.length === 0) return shot;
+  if (marks.length === 0 && !crop) return shot;
 
   const bitmap = await createImageBitmap(shot);
+  const scale = given ?? bitmap.width / window.innerWidth;
+  const fullWidthCss = bitmap.width / scale;
+  const fullHeightCss = bitmap.height / scale;
+
+  let sx = 0;
+  let sy = 0;
+  let sw = bitmap.width;
+  let sh = bitmap.height;
+
+  if (crop) {
+    const clampedX = Math.max(0, Math.min(fullWidthCss, crop.x));
+    const clampedY = Math.max(0, Math.min(fullHeightCss, crop.y));
+    const clampedRight = Math.max(clampedX, Math.min(fullWidthCss, crop.x + crop.width));
+    const clampedBottom = Math.max(clampedY, Math.min(fullHeightCss, crop.y + crop.height));
+    const cropW = clampedRight - clampedX;
+    const cropH = clampedBottom - clampedY;
+    if (cropW > 0 && cropH > 0) {
+      sx = Math.max(0, Math.floor(clampedX * scale));
+      sy = Math.max(0, Math.floor(clampedY * scale));
+      sw = Math.min(bitmap.width - sx, Math.max(1, Math.round(cropW * scale)));
+      sh = Math.min(bitmap.height - sy, Math.max(1, Math.round(cropH * scale)));
+    }
+  }
+
   const out = document.createElement("canvas");
-  out.width = bitmap.width;
-  out.height = bitmap.height;
+  out.width = sw;
+  out.height = sh;
 
   const ctx = out.getContext("2d");
   if (!ctx) {
     bitmap.close();
     throw new Error("Canvas 2D context unavailable");
   }
-  ctx.drawImage(bitmap, 0, 0);
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, sw, sh);
   bitmap.close();
 
-  const scale = given ?? out.width / window.innerWidth;
+  const offsetX = sx / scale;
+  const offsetY = sy / scale;
+  const translated = offsetX !== 0 || offsetY !== 0 ? marks.map((m) => translateMark(m, -offsetX, -offsetY)) : marks;
   const viewport = { width: out.width / scale, height: out.height / scale };
-  ctx.scale(scale, scale);
-  paintMarks(ctx, marks, {
-    pixelate: (box) => pixelateRegion(ctx, out, box, viewport),
-  });
+
+  if (translated.length > 0) {
+    ctx.scale(scale, scale);
+    paintMarks(ctx, translated, {
+      pixelate: (box) => pixelateRegion(ctx, out, box, viewport),
+    });
+  }
   return encodeWithinBudget(out, Math.round(viewport.width), maxBytes);
 }
 
@@ -561,18 +800,39 @@ export async function pickScreenshot(pending: Promise<Blob> | null, settled: Blo
   return (await pending.catch(() => null)) ?? settled;
 }
 
-/** Encode `canvas`, redrawn `cssWidth` wide (1x) if it comes out over budget. */
-async function encodeWithinBudget(canvas: HTMLCanvasElement, cssWidth: number, maxBytes?: number): Promise<Blob> {
-  const blob = await toBlob(canvas);
-  if (!overBudget(blob.size, canvas.width, cssWidth, maxBytes)) return blob;
+/** Encode `canvas`, redrawn `cssWidth` wide (1x) if it comes out over budget.
+ *  When `allowFurtherDownscale` is true (full-page captures), continues scaling
+ *  down if 1x still exceeds `maxBytes`. */
+async function encodeWithinBudget(
+  canvas: HTMLCanvasElement,
+  cssWidth: number,
+  maxBytes = SCREENSHOT_BUDGET_BYTES,
+  allowFurtherDownscale = false,
+): Promise<Blob> {
+  let blob = await toBlob(canvas);
+  if (overBudget(blob.size, canvas.width, cssWidth, maxBytes)) {
+    const small = document.createElement("canvas");
+    small.width = cssWidth;
+    small.height = Math.max(1, Math.round((canvas.height * cssWidth) / canvas.width));
+    const ctx = small.getContext("2d");
+    if (!ctx) return blob;
+    ctx.drawImage(canvas, 0, 0, small.width, small.height);
+    blob = await toBlob(small);
+  }
+  if (!allowFurtherDownscale || blob.size <= maxBytes) return blob;
 
-  const small = document.createElement("canvas");
-  small.width = cssWidth;
-  small.height = Math.round((canvas.height * cssWidth) / canvas.width);
-  const ctx = small.getContext("2d");
-  if (!ctx) return blob;
-  ctx.drawImage(canvas, 0, 0, small.width, small.height);
-  return toBlob(small);
+  let targetWidth = Math.floor(Math.min(canvas.width, cssWidth) * 0.75);
+  for (let attempt = 0; attempt < 5 && blob.size > maxBytes && targetWidth >= 320; attempt++) {
+    const small = document.createElement("canvas");
+    small.width = Math.max(1, Math.round(targetWidth));
+    small.height = Math.max(1, Math.round((canvas.height * small.width) / canvas.width));
+    const ctx = small.getContext("2d");
+    if (!ctx) return blob;
+    ctx.drawImage(canvas, 0, 0, small.width, small.height);
+    blob = await toBlob(small);
+    targetWidth = Math.floor(small.width * 0.75);
+  }
+  return blob;
 }
 
 function toBlob(canvas: HTMLCanvasElement): Promise<Blob> {

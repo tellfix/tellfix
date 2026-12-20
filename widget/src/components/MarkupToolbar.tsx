@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
+  Crop,
   Grid3x3,
   Keyboard,
   KeyboardOff,
@@ -36,6 +37,7 @@ const TOOLS: { tool: Tool; label: string; key: string; Icon: typeof Square }[] =
   { tool: "pen", label: "Draw", key: "p", Icon: Pencil },
   { tool: "text", label: "Text", key: "t", Icon: Type },
   { tool: "blur", label: "Blur", key: "b", Icon: Grid3x3 },
+  { tool: "crop", label: "Crop", key: "x", Icon: Crop },
 ];
 
 /** The markup step's tools, colour, undo, redo and Next. Controlled: it holds

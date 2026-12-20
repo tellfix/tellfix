@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type PollResult, type ProjectSummary } from "./api.ts";
-import { CAPTURES_PER_MINUTE, createBackground, reportForm, SIGNED_OUT_MESSAGE } from "./background-core.ts";
+import {
+  CAPTURES_PER_MINUTE,
+  MAX_FULL_PAGE_TILES,
+  createBackground,
+  reportForm,
+  SIGNED_OUT_MESSAGE,
+} from "./background-core.ts";
 import type { ExtensionApi, InjectionTarget, MessageSender, StorageArea, Tab } from "./browser-api.ts";
 import type { Status, WireReport } from "./messages.ts";
 
@@ -471,6 +477,28 @@ describe("requests from the widget on a page", () => {
     await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(/wait a minute/);
     clock += 60_000;
     expect(await t.fromTab(t.shop, { type: "capture", key: t.key })).toMatchObject({ dataUrl: expect.any(String) });
+  });
+
+  it("counts one multi-tile full-page capture as a single rate-limit event", async () => {
+    const clock = 0;
+    const t = await opened({ now: () => clock });
+    // Take CAPTURES_PER_MINUTE - 1 single viewport captures first
+    for (let i = 0; i < CAPTURES_PER_MINUTE - 1; i++) {
+      await t.fromTab(t.shop, { type: "capture", key: t.key });
+    }
+    // One full-page capture of 5 tiles should succeed under the 1 remaining slot
+    for (let tileIndex = 0; tileIndex < 5; tileIndex++) {
+      await t.fromTab(t.shop, { type: "capture", key: t.key, captureId: "fp-1", tileIndex });
+    }
+    // The next standalone capture is now rate-limited
+    await expect(t.fromTab(t.shop, { type: "capture", key: t.key })).rejects.toThrow(/wait a minute/);
+    // Exceeding MAX_FULL_PAGE_TILES on the same captureId is also rate-limited
+    for (let tileIndex = 5; tileIndex < MAX_FULL_PAGE_TILES; tileIndex++) {
+      await t.fromTab(t.shop, { type: "capture", key: t.key, captureId: "fp-1", tileIndex });
+    }
+    await expect(
+      t.fromTab(t.shop, { type: "capture", key: t.key, captureId: "fp-1", tileIndex: MAX_FULL_PAGE_TILES }),
+    ).rejects.toThrow(/wait a minute/);
   });
 
   it("won't photograph a tab in the background", async () => {

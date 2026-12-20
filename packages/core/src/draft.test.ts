@@ -10,11 +10,13 @@ import type { Report, Transport } from "./transport.ts";
 // tests settle by hand so the timing cases can be driven exactly.
 const capture = vi.hoisted(() => ({
   captureViewport: vi.fn<() => Promise<Blob>>(),
-  bakeMarks: vi.fn<(shot: Blob, marks: Mark[]) => Promise<Blob>>(),
+  captureFullPage: vi.fn<() => Promise<Blob>>(),
+  bakeMarks: vi.fn<(shot: Blob, marks: Mark[], options?: unknown) => Promise<Blob>>(),
 }));
 vi.mock("./capture.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./capture.ts")>()),
   captureViewport: capture.captureViewport,
+  captureFullPage: capture.captureFullPage,
   bakeMarks: capture.bakeMarks,
 }));
 
@@ -337,6 +339,79 @@ describe("Draft screenshots", () => {
     draft.cancel();
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:1");
     expect(draft.getState().screenshotUrl).toBeNull();
+  });
+
+  it("captures the full page when captureScreenshot({ fullPage: true }) is requested", async () => {
+    const full = blob("full-page");
+    capture.captureFullPage.mockResolvedValue(full);
+    const draft = bb.draft();
+
+    draft.captureScreenshot({ fullPage: true });
+    await draft.submit({});
+
+    expect(capture.captureFullPage).toHaveBeenCalledTimes(1);
+    expect(capture.captureViewport).not.toHaveBeenCalled();
+    expect(sent[0]?.screenshot).toBe(full);
+  });
+
+  it("computes region from original uncropped coordinates before passing crop to bakeMarks", async () => {
+    const plain = blob("plain");
+    const cropped = blob("cropped");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockResolvedValue(cropped);
+
+    const target = document.createElement("button");
+    target.id = "checkout-btn";
+    target.getBoundingClientRect = () => new DOMRect(100, 50, 60, 40);
+    document.body.appendChild(target);
+    const originalFromPoint = document.elementFromPoint;
+    const elementFromPoint = vi.fn(() => target);
+    document.elementFromPoint = elementFromPoint;
+
+    try {
+      const draft = bb.draft();
+      draft.captureScreenshot();
+      await flush();
+
+      const crop = { x: 40, y: 10, width: 200, height: 120 };
+      const mark: Mark = { id: "m-crop", kind: "box", color: "#e11d48", x: 100, y: 50, width: 60, height: 40 };
+      draft.markUp([mark], crop);
+      await draft.submit({});
+
+      expect(capture.bakeMarks).toHaveBeenCalledWith(plain, [mark], { crop });
+      expect(sent[0]?.screenshot).toBe(cropped);
+      // Sampled at the original uncropped mark center (130, 70), not shifted by crop (40, 10)
+      expect(elementFromPoint).toHaveBeenCalledWith(130, 70);
+      expect(sent[0]?.region).toEqual({
+        x: 100,
+        y: 50,
+        width: 60,
+        height: 40,
+        selector: "button#checkout-btn",
+      });
+    } finally {
+      document.elementFromPoint = originalFromPoint;
+      target.remove();
+    }
+  });
+
+  it("preserves fail-closed blur handling when baking a cropped shot with blur fails", async () => {
+    const plain = blob("plain-sensitive");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockRejectedValue(new Error("tainted canvas"));
+    const draft = bb.draft();
+
+    draft.captureScreenshot();
+    await flush();
+
+    const blurMark: Mark = { id: "b1", kind: "blur", color: "#e11d48", x: 20, y: 20, width: 80, height: 30 };
+    const crop = { x: 10, y: 10, width: 150, height: 100 };
+    draft.markUp([blurMark], crop);
+    await flush();
+
+    expect(draft.getState()).toMatchObject({ screenshotFailed: true, screenshotUrl: null });
+    await draft.submit({ text: "still send text" });
+    expect(sent[0]?.screenshot).toBeUndefined();
   });
 });
 

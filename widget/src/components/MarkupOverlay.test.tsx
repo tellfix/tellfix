@@ -902,4 +902,89 @@ describe("MarkupOverlay", () => {
       expect(btn.className).not.toContain("outline-none");
     }
   });
+
+  it("supports crop tool drag, corner adjustment, undo/redo, and passes crop box to onDone", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild;
+    if (!surface) throw new Error("surface missing");
+    const mouse = { id: 1, primary: true, kind: "mouse" };
+
+    // Activate crop tool via x shortcut
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+    const cropBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Crop"]');
+    expect(cropBtn?.getAttribute("aria-pressed")).toBe("true");
+
+    // Drag crop rectangle (20, 30) -> (220, 180)
+    pointerAs(surface, "pointerdown", mouse, 20, 30);
+    pointerAs(surface, "pointermove", mouse, 220, 180);
+    pointerAs(surface, "pointerup", mouse, 220, 180);
+    expect(surface.querySelector('g[data-tellfix-crop-box="true"]')).not.toBeNull();
+
+    // Adjust bottom-right corner handle to (260, 210)
+    const seHandle = surface.querySelector('[data-crop-handle="se"]');
+    expect(seHandle).not.toBeNull();
+    pointerAs(seHandle as Element, "pointerdown", mouse, 220, 180);
+    pointerAs(surface, "pointermove", mouse, 260, 210);
+    pointerAs(surface, "pointerup", mouse, 260, 210);
+
+    // Undo corner adjustment -> back to (20, 30, 200, 150)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true }));
+    });
+    // Redo corner adjustment -> back to (20, 30, 240, 180)
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: true }));
+    });
+
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([], { x: 20, y: 30, width: 240, height: 180 });
+  });
+
+  it("supports keyboard reticle placement for the crop tool", () => {
+    const onDone = vi.fn();
+    act(() => {
+      root.render(<MarkupOverlay onDone={onDone} onCancel={() => {}} />);
+    });
+    const surface = container.firstElementChild as HTMLElement | null;
+    if (!surface) throw new Error("surface missing");
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "x" }));
+    });
+    act(() => surface.focus());
+    act(() => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    act(() => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true }));
+    });
+    act(() => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true }));
+    });
+    act(() => {
+      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    act(() => next()?.click());
+    expect(onDone).toHaveBeenCalledWith([], expect.objectContaining({ width: 64, height: 64 }));
+  });
+
+  it("renders full-page captures inside a scrollable container while keeping MarkupToolbar fixed at the bottom", () => {
+    act(() => {
+      root.render(<MarkupOverlay fullPage screenshotUrl="blob:tall" onDone={() => {}} onCancel={() => {}} />);
+    });
+    const scrollContainer = container.querySelector('[data-tellfix-markup-scroll="true"]');
+    expect(scrollContainer).not.toBeNull();
+    expect(scrollContainer?.className).toContain("overflow-y-auto");
+
+    // MarkupToolbar sits outside the scrollable stage so it stays pinned at viewport bottom
+    const nextBtn = next();
+    expect(nextBtn).not.toBeNull();
+    expect(scrollContainer?.contains(nextBtn ?? null)).toBe(false);
+  });
 });

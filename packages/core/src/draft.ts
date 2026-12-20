@@ -10,9 +10,9 @@ import type {
 } from "@tellfix/shared";
 import { createAnnotations, type Annotations } from "./annotate.ts";
 import { pointAt, type CommentTarget, type Pointed } from "./comment.ts";
-import { bakeMarks, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
+import { bakeMarks, captureFullPage, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
 import type { CaptureLoader } from "./loader.ts";
-import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
+import { DEFAULT_COLOR, unionBounds, type Box, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
 import { componentPath, cssPath, elementIn } from "./selector.ts";
@@ -89,6 +89,11 @@ export interface DraftOptions {
   exclude?: HTMLElement;
 }
 
+export interface CaptureScreenshotOptions {
+  /** Scroll and stitch the full page instead of capturing only the visible viewport. */
+  fullPage?: boolean;
+}
+
 /** One feedback report being built. Owns everything that is easy to get wrong
  *  about timing: the screenshot still rendering when the composer opens, the
  *  bake of the marks onto it, and results arriving after the user cancelled. */
@@ -98,10 +103,11 @@ export interface Draft {
   /** Start rasterising the page now. Rendering a big page takes seconds and
    *  marking it up takes tens of them, so by the time the user is done the
    *  shot is usually waiting. */
-  captureScreenshot(): void;
+  captureScreenshot(options?: CaptureScreenshotOptions): void;
   /** Record what the user drew. The marks' bounds become the report's region,
-   *  and the marks are baked onto the screenshot in the background. */
-  markUp(marks: Mark[]): void;
+   *  and the marks (and optional crop) are baked onto the screenshot in the
+   *  background. */
+  markUp(marks: Mark[], crop?: Box | null): void;
   /** Drop the voice a recording caught, so the report goes out without it
    *  (or with a voice note recorded in its place). The session stays. */
   clearVoice(): void;
@@ -191,8 +197,12 @@ export type BeforeSend = (report: Report) => Report | null | Promise<Report | nu
 
 export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): Draft {
   const { privacy, screenshot, recording: recordingOptions, loader } = ctx;
-  const shoot = () => captureViewport({ ...screenshot, exclude, privacy, loader });
-  const bake = (blob: Blob, marks: Mark[]) => bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes });
+  const shoot = (options?: CaptureScreenshotOptions) =>
+    options?.fullPage
+      ? captureFullPage({ ...screenshot, exclude, privacy, loader })
+      : captureViewport({ ...screenshot, exclude, privacy, loader });
+  const bake = (blob: Blob, marks: Mark[], crop?: Box | null) =>
+    bakeMarks(blob, marks, { maxBytes: screenshot?.maxBytes, crop });
   const listeners = new Set<() => void>();
   let state = EMPTY;
   const set = (patch: Partial<DraftState>) => {
@@ -401,18 +411,18 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       return () => listeners.delete(listener);
     },
 
-    captureScreenshot() {
+    captureScreenshot(options) {
       if (until === null) holdPage();
       set({ screenshotFailed: false });
-      base = shoot();
+      base = shoot(options);
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
       track(base, failShot, true);
     },
 
-    markUp(marks) {
+    markUp(marks, crop) {
       const plain = base;
-      if (marks.length === 0) {
+      if (marks.length === 0 && !crop) {
         region = null;
         if (!plain) return;
         set({ screenshotFailed: false });
@@ -425,9 +435,15 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         }
         return;
       }
-      // What the user drew *is* the region, so the issue still records where
-      // on the page it happened.
-      region = regionOf(marks) ?? region;
+      // What the user drew *is* the region, computed in original uncropped
+      // coordinates before baking translates and crops the output canvas.
+      if (marks.length > 0) {
+        region = regionOf(marks) ?? region;
+      } else if (crop) {
+        const el = elementIn(crop, exclude);
+        const component = componentPath(el);
+        region = { ...crop, selector: cssPath(el), ...(component && { component }) };
+      }
       if (!plain) return;
       const hasBlur = marks.some((m) => m.kind === "blur");
       if (hasBlur) {
@@ -443,7 +459,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       // Without redaction marks, a failed bake falls back to the plain shot.
       // With blur marks, reject so the unredacted base screenshot is never sent.
       track(
-        plain.then((blob) => (hasBlur ? bake(blob, marks) : bake(blob, marks).catch(() => blob))),
+        plain.then((blob) => (hasBlur ? bake(blob, marks, crop) : bake(blob, marks, crop).catch(() => blob))),
         failShot,
       );
     },

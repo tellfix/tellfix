@@ -85,13 +85,17 @@ function painted(): Promise<void> {
 /** The visible tab, as the browser draws it: pixel for pixel what the person
  *  sees, cross-origin images, canvases and video included. The widget is
  *  hidden for the moment the photo takes, as a DOM render leaves it out. */
-export const tabScreenshot: ScreenshotSource = async ({ exclude }) => {
+export const tabScreenshot: ScreenshotSource = async ({ exclude, captureId, tileIndex }) => {
   const before = exclude?.style.getPropertyValue("visibility") ?? "";
   const priority = exclude?.style.getPropertyPriority("visibility") ?? "";
   exclude?.style.setProperty("visibility", "hidden", "important");
   try {
     await painted();
-    const { dataUrl } = await ask({ type: "capture" });
+    const { dataUrl } = await ask({
+      type: "capture",
+      ...(captureId !== undefined && { captureId }),
+      ...(tileIndex !== undefined && { tileIndex }),
+    });
     return dataUrlToBlob(dataUrl);
   } finally {
     if (before) exclude?.style.setProperty("visibility", before, priority);

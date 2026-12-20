@@ -1,14 +1,14 @@
 import { useLayoutEffect, useRef } from "react";
-import type { Draft, Mark } from "@tellfix/core";
+import type { Box, Draft, Mark } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
 import { MarkupOverlay } from "./MarkupOverlay.tsx";
 
 export interface DraftMarkupProps {
   /** The report being built, from `tellfix.draft({ exclude })`. */
   draft: Draft;
-  /** Next. The marks have already gone to `draft.markUp()`, which bakes them
-   *  onto the screenshot in the background. */
-  onDone: (marks: Mark[]) => void;
+  /** Next. The marks (and optional crop) have already gone to `draft.markUp()`,
+   *  which bakes them onto the screenshot in the background. */
+  onDone: (marks: Mark[], crop?: Box | null) => void;
   /** Cancel or Escape. The draft is left as it is: `draft.cancel()` it if the
    *  report is abandoned. */
   onCancel: () => void;
@@ -42,9 +42,14 @@ export function DraftMarkup({ draft, onDone, onCancel, capture = true, hint }: D
       captureFailed={state.screenshotFailed}
       onRetryCapture={() => draft.captureScreenshot()}
       hint={hint}
-      onDone={(marks) => {
-        draft.markUp(marks);
-        onDone(marks);
+      onDone={(marks, crop) => {
+        if (crop) {
+          draft.markUp(marks, crop);
+          onDone(marks, crop);
+        } else {
+          draft.markUp(marks);
+          onDone(marks);
+        }
       }}
       onCancel={onCancel}
     />
