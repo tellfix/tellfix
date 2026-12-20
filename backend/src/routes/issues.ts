@@ -213,18 +213,15 @@ export const issuesRoute = new Hono<AppEnv>()
     const access = await issueAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const { store, storage } = c.get("deps");
-    const candidates = await store.issues.listForProject(access.issue.projectId, {
+    const candidates = await store.issues.listSimilarityCandidates(access.issue.projectId, {
       status: OPEN_STATUSES,
       kind: access.issue.kind,
       limit: CANDIDATE_LIMIT,
     });
     const found = findSimilar(access.issue, candidates);
+    const fullRows = found.length > 0 ? await store.issues.getMany(found.map((f) => f.row.id)) : [];
     const org = access.project.sentryOrg;
-    const issues = await toIssues(
-      found.map((f) => f.row),
-      storage,
-      { sentryOrg: org },
-    );
+    const issues = await toIssues(fullRows, storage, { sentryOrg: org });
     const byId = new Map(issues.map((issue) => [issue.id, issue]));
     const similar: SimilarIssue[] = found.flatMap(({ row, score, reasons }) => {
       const issue = byId.get(row.id);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
 import { Lightbulb, Plus } from "lucide-react";
-import type { Feature, Issue } from "@tellfix/shared";
+import type { Feature, IssueListItem } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
@@ -62,12 +62,12 @@ function WaitingRow({
   onStart,
   onAdd,
 }: {
-  request: Issue;
+  request: IssueListItem;
   projectId: string;
   features: Feature[];
   busy: boolean;
-  onStart: (request: Issue) => void;
-  onAdd: (request: Issue, feature: Feature) => void;
+  onStart: (request: IssueListItem) => void;
+  onAdd: (request: IssueListItem, feature: Feature) => void;
 }) {
   const { name, email, phone } = cleanIdentity(request.metadata.identity);
   const meta = [
@@ -116,7 +116,7 @@ export function Features() {
 
 function FeaturesBoard({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
-  const [data, setData] = useState<{ features: Feature[]; waiting: Issue[] } | null>(null);
+  const [data, setData] = useState<{ features: Feature[]; waiting: IssueListItem[] } | null>(null);
   // A failed read of the board, which Try again repeats; a failed change
   // goes to `error` instead, since reading the board again wouldn't redo it.
   const [loadError, setLoadError] = useState<string | null>(null);

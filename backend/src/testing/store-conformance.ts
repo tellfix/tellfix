@@ -713,6 +713,87 @@ function issueTests(get: () => Store) {
     expect([...seen].sort()).toEqual([...created].sort());
   });
 
+  it("projects lean summaries with consoleErrorCount and attachment flags", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const full = await newIssue(store, project.id, {
+      text: "Checkout fails",
+      screenshotKey: "p/i/screenshot.png",
+      cropKey: "p/i/crop.png",
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+      sessionKey: "p/i/session.json.gz",
+      audioKey: "p/i/audio.webm",
+      audioMime: "audio/webm",
+      region: { x: 1, y: 2, width: 30, height: 40, selector: "button.pay" },
+      metadata: {
+        url: "https://app.example.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1280, height: 720 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["TypeError: boom", "ReferenceError: nope"],
+        console: [{ at: 1, level: "error", text: "huge log" }],
+        requests: [{ at: 1, method: "POST", url: "https://api.example.com/pay", status: 500 }],
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Clinic", value: "North" }],
+        forAgent: true,
+      },
+    });
+    await store.issues.setTranscript(full.id, "audio", { status: "done", text: "voice transcript" });
+    await store.issues.setTranscript(full.id, "video", { status: "done", text: "video transcript" });
+
+    const [summary] = await store.issues.listSummariesForProject(project.id, { limit: 10 });
+    expect(summary).toBeDefined();
+    expect(summary?.id).toBe(full.id);
+    expect(summary?.consoleErrorCount).toBe(2);
+    expect(summary?.hasSession).toBe(true);
+    expect(summary?.hasAudio).toBe(true);
+    expect(summary?.hasCrashFile).toBe(false);
+    expect(summary?.cropKey).toBe("p/i/crop.png");
+    expect(summary?.metadata).toEqual({
+      url: "https://app.example.com/checkout",
+      title: "Checkout",
+      identity: { name: "Ada", email: "ada@example.com" },
+      fields: [{ label: "Clinic", value: "North" }],
+      forAgent: true,
+    });
+    expect("embedding" in (summary as object)).toBe(false);
+    expect("audioTranscript" in (summary as object)).toBe(false);
+    expect("videoTranscript" in (summary as object)).toBe(false);
+    expect("region" in (summary as object)).toBe(false);
+  });
+
+  it("projects only the 8 Comparable columns for similarity candidates and excludes merged duplicates", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const open = await newIssue(store, project.id, {
+      text: "Save button broken",
+      region: { x: 0, y: 0, width: 10, height: 10, selector: "button.save" },
+    });
+    await store.issues.setTranscript(open.id, "audio", { status: "done", text: "spoken note" });
+
+    const candidates = await store.issues.listSimilarityCandidates(project.id, {
+      status: ["new", "open", "in_progress"],
+      limit: 10,
+    });
+    expect(candidates).toHaveLength(1);
+    expect(Object.keys(candidates[0] ?? {}).sort()).toEqual([
+      "audioTranscript",
+      "embedding",
+      "id",
+      "kind",
+      "metadata",
+      "region",
+      "text",
+      "videoTranscript",
+    ]);
+    expect(candidates[0]?.id).toBe(open.id);
+    expect(candidates[0]?.audioTranscript).toBe("spoken note");
+  });
+
   it("has nothing for an unknown id", async () => {
     expect(await get().issues.get(crypto.randomUUID())).toBeNull();
   });

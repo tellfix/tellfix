@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { CapturedMetadata } from "@tellfix/shared";
-
-import type { Issue } from "@tellfix/shared";
+import type { CapturedMetadata, Issue, IssueSummary } from "@tellfix/shared";
 
 import {
   environmentMeta,
   hasFailedDelivery,
   indexIssue,
+  issueErrorCount,
   openableUrl,
   placeLine,
   issueTitle,
@@ -95,6 +94,34 @@ describe("shownFilters", () => {
     const pill = shownFilters(withDeliveries).find((f) => f.key === "failed_delivery");
     expect(pill?.label).toBe("Failed delivery");
     expect(withDeliveries.filter((i) => pill?.match(i)).map((i) => i.id)).toEqual(["7"]);
+  });
+
+  it("reads consoleErrorCount and attachment flags from lean IssueSummary rows", () => {
+    const summary: IssueSummary = {
+      id: "s1",
+      projectId: "p1",
+      createdAt: "2026-07-24T10:00:00.000Z",
+      status: "new",
+      priority: "none",
+      kind: "bug",
+      text: "Checkout broken",
+      session: true,
+      audio: true,
+      video: { url: "https://cdn.example.com/v.webm" },
+      consoleErrorCount: 3,
+      metadata: {
+        url: "https://app.example.com/checkout",
+        title: "Checkout",
+        identity: { name: "Ada" },
+      },
+    };
+    expect(issueErrorCount(summary)).toBe(3);
+    expect(shownFilters([summary]).map((f) => f.key)).toEqual(["all", "replay", "video", "errors"]);
+    expect(indexIssue(summary)).toMatchObject({
+      title: "Checkout broken",
+      path: "/checkout",
+      reporter: "Ada",
+    });
   });
 });
 

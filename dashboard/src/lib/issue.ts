@@ -1,4 +1,4 @@
-import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
+import type { CapturedMetadata, CrashSummary, Importance, Issue, IssueListItem, IssueSummaryMetadata } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
 import { issueTitle as sharedIssueTitle, pageLabel as sharedPageLabel } from "@tellfix/cli/src/title.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
@@ -20,7 +20,7 @@ export interface IndexedIssue {
 /** Precompute `title`, `path`, `reporter`, and lowercased `searchHaystack`
  *  once per report, matching `issueTitle`, `pageLabel`, `placeLine`,
  *  `cleanIdentity`, and `matchesIssue`. */
-export function indexIssue(issue: Pick<Issue, "text" | "metadata">): IndexedIssue {
+export function indexIssue(issue: { text?: string; metadata: IssueSummaryMetadata; crash?: CrashSummary }): IndexedIssue {
   const title = issueTitle(issue);
   const path = placeLine(issue);
   const { name, email, phone } = cleanIdentity(issue.metadata.identity);
@@ -30,7 +30,10 @@ export function indexIssue(issue: Pick<Issue, "text" | "metadata">): IndexedIssu
 
 /** What a search looks in, lower-cased: the title, the page, who sent it,
  *  the host's fields, and an app report's version, build, id and device. */
-function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTitle(issue)): string {
+function searchHaystack(
+  issue: { text?: string; metadata: IssueSummaryMetadata; crash?: CrashSummary },
+  title = issueTitle(issue),
+): string {
   const { identity, fields, app, device } = issue.metadata;
   return [
     title,
@@ -51,8 +54,16 @@ function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTi
 
 /** One-line label for a report: see `issueTitle` in the CLI's title.ts,
  *  shared with the API so a merge names its target as the lists do. */
-export function issueTitle(issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "crash">>): string {
+export function issueTitle(issue: { text?: string; metadata: IssueSummaryMetadata; crash?: CrashSummary }): string {
   return sharedIssueTitle(issue);
+}
+
+/** Number of captured console errors on either a lean `IssueSummary` or a full `Issue`. */
+export function issueErrorCount(issue: IssueListItem): number {
+  if ("consoleErrorCount" in issue && typeof issue.consoleErrorCount === "number") {
+    return issue.consoleErrorCount;
+  }
+  return "consoleErrors" in issue.metadata ? issue.metadata.consoleErrors.length : 0;
 }
 
 /** The tool an imported report came from, named as people write it; one
@@ -77,10 +88,10 @@ export function hasFailedDelivery(issue: Pick<Issue, "deliveries">): boolean {
 /** The Reports-page filter pills: what each report carries. */
 export const REPORT_FILTERS = [
   { key: "all", label: "All", match: () => true },
-  { key: "replay", label: "Replays", match: (i: Issue) => Boolean(i.session) },
-  { key: "video", label: "Recordings", match: (i: Issue) => Boolean(i.video) },
-  { key: "errors", label: "With errors", match: (i: Issue) => i.metadata.consoleErrors.length > 0 },
-  { key: "crash", label: "Crashes", match: (i: Issue) => Boolean(i.crash) },
+  { key: "replay", label: "Replays", match: (i: IssueListItem) => Boolean(i.session) },
+  { key: "video", label: "Recordings", match: (i: IssueListItem) => Boolean(i.video) },
+  { key: "errors", label: "With errors", match: (i: IssueListItem) => issueErrorCount(i) > 0 },
+  { key: "crash", label: "Crashes", match: (i: IssueListItem) => Boolean(i.crash) },
   { key: "failed_delivery", label: "Failed delivery", match: hasFailedDelivery },
 ] as const;
 
@@ -88,7 +99,7 @@ export type ReportFilterKey = (typeof REPORT_FILTERS)[number]["key"];
 
 /** The pills worth showing for a list: All, and each filter that matches
  *  something. */
-export function shownFilters(issues: Issue[]): (typeof REPORT_FILTERS)[number][] {
+export function shownFilters(issues: readonly IssueListItem[]): (typeof REPORT_FILTERS)[number][] {
   return REPORT_FILTERS.filter((f) => f.key === "all" || issues.some(f.match));
 }
 
@@ -134,7 +145,10 @@ export function narrowsSearch(prev: string, next: string): boolean {
  *  its reports, and a mobile report's app version, build and device. Every
  *  word must be there, in any order, as the API searches. An empty query
  *  matches everything. */
-export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: string): boolean {
+export function matchesIssue(
+  issue: { text?: string; metadata: IssueSummaryMetadata; crash?: CrashSummary },
+  query: string,
+): boolean {
   if (searchWords(query).length === 0) return true;
   return matchesSearch(searchHaystack(issue), query);
 }
@@ -159,7 +173,7 @@ export function pagePath(url: string): string {
 /** Where a report came from, for the line under it in a list: the page's
  *  path (the project pins the domain), or an app report's screen. Empty when
  *  the title already says it, or there is nothing to say. */
-export function placeLine(issue: Pick<Issue, "text" | "metadata">): string {
+export function placeLine(issue: { text?: string; metadata: IssueSummaryMetadata }): string {
   const { metadata } = issue;
   // the title fell back to the page or screen itself
   if (!issue.text?.trim() && (isAppReport(metadata) || !metadata.title)) return "";

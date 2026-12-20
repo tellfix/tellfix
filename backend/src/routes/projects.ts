@@ -18,7 +18,7 @@ import {
   type TeamAccess,
 } from "../lib/access.ts";
 import { userHasAccess } from "../lib/billing.ts";
-import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
+import { deliveriesForIssues, enrichIssues, enrichIssueSummaries } from "../lib/collaboration.ts";
 import { sealAiKey } from "../lib/embeddings.ts";
 import { isValidEmail, MAX_TEAM_ALERT_EMAILS } from "../lib/email-validation.ts";
 import { toInstallStatus } from "../lib/install-status.ts";
@@ -151,6 +151,8 @@ const issueQuerySchema = z.object({
     .enum(["true", "false"])
     .transform((v) => v === "true")
     .optional(),
+  /** `view=summary`: lean list projection for dashboard views; default returns full `Issue[]`. */
+  view: z.enum(["full", "summary"]).optional(),
   /** Opaque: a page's X-Next-Cursor, given back as it came. */
   cursor: z
     .string()
@@ -396,7 +398,7 @@ export const projectsRoute = new Hono<AppEnv>()
   .get("/:id/issues/counts", async (c) => {
     const access = await projectAccess(c, c.req.param("id"), "member");
     if (access instanceof Response) return access;
-    const query = issueQuerySchema.omit({ limit: true, cursor: true }).safeParse(c.req.query());
+    const query = issueQuerySchema.omit({ limit: true, cursor: true, view: true }).safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
     const byStatus = await c.get("deps").store.issues.countByStatus(access.project.id, query.data);
     const total = Object.values(byStatus).reduce((sum, n) => sum + n, 0);
@@ -407,59 +409,91 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     const query = issueQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid query", issues: query.error.issues }, 400);
-    const { limit, cursor, ...filter } = query.data;
+    const { limit, cursor, view, ...filter } = query.data;
     const { store } = c.get("deps");
     // The store filters and stops at the limit, so a page of a long history
     // never reads the rest of it; counting is a second, narrower read. One
-    // more than the page says whether another follows.
+    // more than the page says whether another follows. Start independent reads
+    // (the page, total count on the first page, and bounded open similarity
+    // candidates when the filter can include open statuses) concurrently.
     const projectId = access.project.id;
-    const read = await store.issues.listForProject(projectId, {
+    const pageOpts = {
       ...filter,
       ...(limit !== undefined && { limit: limit + 1 }),
       ...(cursor && { after: cursor }),
-    });
+    };
+    const isSummary = view === "summary";
+    const shouldCount = !cursor && limit !== undefined;
+    const mayIncludeOpen = !filter.status?.length || filter.status.some((s) => OPEN_STATUSES.includes(s));
+
+    const [summaryRead, fullRead, counted, candidates] = await Promise.all([
+      isSummary ? store.issues.listSummariesForProject(projectId, pageOpts) : null,
+      isSummary ? null : store.issues.listForProject(projectId, pageOpts),
+      shouldCount ? store.issues.countForProject(projectId, filter) : null,
+      mayIncludeOpen
+        ? store.issues.listSimilarityCandidates(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT })
+        : [],
+    ]);
+
+    const read = summaryRead ?? fullRead ?? [];
     const more = limit !== undefined && read.length > limit;
-    const rows = more ? read.slice(0, limit) : read;
+    const summaryRows = summaryRead ? (more ? summaryRead.slice(0, limit) : summaryRead) : null;
+    const fullRows = fullRead ? (more ? fullRead.slice(0, limit) : fullRead) : null;
+    const rows = summaryRows ?? fullRows ?? [];
     const last = rows.at(-1);
     if (more && last) c.header("X-Next-Cursor", writeCursor(last));
     if (!cursor) {
       // The count is a read of its own, so a report written in between could
       // put it below the page; never claim fewer than were returned.
-      const total = more ? Math.max(rows.length, await store.issues.countForProject(projectId, filter)) : rows.length;
+      const total = more && counted !== null ? Math.max(rows.length, counted) : rows.length;
       c.header("X-Total-Count", String(total));
     }
-    // How many open reports look like each open one listed, among the
-    // project's newest open reports, and only for those: one bounded read,
-    // compared in memory, however long the list.
-    // Each report's deliveries (the Failed delivery filter and badge) are read
-    // alongside the candidates, not after them.
-    const listsOpen = rows.some((r) => OPEN_STATUSES.includes(r.status));
-    const [candidates, deliveriesByIssue] = await Promise.all([
-      listsOpen ? store.issues.listForProject(projectId, { status: OPEN_STATUSES, limit: CANDIDATE_LIMIT }) : [],
-      deliveriesForIssues(
-        store,
-        rows.map((r) => r.id),
-      ),
+
+    const rowIds = rows.map((r) => r.id);
+    const [deliveriesByIssue, merged] = await Promise.all([
+      deliveriesForIssues(store, rowIds),
+      (async () => {
+        const counts = new Map<string, number>();
+        if (filter.duplicateOf || rowIds.length === 0) return counts;
+        const chunks: string[][] = [];
+        for (let i = 0; i < rowIds.length; i += MERGED_COUNT_CHUNK) {
+          chunks.push(rowIds.slice(i, i + MERGED_COUNT_CHUNK));
+        }
+        const results = await Promise.all(chunks.map((ids) => store.issues.mergedCounts(projectId, ids)));
+        for (const map of results) {
+          for (const [id, n] of map) counts.set(id, n);
+        }
+        return counts;
+      })(),
     ]);
-    const pool = new Set(candidates.map((r) => r.id));
-    const similar = similarCounts(
-      rows.filter((r) => pool.has(r.id)),
-      candidates,
-    );
-    // How many reports are merged into each one listed. A list without a
-    // limit can hold every report in the project, so ask in bounded chunks.
-    const merged = new Map<string, number>();
-    if (!filter.duplicateOf) {
-      for (let i = 0; i < rows.length; i += MERGED_COUNT_CHUNK) {
-        const ids = rows.slice(i, i + MERGED_COUNT_CHUNK).map((r) => r.id);
-        for (const [id, n] of await store.issues.mergedCounts(projectId, ids)) merged.set(id, n);
-      }
+
+    // How many open reports look like each open one listed, among the
+    // project's newest open reports, and only for those: compared in memory
+    // using the projected similarity candidates so summary rows never need
+    // embeddings, transcripts, or full console logs.
+    const statusById = new Map(rows.map((r) => [r.id, r.status]));
+    const openInPage = candidates.flatMap((candidate) => {
+      const status = statusById.get(candidate.id);
+      return status !== undefined ? [{ ...candidate, status }] : [];
+    });
+    const similar = openInPage.length > 0 ? similarCounts(openInPage, candidates) : new Map<string, number>();
+
+    if (summaryRows) {
+      return c.json(
+        await enrichIssueSummaries(c.get("deps"), summaryRows, {
+          deliveriesByIssue,
+          similarByIssue: similar,
+          mergedByIssue: merged,
+          teamIds: [access.project.teamId],
+        }),
+      );
     }
     const org = access.project.sentryOrg;
+    const listRows = fullRows ?? [];
     return c.json(
-      await enrichIssues(c.get("deps"), rows, {
+      await enrichIssues(c.get("deps"), listRows, {
         deliveriesByIssue,
-        sentryOrgByIssue: new Map(rows.map((r) => [r.id, org])),
+        sentryOrgByIssue: new Map(listRows.map((r) => [r.id, org])),
         similarByIssue: similar,
         mergedByIssue: merged,
         teamIds: [access.project.teamId],

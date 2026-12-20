@@ -255,6 +255,7 @@ describe("listIssues", () => {
     expect(urls.map((u) => u.searchParams.get("cursor"))).toEqual([null, "c1", "c2"]);
     for (const u of urls) {
       expect(u.searchParams.get("limit")).toBe(String(ISSUE_PAGE_SIZE));
+      expect(u.searchParams.get("view")).toBe("summary");
       expect(u.searchParams.get("kind")).toBe("bug");
     }
   });
@@ -306,6 +307,7 @@ describe("listIssuesPage", () => {
     const url = new URL(urlStr);
     expect(url.pathname).toBe("/api/projects/p1/issues");
     expect(url.searchParams.get("limit")).toBe("50");
+    expect(url.searchParams.get("view")).toBe("summary");
     expect(url.searchParams.get("kind")).toBe("bug");
     expect(url.searchParams.get("status")).toBe("open,in_progress");
     expect(url.searchParams.get("q")).toBe("checkout error");
@@ -333,6 +335,7 @@ describe("listIssuesPage", () => {
     });
     const url = new URL(fetch.mock.calls[0]![0]);
     expect(url.searchParams.get("limit")).toBe(String(ISSUE_PAGE_SIZE));
+    expect(url.searchParams.get("view")).toBe("summary");
     expect(url.searchParams.get("cursor")).toBe("cur_2");
     expect(url.searchParams.has("q")).toBe(false);
     expect(url.searchParams.has("status")).toBe(false);
