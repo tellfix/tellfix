@@ -1,4 +1,4 @@
-import type { CreatedIssueShare, IssueShare, IssueShareState, SharedIssue } from "@tellfix/shared";
+import type { CreatedIssueShare, IssueShare, IssueShareState, SharedComment, SharedIssue } from "@tellfix/shared";
 import { Hono } from "hono";
 import { z } from "zod";
 
@@ -6,6 +6,8 @@ import type { Context } from "hono";
 
 import { hashToken } from "../auth/tokens.ts";
 import { cachedTeamHasAccess, issueAccess } from "../lib/access.ts";
+import { sendGuestCommentNotification } from "../lib/collaboration.ts";
+import { isValidEmail, normalizeEmail } from "../lib/email-validation.ts";
 import { fileResponse } from "../lib/file-response.ts";
 import { checkRateLimit, clientIp, type RateRule } from "../lib/rate-limit.ts";
 import { toIssueShare, toSharedIssue } from "../lib/serialize.ts";
@@ -19,10 +21,11 @@ import {
   shareWorks,
   wantsMarkdown,
 } from "../lib/shares.ts";
+import { runInBackground } from "../runtime/background.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import { isValidStorageKey, type Storage } from "../storage/types.ts";
 import { requireModule } from "../store/modules.ts";
-import type { IssueRecord } from "../store/types.ts";
+import type { IssueCommentRecord, IssueRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Per-report guest share links:
@@ -39,18 +42,38 @@ const expiresInDaysSchema = z.number().int().min(1).max(366).nullable();
 const createSchema = z
   .object({
     includeReporter: z.boolean().default(false),
+    allowGuestComments: z.boolean().default(false),
     expiresInDays: expiresInDaysSchema.default(30),
   })
-  .default({ includeReporter: false, expiresInDays: 30 });
+  .default({ includeReporter: false, allowGuestComments: false, expiresInDays: 30 });
 
 const updateSchema = z
   .object({
     includeReporter: z.boolean().optional(),
+    allowGuestComments: z.boolean().optional(),
     expiresInDays: expiresInDaysSchema.optional(),
   })
-  .refine((body) => body.includeReporter !== undefined || body.expiresInDays !== undefined, {
-    message: "nothing to update",
-  });
+  .refine(
+    (body) =>
+      body.includeReporter !== undefined || body.allowGuestComments !== undefined || body.expiresInDays !== undefined,
+    {
+      message: "nothing to update",
+    },
+  );
+
+const guestCommentSchema = z.object({
+  guestName: z.string().trim().min(1).max(80),
+  guestEmail: z
+    .string()
+    .trim()
+    .max(254)
+    .nullable()
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v : null))
+    .refine((v) => v === null || isValidEmail(v), { message: "Invalid email address" }),
+  body: z.string().trim().min(1).max(4000),
+  parentCommentId: z.string().min(1).nullable().optional(),
+});
 
 export const issueShareRoute = new Hono<AppEnv>()
   .get("/:id/share", async (c) => {
@@ -68,7 +91,7 @@ export const issueShareRoute = new Hono<AppEnv>()
     const parsed = createSchema.safeParse(raw ?? {});
     if (!parsed.success) return c.json({ error: "Invalid input", issues: parsed.error.issues }, 400);
 
-    const { includeReporter, expiresInDays } = parsed.data;
+    const { includeReporter, allowGuestComments, expiresInDays } = parsed.data;
     const now = new Date();
     const token = newShareToken();
     const row = await requireModule(c.get("store"), "shares").create(
@@ -76,6 +99,7 @@ export const issueShareRoute = new Hono<AppEnv>()
         issueId: access.issue.id,
         tokenHash: await hashToken(token),
         includeReporter,
+        allowGuestComments,
         createdBy: access.uid,
         expiresAt: expiresInDays === null ? null : new Date(now.getTime() + expiresInDays * DAY_MS),
       },
@@ -102,8 +126,9 @@ export const issueShareRoute = new Hono<AppEnv>()
       return c.json({ error: "Not found" }, 404);
     }
 
-    const patch: { includeReporter?: boolean; expiresAt?: Date | null } = {};
+    const patch: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: Date | null } = {};
     if (parsed.data.includeReporter !== undefined) patch.includeReporter = parsed.data.includeReporter;
+    if (parsed.data.allowGuestComments !== undefined) patch.allowGuestComments = parsed.data.allowGuestComments;
     if (parsed.data.expiresInDays !== undefined) {
       patch.expiresAt =
         parsed.data.expiresInDays === null ? null : new Date(now.getTime() + parsed.data.expiresInDays * DAY_MS);
@@ -126,12 +151,14 @@ export const issueShareRoute = new Hono<AppEnv>()
 // stops the report and its files at once; nothing here may be cached.
 // Never leaks whether an unshared, expired, or revoked report exists: always 404.
 
-/** Per client IP, for the report and for its files (a video seeks in many
- *  range requests). Tokens are 256 random bits, so this guards load, not
- *  guessing. Requests with no known IP skip it, as ingest's do. */
-export const SHARED_RATE_LIMIT: Record<"report" | "files", RateRule> = {
+/** Per client IP for report reads, file reads, and guest comment writes, plus
+ *  a per-share-token cap on guest comment writes. Tokens are 256 random bits,
+ *  so this guards load and spam, not guessing. */
+export const SHARED_RATE_LIMIT: Record<"report" | "files" | "commentWrite" | "commentWriteToken", RateRule> = {
   report: { max: 60, windowMs: 60_000 },
   files: { max: 600, windowMs: 60_000 },
+  commentWrite: { max: 10, windowMs: 60_000 },
+  commentWriteToken: { max: 30, windowMs: 60_000 },
 };
 
 const GUEST_HEADERS = {
@@ -155,7 +182,7 @@ async function liveShare(c: Context<AppEnv>, token: string) {
   return { share, issue, project };
 }
 
-async function limited(c: Context<AppEnv>, kind: keyof typeof SHARED_RATE_LIMIT): Promise<Response | null> {
+async function limited(c: Context<AppEnv>, kind: "report" | "files" | "commentWrite"): Promise<Response | null> {
   const ip = clientIp(c);
   if (ip === "unknown") return null;
   const check = await checkRateLimit(
@@ -167,6 +194,64 @@ async function limited(c: Context<AppEnv>, kind: keyof typeof SHARED_RATE_LIMIT)
   if (!check.limited) return null;
   c.header("Retry-After", String(check.retryAfterSeconds));
   return c.json({ error: "Too many requests" }, 429);
+}
+
+async function limitedByToken(c: Context<AppEnv>, tokenHash: string): Promise<Response | null> {
+  const check = await checkRateLimit(
+    c.get("deps").hitCounter,
+    `shared:commentWriteToken:${tokenHash}`,
+    SHARED_RATE_LIMIT.commentWriteToken,
+    new Date(),
+  );
+  if (!check.limited) return null;
+  c.header("Retry-After", String(check.retryAfterSeconds));
+  return c.json({ error: "Too many requests" }, 429);
+}
+
+/** Loads display names (never emails) for team authors of public comments. */
+async function loadTeamDisplayNames(
+  store: AppEnv["Variables"]["store"],
+  teamId: string,
+  authorIds: Iterable<string | null>,
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const wanted = new Set<string>();
+  for (const id of authorIds) if (id) wanted.add(id);
+  if (wanted.size === 0) return map;
+
+  if (store.teams) {
+    const members = await store.teams.members(teamId);
+    for (const m of members) {
+      if (wanted.has(m.userId) && m.name?.trim()) {
+        map.set(m.userId, m.name.trim());
+      }
+    }
+  }
+  const missing = [...wanted].filter((id) => !map.has(id));
+  if (missing.length > 0 && store.auth) {
+    const adapter = store.auth.adapter();
+    await Promise.all(
+      missing.map(async (id) => {
+        const user = await adapter.getUser?.(id);
+        if (user?.name?.trim()) map.set(id, user.name.trim());
+      }),
+    );
+  }
+  return map;
+}
+
+function toSharedComment(row: IssueCommentRecord, teamNames: ReadonlyMap<string, string>): SharedComment {
+  const isTeam = row.authorId !== null;
+  const authorName = row.authorId !== null ? (teamNames.get(row.authorId) ?? "Team") : row.guestName?.trim() || "Guest";
+  return {
+    id: row.id,
+    ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
+    body: row.body,
+    authorName,
+    authorKind: isTeam ? "team" : "guest",
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
 }
 
 /** The storage key of a report's file of this kind, if it has one. */
@@ -222,11 +307,87 @@ export const sharedRoute = new Hono<AppEnv>()
     if (!live) return c.json({ error: "Not found" }, 404);
     const { options } = c.get("deps");
     const fileUrl = (kind: SharedFileKind) => sharedFileUrl(options.publicUrl, c.req.param("token"), kind);
-    const shared = toSharedIssue(live.issue, live.project, fileUrl, live.share.includeReporter);
+    const shared = toSharedIssue(
+      live.issue,
+      live.project,
+      fileUrl,
+      live.share.includeReporter,
+      live.share.allowGuestComments,
+    );
     if (wantsMarkdown(c.req.query("format"), c.req.header("accept"))) {
       return c.text(formatSharedIssueMarkdown(shared), 200, { "Content-Type": "text/markdown; charset=utf-8" });
     }
     return c.json<SharedIssue>(shared);
+  })
+  .get("/:token/comments", async (c) => {
+    const tooMany = await limited(c, "report");
+    if (tooMany) return tooMany;
+    const live = await liveShare(c, c.req.param("token"));
+    if (!live) return c.json({ error: "Not found" }, 404);
+    if (!live.share.allowGuestComments) {
+      return c.json({ error: "Guest comments are disabled for this link" }, 403);
+    }
+    const { store } = c.get("deps");
+    const collab = requireModule(store, "collaboration");
+    const rows = await collab.listComments(live.issue.id, { visibility: "public" });
+    const teamNames = await loadTeamDisplayNames(
+      store,
+      live.project.teamId,
+      rows.map((r) => r.authorId),
+    );
+    return c.json<SharedComment[]>(rows.map((r) => toSharedComment(r, teamNames)));
+  })
+  .post("/:token/comments", async (c) => {
+    const tooManyIp = await limited(c, "commentWrite");
+    if (tooManyIp) return tooManyIp;
+    const live = await liveShare(c, c.req.param("token"));
+    if (!live) return c.json({ error: "Not found" }, 404);
+    if (!live.share.allowGuestComments) {
+      return c.json({ error: "Guest comments are disabled for this link" }, 403);
+    }
+    const tooManyToken = await limitedByToken(c, live.share.tokenHash);
+    if (tooManyToken) return tooManyToken;
+
+    const parsed = guestCommentSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+
+    const deps = c.get("deps");
+    const collab = requireModule(deps.store, "collaboration");
+    const parentCommentId = parsed.data.parentCommentId ?? null;
+    if (parentCommentId !== null) {
+      const parent = await collab.getComment(parentCommentId);
+      if (!parent || parent.issueId !== live.issue.id || parent.visibility !== "public") {
+        return c.json({ error: "Parent comment not found" }, 404);
+      }
+      if (parent.parentCommentId !== null) {
+        return c.json({ error: "Replies cannot be nested more than one level" }, 400);
+      }
+    }
+
+    const guestEmail = parsed.data.guestEmail ? normalizeEmail(parsed.data.guestEmail) : null;
+    const created = await collab.createComment({
+      issueId: live.issue.id,
+      authorId: null,
+      guestName: parsed.data.guestName,
+      guestEmail,
+      parentCommentId,
+      visibility: "public",
+      body: parsed.data.body,
+      mentionedUserIds: [],
+    });
+
+    runInBackground(
+      c,
+      sendGuestCommentNotification(deps, {
+        issue: live.issue,
+        project: live.project,
+        guestName: parsed.data.guestName,
+        guestEmail,
+        commentBody: created.body,
+      }),
+    );
+
+    return c.json<SharedComment>(toSharedComment(created, new Map()), 201);
   })
   .get("/:token/files/:kind", async (c) => {
     const tooMany = await limited(c, "files");

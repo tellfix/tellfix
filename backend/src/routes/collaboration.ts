@@ -6,6 +6,7 @@ import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   resolveMentionedUserIds,
   sendMentionEmails,
+  sendReporterReplyEmail,
   slugifyTag,
   toIssueComment,
   toProjectTag,
@@ -32,6 +33,7 @@ const createCommentSchema = z.object({
   body: z.string().trim().min(1).max(4000),
   parentCommentId: z.string().min(1).nullable().optional(),
   mentionedUserIds: z.array(z.string().min(1)).max(50).optional(),
+  visibility: z.enum(["internal", "public"]).optional(),
 });
 
 const updateCommentSchema = z.object({
@@ -176,6 +178,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     const collab = requireModule(store, "collaboration");
 
     const parentCommentId = parsed.data.parentCommentId ?? null;
+    let visibility: "internal" | "public" = parsed.data.visibility ?? "internal";
     if (parentCommentId !== null) {
       const parent = await collab.getComment(parentCommentId);
       if (!parent || parent.issueId !== access.issue.id) {
@@ -184,6 +187,10 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       if (parent.parentCommentId !== null) {
         return c.json({ error: "Replies cannot be nested more than one level" }, 400);
       }
+      if (parsed.data.visibility !== undefined && parsed.data.visibility !== parent.visibility) {
+        return c.json({ error: "Replies must match the parent comment visibility" }, 400);
+      }
+      visibility = parent.visibility;
     }
 
     const members: TeamMemberProfile[] = store.teams ? await store.teams.members(access.project.teamId) : [];
@@ -193,6 +200,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
       issueId: access.issue.id,
       authorId: access.uid,
       parentCommentId,
+      visibility,
       body: parsed.data.body,
       mentionedUserIds,
     });
@@ -212,6 +220,17 @@ export const issueCommentsRoute = new Hono<AppEnv>()
           authorId: access.uid,
           authorName,
           mentionedMembers,
+        }),
+      );
+    }
+    if (created.visibility === "public") {
+      runInBackground(
+        c,
+        sendReporterReplyEmail(deps, {
+          issue: access.issue,
+          project: access.project,
+          commentBody: created.body,
+          authorName: author?.name ?? access.project.name,
         }),
       );
     }

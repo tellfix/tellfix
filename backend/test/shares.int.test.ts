@@ -1,9 +1,10 @@
-import type { CreatedIssueShare, IssueShare, IssueShareState, SharedIssue } from "@tellfix/shared";
+import type { CreatedIssueShare, IssueShare, IssueShareState, SharedComment, SharedIssue } from "@tellfix/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { hashToken } from "../src/auth/tokens.ts";
 import { createApp } from "../src/create-app.ts";
+import { getEmailer } from "../src/email/index.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { newShareToken } from "../src/lib/shares.ts";
 import { SHARED_RATE_LIMIT } from "../src/routes/shares.ts";
@@ -454,5 +455,141 @@ describe("guest report share links", () => {
     // Revoking immediately blocks the Markdown endpoint as well.
     await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
     expect((await app.request(`/api/shared/${share.token}?format=markdown`)).status).toBe(404);
+  });
+
+  it("isolates public comments, enforces opt-in guest commenting, notifies team, and blocks revoked/expired links", async () => {
+    const { me, cookie, issueId, project } = await seedReport();
+    // Seed a public team comment alongside the existing internal comment from seedReport().
+    await requireModule(getStore(), "collaboration").createComment({
+      issueId,
+      authorId: me.id,
+      parentCommentId: null,
+      visibility: "public",
+      body: "Public team reply: can you share your browser version?",
+      mentionedUserIds: [],
+    });
+    // Set project teamAlertEmails fallback for guest comment notifications.
+    await getStore().projects.update(project.id, { teamAlertEmails: ["alerts@acme.test"] });
+
+    // Default share has allowGuestComments: false.
+    const share = await createShare(cookie, issueId);
+    expect(share.allowGuestComments).toBe(false);
+    const sharedBefore = (await (await app.request(`/api/shared/${share.token}`)).json()) as SharedIssue;
+    expect(sharedBefore.allowGuestComments).toBe(false);
+
+    // Guest comment endpoints return 403 with guest headers when disabled.
+    const disabledGet = await app.request(`/api/shared/${share.token}/comments`);
+    expect(disabledGet.status).toBe(403);
+    expect(disabledGet.headers.get("cache-control")).toBe("no-store");
+    expect(disabledGet.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    const disabledPost = await app.request(`/api/shared/${share.token}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Pat", body: "Hello" }),
+    });
+    expect(disabledPost.status).toBe(403);
+
+    // Enable allowGuestComments via PATCH.
+    const enableRes = await app.request(`/api/issues/${issueId}/share`, {
+      method: "PATCH",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ allowGuestComments: true }),
+    });
+    expect(enableRes.status).toBe(200);
+    expect(((await enableRes.json()) as { share: IssueShare }).share.allowGuestComments).toBe(true);
+
+    // GET /api/shared/:token/comments returns ONLY public comments and never leaks internal notes or team emails.
+    const listRes = await app.request(`/api/shared/${share.token}/comments`);
+    expect(listRes.status).toBe(200);
+    expect(listRes.headers.get("cache-control")).toBe("no-store");
+    expect(listRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(listRes.headers.get("referrer-policy")).toBe("no-referrer");
+    const listRaw = await listRes.text();
+    expect(listRaw).not.toContain("churn list");
+    expect(listRaw).not.toContain(me.email);
+    const comments = JSON.parse(listRaw) as SharedComment[];
+    expect(comments).toHaveLength(1);
+    expect(comments[0]!.authorKind).toBe("team");
+    expect(comments[0]!.body).toBe("Public team reply: can you share your browser version?");
+
+    // Reject oversized guest body (>4000 chars).
+    const tooLong = await app.request(`/api/shared/${share.token}/comments`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ guestName: "Pat", body: "x".repeat(4001) }),
+    });
+    expect(tooLong.status).toBe(400);
+
+    // POST /api/shared/:token/comments creates a public guest comment and notifies project.teamAlertEmails.
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_guest" });
+    try {
+      const postRes = await app.request(`/api/shared/${share.token}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          guestName: "Pat Guest",
+          guestEmail: "pat.guest@external.test",
+          body: "Safari 18 on macOS",
+        }),
+      });
+      expect(postRes.status).toBe(201);
+      expect(postRes.headers.get("cache-control")).toBe("no-store");
+      expect(postRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+      const postRaw = await postRes.text();
+      expect(postRaw).not.toContain("pat.guest@external.test");
+      const created = JSON.parse(postRaw) as SharedComment;
+      expect(created.authorKind).toBe("guest");
+      expect(created.authorName).toBe("Pat Guest");
+      expect(created.body).toBe("Safari 18 on macOS");
+
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      expect(sendSpy.mock.calls[0]![0].to).toBe("alerts@acme.test");
+      expect(sendSpy.mock.calls[0]![0].text).toContain("Safari 18 on macOS");
+    } finally {
+      sendSpy.mockRestore();
+    }
+
+    // Revoking immediately returns 404 for both GET and POST comments.
+    await app.request(`/api/issues/${issueId}/share`, { method: "DELETE", headers: { cookie } });
+    expect((await app.request(`/api/shared/${share.token}/comments`)).status).toBe(404);
+    expect(
+      (
+        await app.request(`/api/shared/${share.token}/comments`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ guestName: "Pat", body: "After revoke" }),
+        })
+      ).status,
+    ).toBe(404);
+  });
+
+  it("rate-limits guest comment writes per IP and per share token", async () => {
+    const { cookie, issueId } = await seedReport();
+    const share = await createShare(cookie, issueId, { allowGuestComments: true });
+    const deps = fromEnv();
+    const behindCloudflare = createApp({ ...deps, options: { ...deps.options, proxyTrust: { mode: "cloudflare" } } });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_rl" });
+    try {
+      const ip = `203.0.113.${Math.floor(Math.random() * 200) + 10}`;
+      const headers = { "content-type": "application/json", "cf-connecting-ip": ip };
+      for (let i = 0; i < SHARED_RATE_LIMIT.commentWrite.max; i++) {
+        const res = await behindCloudflare.request(`/api/shared/${share.token}/comments`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ guestName: "Guest", body: `Comment ${i}` }),
+        });
+        expect(res.status).toBe(201);
+      }
+      const limited = await behindCloudflare.request(`/api/shared/${share.token}/comments`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ guestName: "Guest", body: "Too many" }),
+      });
+      expect(limited.status).toBe(429);
+      expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 });

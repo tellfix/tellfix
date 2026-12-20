@@ -21,11 +21,12 @@ export const create = serverMutation({
     issueId: v.string(),
     tokenHash: v.string(),
     includeReporter: v.boolean(),
+    allowGuestComments: v.optional(v.boolean()),
     createdBy: nullable(v.string()),
     expiresAt: nullable(v.number()),
     now: v.number(),
   },
-  handler: async (ctx, { now, ...input }) => {
+  handler: async (ctx, { now, allowGuestComments = false, ...input }) => {
     const existing = await ctx.db
       .query("issueShares")
       .withIndex("by_issue", (q) => q.eq("issueId", input.issueId))
@@ -37,6 +38,7 @@ export const create = serverMutation({
     }
     const record = {
       ...input,
+      allowGuestComments,
       id: crypto.randomUUID(),
       createdAt: now,
       revokedAt: null,
@@ -69,14 +71,16 @@ export const updateForIssue = serverMutation({
   args: {
     issueId: v.string(),
     includeReporter: v.optional(v.boolean()),
+    allowGuestComments: v.optional(v.boolean()),
     hasExpiresAt: v.boolean(),
     expiresAt: nullable(v.number()),
   },
-  handler: async (ctx, { issueId, includeReporter, hasExpiresAt, expiresAt }) => {
+  handler: async (ctx, { issueId, includeReporter, allowGuestComments, hasExpiresAt, expiresAt }) => {
     const row = await activeForIssue(ctx.db, issueId);
     if (!row) return null;
-    const patch: { includeReporter?: boolean; expiresAt?: number | null } = {};
+    const patch: { includeReporter?: boolean; allowGuestComments?: boolean; expiresAt?: number | null } = {};
     if (includeReporter !== undefined) patch.includeReporter = includeReporter;
+    if (allowGuestComments !== undefined) patch.allowGuestComments = allowGuestComments;
     if (hasExpiresAt) patch.expiresAt = expiresAt;
     if (Object.keys(patch).length > 0) {
       await ctx.db.patch(row._id, patch);

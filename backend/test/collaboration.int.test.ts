@@ -3,7 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 
 import { app } from "../src/app.ts";
 import { getEmailer } from "../src/email/index.ts";
-import { addMember, authCookie, makeIssue, makeProject, makeTeam, makeTeamProject, makeUser } from "./helpers.ts";
+import { getStore } from "../src/store/index.ts";
+import {
+  addMember,
+  authCookie,
+  makeIssue,
+  makeProject,
+  makeTeam,
+  makeTeamProject,
+  makeUser,
+  REPORT_METADATA,
+} from "./helpers.ts";
 
 function jsonReq(path: string, method: string, cookie: string, body?: unknown) {
   return app.request(path, {
@@ -346,5 +356,103 @@ describe("project tags, assignment, and threaded discussions", () => {
       await app.request(`/api/projects/${project.id}/issues?unresolved=true`, { headers: { cookie } })
     ).json()) as Issue[];
     expect(byUnresolved.map((i) => i.id)).toEqual([i1.id]);
+  });
+
+  it("supports public comments, enforces reply visibility inheritance, and emails subscribed reporters", async () => {
+    const owner = await makeUser("owner@public.test");
+    const project = await makeProject(owner.id);
+    const cookie = await authCookie(owner.id, "owner@public.test");
+    const issueId = crypto.randomUUID();
+    await getStore().issues.create({
+      id: issueId,
+      projectId: project.id,
+      kind: "bug",
+      importance: null,
+      text: "Checkout button freezes",
+      screenshotKey: null,
+      cropKey: null,
+      videoKey: null,
+      videoMime: null,
+      videoTranscriptStatus: null,
+      sessionKey: null,
+      audioKey: null,
+      audioMime: null,
+      audioTranscriptStatus: null,
+      region: null,
+      metadata: {
+        ...REPORT_METADATA,
+        identity: { name: "Pat Reporter", email: "pat@reporter.test" },
+      },
+    });
+    const sendSpy = vi.spyOn(getEmailer(), "send").mockResolvedValue({ id: "msg_rep" });
+
+    try {
+      // Internal comment defaults to "internal" and does NOT email the reporter.
+      const internalRes = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {
+        body: "Internal triage note",
+      });
+      expect(internalRes.status).toBe(201);
+      const internalRoot = (await internalRes.json()) as IssueComment;
+      expect(internalRoot.visibility).toBe("internal");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      // Reject public reply attached to an internal root comment.
+      const mismatchPub = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {
+        body: "Trying to leak internal thread",
+        parentCommentId: internalRoot.id,
+        visibility: "public",
+      });
+      expect(mismatchPub.status).toBe(400);
+
+      // Public comment emails the reporter with a signed unsubscribe link.
+      const publicRes = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {
+        body: "We deployed a fix — could you re-test?",
+        visibility: "public",
+      });
+      expect(publicRes.status).toBe(201);
+      const publicRoot = (await publicRes.json()) as IssueComment;
+      expect(publicRoot.visibility).toBe("public");
+
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+      const [sent] = sendSpy.mock.calls[0]!;
+      expect(sent.to).toBe("pat@reporter.test");
+      expect(sent.text).toContain("We deployed a fix — could you re-test?");
+      expect(sent.html).toContain("/unsubscribe/");
+
+      // Reply to a public root inherits "public" visibility when omitted.
+      sendSpy.mockClear();
+      const inheritedReplyRes = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {
+        body: "Also works on Safari now.",
+        parentCommentId: publicRoot.id,
+      });
+      expect(inheritedReplyRes.status).toBe(201);
+      const inheritedReply = (await inheritedReplyRes.json()) as IssueComment;
+      expect(inheritedReply.visibility).toBe("public");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendSpy).toHaveBeenCalledTimes(1);
+
+      // Reject internal reply attached to a public root comment.
+      const mismatchInt = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {
+        body: "Internal reply on public thread",
+        parentCommentId: publicRoot.id,
+        visibility: "internal",
+      });
+      expect(mismatchInt.status).toBe(400);
+
+      // Unsubscribed reporter is NOT emailed.
+      sendSpy.mockClear();
+      await getStore().projects.unsubscribeEmail(project.id, "pat@reporter.test");
+      const afterUnsubRes = await jsonReq(`/api/issues/${issueId}/comments`, "POST", cookie, {
+        body: "Another public update",
+        visibility: "public",
+      });
+      expect(afterUnsubRes.status).toBe(201);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendSpy).not.toHaveBeenCalled();
+    } finally {
+      sendSpy.mockRestore();
+    }
   });
 });

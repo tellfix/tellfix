@@ -664,6 +664,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
       id: "c1",
       issueId: id,
       author: { id: "u1", name: "Alex Rivera" },
+      visibility: "internal",
       body,
       mentionedUserIds: [],
       createdAt: "2026-07-01T02:00:00.000Z",
@@ -682,7 +683,7 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     });
     await act(async () => note.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
     await flush();
-    expect(post).toHaveBeenCalledWith(id, { body, mentionedUserIds: undefined });
+    expect(post).toHaveBeenCalledWith(id, { body, visibility: "internal", mentionedUserIds: undefined });
     expect(selected()).toBe("Activity 4");
     expect(note.value).toBe("");
     const items = [...panel.querySelectorAll('ol[aria-label="Report activity"] > li')].map((item) => item.textContent);
@@ -734,6 +735,93 @@ describe("IssueDetailPane permanent delete and triage gating", () => {
     expect(host.textContent).not.toContain("Internal only");
     expect(host.querySelector('[aria-keyshortcuts="U"]')).toBeNull();
   });
+
+  it("supports switching to Public reply and labels public and guest comments in Discussion and Activity", async () => {
+    const id = "iss_public_reply";
+    linkIds.push(id);
+    const issue = makeIssue(id);
+    issue.metadata.identity = { email: "reporter@acme.test", name: "Pat" };
+    vi.spyOn(api, "getIssue").mockResolvedValue(issue);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listProjectTags").mockResolvedValue([]);
+    vi.spyOn(api, "listMembers").mockResolvedValue([]);
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([
+      {
+        id: "c_guest",
+        issueId: id,
+        visibility: "public",
+        guestName: "Pat Reporter",
+        guestEmail: "reporter@acme.test",
+        body: "Still broken after clearing cache",
+        mentionedUserIds: [],
+        createdAt: "2026-07-01T01:00:00.000Z",
+        updatedAt: "2026-07-01T01:00:00.000Z",
+      },
+    ]);
+    const post = vi.spyOn(api, "createIssueComment").mockResolvedValue({
+      id: "c_pub",
+      issueId: id,
+      author: { id: "u1", name: "Alex Rivera" },
+      visibility: "public",
+      body: "We deployed a fix — can you try again?",
+      mentionedUserIds: [],
+      createdAt: "2026-07-01T02:00:00.000Z",
+      updatedAt: "2026-07-01T02:00:00.000Z",
+    });
+
+    const host = renderWithRole(id, { role: "member" });
+    await flush();
+    const panel = host.querySelector('section[aria-label="Discussion and activity"]')!;
+
+    // Existing guest comment is labeled Guest in Discussion tab.
+    expect(panel.textContent).toContain("Pat Reporter");
+    expect(panel.textContent).toContain("Guest");
+
+    // Default visibility is Internal; switch to Public reply.
+    const internalRadio = [...panel.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (b) => b.textContent?.trim() === "Internal",
+    )!;
+    const publicRadio = [...panel.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(
+      (b) => b.textContent?.trim() === "Public reply",
+    )!;
+    expect(internalRadio.getAttribute("aria-checked")).toBe("true");
+    expect(publicRadio.getAttribute("aria-checked")).toBe("false");
+
+    await act(async () => publicRadio.click());
+    expect(publicRadio.getAttribute("aria-checked")).toBe("true");
+    expect(panel.textContent).toContain("Emails reporter@acme.test");
+
+    const textarea = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="Public reply"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        textarea,
+        "We deployed a fix — can you try again?",
+      );
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => textarea.form?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
+    await flush();
+
+    expect(post).toHaveBeenCalledWith(id, {
+      body: "We deployed a fix — can you try again?",
+      visibility: "public",
+      mentionedUserIds: undefined,
+    });
+    // Visibility resets back to Internal after posting.
+    expect(internalRadio.getAttribute("aria-checked")).toBe("true");
+    expect(panel.textContent).toContain("Public reply");
+
+    // Switch to Activity tab and confirm labels for both Guest and Public reply.
+    const activityTab = [...panel.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) =>
+      b.textContent?.includes("Activity"),
+    )!;
+    await act(async () => activityTab.click());
+    const items = [...panel.querySelectorAll('ol[aria-label="Report activity"] > li')].map((li) => li.textContent);
+    expect(items.some((t) => t?.includes("Guest · Pat Reporter"))).toBe(true);
+    expect(items.some((t) => t?.includes("Public reply · Alex Rivera"))).toBe(true);
+  });
 });
 
 describe("IssueDetailPane Copy for AI", () => {
@@ -755,6 +843,7 @@ describe("IssueDetailPane Copy for AI", () => {
         id: "sh_ai",
         issueId: issue.id,
         includeReporter: false,
+        allowGuestComments: false,
         createdAt: "2026-12-18T10:00:00Z",
         token: "tfs_ai_token",
         url: "https://app.tellfix.dev/share/tfs_ai_token",
@@ -812,7 +901,13 @@ describe("IssueDetailPane Copy for AI", () => {
       createBtn.click();
     });
 
-    const liveShare = { id: "sh_ai", issueId: issue.id, includeReporter: false, createdAt: "2026-12-18T10:00:00Z" };
+    const liveShare = {
+      id: "sh_ai",
+      issueId: issue.id,
+      includeReporter: false,
+      allowGuestComments: false,
+      createdAt: "2026-12-18T10:00:00Z",
+    };
     getShare.mockResolvedValue({ share: liveShare });
     // While share link is active: Copy for AI includes it.
     await act(async () => {

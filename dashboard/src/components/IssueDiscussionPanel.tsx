@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
-import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
+import type { CommentVisibility, Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
@@ -39,10 +39,20 @@ function activeMentionQuery(text: string): string | null {
   return match ? (match[1] ?? "") : null;
 }
 
+function commentAuthorLabel(comment: IssueComment): string {
+  if (comment.guestName) return comment.guestName;
+  return comment.author?.name ?? comment.author?.email ?? "Teammate";
+}
+
+function commentTagLabel(comment: IssueComment): string {
+  if (comment.guestName) return "Guest";
+  return comment.visibility === "public" ? "Public reply" : "Internal only";
+}
+
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
- * - Discussion tab: 1-level threaded comments, @mention autocomplete, resolve/reopen, edit/delete.
- * - Activity tab: triage events and internal comments in chronological order.
+ * - Discussion tab: 1-level threaded comments, internal/public visibility, @mention autocomplete, resolve/reopen, edit/delete.
+ * - Activity tab: triage events and discussion comments in chronological order.
  */
 export function IssueDiscussionPanel({
   issue,
@@ -68,6 +78,7 @@ export function IssueDiscussionPanel({
   const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
   const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
+  const [visibility, setVisibility] = useState<CommentVisibility>("internal");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -125,11 +136,13 @@ export function IssueDiscussionPanel({
       const mentioned = mentionsInBody(body, mentionedIds, members);
       const created = await api.createIssueComment(issue.id, {
         body,
+        visibility,
         mentionedUserIds: mentioned.length > 0 ? mentioned : undefined,
       });
       onCommentsChange([...comments, created]);
       setDraft("");
       setMentionedIds([]);
+      setVisibility("internal");
     } catch (err) {
       if (!isAuthRedirect(err)) setError((err as Error).message);
     } finally {
@@ -250,7 +263,9 @@ export function IssueDiscussionPanel({
             <div className="space-y-3">
               {threads.map(({ root, replies }) => {
                 const resolved = Boolean(root.resolvedAt);
-                const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
+                const authorLabel = commentAuthorLabel(root);
+                const isGuest = Boolean(root.guestName);
+                const isPublic = root.visibility === "public";
                 const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
                 return (
                   <div
@@ -263,11 +278,25 @@ export function IssueDiscussionPanel({
                           aria-hidden
                           className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
                         >
-                          {initials(root.author?.name, root.author?.email)}
+                          {initials(root.guestName ?? root.author?.name, root.guestEmail ?? root.author?.email)}
                         </span>
                         <div className="min-w-0">
-                          <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
-                          <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                            {isGuest ? (
+                              <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
+                                Guest
+                              </span>
+                            ) : isPublic ? (
+                              <span className="rounded-sm bg-background px-1.5 py-0.5 text-xs text-emphasis">
+                                Public reply
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="block text-xs text-muted">
+                            {isGuest && root.guestEmail ? `${root.guestEmail} · ` : ""}
+                            {timeAgo(root.createdAt)}
+                          </span>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
@@ -348,13 +377,23 @@ export function IssueDiscussionPanel({
                     {replies.length > 0 && (
                       <div className="space-y-2 pl-3">
                         {replies.map((reply) => {
-                          const replyAuthor = reply.author?.name ?? reply.author?.email ?? "Teammate";
+                          const replyAuthor = commentAuthorLabel(reply);
+                          const isReplyGuest = Boolean(reply.guestName);
                           const isReplyAuthor = currentUserId !== undefined && reply.authorId === currentUserId;
                           return (
                             <div key={reply.id} className="rounded-lg bg-background p-2.5 space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-xs font-bold text-emphasis">
-                                  {replyAuthor}{" "}
+                                <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs font-bold text-emphasis">
+                                  <span className="truncate">{replyAuthor}</span>
+                                  {isReplyGuest ? (
+                                    <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
+                                      Guest
+                                    </span>
+                                  ) : reply.visibility === "public" ? (
+                                    <span className="rounded-sm bg-elevated px-1.5 py-0.5 text-xs font-normal text-emphasis">
+                                      Public reply
+                                    </span>
+                                  ) : null}
                                   <span className="font-normal text-muted">{timeAgo(reply.createdAt)}</span>
                                 </span>
                                 <div className="flex shrink-0 items-center gap-0.5">
@@ -425,8 +464,8 @@ export function IssueDiscussionPanel({
                       <input
                         value={replyDrafts[root.id] ?? ""}
                         onChange={(e) => setReplyDrafts((prev) => ({ ...prev, [root.id]: e.target.value }))}
-                        placeholder="Reply to thread…"
-                        aria-label="Reply to thread"
+                        placeholder={isPublic ? "Reply publicly…" : "Reply to thread…"}
+                        aria-label={isPublic ? "Reply publicly to thread" : "Reply to thread"}
                         disabled={busy}
                         className="min-w-0 flex-1 rounded-md border border-interactive bg-background px-2.5 py-1 text-xs text-emphasis focus-ring placeholder:text-muted"
                       />
@@ -463,7 +502,7 @@ export function IssueDiscussionPanel({
               <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
                 <div className="flex items-baseline justify-between gap-3 text-muted">
                   <span className="wrap-anywhere">
-                    Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
+                    {commentTagLabel(entry)} · {commentAuthorLabel(entry)}
                   </span>
                   <time dateTime={entry.createdAt} className="shrink-0">
                     {timeAgo(entry.createdAt)}
@@ -484,6 +523,38 @@ export function IssueDiscussionPanel({
             </p>
           )}
           <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
+            <div role="radiogroup" aria-label="Comment visibility" className="flex items-center gap-1">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={visibility === "internal"}
+                disabled={busy}
+                onClick={() => setVisibility("internal")}
+                className={cn(
+                  "rounded-md px-2 py-1 text-xs focus-ring",
+                  visibility === "internal"
+                    ? "bg-background font-bold text-emphasis"
+                    : "text-muted hover:bg-interactive-hover hover:text-emphasis",
+                )}
+              >
+                Internal
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={visibility === "public"}
+                disabled={busy}
+                onClick={() => setVisibility("public")}
+                className={cn(
+                  "rounded-md px-2 py-1 text-xs focus-ring",
+                  visibility === "public"
+                    ? "bg-background font-bold text-emphasis"
+                    : "text-muted hover:bg-interactive-hover hover:text-emphasis",
+                )}
+              >
+                Public reply
+              </button>
+            </div>
             <textarea
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -495,8 +566,12 @@ export function IssueDiscussionPanel({
               }}
               rows={2}
               disabled={busy}
-              placeholder="New comment… Use @ to mention teammates"
-              aria-label="New comment"
+              placeholder={
+                visibility === "public"
+                  ? "Write a public reply to the reporter…"
+                  : "New comment… Use @ to mention teammates"
+              }
+              aria-label={visibility === "public" ? "Public reply" : "New comment"}
               className="w-full resize-none rounded-lg border border-interactive bg-background p-2 text-xs text-emphasis focus-ring placeholder:text-muted"
             />
             {mentionCandidates.length > 0 && (
@@ -520,9 +595,15 @@ export function IssueDiscussionPanel({
               </ul>
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">Internal only · Cmd/Ctrl + Enter to post</span>
+              <span className="min-w-0 truncate text-xs text-muted">
+                {visibility === "public"
+                  ? issue.metadata.identity?.email
+                    ? `Emails ${issue.metadata.identity.email} · Visible on shared links`
+                    : "Visible on shared links · No reporter email"
+                  : "Internal only · Cmd/Ctrl + Enter to post"}
+              </span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
-                Post
+                {visibility === "public" ? "Send reply" : "Post"}
               </Button>
             </div>
           </form>

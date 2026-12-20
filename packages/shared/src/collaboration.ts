@@ -24,14 +24,20 @@ export interface CommentUser {
   image?: string;
 }
 
-/** One internal discussion comment on a report. Nesting is limited to one
+/** Whether a comment stays internal to the team or is visible to reporters and guests. */
+export type CommentVisibility = "internal" | "public";
+
+/** One discussion comment on a report. Nesting is limited to one
  *  level: replies carry `parentCommentId` pointing to a root comment. */
 export interface IssueComment {
   id: string;
   issueId: string;
   authorId?: string;
   author?: CommentUser;
+  guestName?: string;
+  guestEmail?: string;
   parentCommentId?: string;
+  visibility: CommentVisibility;
   body: string;
   mentionedUserIds: string[];
   resolvedAt?: string;

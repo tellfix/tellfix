@@ -9,7 +9,9 @@ import type {
 } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
+import { guestCommentEmail } from "../email/templates/guest-comment.ts";
 import { commentMentionEmail } from "../email/templates/mention.ts";
+import { reporterReplyEmail } from "../email/templates/reporter-reply.ts";
 import type {
   DeliveryRecord,
   IssueCommentRecord,
@@ -19,6 +21,8 @@ import type {
   ProjectTagRecord,
   TeamMemberProfile,
 } from "../store/types.ts";
+import { isValidEmail, normalizeEmail } from "./email-validation.ts";
+import { unsubscribeUrl } from "./lifecycle-emails.ts";
 import { toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
@@ -49,7 +53,10 @@ export function toIssueComment(row: IssueCommentRecord, users: ReadonlyMap<strin
     issueId: row.issueId,
     ...(row.authorId && { authorId: row.authorId }),
     ...(author && { author }),
+    ...(row.guestName && { guestName: row.guestName }),
+    ...(row.guestEmail && { guestEmail: row.guestEmail }),
     ...(row.parentCommentId && { parentCommentId: row.parentCommentId }),
+    visibility: row.visibility,
     body: row.body,
     mentionedUserIds: row.mentionedUserIds,
     ...(row.resolvedAt && { resolvedAt: row.resolvedAt.toISOString() }),
@@ -303,4 +310,109 @@ export async function sendMentionEmails(
       }),
     ),
   );
+}
+
+/** Sends an email to the report's reporter when a teammate posts a public reply,
+ *  provided the reporter has a valid, non-unsubscribed email address. Never throws. */
+export async function sendReporterReplyEmail(
+  deps: Deps,
+  input: {
+    issue: IssueRecord;
+    project: ProjectRecord;
+    commentBody: string;
+    authorName: string;
+    replyUrl?: string;
+  },
+): Promise<void> {
+  const rawEmail = input.issue.metadata.identity?.email?.trim();
+  if (!rawEmail || !isValidEmail(rawEmail)) return;
+  const email = normalizeEmail(rawEmail);
+  try {
+    if (await deps.store.projects.isEmailUnsubscribed(input.project.id, email)) return;
+    const issueTitle =
+      input.issue.text?.trim().slice(0, 80) || input.issue.metadata.title || input.issue.metadata.url || "Report";
+    const rendered = reporterReplyEmail({
+      projectName: input.project.name,
+      authorName: input.authorName,
+      issueId: input.issue.id,
+      issueTitle,
+      kind: input.issue.kind,
+      commentBody: input.commentBody,
+      replyUrl: input.replyUrl,
+      unsubscribeUrl: unsubscribeUrl(deps.options, input.project.id, email),
+    });
+    const replyTo = input.project.replyToEmail?.trim() || deps.options.replyTo?.trim() || undefined;
+    await deps.emailer.send({
+      to: email,
+      ...rendered,
+      ...(replyTo && { replyTo }),
+    });
+  } catch (err) {
+    console.error(`[email] reporter reply email failed for issue ${input.issue.id}:`, err);
+  }
+}
+
+/** Notifies the issue's assignee (or project alert emails when unassigned) when
+ *  an external guest posts a comment on a shared report. Never throws. */
+export async function sendGuestCommentNotification(
+  deps: Deps,
+  input: {
+    issue: IssueRecord;
+    project: ProjectRecord;
+    guestName: string;
+    guestEmail: string | null;
+    commentBody: string;
+  },
+): Promise<void> {
+  try {
+    const recipients: string[] = [];
+    if (input.issue.assigneeId) {
+      let assigneeEmail: string | undefined;
+      if (deps.store.teams) {
+        const members = await deps.store.teams.members(input.project.teamId);
+        assigneeEmail = members.find((m) => m.userId === input.issue.assigneeId)?.email;
+      }
+      if (!assigneeEmail && deps.store.auth) {
+        const user = await deps.store.auth.adapter().getUser?.(input.issue.assigneeId);
+        assigneeEmail = user?.email;
+      }
+      if (assigneeEmail && isValidEmail(assigneeEmail)) {
+        recipients.push(normalizeEmail(assigneeEmail));
+      }
+    }
+    if (recipients.length === 0) {
+      for (const email of input.project.teamAlertEmails) {
+        if (isValidEmail(email)) recipients.push(normalizeEmail(email));
+      }
+    }
+    const uniqueRecipients = [...new Set(recipients)];
+    if (uniqueRecipients.length === 0) return;
+
+    const issueTitle =
+      input.issue.text?.trim().slice(0, 80) || input.issue.metadata.title || input.issue.metadata.url || "Report";
+    const url = `${deps.options.dashboardOrigin.replace(/\/$/, "")}/projects/${input.project.id}/issues/${input.issue.id}`;
+    const rendered = guestCommentEmail({
+      guestName: input.guestName,
+      guestEmail: input.guestEmail,
+      projectName: input.project.name,
+      issueTitle,
+      commentBody: input.commentBody,
+      url,
+    });
+    const replyTo =
+      (input.guestEmail && isValidEmail(input.guestEmail) ? normalizeEmail(input.guestEmail) : undefined) ||
+      deps.options.replyTo?.trim() ||
+      undefined;
+    await Promise.allSettled(
+      uniqueRecipients.map((to) =>
+        deps.emailer.send({
+          to,
+          ...rendered,
+          ...(replyTo && { replyTo }),
+        }),
+      ),
+    );
+  } catch (err) {
+    console.error(`[email] guest comment notification failed for issue ${input.issue.id}:`, err);
+  }
 }
