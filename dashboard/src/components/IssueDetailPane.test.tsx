@@ -7,7 +7,7 @@ import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
 import { api, ApiError } from "../lib/api";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { pageLabel } from "../lib/issue";
-import { ALL_MODULES, ModulesContext } from "../lib/modules";
+import { ALL_MODULES, EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
 import { TooltipProvider } from "./ui/tooltip";
 import { IssueDetailPane } from "./IssueDetailPane";
@@ -507,5 +507,130 @@ describe("IssueDetailPane page link", () => {
     const link = web.querySelector<HTMLAnchorElement>('header a[target="_blank"]');
     expect(link?.getAttribute("href")).toBe("https://acme.test/checkout");
     expect(link?.textContent).toBe("CheckoutViewController");
+  });
+});
+
+const EVERY_TEST_MODULES = new Set(EVERY_MODULE);
+
+describe("IssueDetailPane permanent delete and triage gating", () => {
+  function renderWithRole(
+    issueId: string,
+    opts: { role?: "owner" | "admin" | "member"; modules?: typeof EVERY_TEST_MODULES } = {},
+  ) {
+    const project: Project = {
+      ...PROJECT,
+      team: { id: "t1", name: "Team", role: opts.role ?? "owner" },
+    };
+    const outlet: ProjectOutletContext = { ...OUTLET, project, projects: [project] };
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    act(() => {
+      root.render(
+        <ModulesContext.Provider value={opts.modules ?? EVERY_TEST_MODULES}>
+          <TooltipProvider>
+            <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
+              <Routes>
+                <Route element={<Outlet context={outlet} />}>
+                  <Route path="/projects/:projectId" element={<div data-testid="project-inbox">Inbox</div>} />
+                  <Route
+                    path="/projects/:projectId/issues/:issueId"
+                    element={<IssueDetailPane issueId={issueId} projectId="p1" />}
+                  />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </TooltipProvider>
+        </ModulesContext.Provider>,
+      );
+    });
+    return host;
+  }
+
+  it("lets team admins confirm permanent deletion and navigates back to the project inbox", async () => {
+    const id = "iss_del_admin";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+    const del = vi.spyOn(api, "deleteIssue").mockResolvedValue({ ok: true, deleted: 1 });
+
+    const host = renderWithRole(id, { role: "admin" });
+    await flush();
+
+    const deleteTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete");
+    expect(deleteTrigger).toBeDefined();
+
+    // Open confirmation dialog and cancel first.
+    await act(async () => {
+      deleteTrigger?.click();
+    });
+    const dialog = host.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain("Delete this report?");
+
+    const cancelBtn = [...(dialog?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === "Cancel");
+    await act(async () => {
+      cancelBtn?.click();
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(del).not.toHaveBeenCalled();
+
+    // Reopen and confirm permanent deletion.
+    await act(async () => {
+      deleteTrigger?.click();
+    });
+    const confirmBtn = [...(host.querySelector('[role="dialog"]')?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Delete permanently",
+    );
+    await act(async () => {
+      confirmBtn?.click();
+    });
+    await flush();
+
+    expect(del).toHaveBeenCalledWith(id);
+    expect(host.querySelector('[data-testid="project-inbox"]')).not.toBeNull();
+  });
+
+  it("hides the Delete button for non-admin team members", async () => {
+    const id = "iss_del_member";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+
+    const host = renderWithRole(id, { role: "member" });
+    await flush();
+
+    const deleteTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete");
+    expect(deleteTrigger).toBeUndefined();
+    const discussionTab = [...host.querySelectorAll('[role="tab"]')].find((b) => b.textContent?.includes("Discussion"));
+    expect(discussionTab).toBeDefined();
+    await act(async () => {
+      (discussionTab as HTMLButtonElement | undefined)?.click();
+    });
+    expect(host.textContent).toContain("Internal only");
+  });
+
+  it("hides assignee, comments, and delete controls when triage module is disabled", async () => {
+    const id = "iss_no_triage";
+    linkIds.push(id);
+    vi.spyOn(api, "getIssue").mockResolvedValue(makeIssue(id));
+    vi.spyOn(api, "getIssueActivity").mockResolvedValue([]);
+    vi.spyOn(api, "getSimilarIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssueComments").mockResolvedValue([]);
+
+    const noTriage = new Set([...EVERY_MODULE].filter((m) => m !== "triage"));
+    const host = renderWithRole(id, { role: "owner", modules: noTriage });
+    await flush();
+
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Delete")).toBeUndefined();
+    expect(
+      [...host.querySelectorAll('[role="tab"]')].find((b) => b.textContent?.includes("Discussion")),
+    ).toBeUndefined();
+    expect(host.textContent).not.toContain("Internal only");
+    expect(host.querySelector('[aria-keyshortcuts="U"]')).toBeNull();
   });
 });

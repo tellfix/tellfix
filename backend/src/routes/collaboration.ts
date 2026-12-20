@@ -267,8 +267,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
     if (!existing || existing.issueId !== access.issue.id) {
       return c.json({ error: "Comment not found" }, 404);
     }
-    const membership = store.teams ? await store.teams.membership(access.project.teamId, access.uid) : null;
-    const isAdmin = membership?.role === "owner" || membership?.role === "admin";
+    const isAdmin = access.role === "owner" || access.role === "admin";
     if (existing.authorId !== access.uid && !isAdmin) {
       return c.json({ error: "Only the author or a team admin can delete this comment" }, 403);
     }

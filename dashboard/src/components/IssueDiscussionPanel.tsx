@@ -477,7 +477,7 @@ export function IssueDiscussionPanel({
               </ul>
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">Cmd/Ctrl + Enter to post</span>
+              <span className="text-xs text-muted">Internal only · Cmd/Ctrl + Enter to post</span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
                 Post
               </Button>

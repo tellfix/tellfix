@@ -571,6 +571,11 @@ export const removeMany = serverMutation({
         for (const m of mentions) await ctx.db.delete(m._id);
         await ctx.db.delete(comment._id);
       }
+      const ingestKeyRows = await ctx.db
+        .query("ingestKeys")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const keyRow of ingestKeyRows) await ctx.db.delete(keyRow._id);
       await clearDuplicatesOf(ctx.db, id);
       await ctx.db.delete(issue._id);
       removed++;

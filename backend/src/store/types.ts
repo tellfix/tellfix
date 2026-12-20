@@ -651,6 +651,10 @@ export interface TriageStore {
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;
+  /** Permanently deletes these issues and cascades their events, comments,
+   *  tags, shares, deliveries, and ingest keys while clearing duplicate links
+   *  on other issues. Callers delete stored media files first. */
+  deleteIssues(ids: readonly string[]): Promise<number>;
 }
 
 /** Features and the feature requests attached to them. */

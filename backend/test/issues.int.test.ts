@@ -314,3 +314,160 @@ describe("issue triage", () => {
     expect(await getStore().triage.listEvents(issue.id)).toEqual([]);
   });
 });
+
+describe("permanent issue deletion", () => {
+  async function del(path: string, cookie: string, body?: unknown) {
+    return app.request(path, {
+      method: "DELETE",
+      headers: { cookie, ...(body !== undefined && { "content-type": "application/json" }) },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+  }
+
+  it("allows team owners and admins to permanently delete a single issue and rejects members with 403", async () => {
+    const owner = await makeUser("owner-del@test.example");
+    const admin = await makeUser("admin-del@test.example");
+    const member = await makeUser("member-del@test.example");
+    const outsider = await makeUser("outsider-del@test.example");
+    const team = await makeTeam(owner.id, "Delete Team");
+    await addMember(team.id, admin.id, "admin");
+    await addMember(team.id, member.id, "member");
+    const project = await makeTeamProject(team.id);
+    const i1 = await makeIssue(project.id);
+    const i2 = await makeIssue(project.id);
+
+    // Unauthenticated -> 401
+    expect((await app.request(`/api/issues/${i1.id}`, { method: "DELETE" })).status).toBe(401);
+    // Outsider -> 404
+    expect((await del(`/api/issues/${i1.id}`, await authCookie(outsider.id))).status).toBe(404);
+    // Standard member -> 403
+    expect((await del(`/api/issues/${i1.id}`, await authCookie(member.id))).status).toBe(403);
+    expect(await getStore().issues.get(i1.id)).not.toBeNull();
+
+    // Admin can delete
+    const adminRes = await del(`/api/issues/${i1.id}`, await authCookie(admin.id));
+    expect(adminRes.status).toBe(200);
+    expect(await adminRes.json()).toEqual({ ok: true, deleted: 1 });
+    expect(await getStore().issues.get(i1.id)).toBeNull();
+
+    // Owner can delete
+    const ownerRes = await del(`/api/issues/${i2.id}`, await authCookie(owner.id));
+    expect(ownerRes.status).toBe(200);
+    expect(await ownerRes.json()).toEqual({ ok: true, deleted: 1 });
+    expect(await getStore().issues.get(i2.id)).toBeNull();
+  });
+
+  it("deletes all media files before removing the issue row and cascades events, comments, ingest keys, and duplicate links", async () => {
+    const owner = await makeUser("cascade-del@test.example");
+    const project = await makeProject(owner.id);
+    const cookie = await authCookie(owner.id);
+    const store = getStore();
+    const { getStorage } = await import("../src/storage/index.ts");
+    const storage = getStorage();
+
+    const id = crypto.randomUUID();
+    const keys = [
+      `${project.id}/${id}/screenshot.png`,
+      `${project.id}/${id}/crop.png`,
+      `${project.id}/${id}/recording.webm`,
+      `${project.id}/${id}/session.json.gz`,
+      `${project.id}/${id}/audio.webm`,
+      `${project.id}/${id}/events.json`,
+      `${project.id}/${id}/crash.json`,
+    ];
+    for (const k of keys) await storage.put(k, new Uint8Array([1, 2, 3]), "application/octet-stream");
+
+    await store.issues.create(
+      {
+        id,
+        projectId: project.id,
+        kind: "bug",
+        importance: null,
+        text: "Sensitive report with all media",
+        screenshotKey: keys[0] ?? null,
+        cropKey: keys[1] ?? null,
+        videoKey: keys[2] ?? null,
+        videoMime: "video/webm",
+        videoTranscriptStatus: null,
+        sessionKey: keys[3] ?? null,
+        audioKey: keys[4] ?? null,
+        audioMime: "audio/webm",
+        audioTranscriptStatus: null,
+        eventsKey: keys[5] ?? null,
+        crashKey: keys[6] ?? null,
+        crash: null,
+        region: null,
+        metadata: {
+          url: "https://example.com",
+          title: "Test",
+          viewport: { width: 1280, height: 720 },
+          devicePixelRatio: 1,
+          userAgent: "test",
+          language: "en",
+          timezone: "UTC",
+          consoleErrors: [],
+        },
+      },
+      { key: "idem-del-1", since: new Date(0) },
+    );
+
+    // Add triage event, internal comment, and a duplicate pointing to this issue
+    await store.triage.apply([id], { status: "open" }, owner.id);
+    await store.collaboration.createComment({
+      issueId: id,
+      authorId: owner.id,
+      parentCommentId: null,
+      body: "Internal triage note",
+      mentionedUserIds: [],
+    });
+    const dup = await makeIssue(project.id);
+    await store.triage.apply([dup.id], { duplicateOf: id }, owner.id);
+    expect((await store.issues.get(dup.id))?.duplicateOf).toBe(id);
+
+    const res = await del(`/api/issues/${id}`, cookie);
+    expect(res.status).toBe(200);
+
+    // Issue, events, comments, and ingest key are gone
+    expect(await store.issues.get(id)).toBeNull();
+    expect(await store.triage.listEvents(id)).toEqual([]);
+    expect(await store.collaboration.listComments(id)).toEqual([]);
+    expect(await store.issues.findByIdempotencyKey(project.id, { key: "idem-del-1", since: new Date(0) })).toBeNull();
+    // Duplicate issue still exists with duplicateOf cleared
+    const dupAfter = await store.issues.get(dup.id);
+    expect(dupAfter).not.toBeNull();
+    expect(dupAfter?.duplicateOf).toBeNull();
+    // All 7 stored files were deleted (fetching them via /api/files returns 404)
+    for (const k of keys) {
+      const fileRes = await app.request(`/api/files/${k}`, { headers: { cookie } });
+      expect(fileRes.status).toBe(404);
+    }
+  });
+
+  it("supports bulk deletion for admins up to 100 issues and rejects members or >100 ids", async () => {
+    const owner = await makeUser("bulk-del-owner@test.example");
+    const member = await makeUser("bulk-del-member@test.example");
+    const team = await makeTeam(owner.id, "Bulk Delete Team");
+    await addMember(team.id, member.id, "member");
+    const project = await makeTeamProject(team.id);
+    const a = await makeIssue(project.id);
+    const b = await makeIssue(project.id);
+    const ownerCookie = await authCookie(owner.id);
+    const memberCookie = await authCookie(member.id);
+
+    // >100 ids -> 400
+    const tooMany = Array.from({ length: 101 }, (_, i) => `id-${i}`);
+    expect((await del("/api/issues", ownerCookie, { ids: tooMany })).status).toBe(400);
+
+    // Member -> 403, nothing deleted
+    expect((await del("/api/issues", memberCookie, { ids: [a.id, b.id] })).status).toBe(403);
+    expect(await getStore().issues.get(a.id)).not.toBeNull();
+    expect(await getStore().issues.get(b.id)).not.toBeNull();
+
+    // Owner -> 200, both deleted
+    const res = await del("/api/issues", ownerCookie, { ids: [a.id, b.id] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, deleted: 2 });
+    expect(await getStore().issues.get(a.id)).toBeNull();
+    expect(await getStore().issues.get(b.id)).toBeNull();
+  });
+});

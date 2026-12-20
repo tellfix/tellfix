@@ -273,6 +273,31 @@ describe("members and roles", () => {
     expect(res.status).toBe(200);
     expect(((await res.json()) as Team).name).toBe("Acme");
   });
+
+  it("clears a removed member's issue assignments in that team without deleting issues", async () => {
+    const { admin, member, project, teamId } = await team();
+    const otherOwner = await makeUser();
+    const otherTeam = await makeTeam(otherOwner.id, "Other Team");
+    await addMember(otherTeam.id, member.id, "member");
+    const otherProject = await makeTeamProject(otherTeam.id);
+
+    const store = getStore();
+    const teamIssue = await makeIssue(project.id);
+    const otherIssue = await makeIssue(otherProject.id);
+    await store.triage.apply([teamIssue.id, otherIssue.id], { assigneeId: member.id }, admin.id);
+    expect((await store.issues.get(teamIssue.id))?.assigneeId).toBe(member.id);
+    expect((await store.issues.get(otherIssue.id))?.assigneeId).toBe(member.id);
+
+    expect((await as(admin, `/api/teams/${teamId}/members/${member.id}`, { method: "DELETE" })).status).toBe(200);
+
+    // Issue in removed team still exists, with assigneeId cleared
+    const afterTeam = await store.issues.get(teamIssue.id);
+    expect(afterTeam).not.toBeNull();
+    expect(afterTeam?.assigneeId).toBeNull();
+    // Issue in other team keeps its assignment
+    const afterOther = await store.issues.get(otherIssue.id);
+    expect(afterOther?.assigneeId).toBe(member.id);
+  });
 });
 
 describe("a Team's plan", () => {

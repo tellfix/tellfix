@@ -1112,6 +1112,34 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     expect(await store.teams.membership(team.id, member.id)).toMatchObject({ role: "member" });
     expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ role: "owner" });
   });
+
+  it("clears a removed member's issue assignments in that team without deleting issues", async () => {
+    const store = get();
+    if (!store.triage) return;
+    const owner = await newUser(store);
+    const member = await newUser(store);
+    const team = await store.teams.create({ name: "Triage Team", ownerId: owner.id });
+    const otherTeam = await store.teams.create({ name: "Other Team", ownerId: owner.id });
+    for (const target of [team, otherTeam]) {
+      const invite = await store.teams.createInvite({
+        teamId: target.id,
+        email: member.email,
+        role: "member",
+        invitedBy: owner.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await store.teams.acceptInvite(invite.id, member.id, new Date());
+    }
+    const teamProject = await newProject(store, team.id);
+    const otherProject = await newProject(store, otherTeam.id);
+    const teamIssue = await newIssue(store, teamProject.id);
+    const otherIssue = await newIssue(store, otherProject.id);
+    await store.triage.apply([teamIssue.id, otherIssue.id], { assigneeId: member.id }, owner.id);
+
+    expect(await store.teams.removeMember(team.id, member.id, owner.id)).toBe("done");
+    expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
+    expect((await store.issues.get(otherIssue.id))?.assigneeId).toBe(member.id);
+  });
 }
 
 function triageTests(get: () => StoreWith<"triage">) {
@@ -1283,6 +1311,40 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect((await store.issues.listForProject(project.id))[0]?.embedding).toEqual([0.25, -0.5, 1]);
     expect(await store.triage.listEvents(issue.id)).toEqual([]);
     await store.triage.setEmbedding(crypto.randomUUID(), [1]);
+  });
+
+  it("permanently deletes issues and cascades events, ingest keys, comments, and duplicate links", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const doomedId = await store.issues.create(issueInput(project.id), {
+      key: "triage-del-idem",
+      since: new Date(0),
+    });
+    const doomed = must(await store.issues.get(doomedId));
+    const dup = await newIssue(store, project.id);
+    await store.triage.apply([doomed.id], { status: "open" }, null);
+    await store.triage.apply([dup.id], { duplicateOf: doomed.id }, null);
+    if (store.collaboration) {
+      await store.collaboration.createComment({
+        issueId: doomed.id,
+        authorId: null,
+        parentCommentId: null,
+        body: "Internal note",
+        mentionedUserIds: [],
+      });
+    }
+
+    expect(await store.triage.deleteIssues([])).toBe(0);
+    expect(await store.triage.deleteIssues([doomed.id, crypto.randomUUID()])).toBe(1);
+    expect(await store.issues.get(doomed.id)).toBeNull();
+    expect(await store.triage.listEvents(doomed.id)).toEqual([]);
+    expect(
+      await store.issues.findByIdempotencyKey(project.id, { key: "triage-del-idem", since: new Date(0) }),
+    ).toBeNull();
+    if (store.collaboration) {
+      expect(await store.collaboration.listComments(doomed.id)).toEqual([]);
+    }
+    expect((await store.issues.get(dup.id))?.duplicateOf).toBeNull();
   });
 }
 

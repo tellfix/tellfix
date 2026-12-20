@@ -138,11 +138,12 @@ export async function isProjectMember(c: Context<AppEnv>, project: ProjectRecord
 export async function issueAccess(
   c: Context<AppEnv>,
   id: string,
-): Promise<{ uid: string; issue: IssueRecord; project: ProjectRecord } | Response> {
+  min: TeamRole = "member",
+): Promise<{ uid: string; role: TeamRole; issue: IssueRecord; project: ProjectRecord } | Response> {
   const issue = await c.get("store").issues.get(id);
   if (!issue) return c.json({ error: "Not found" }, 404);
-  const access = await projectAccess(c, issue.projectId, "member");
-  return access instanceof Response ? access : { uid: access.uid, issue, project: access.project };
+  const access = await projectAccess(c, issue.projectId, min);
+  return access instanceof Response ? access : { uid: access.uid, role: access.role, issue, project: access.project };
 }
 
 /**
@@ -153,6 +154,7 @@ export async function issueAccess(
 export async function issuesAccess(
   c: Context<AppEnv>,
   ids: readonly string[],
+  min: TeamRole = "member",
 ): Promise<{ uid: string; issues: Map<string, IssueRecord>; projects: Map<string, ProjectRecord> } | Response> {
   const uid = c.get("authUser").token?.sub;
   if (!uid) return c.json({ error: "Unauthorized" }, 401);
@@ -173,7 +175,7 @@ export async function issuesAccess(
     }
     let access = teams.get(project.teamId);
     if (!access) {
-      const teamResult = await teamAccess(c, project.teamId, "member");
+      const teamResult = await teamAccess(c, project.teamId, min);
       if (teamResult instanceof Response) return teamResult;
       access = teamResult;
       teams.set(project.teamId, access);

@@ -275,6 +275,11 @@ export function createPostgresStore(db: DB): FullStore {
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
           await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          const teamProjectIds = tx.select({ id: projects.id }).from(projects).where(eq(projects.teamId, teamId));
+          await tx
+            .update(issues)
+            .set({ assigneeId: null })
+            .where(and(eq(issues.assigneeId, userId), inArray(issues.projectId, teamProjectIds)));
           return "done";
         });
       },
@@ -651,6 +656,14 @@ export function createPostgresStore(db: DB): FullStore {
           .update(issues)
           .set({ embedding: [...embedding] })
           .where(eq(issues.id, issueId));
+      },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        const gone = await db
+          .delete(issues)
+          .where(inArray(issues.id, [...ids]))
+          .returning({ id: issues.id });
+        return gone.length;
       },
     },
 

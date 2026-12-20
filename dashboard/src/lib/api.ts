@@ -345,6 +345,11 @@ export const api = {
   /** One patch for up to 100 issues; all or nothing. */
   triageIssues: (ids: string[], patch: IssueTriagePatch) =>
     req<Issue[]>("/api/issues", { method: "PATCH", body: JSON.stringify({ ids, patch }) }),
+  /** Permanently deletes one issue and all attached media (team admins/owners only). */
+  deleteIssue: (id: string) => req<{ ok: boolean; deleted: number }>(`/api/issues/${id}`, { method: "DELETE" }),
+  /** Permanently deletes up to 100 issues and all attached media (team admins/owners only). */
+  deleteIssues: (ids: string[]) =>
+    req<{ ok: boolean; deleted: number }>("/api/issues", { method: "DELETE", body: JSON.stringify({ ids }) }),
   getIssueActivity: (id: string) => req<IssueEvent[]>(`/api/issues/${id}/activity`),
   listProjectTags: (projectId: string) => req<ProjectTag[]>(`/api/projects/${projectId}/tags`),
   createProjectTag: (projectId: string, body: { name: string; description?: string | null }) =>

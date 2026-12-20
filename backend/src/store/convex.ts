@@ -245,6 +245,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
       },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        return convex.mutation(api.issues.removeMany, { ids: [...ids] });
+      },
     },
 
     collaboration: {

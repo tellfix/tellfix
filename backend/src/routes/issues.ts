@@ -8,6 +8,7 @@ import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
 import { issueAccess, issuesAccess } from "../lib/access.ts";
 import { deliveriesForIssues, enrichIssues } from "../lib/collaboration.ts";
 import { sendResolutionEmail } from "../lib/lifecycle-emails.ts";
+import { issueFileKeys } from "../lib/retention.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { issueTitle, toDelivery, toIssue, toIssueEvent, toIssues } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, findSimilar, OPEN_STATUSES } from "../lib/similarity.ts";
@@ -189,6 +190,11 @@ async function mergeTarget(
 const bulkSchema = z.object({
   ids: z.array(z.string().min(1)).min(1).max(100),
   patch: triageSchema,
+});
+
+/** Bulk permanent deletion: up to 100 issues per request. */
+const bulkDeleteSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(100),
 });
 
 /** Reading an issue: the core. Its deliveries come along when the store keeps them. */
@@ -413,6 +419,44 @@ export const triageRoute = new Hono<AppEnv>()
         return serialized;
       }),
     );
+  })
+  // Permanent single-issue deletion for team admins and owners: deletes stored
+  // media files first so a partial failure never leaves orphaned objects.
+  .delete("/:id", async (c) => {
+    const access = await issueAccess(c, c.req.param("id"), "admin");
+    if (access instanceof Response) return access;
+    const { store, storage } = c.get("deps");
+    const keys = issueFileKeys(access.issue);
+    if (keys.length > 0) {
+      if (!storage.delete) return c.json({ error: "File storage cannot delete files" }, 501);
+      await storage.delete(keys);
+    }
+    const deleted = await requireModule(store, "triage").deleteIssues([access.issue.id]);
+    return c.json({ ok: true, deleted });
+  })
+  // Bulk permanent deletion of up to 100 issues for team admins and owners.
+  .delete("/", async (c) => {
+    const uid = c.get("authUser").token?.sub;
+    if (!uid) return c.json({ error: "Unauthorized" }, 401);
+    const parsed = bulkDeleteSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const unique = [...new Set(parsed.data.ids)];
+    const access = await issuesAccess(c, unique, "admin");
+    if (access instanceof Response) return access;
+    const found: IssueRecord[] = [];
+    for (const id of unique) {
+      const issue = access.issues.get(id);
+      if (!issue) return c.json({ error: "Not found" }, 404);
+      found.push(issue);
+    }
+    const { store, storage } = c.get("deps");
+    const keys = found.flatMap(issueFileKeys);
+    if (keys.length > 0) {
+      if (!storage.delete) return c.json({ error: "File storage cannot delete files" }, 501);
+      await storage.delete(keys);
+    }
+    const deleted = await requireModule(store, "triage").deleteIssues(unique);
+    return c.json({ ok: true, deleted });
   });
 
 /** Attach a feature request to one of its project's features, or send it
