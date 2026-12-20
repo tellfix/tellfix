@@ -26,7 +26,7 @@ import type { IssueStatusMove } from "./webhook-events.ts";
 // not its link, so a renamed project keeps syncing.
 
 /** Where a report's status asks its GitLab issue to be. */
-export function gitlabStateFor(status: IssueStatus): GitlabIssueState {
+function gitlabStateFor(status: IssueStatus): GitlabIssueState {
   return isDone(status) ? "closed" : "opened";
 }
 

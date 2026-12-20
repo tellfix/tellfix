@@ -3,6 +3,7 @@ import { signIn } from "@hono/auth-js/react";
 import { useLocation, useSearchParams } from "react-router";
 
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import {
   codeSignInUrl,
@@ -251,41 +252,47 @@ export function Login() {
             </div>
           ) : (
             <form onSubmit={onSubmit} noValidate>
-              <label htmlFor="email" className="text-sm text-emphasis">
-                Email
-              </label>
-              <Input
-                id="email"
-                type="email"
-                required
-                autoComplete="email"
-                placeholder="you@company.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="mt-2"
-              />
-              <Button
-                type="submit"
-                className="mt-3 w-full"
-                // until the options answer, the button can't say (or know)
-                // whether it sends a link or a code
-                disabled={sending || mode === null || !email.trim()}
+              <FormField
+                label="Email"
+                error={
+                  step.kind === "error"
+                    ? step.refusal
+                      ? (ERROR_MESSAGES[step.refusal] ?? "Something went wrong signing in. Try again.")
+                      : "Couldn’t send the email. Try again, or use Google."
+                    : null
+                }
+                errorClassName="mt-3 text-sm text-error"
               >
-                {mode === null
-                  ? "Loading…"
-                  : sending
-                    ? "Sending…"
-                    : sendsCode
-                      ? "Email me a sign-in code"
-                      : "Send me a sign-in link"}
-              </Button>
-              {step.kind === "error" && (
-                <p role="alert" className="mt-3 text-sm text-error">
-                  {step.refusal
-                    ? (ERROR_MESSAGES[step.refusal] ?? "Something went wrong signing in. Try again.")
-                    : "Couldn’t send the email. Try again, or use Google."}
-                </p>
-              )}
+                {(control) => (
+                  <>
+                    <Input
+                      {...control}
+                      type="email"
+                      required
+                      autoComplete="email"
+                      placeholder="you@company.com"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="mt-2"
+                    />
+                    <Button
+                      type="submit"
+                      className="mt-3 w-full"
+                      // until the options answer, the button can't say (or know)
+                      // whether it sends a link or a code
+                      disabled={sending || mode === null || !email.trim()}
+                    >
+                      {mode === null
+                        ? "Loading…"
+                        : sending
+                          ? "Sending…"
+                          : sendsCode
+                            ? "Email me a sign-in code"
+                            : "Send me a sign-in link"}
+                    </Button>
+                  </>
+                )}
+              </FormField>
             </form>
           )}
         </div>

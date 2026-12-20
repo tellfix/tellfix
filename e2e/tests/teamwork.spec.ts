@@ -31,7 +31,7 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
 
   await test.step("cancel on Teamwork's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Teamwork", exact: true }).click();
     await grace.say("starts connecting Teamwork, then cancels on its screen");
     await card.getByRole("button", { name: "Connect Teamwork" }).click();
     await expect(
@@ -70,7 +70,6 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await expect(page.getByText("TASK.COMPLETED (signed)")).toBeVisible();
     await expect(page.getByText("TASK.REOPENED (signed)")).toBeVisible();
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -152,7 +151,6 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

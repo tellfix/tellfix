@@ -1,0 +1,36 @@
+{
+  "name": "@tellfix/pricing",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Tellfix's plans and prices: the one catalogue the marketing site, the dashboard and the backend all read.",
+  "license": "MIT",
+  "homepage": "https://tellfix.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tellfix/tellfix.git",
+    "directory": "packages/pricing"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "bun check -p tsconfig.json",
+    "test": "bun test --parallel --isolate=modules --randomize --environment=node --preload ../../scripts/test-reset.ts src"
+  },
+  "dependencies": {
+    "@tellfix/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "bun-types": "catalog:",
+    "typescript": "catalog:"
+  }
+}
