@@ -101,12 +101,7 @@ export function ProjectLayout() {
 
   if (error) {
     return (
-      <LoadError
-        variant="page"
-        message={error}
-        onRetry={retry}
-        backLink={{ to: "/", label: "Back to projects" }}
-      />
+      <LoadError variant="page" message={error} onRetry={retry} backLink={{ to: "/", label: "Back to projects" }} />
     );
   }
   if (!projects) {
