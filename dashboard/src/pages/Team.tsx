@@ -16,6 +16,7 @@ import { api, isAuthRedirect } from "../lib/api";
 import { forgetProjects } from "../lib/boot-cache";
 import { assignableRoles, canAdmin, inviteExpired, mayManage, ROLE_HINTS, ROLE_LABELS } from "../lib/team";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { timeAgo, userInitial } from "../lib/utils";
 
 const selectClass =
@@ -375,6 +376,7 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
 /** `/projects/:projectId/team` - the Team of the project being viewed. */
 export function Team() {
   const { project, setTeamName } = useProject();
+  usePageTitle(project ? `Team · ${project.team.name}` : null);
   // The all view spans Teams, so has no one Team to show.
   if (!project) return <Navigate to="/projects/all" replace />;
   return (
@@ -387,6 +389,7 @@ export function Team() {
 export function StandaloneTeam() {
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<ProjectTeam | null>();
+  usePageTitle(team ? `Team · ${team.name}` : null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 

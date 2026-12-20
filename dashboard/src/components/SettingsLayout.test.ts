@@ -50,18 +50,21 @@ describe("SettingsPage", () => {
 });
 
 describe("StandaloneSettingsShell", () => {
-  it("renders the standalone header with wordmark, link home, and children", () => {
+  it("renders the skip link, standalone header with wordmark, link home, and main landmark", () => {
     const host = mount(
       createElement(
         MemoryRouter,
         null,
-        createElement(StandaloneSettingsShell, null, createElement("main", null, "Standalone content")),
+        createElement(StandaloneSettingsShell, null, createElement("div", null, "Standalone content")),
       ),
     );
 
     const shell = host.firstElementChild;
     expect(shell?.className).toContain("min-h-dvh");
     expect(shell?.className).toContain("flex-col");
+
+    const skipLink = shell?.querySelector('a[href="#main-content"]');
+    expect(skipLink?.textContent).toBe("Skip to main content");
 
     const header = host.querySelector("header");
     expect(header).not.toBeNull();
@@ -71,7 +74,10 @@ describe("StandaloneSettingsShell", () => {
     const links = [...(header?.querySelectorAll("a") ?? [])];
     const projectsLink = links.find((a) => a.textContent === "Your projects");
     expect(projectsLink?.getAttribute("href")).toBe("/");
-    expect(host.querySelector("main")?.textContent).toBe("Standalone content");
+
+    const main = host.querySelector("main#main-content");
+    expect(main?.getAttribute("tabindex")).toBe("-1");
+    expect(main?.textContent).toBe("Standalone content");
   });
 });
 

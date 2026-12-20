@@ -68,10 +68,11 @@ describe("redactUrl", () => {
 });
 
 describe("scrubEvent", () => {
-  it("redacts URLs and drops referrers in properties and person properties", () => {
+  it("redacts URLs and drops page titles and referrers from analytics", () => {
     const event = {
       event: "$pageview",
       properties: {
+        title: "Confidential report from Acme | Tellfix",
         $current_url: "https://app.tellfix.app/invite/tok?x=1",
         $pathname: "/invite/tok",
         $referrer: "https://mail.example.com/?q=secret",

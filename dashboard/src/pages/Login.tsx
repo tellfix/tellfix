@@ -164,7 +164,11 @@ export function Login() {
   }
 
   return (
-    <div className="grid min-h-dvh place-items-center bg-background px-6">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-dvh place-items-center bg-background px-6 focus-ring-none"
+    >
       <div className="w-full max-w-sm">
         <div className="rounded-2xl bg-elevated p-8">
           <img src="/assets/tellfix-logo.png" alt="Tellfix" className="h-9 w-9 object-contain" width={36} height={36} />
@@ -297,7 +301,7 @@ export function Login() {
           )}
         </div>
       </div>
-    </div>
+    </main>
   );
 }
 

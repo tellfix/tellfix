@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
+import { SkipLink } from "./SkipLink";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Wordmark } from "./Wordmark";
@@ -28,6 +29,7 @@ export function SettingsPage({
 export function StandaloneSettingsShell({ children }: { children?: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
+      <SkipLink />
       <header>
         <div className="mx-auto flex h-14 w-full max-w-2xl items-center justify-between px-4 sm:px-6">
           <Wordmark />
@@ -36,7 +38,9 @@ export function StandaloneSettingsShell({ children }: { children?: ReactNode }) 
           </Link>
         </div>
       </header>
-      {children}
+      <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus-ring-none">
+        {children}
+      </main>
     </div>
   );
 }

@@ -14,6 +14,7 @@ import { byDemand, FEATURE_STATUSES, syncDraft } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity, highlightLine } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { timeAgo } from "../lib/utils";
 
 const selectClass =
@@ -71,12 +72,21 @@ export function FeaturePage() {
   const { featureId } = useParams<{ featureId: string }>();
   if (!featureId) return null;
   if (!project) return <Navigate to="/projects/all" replace />;
-  return <FeatureView key={featureId} featureId={featureId} projectId={project.id} />;
+  return <FeatureView key={featureId} featureId={featureId} projectId={project.id} projectName={project.name} />;
 }
 
-function FeatureView({ featureId, projectId }: { featureId: string; projectId: string }) {
+function FeatureView({
+  featureId,
+  projectId,
+  projectName,
+}: {
+  featureId: string;
+  projectId: string;
+  projectName: string;
+}) {
   const navigate = useNavigate();
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
+  usePageTitle(feature ? `${feature.title} · ${projectName}` : `Feature · ${projectName}`);
   const [others, setOthers] = useState<Feature[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -174,6 +184,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
             <span className="text-xs text-muted">{feature.requestCount === 1 ? "request" : "requests"}</span>
           </div>
           <div className="min-w-0 flex-1">
+            <h1 className="sr-only">{title || feature.title}</h1>
             <input
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -245,7 +256,9 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
         </section>
 
         <section className="mt-8">
-          <Eyebrow className="block px-1 pb-2">Requests · {feature.requests.length}</Eyebrow>
+          <Eyebrow as="h2" className="block px-1 pb-2">
+            Requests · {feature.requests.length}
+          </Eyebrow>
           {feature.requests.length === 0 ? (
             <p className="rounded-xl bg-elevated px-4 py-6 text-center text-sm text-muted">
               No requests yet. Add them from the Features page as they come in.

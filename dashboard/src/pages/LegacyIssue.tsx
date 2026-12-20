@@ -36,13 +36,19 @@ export function LegacyIssue() {
   if (target) return <Navigate to={target} replace />;
   if (error) {
     return (
-      <LoadError variant="page" message={error} onRetry={retry} backLink={{ to: "/", label: "Back to projects" }} />
+      <main id="main-content" tabIndex={-1} className="focus-ring-none">
+        <LoadError variant="page" message={error} onRetry={retry} backLink={{ to: "/", label: "Back to projects" }} />
+      </main>
     );
   }
 
   return (
-    <div className="grid min-h-dvh place-items-center bg-background px-6">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-dvh place-items-center bg-background px-6 focus-ring-none"
+    >
       <Loading />
-    </div>
+    </main>
   );
 }

@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { Project, ReceivedInvite, Team } from "@tellfix/shared";
 
+import { SkipLink } from "../components/SkipLink";
 import { Wordmark } from "../components/Wordmark";
 import { Button } from "../components/ui/button";
 import { FormField } from "../components/ui/form-field";
@@ -256,6 +257,7 @@ export function Home() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
+      <SkipLink />
       <header>
         <div className="mx-auto flex h-14 w-full max-w-2xl items-center justify-between px-4 sm:px-6">
           <Wordmark />
@@ -275,17 +277,19 @@ export function Home() {
         </div>
       </header>
 
-      {error ? (
-        <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
-      ) : invites && invites.length > 0 ? (
-        <PendingInvites invites={invites} onSkip={() => setInvites([])} />
-      ) : projects?.length === 0 ? (
-        <Onboarding teams={teams} />
-      ) : (
-        <div className="flex flex-1 items-center justify-center">
-          <Loading />
-        </div>
-      )}
+      <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus-ring-none">
+        {error ? (
+          <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
+        ) : invites && invites.length > 0 ? (
+          <PendingInvites invites={invites} onSkip={() => setInvites([])} />
+        ) : projects?.length === 0 ? (
+          <Onboarding teams={teams} />
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <Loading />
+          </div>
+        )}
+      </main>
     </div>
   );
 }

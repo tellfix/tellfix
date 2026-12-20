@@ -1,0 +1,46 @@
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Outlet, useMatches } from "react-router";
+
+import { formatPageTitle, PageTitleContext, routeTitleFromMatches, type PageTitleController } from "../lib/page-title";
+
+/** Coordinates route-level `handle.title` metadata with page-level `usePageTitle` overrides. */
+export function PageTitleProvider({ children }: { children: ReactNode }) {
+  const matches = useMatches();
+  const routeTitle = routeTitleFromMatches(matches);
+  const routeTitleRef = useRef<string | null>(routeTitle);
+  const overrideRef = useRef<string | null>(null);
+
+  const controller = useMemo<PageTitleController>(() => {
+    const sync = () => {
+      document.title = formatPageTitle(overrideRef.current ?? routeTitleRef.current);
+    };
+    return {
+      setOverride(title: string) {
+        overrideRef.current = title;
+        sync();
+      },
+      clearOverride(title: string) {
+        if (overrideRef.current === title) {
+          overrideRef.current = null;
+          sync();
+        }
+      },
+    };
+  }, []);
+
+  useEffect(() => {
+    routeTitleRef.current = routeTitle;
+    document.title = formatPageTitle(overrideRef.current ?? routeTitle);
+  }, [routeTitle]);
+
+  return <PageTitleContext.Provider value={controller}>{children}</PageTitleContext.Provider>;
+}
+
+/** Root route layout that keeps `document.title` synchronized with the active route. */
+export function RootLayout() {
+  return (
+    <PageTitleProvider>
+      <Outlet />
+    </PageTitleProvider>
+  );
+}

@@ -69,7 +69,11 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
     if (this.props.fallback) return this.props.fallback(error, this.props.onReset);
 
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="grid min-h-dvh place-items-center bg-background px-6 focus-ring-none"
+      >
         <div role="alert" className="w-full max-w-md text-center">
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
           <p className="mt-2 text-sm text-error">{error.message}</p>
@@ -83,7 +87,7 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
           </div>
           <ErrorRecoveryLinks />
         </div>
-      </div>
+      </main>
     );
   }
 }
@@ -123,20 +127,22 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
 
   const frame = cn(
     "grid place-items-center bg-background px-6",
-    variant === "page" ? "min-h-dvh" : "min-h-0 flex-1 py-16",
+    variant === "page" ? "min-h-dvh focus-ring-none" : "min-h-0 flex-1 py-16",
   );
+  const Wrapper = variant === "page" ? "main" : "div";
+  const wrapperProps = variant === "page" ? { id: "main-content", tabIndex: -1 } : {};
 
   if (reloading) {
     return (
-      <div className={frame}>
+      <Wrapper {...wrapperProps} className={frame}>
         <Loading />
-      </div>
+      </Wrapper>
     );
   }
 
   if (chunkError) {
     return (
-      <div className={frame}>
+      <Wrapper {...wrapperProps} className={frame}>
         <div role="alert" className="w-full max-w-md text-center">
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
           <p className="mt-2 text-sm text-error">
@@ -149,12 +155,12 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
           </div>
           <ErrorRecoveryLinks />
         </div>
-      </div>
+      </Wrapper>
     );
   }
 
   return (
-    <div className={frame}>
+    <Wrapper {...wrapperProps} className={frame}>
       <div role="alert" className="w-full max-w-md text-center">
         <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
         <p className="mt-2 text-sm text-error">{error.message}</p>
@@ -179,6 +185,6 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
         </div>
         <ErrorRecoveryLinks useRouterLink />
       </div>
-    </div>
+    </Wrapper>
   );
 }

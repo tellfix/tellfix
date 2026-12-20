@@ -1,19 +1,25 @@
 import type { ReactNode } from "react";
 
+import { SkipLink } from "./SkipLink";
 import { Wordmark } from "./Wordmark";
 import { Button } from "./ui/button";
 
 export function ConsentShell({ children }: { children?: ReactNode }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
+      <SkipLink />
       <header>
         <div className="mx-auto flex h-14 w-full max-w-2xl items-center px-4 sm:px-6">
           <Wordmark />
         </div>
       </header>
-      <div className="flex flex-1 items-center justify-center px-6 py-16">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex flex-1 items-center justify-center px-6 py-16 focus-ring-none"
+      >
         <div className="w-full max-w-sm text-center">{children}</div>
-      </div>
+      </main>
     </div>
   );
 }
