@@ -389,9 +389,9 @@ describe("MarkupOverlay", () => {
     const project = shortcutModePreference("pk_markup");
     act(() => {
       root.render(
-        <ShortcutModeContext.Provider value={project}>
+        <ShortcutModeContext value={project}>
           <MarkupOverlay onDone={() => {}} onCancel={() => {}} />
-        </ShortcutModeContext.Provider>,
+        </ShortcutModeContext>,
       );
     });
     act(() => container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!.click());

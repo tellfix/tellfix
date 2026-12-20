@@ -20,4 +20,5 @@ export const launcherCss = `:host,.dark{--bg-brand:#000000;--bg-brand-hover:rgba
 [data-tellfix-launcher][data-position^="bottom-"]{bottom:calc(1.25rem + env(safe-area-inset-bottom,0px))}
 [data-tellfix-launcher][data-position$="-left"]{left:calc(1.25rem + env(safe-area-inset-left,0px))}
 [data-tellfix-launcher][data-position$="-right"]{right:calc(1.25rem + env(safe-area-inset-right,0px))}
-[data-tellfix-launcher] svg{width:1.25rem;height:1.25rem;display:block}`;
+[data-tellfix-launcher] svg{width:1.25rem;height:1.25rem;display:block}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}`;

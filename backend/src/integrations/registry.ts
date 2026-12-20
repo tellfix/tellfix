@@ -88,7 +88,7 @@ export interface IntegrationsOptions {
 /** What sending needs from the deployment besides each tool's settings:
  *  its own address, where a Trello card's webhook calls back and what
  *  Asana wants named when a token is refreshed. */
-export interface IntegrationsContext {
+interface IntegrationsContext {
   publicUrl: string;
 }
 

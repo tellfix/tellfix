@@ -7,7 +7,8 @@
 // CI runs it on main (the release-cli job, with CLOUDFLARE_API_TOKEN) in two
 // halves: --build builds a version that isn't released yet, and says so in
 // the `released` step output; CI signs dist-bin/SHA256SUMS with keyless
-// Sigstore Cosign (SHA256SUMS.sigstore.json); --upload then uploads it all.
+// Sigstore Cosign (SHA256SUMS.sigstore.json) and emits GitHub build provenance
+// attestations for all .gz archives and SHA256SUMS; --upload then uploads it all.
 // By hand, logged in with `wrangler login`: pnpm -F @tellfix/cli
 // release:binaries --unsigned builds and uploads without a signature (the
 // installers then check only the checksums), and --force re-uploads a
