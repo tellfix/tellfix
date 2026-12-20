@@ -137,9 +137,10 @@ jobs:
               - integrations/jetbrains/src/main/resources/agent-prompt.txt
             # the backend's tests check the self-hosted Caddyfile sends the
             # API's paths to the API, as the Worker's config does, and run
-            # the Swift upload against the local API on macOS
+            # the native SDK uploads against the local API
             backend:
               - mobile/ios/**
+              - mobile/android/**
               - deploy/Caddyfile
             # what the self-hosted Docker images package and how they build
             docker:

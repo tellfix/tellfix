@@ -15,6 +15,11 @@ export function Install() {
           </Link>
         </li>
         <li>
+          <Link className="text-emphasis underline" to="/install/android">
+            Android with Compose or Views
+          </Link>
+        </li>
+        <li>
           <a className="text-emphasis underline" href="https://tellfix.app/install">
             Web widget and integrations
           </a>
@@ -74,6 +79,66 @@ export function InstallIOS() {
       <p>
         Open Screenshot on a test screen, draw a box and send a report. In your project, check that the crop matches the
         box and private views are covered.
+      </p>
+    </main>
+  );
+}
+
+export function InstallAndroid() {
+  const snippet = installTabs()
+    .find((tab) => tab.platform === "android")
+    ?.code("pk_YOUR_KEY", `${API_URL}/ingest`);
+  return (
+    <main className="mx-auto max-w-2xl space-y-5 px-6 py-12 text-default">
+      <Link className="text-sm underline" to="/install">
+        Install guides
+      </Link>
+      <h1 className="text-2xl font-bold text-emphasis">Tellfix for Android</h1>
+      <p>
+        Collect bugs and feature requests in Kotlin apps using Views or Jetpack Compose. Use Android 7.0 (API 24) or
+        later and compile with API 36.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Add the SDK from source</h2>
+      <p>
+        Download the{" "}
+        <a className="underline" href="https://github.com/tellfix/tellfix">
+          Tellfix source
+        </a>{" "}
+        alongside your project. Add <code>includeBuild("../tellfix/mobile/android")</code> in settings.gradle.kts.
+        Adjust the path to your checkout.
+      </p>
+      <p>
+        In your app’s Gradle dependencies, add <code>implementation("app.tellfix:tellfix-android:0.1.0")</code> for
+        Views or <code>implementation("app.tellfix:tellfix-compose:0.1.0")</code> for Compose. The local build supplies
+        both libraries. The Compose package includes the Views SDK.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Start reporting</h2>
+      <p>
+        Use the public key from Settings → Install. If you restrict apps, add each build’s application ID to Settings →
+        Apps. Use an HTTPS endpoint reachable from the device.
+      </p>
+      <pre className="overflow-x-auto rounded-xl bg-elevated p-4 text-sm">
+        <code>{snippet}</code>
+      </pre>
+      <p>
+        Shake the device or call <code>Tellfix.open()</code>. Use <code>Trigger.BUTTON</code> for a floating button or{" "}
+        <code>Trigger.MANUAL</code> for your own controls. In Compose, import <code>app.tellfix.compose.*</code> and add{" "}
+        <code>TellfixButton()</code>.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Protect private details</h2>
+      <p>
+        Use <code>view.tellfixMasked = true</code> or <code>Modifier.tellfixMasked()</code> on sensitive content,
+        including Compose password fields. The SDK masks password inputs in Views automatically. To offer voice notes,
+        declare <code>android.permission.RECORD_AUDIO</code> in the app manifest.
+      </p>
+      <p>
+        Reports include the message, app, device, network type, screen, up to 20 explicit logs, any identity and fields
+        you supply, a screenshot for bugs and any voice note. Review your privacy disclosures before release.
+      </p>
+      <h2 className="text-lg font-bold text-emphasis">Check the connection</h2>
+      <p>
+        Choose Screenshot on a test screen. Check the masks, mark a box and send the report. In your project, verify
+        that the crop matches the box.
       </p>
     </main>
   );
