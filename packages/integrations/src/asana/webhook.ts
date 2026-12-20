@@ -1,5 +1,5 @@
-import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
+import { isRecord } from "../json.ts";
 import type { AsanaWebhookFilter } from "./catalog.ts";
 import { arrayOf, str } from "./client.ts";
 
@@ -20,18 +20,16 @@ export const ASANA_WEBHOOK_FILTERS: AsanaWebhookFilter[] = [{ resource_type: "ta
 
 /**
  * Checks `X-Hook-Signature` against the raw body: the hex HMAC-SHA256 of the
- * body, keyed with the webhook's secret. Never throws.
+ * body, keyed with the webhook's secret. Constant time (WebCrypto's verify).
+ * Never throws.
  */
 export async function verifyAsanaSignature(
   rawBody: string,
   signatureHeader: string | null | undefined,
   secret: string,
 ): Promise<boolean> {
-  if (!secret || !signatureHeader) return false;
-  const hex = signatureHeader.trim();
-  if (!/^[0-9a-f]{64}$/i.test(hex)) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
-  return crypto.subtle.verify("HMAC", key, fromHex(hex), utf8(rawBody));
+  if (!signatureHeader) return false;
+  return verifyHmacSha256Hex(secret, rawBody, signatureHeader.trim());
 }
 
 /**

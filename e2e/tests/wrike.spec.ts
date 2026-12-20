@@ -15,7 +15,8 @@ import { seed } from "./seed.ts";
 // workflow), its screenshot attached; moving the task to Shipped in Wrike
 // resolves the report, and reopening the report in Tellfix moves the task
 // back to the workflow's Active status. Revoking the app marks the
-// connection, and connecting again brings it back.
+// connection; Wrike suspending the webhooks (as it does after failed
+// deliveries) leaves sync one-way; connecting again brings both back.
 
 const TASK_URL = new RegExp(`^${FAKE_WRIKE_URL}/open\\.htm\\?id=\\d+$`);
 
@@ -31,12 +32,13 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
   });
 
   await test.step("decline on Wrike's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await dorothy.say("starts connecting Wrike, then declines on its screen");
     await card.getByRole("button", { name: "Connect Wrike" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix wants to access your Wrike account" })).toBeVisible();
     await page.getByRole("link", { name: "Deny" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Wrike wasn't connected")).toBeVisible();
   });
 
@@ -65,7 +67,8 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await page.goto(`${FAKE_WRIKE_URL}/apps`);
     await dorothy.say("Wrike has a webhook on each folder, each through the handshake");
     await expect(page.getByText("Webhooks: 2 active, 0 suspended")).toBeVisible();
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -111,6 +114,10 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
       await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      // The fake tells the webhook a moment after the change, so a load can
+      // read the report before it moves and its history after: wait for
+      // the report itself to be Resolved, not only its history.
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
@@ -118,6 +125,7 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await dorothy.say("reopens the report in Tellfix");
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.locator("ol", { hasText: "Reported" })).toContainText("changed status from Resolved to");
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
 
     await dorothy.say("the task is in Fixing, the workflow's Active status");
     await expect(async () => {
@@ -132,11 +140,15 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await dorothy.say("revokes Tellfix's access to Wrike");
     await page.getByRole("button", { name: "Revoke access" }).click();
     await expect(page.getByText("Not connected.")).toBeVisible();
+    await dorothy.say("Wrike suspends the folders' webhooks too, as after failed deliveries");
+    await page.getByRole("button", { name: "Suspend webhooks" }).click();
+    await expect(page.getByText("Webhooks: 0 active, 2 suspended")).toBeVisible();
 
     await dorothy.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 
@@ -146,6 +158,12 @@ test("a report becomes a Wrike task, and its status syncs both ways", async ({ b
     await expect(card.getByText("Wrike connected. Pick a space below.")).toBeVisible();
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
     await expect(card.getByRole("combobox", { name: "Bugs go to" })).toHaveText("Bugs");
+
+    await dorothy.say("Wrike's webhooks are on again");
+    await expect(async () => {
+      await page.goto(`${FAKE_WRIKE_URL}/apps`);
+      await expect(page.getByText("Webhooks: 2 active, 0 suspended")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
   });
 
   await dorothy.context.close();

@@ -1,13 +1,12 @@
 import { errorMessage, type FetchLike } from "./destination.ts";
 import { base64url, utf8 } from "./encoding.ts";
-import { isRecord } from "./github/client.ts";
+import { DEFAULT_TIMEOUT_MS } from "./http.ts";
+import { isRecord, nonEmptyStr as str } from "./json.ts";
 
 // The OAuth 2.0 authorization code grant with PKCE and refresh tokens, as
 // tools with short-lived access tokens use it (Trello through Atlassian,
 // Asana, Notion, monday.com, Basecamp and Wrike). Each tool gives its endpoints, scopes and
 // whether its token endpoint takes JSON or a form; the rest is the same.
-
-const TIMEOUT_MS = 15_000;
 
 export interface OAuth2ClientOptions {
   clientId: string;
@@ -33,6 +32,10 @@ export interface OAuth2ClientOptions {
   tokenHeaders?: Record<string, string>;
   /** Hand back the rest of the token endpoint's answer as `details`. */
   keepDetails?: boolean;
+  /** Take a token answer with no refresh token, as Notion may give one: its
+   *  `refreshToken` is then empty, and the access token is kept until the
+   *  tool rejects it. Without this, an answer with none is refused. */
+  refreshTokenOptional?: boolean;
   /** What a token's lifetime is when the endpoint doesn't say (`expires_in`), in seconds. An hour unless set. */
   defaultExpiresIn?: number;
   /** Whether a refusal means the grant itself is dead, for a tool whose token
@@ -47,6 +50,7 @@ export interface OAuth2ClientOptions {
 /** What the token endpoint handed back. */
 export interface OAuth2Tokens {
   accessToken: string;
+  /** Empty only with `refreshTokenOptional`, when the endpoint sent none. */
   refreshToken: string;
   /** Epoch milliseconds. */
   expiresAt: number;
@@ -114,7 +118,7 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
           ...options.tokenHeaders,
         },
         body: json ? JSON.stringify(all) : new URLSearchParams(all).toString(),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
     } catch (err) {
       throw new OAuth2Error(0, "network", `${options.name} sign-in could not be reached: ${errorMessage(err)}`);
@@ -129,14 +133,16 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
       throw new OAuth2Error(res.status, code, description || code || `${options.name} sign-in answered HTTP ${res.status}`, rejected);
     }
     const refresh = str(b.refresh_token) ?? previous;
-    if (!refresh) throw new OAuth2Error(res.status, "no_refresh_token", `${options.name} returned no refresh token`);
+    if (!refresh && !options.refreshTokenOptional) {
+      throw new OAuth2Error(res.status, "no_refresh_token", `${options.name} returned no refresh token`);
+    }
     const fallback = options.defaultExpiresIn ?? 3600;
     const expiresIn = typeof b.expires_in === "number" ? b.expires_in : Number(b.expires_in ?? fallback);
     const { access_token: _a, refresh_token: _r, ...details } = b;
     return {
       ...(options.keepDetails && { details }),
       accessToken: access,
-      refreshToken: refresh,
+      refreshToken: refresh ?? "",
       expiresAt: now() + (Number.isFinite(expiresIn) && expiresIn > 0 ? expiresIn : fallback) * 1000,
     };
   }
@@ -179,10 +185,6 @@ export function oauth2Client(options: OAuth2ClientOptions): OAuth2Client {
       );
     },
   };
-}
-
-function str(v: unknown): string | undefined {
-  return typeof v === "string" && v ? v : undefined;
 }
 
 /** The S256 PKCE challenge for a verifier. */

@@ -1,0 +1,176 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CORNER_KEY } from "./launcher-corner.ts";
+import type { Position } from "./position.ts";
+import { createVanillaLauncher, type VanillaLauncherHandle } from "./vanilla-launcher.ts";
+
+// The script tag's own launcher, drawn by widget.js before the React UI is
+// fetched: a click opens, a drag moves it to the nearest corner without
+// opening, and the corner is remembered for the UI that takes over.
+
+let container: HTMLDivElement;
+let handle: VanillaLauncherHandle | null = null;
+
+beforeEach(() => {
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  localStorage.clear();
+});
+
+afterEach(() => {
+  handle?.destroy();
+  handle = null;
+  container.remove();
+  localStorage.clear();
+});
+
+const button = () => container.querySelector<HTMLButtonElement>("button[data-tellfix-launcher]")!;
+
+// jsdom has no PointerEvent: a MouseEvent carrying the pointer fields read.
+function pointer(type: string, target: Element, x: number, y: number) {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y,
+    button: 0,
+    buttons: type === "pointermove" ? 1 : 0,
+  });
+  Object.assign(event, { pointerId: 1, isPrimary: true });
+  target.dispatchEvent(event);
+}
+
+/** jsdom lays nothing out: put the button where its corner would be in a
+ *  1024x768 window. */
+function placeAt(el: Element, p: Position) {
+  const [v, h] = p.split("-");
+  const left = h === "left" ? 20 : 1024 - 68;
+  const top = v === "top" ? 20 : 768 - 68;
+  el.getBoundingClientRect = () => DOMRect.fromRect({ x: left, y: top, width: 48, height: 48 });
+}
+
+function launch(draggable = true) {
+  const onClick = vi.fn();
+  handle = createVanillaLauncher({ container, position: "bottom-right", draggable, onClick });
+  handle.show();
+  placeAt(button(), "bottom-right");
+  return onClick;
+}
+
+describe("widget.js's own launcher", () => {
+  it("opens on a click, and on a press that moves less than the threshold", () => {
+    const onClick = launch();
+    button().click();
+    pointer("pointerdown", button(), 980, 740);
+    pointer("pointermove", button(), 978, 740);
+    pointer("pointerup", button(), 978, 740);
+    button().click();
+    expect(onClick).toHaveBeenCalledTimes(2);
+    expect(button().dataset.position).toBe("bottom-right");
+  });
+
+  it("snaps a drag to the nearest corner without opening, remembers it, and opens on the next click", async () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 768);
+    const onClick = launch();
+    pointer("pointerdown", button(), 980, 740);
+    pointer("pointermove", button(), 680, 540);
+    expect(button().style.transform).toBe("translate(-300px, -200px)");
+    expect(button().dataset.dragging).toBe("true");
+    pointer("pointermove", button(), 100, 100);
+    pointer("pointerup", button(), 100, 100);
+    // the click the browser sends after the release is the drag's, not an open
+    button().click();
+    expect(onClick).not.toHaveBeenCalled();
+    expect(button().dataset.position).toBe("top-left");
+    expect(button().style.transform).toBe("");
+    expect(localStorage.getItem(CORNER_KEY)).toBe("top-left");
+    // handed to the UI bundle when it takes over
+    expect(handle?.corner()).toBe("top-left");
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    button().click();
+    expect(onClick).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("starts in the remembered corner, and forgets it when dropped back on the tag's own", () => {
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 768);
+    localStorage.setItem(CORNER_KEY, "top-left");
+    launch();
+    expect(button().dataset.position).toBe("top-left");
+    placeAt(button(), "top-left");
+    pointer("pointerdown", button(), 44, 44);
+    pointer("pointermove", button(), 1000, 744);
+    pointer("pointerup", button(), 1000, 744);
+    expect(button().dataset.position).toBe("bottom-right");
+    expect(localStorage.getItem(CORNER_KEY)).toBeNull();
+    expect(handle?.corner()).toBeNull();
+    vi.unstubAllGlobals();
+  });
+
+  it("stays put, and ignores a remembered corner, when dragging is off", () => {
+    localStorage.setItem(CORNER_KEY, "top-left");
+    const onClick = launch(false);
+    expect(button().dataset.position).toBe("bottom-right");
+    pointer("pointerdown", button(), 980, 740);
+    pointer("pointermove", button(), 100, 100);
+    pointer("pointerup", button(), 100, 100);
+    button().click();
+    expect(button().dataset.position).toBe("bottom-right");
+    expect(button().style.transform).toBe("");
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("moves a corner at a time with the arrow keys, says where, and remembers it", () => {
+    const onClick = launch();
+    const status = () => container.querySelector("[aria-live]");
+    const key = (k: string, init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...init });
+      button().dispatchEvent(event);
+      return event;
+    };
+    expect(button().getAttribute("aria-keyshortcuts")).toBe("ArrowUp ArrowDown ArrowLeft ArrowRight");
+
+    expect(key("ArrowUp").defaultPrevented).toBe(true);
+    expect(button().dataset.position).toBe("top-right");
+    expect(status()?.textContent).toBe("Feedback button moved to Top right");
+    expect(handle?.corner()).toBe("top-right");
+    expect(localStorage.getItem(CORNER_KEY)).toBe("top-right");
+
+    // Already at the top: nothing moves, nothing new is said.
+    key("ArrowUp");
+    expect(button().dataset.position).toBe("top-right");
+    key("ArrowLeft");
+    expect(button().dataset.position).toBe("top-left");
+    expect(status()?.textContent).toBe("Feedback button moved to Top left");
+
+    // A modifier leaves the key to the page; back on the tag's own corner it forgets.
+    expect(key("ArrowDown", { altKey: true }).defaultPrevented).toBe(false);
+    key("ArrowDown");
+    key("ArrowRight");
+    expect(button().dataset.position).toBe("bottom-right");
+    expect(localStorage.getItem(CORNER_KEY)).toBeNull();
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it("takes no arrow keys and has no live region when dragging is off", () => {
+    launch(false);
+    button().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(button().dataset.position).toBe("bottom-right");
+    expect(button().hasAttribute("aria-keyshortcuts")).toBe(false);
+    expect(container.querySelector("[aria-live]")).toBeNull();
+  });
+
+  it("comes and goes with show() and hide(), and is gone for good after destroy()", () => {
+    launch();
+    expect(button()).not.toBeNull();
+    handle?.hide();
+    expect(button()).toBeNull();
+    handle?.show();
+    expect(button()).not.toBeNull();
+    handle?.destroy();
+    handle?.show();
+    expect(button()).toBeNull();
+  });
+});

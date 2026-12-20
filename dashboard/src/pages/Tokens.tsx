@@ -31,7 +31,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<CreatedApiToken | null>(null);
 
-  async function create(e: React.FormEvent) {
+  async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
     setBusy(true);
@@ -64,7 +64,7 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
           disabled={busy}
           aria-label="Expires"
           align="end"
-          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36"
+          className="h-10 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring data-[state=open]:ring-[3px] data-[state=open]:ring-focus sm:w-36"
           options={EXPIRY_OPTIONS}
         />
         <Button type="submit" disabled={busy || !name.trim()}>
@@ -159,6 +159,10 @@ export function Tokens() {
           <SettingsListCard
             loading={!tokens}
             error={error}
+            onRetry={() => {
+              setError(null);
+              setReload((n) => n + 1);
+            }}
             empty={tokens?.length === 0}
             emptyText="No tokens yet."
             actionError={actionError}

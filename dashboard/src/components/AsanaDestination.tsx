@@ -273,6 +273,7 @@ function TaskSettings({
   const ready = !!(workspace && project && sections.data);
   const draftKey = JSON.stringify([workspace, project, section, featureSection, syncStatus]);
   const loadError = workspaces.error ?? projects.error ?? sections.error;
+  const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
 
   function save() {
     if (!ready) return;
@@ -369,11 +370,18 @@ function TaskSettings({
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {syncStatus
-            ? "Tellfix adds a webhook to the project, so Asana tells it when a task is marked complete or incomplete."
-            : "Tasks and reports stay as they are on each side."}
-        </p>
+        {syncStatus && webhookMissing ? (
+          <p className="mt-2 text-xs text-error">
+            Asana didn't let Tellfix add the webhook that tells it when a task is marked complete or incomplete, so that
+            side doesn't sync yet. Save again to retry.
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-muted">
+            {syncStatus
+              ? "Tellfix adds a webhook to the project, so Asana tells it when a task is marked complete or incomplete."
+              : "Tasks and reports stay as they are on each side."}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-3">

@@ -69,6 +69,13 @@ const RULES: Array<{ rule: string; pattern: RegExp; only?: (name: string) => boo
   { rule: "no press scale", pattern: /@utility press|\bpress-scale|\bscale-\d|\bactive:scale|\bscale:/g },
   // only what styles/tokens.css defines
   { rule: "no retired tokens", pattern: /\bborder-(?:subtle|error-subtle)\b/g },
+  // keyboard focus survives forced-colors mode: hide the outline only with a
+  // focus-ring utility (styles/tokens.css), never the bare class, and draw focus
+  // as an outline, not a box-shadow ring, which forced colors drop
+  {
+    rule: "focus is a focus-ring outline",
+    pattern: /\boutline-none\b|\boutline-0\b|\[outline:\s*none\]|\b(?:focus|focus-visible|focus-within):(?:ring-(?!0\b)|shadow-)/g,
+  },
 ];
 
 describe("design rules", () => {

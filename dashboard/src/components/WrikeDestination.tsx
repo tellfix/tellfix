@@ -11,6 +11,7 @@ import {
   wrikeFeatureFolder,
   wrikeFolderLabel,
   wrikeInstallResult,
+  wrikeWebhooksComplete,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
 import { useInstallCard } from "../lib/use-install-card";
@@ -271,6 +272,9 @@ function TaskSettings({
   const ready = !!(space && folder);
   const draftKey = JSON.stringify([space, folder, featureFolder, syncStatus]);
   const loadError = spaces.error ?? folders.error;
+  // Saved to sync, but Wrike wouldn't add a webhook on every folder it files
+  // into: tasks there don't tell Tellfix when they change.
+  const webhookMissing = !!destination && syncsStatus(saved) && !wrikeWebhooksComplete(saved);
 
   function save() {
     if (!ready) return;
@@ -347,11 +351,18 @@ function TaskSettings({
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {syncStatus
-            ? "Tellfix adds a webhook to each folder, so Wrike tells it when a task moves to a Completed or Cancelled status, or back."
-            : "Tasks and reports stay as they are on each side."}
-        </p>
+        {syncStatus && webhookMissing ? (
+          <p className="mt-2 text-xs text-error">
+            Wrike didn't let Tellfix add the webhook that tells it when a task moves to a Completed or Cancelled status,
+            or back, so that side doesn't sync yet. Save again to retry.
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-muted">
+            {syncStatus
+              ? "Tellfix adds a webhook to each folder, so Wrike tells it when a task moves to a Completed or Cancelled status, or back."
+              : "Tasks and reports stay as they are on each side."}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-3">

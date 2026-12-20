@@ -15,7 +15,7 @@ import { sign } from "../lib/signed.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
-import { reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of monday.com: our app's settings, a connection's
 // tokens (sealed at rest, and refreshed when the access token runs out:
@@ -160,16 +160,18 @@ export function itemsOptions(settings: MondaySettings, config: MondayDestination
   };
 }
 
+/** As other tools', with the token it used: adding the webhook needs it next. */
 export type PreparedMondayDestination =
   | { ok: true; config: MondayDestinationConfig; token: string }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 409 | 422 | 502; error: string };
+  | Extract<PreparedDestination<MondayDestinationConfig>, { ok: false }>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: the board read
  * from monday for its name, the groups checked to be the board's, the status
  * column to be one of its status columns and the labels to be the column's.
- * The account (and its subdomain, for item links) is read too. `rejected`:
+ * The account (and its subdomain, for item links) is read too, and has to
+ * be the connection's: a board only counts in the account Tellfix was
+ * connected to. `rejected`:
  * monday no longer takes the connection (it is already marked).
  * `unreadable`: the stored token can't be opened. The config has no webhook
  * yet: `syncWebhook` adds it.
@@ -188,10 +190,7 @@ export async function prepareMondayDestination(
     credentials = access.credentials;
     token = access.token;
   } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(conn, err);
-      return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
-    }
+    if (err instanceof UnreadableCredentialsError) return unreadableDestination(conn, err);
     if (err instanceof OAuth2Error) return { ok: false, rejected: false, status: 502, error: err.message };
     if (!(err instanceof MondayApiError)) throw err;
     if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials });
@@ -201,6 +200,11 @@ export async function prepareMondayDestination(
   const invalid = (error: string) => ({ ok: false as const, rejected: false, status: 422 as const, error });
   try {
     const me = await catalog.me();
+    // The token now speaks for another account (someone else approved the
+    // app since): its boards aren't this connection's.
+    if (me.account.id !== conn.externalId) {
+      return invalid(`This connection is for another Monday.com account than ${me.account.name}. Connect Monday.com again.`);
+    }
     let board;
     try {
       board = await catalog.board(input.boardId);
@@ -357,30 +361,69 @@ export async function projectWebhookRemover(
   return () => removeWebhook(settings, integrations, publicUrl, target.connection, webhook.id);
 }
 
-/** Removes the webhook of every destination a connection serves, in every
- *  project of its Team, before it is disconnected. Never throws. */
-export async function removeConnectionWebhooks(
+/**
+ * After a connection is connected again: each of its destinations that syncs
+ * gets its webhook checked, and made again when monday no longer has it (an
+ * app uninstalled and installed again takes its webhooks with it). A webhook
+ * monday still has is kept, and one it won't make leaves the destination as
+ * it was, for a save to try again. Never throws.
+ */
+export async function resyncConnectionWebhooks(
   settings: MondaySettings,
-  store: Store,
+  store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  const integrations = store.integrations;
-  if (!integrations) return;
   try {
-    const webhooks: string[] = [];
-    for (const project of await store.projects.listForTeams([conn.teamId])) {
-      for (const dest of await integrations.listDestinations(project.id)) {
-        if (dest.provider === "monday" && dest.connectionId === conn.id && dest.config.webhook) webhooks.push(dest.config.webhook.id);
-      }
-    }
-    if (webhooks.length === 0) return;
-    const catalog = mondayCatalogFor(settings, (await mondayAccess(settings, integrations, publicUrl, conn)).token);
-    // One that won't go must not keep the rest.
-    for (const id of webhooks) {
-      await catalog.deleteWebhook(id).catch((err: unknown) => {
-        console.error(`[integrations] could not remove monday.com webhook ${id} of connection ${conn.id}:`, errorText(err));
+    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
+      (d): d is MondayDestination => d.provider === "monday" && syncsStatus(d.config),
+    );
+    if (syncing.length === 0) return;
+    const { token } = await mondayAccess(settings, store, publicUrl, conn);
+    for (const destination of syncing) {
+      const { config, obsolete } = await syncWebhook(
+        settings,
+        publicUrl,
+        { projectId: destination.projectId, conn, config: destination.config, token },
+        { destination, connection: conn },
+      );
+      // Kept, or none made: nothing to save.
+      if (config.webhook?.id === destination.config.webhook?.id) continue;
+      await store.saveDestination({
+        projectId: destination.projectId,
+        connectionId: conn.id,
+        provider: "monday",
+        config,
+        enabled: destination.enabled,
       });
+      if (obsolete) await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.webhookId);
+    }
+  } catch (err) {
+    console.error(`[integrations] could not check monday.com connection ${conn.id}'s webhooks:`, errorText(err));
+  }
+}
+
+/** Removes the webhook of every destination a connection serves, in every
+ *  project of its Team, before it is disconnected. Never throws: one that
+ *  won't go is logged and the rest still go. */
+export async function removeConnectionWebhooks(
+  settings: MondaySettings,
+  store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection">,
+  publicUrl: string,
+  conn: ConnectionRecord,
+): Promise<void> {
+  try {
+    const webhooks = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
+      d.provider === "monday" && d.config.webhook ? [d.config.webhook.id] : [],
+    );
+    if (webhooks.length === 0) return;
+    const catalog = mondayCatalogFor(settings, (await mondayAccess(settings, store, publicUrl, conn)).token);
+    for (const id of webhooks) {
+      try {
+        await catalog.deleteWebhook(id);
+      } catch (err) {
+        console.error(`[integrations] could not remove monday.com webhook ${id} of connection ${conn.id}:`, errorText(err));
+      }
     }
   } catch (err) {
     console.error(`[integrations] could not remove monday.com connection ${conn.id}'s webhooks:`, errorText(err));

@@ -1,7 +1,8 @@
-import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { errorMessage, type FetchLike } from "../destination.ts";
+import { jsonRequest } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 import { oauth2Client, type OAuth2Client } from "../oauth2.ts";
-import { BASECAMP_USER_AGENT, BasecampApiError, arrayOf, idOf, str } from "./client.ts";
+import { BASECAMP_USER_AGENT, BasecampApiError, idOf } from "./client.ts";
 
 // Basecamp signs in through 37signals Launchpad
 // (https://github.com/basecamp/bc3-api/blob/master/sections/authentication.md).
@@ -77,13 +78,19 @@ export interface BasecampAuthorization {
  * token Launchpad no longer takes.
  */
 export async function basecampAuthorization(opts: { token: string; launchpadUrl?: string; fetch?: FetchLike }): Promise<BasecampAuthorization> {
-  const doFetch = opts.fetch ?? fetch;
-  const res = await doFetch(`${opts.launchpadUrl ?? BASECAMP_LAUNCHPAD_URL}/authorization.json`, {
-    headers: { accept: "application/json", authorization: `Bearer ${opts.token}`, "user-agent": BASECAMP_USER_AGENT },
-    signal: AbortSignal.timeout(15_000),
-  });
-  const body: unknown = await res.json().catch(() => null);
-  if (!res.ok) throw new BasecampApiError(res.status, body);
+  let res;
+  try {
+    res = await jsonRequest({
+      method: "GET",
+      url: `${opts.launchpadUrl ?? BASECAMP_LAUNCHPAD_URL}/authorization.json`,
+      headers: { accept: "application/json", authorization: `Bearer ${opts.token}`, "user-agent": BASECAMP_USER_AGENT },
+      ...(opts.fetch && { fetch: opts.fetch }),
+    });
+  } catch (err) {
+    throw new BasecampApiError(502, `Basecamp sign-in could not be reached: ${errorMessage(err)}`);
+  }
+  const body = res.body;
+  if (res.status < 200 || res.status >= 300) throw new BasecampApiError(res.status, body);
   const identity = isRecord(body) && isRecord(body.identity) ? body.identity : null;
   const id = idOf(identity?.id);
   if (!identity || !id) throw new BasecampApiError(502, "Launchpad returned an unexpected authorization body");

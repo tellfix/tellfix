@@ -17,12 +17,16 @@ import {
   ShortcutApiError,
   SlackApiError,
   type ShortcutCatalog,
-  type AzureDevopsAuth,
   type AzureDevopsCatalog,
   type JiraCatalog,
   TrelloApiError,
   type TrelloCatalog,
   WrikeApiError,
+  IntercomApiError,
+  type IntercomCatalog,
+  isZendeskSubdomain,
+  ZendeskApiError,
+  type ZendeskCatalog,
 } from "@tellfix/integrations";
 import type { IntegrationProvider, IntegrationRepo } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
@@ -35,6 +39,7 @@ import {
   organizationOf,
   parseOrganization,
   patExternalId,
+  removeAzureDevopsHook,
 } from "../integrations/azure-devops.ts";
 import {
   checkGitlabServer,
@@ -69,8 +74,21 @@ import {
   basecampCatalogFor,
   isBasecampId,
   removeConnectionWebhooks as removeBasecampWebhooks,
+  resyncConnectionWebhooks as resyncBasecampWebhooks,
   sealBasecampTokens,
 } from "../integrations/basecamp.ts";
+import {
+  apiBaseOf as wrikeApiBaseOf,
+  isWrikeId,
+  removeConnectionWebhooks as removeWrikeWebhooks,
+  resyncConnectionWebhooks as resyncWrikeWebhooks,
+  sealWrikeTokens,
+  wrikeAppFor,
+  wrikeCatalogFor,
+  wrikeExternalId,
+  wrikeGrant,
+  wrikeIdentityFor,
+} from "../integrations/wrike.ts";
 import {
   isMondayId,
   mondayAccess,
@@ -78,6 +96,7 @@ import {
   mondayCatalogFor,
   mondayPkce,
   removeConnectionWebhooks as removeMondayWebhooks,
+  resyncConnectionWebhooks as resyncMondayWebhooks,
   sealMondayTokens,
 } from "../integrations/monday.ts";
 import { isNotionId, notionAccess, notionAppFor, notionCatalogFor, sealNotionTokens } from "../integrations/notion.ts";
@@ -88,6 +107,7 @@ import {
   asanaPkce,
   isAsanaId,
   removeConnectionWebhooks as removeAsanaWebhooks,
+  resyncConnectionWebhooks as resyncAsanaWebhooks,
   sealAsanaTokens,
 } from "../integrations/asana.ts";
 import { clickupAppFor, clickupCatalogFor, removeConnectionWebhooks } from "../integrations/clickup.ts";
@@ -109,26 +129,26 @@ import {
   trelloCatalogFor,
   trelloPkce,
 } from "../integrations/trello.ts";
-import {
-  apiBaseOf as wrikeApiBaseOf,
-  isWrikeId,
-  removeConnectionWebhooks as removeWrikeWebhooks,
-  sealWrikeTokens,
-  wrikeAppFor,
-  wrikeCatalogFor,
-  wrikeExternalId,
-  wrikeGrant,
-  wrikeIdentityFor,
-} from "../integrations/wrike.ts";
 import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "../integrations/tokens.ts";
+import { intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts";
+import {
+  baseUrlOf as zendeskBaseUrlOf,
+  removeConnectionZendeskWebhooks,
+  resyncConnectionZendeskWebhooks,
+  zendeskAppFor,
+  zendeskCatalogFor,
+  zendeskPkce,
+  zendeskSubdomainOf,
+} from "../integrations/zendesk.ts";
 import { newChatConnection, type ChatProvider } from "../integrations/chat.ts";
 import { newEndpoint, openEndpoint, rolledEndpoint } from "../integrations/webhook.ts";
 import { projectAccess, teamAccess } from "../lib/access.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { toConnection } from "../lib/serialize.ts";
 import { sign, verify } from "../lib/signed.ts";
-import { UnreadableCredentialsError } from "../store/credentials.ts";
+import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
 import { requireModule } from "../store/modules.ts";
+import type { ConnectionRecord, IntegrationStore } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 const STATE_TTL_MS = 15 * 60 * 1000;
@@ -185,42 +205,102 @@ async function addChat(c: Context<AppEnv>, provider: ChatProvider): Promise<Resp
   return c.json({ connection: toConnection(row) }, 201);
 }
 
-const ADO_UNAVAILABLE = "Azure DevOps is not configured on this deployment";
-const ADO_REJECTED = "Azure DevOps rejected the token. Connect Azure DevOps again with a new one.";
-
 /**
- * An Azure DevOps connection the caller administers, with a catalog that
- * calls Azure DevOps as it; otherwise the response to send. A connection
- * whose token was rejected answers 409 until it is connected again; one whose
- * token can't be opened answers 409 until the key is fixed or it is.
+ * Loads a connection of `provider` that the caller administers, checks that
+ * the provider is configured on this deployment (503), and when `rejected` is
+ * given, refuses connections already marked `needs_reauth` (409).
  */
-async function azureDevopsConnection(
+async function adminConnection<TSettings>(
   c: Context<AppEnv>,
-): Promise<{ catalog: AzureDevopsCatalog; organization: string; markRejected: () => Promise<void> } | Response> {
+  opts: {
+    provider: IntegrationProvider;
+    settings: (deps: AppEnv["Variables"]["deps"]) => TSettings | null;
+    unavailable: string;
+    rejected?: string;
+  },
+): Promise<{ deps: AppEnv["Variables"]["deps"]; integrations: IntegrationStore; conn: ConnectionRecord; settings: TSettings } | Response> {
   const deps = c.get("deps");
   const integrations = requireModule(deps.store, "integrations");
   const conn = await integrations.getConnection(c.req.param("id") ?? "");
-  if (!conn || conn.provider !== "azure-devops") return c.json({ error: "Not found" }, 404);
+  if (!conn || conn.provider !== opts.provider) return c.json({ error: "Not found" }, 404);
   const access = await teamAccess(c, conn.teamId, "admin");
   if (access instanceof Response) return access;
-  const ado = deps.integrations.azureDevops;
-  if (!ado) return c.json({ error: ADO_UNAVAILABLE }, 503);
-  if (conn.status === "needs_reauth") return c.json({ error: ADO_REJECTED, code: "needs_reauth" }, 409);
-  // Only the token this request used: a reconnect since has sealed a new one.
-  const markRejected = async () => {
-    await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-  };
-  let auth: AzureDevopsAuth;
+  const settings = opts.settings(deps);
+  if (!settings) return c.json({ error: opts.unavailable }, 503);
+  if (opts.rejected !== undefined && conn.status === "needs_reauth") {
+    return c.json({ error: opts.rejected, code: "needs_reauth" }, 409);
+  }
+  return { deps, integrations, conn, settings };
+}
+
+/** Runs an admin credential action, mapping unreadable sealed credentials to
+ *  HTTP 409 `credentials_unreadable` without marking the connection. */
+async function withReadableCredentials<T>(
+  c: Context<AppEnv>,
+  conn: ConnectionRecord,
+  run: () => Promise<T>,
+): Promise<Response> {
   try {
-    auth = await authFor(ado, conn);
+    return c.json(await run());
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
     // Not marked: restoring the right key has to be enough to heal it.
     reportUnreadableToken(conn, err);
     return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
   }
-  return { catalog: catalogFor(ado, auth), organization: organizationOf(conn), markRejected };
 }
+
+type ApiErrorConstructor = abstract new (...args: never[]) => Error & { status: number };
+
+/**
+ * One catalog lookup as a response: guards the connection, opens its
+ * credentials, maps unreadable credentials to 409 `credentials_unreadable`,
+ * marks `needs_reauth` on provider 401 (never returning 401, which the
+ * dashboard reads as its own session ending), and maps other provider API
+ * errors to 404 (when `passNotFound` is set) or 502.
+ */
+async function catalogLookup<TSettings, TClient, TResult>(
+  c: Context<AppEnv>,
+  opts: {
+    provider: IntegrationProvider;
+    settings: (deps: AppEnv["Variables"]["deps"]) => TSettings | null;
+    unavailable: string;
+    rejected: string;
+    apiError: ApiErrorConstructor;
+    passNotFound?: boolean;
+    open: (
+      settings: TSettings,
+      integrations: IntegrationStore,
+      conn: ConnectionRecord,
+    ) => Promise<{ client: TClient; credentials?: SealedCredentials | null }>;
+  },
+  run: (client: TClient, conn: ConnectionRecord) => Promise<TResult>,
+): Promise<Response> {
+  const loaded = await adminConnection(c, opts);
+  if (loaded instanceof Response) return loaded;
+  let credentials = loaded.conn.credentials;
+  try {
+    const opened = await opts.open(loaded.settings, loaded.integrations, loaded.conn);
+    if ("credentials" in opened) credentials = opened.credentials ?? null;
+    return c.json(await run(opened.client, loaded.conn));
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      // Not marked: restoring the right key has to be enough to heal it.
+      reportUnreadableToken(loaded.conn, err);
+      return c.json({ error: unreadableToken(loaded.conn.provider), code: "credentials_unreadable" }, 409);
+    }
+    if (!(err instanceof opts.apiError)) throw err;
+    if (err.status === 401) {
+      // Only the token this request used: a reconnect since has sealed a new one.
+      await loaded.integrations.setConnectionStatus(loaded.conn.id, "needs_reauth", { credentials });
+      return c.json({ error: opts.rejected, code: "needs_reauth" }, 409);
+    }
+    return c.json({ error: err.message }, opts.passNotFound && err.status === 404 ? 404 : 502);
+  }
+}
+
+const ADO_UNAVAILABLE = "Azure DevOps is not configured on this deployment";
+const ADO_REJECTED = "Azure DevOps rejected the token. Connect Azure DevOps again with a new one.";
 
 /** One catalog lookup as a response: Azure DevOps' own message on failure,
  *  and a rejected token marks the connection. Never a 401, which the
@@ -229,18 +309,21 @@ async function lookup<T>(
   c: Context<AppEnv>,
   run: (catalog: AzureDevopsCatalog, organization: string) => Promise<T>,
 ): Promise<Response> {
-  const conn = await azureDevopsConnection(c);
-  if (conn instanceof Response) return conn;
-  try {
-    return c.json(await run(conn.catalog, conn.organization));
-  } catch (err) {
-    if (!(err instanceof AzureDevopsApiError)) throw err;
-    if (err.status === 401) {
-      await conn.markRejected();
-      return c.json({ error: ADO_REJECTED, code: "needs_reauth" }, 409);
-    }
-    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
-  }
+  return catalogLookup(
+    c,
+    {
+      provider: "azure-devops",
+      settings: (d) => d.integrations.azureDevops,
+      unavailable: ADO_UNAVAILABLE,
+      rejected: ADO_REJECTED,
+      apiError: AzureDevopsApiError,
+      passNotFound: true,
+      open: async (settings, _integrations, conn) => ({
+        client: catalogFor(settings, await authFor(settings, conn)),
+      }),
+    },
+    (catalog, conn) => run(catalog, organizationOf(conn)),
+  );
 }
 
 const SHORTCUT_UNAVAILABLE = "Shortcut is not configured on this deployment";
@@ -253,35 +336,20 @@ const SHORTCUT_REJECTED = "Shortcut rejected the token. Connect Shortcut again w
  * ending.
  */
 async function shortcutLookup<T>(c: Context<AppEnv>, run: (catalog: ShortcutCatalog) => Promise<T>): Promise<Response> {
-  const deps = c.get("deps");
-  const integrations = requireModule(deps.store, "integrations");
-  const conn = await integrations.getConnection(c.req.param("id") ?? "");
-  if (!conn || conn.provider !== "shortcut") return c.json({ error: "Not found" }, 404);
-  const access = await teamAccess(c, conn.teamId, "admin");
-  if (access instanceof Response) return access;
-  const settings = deps.integrations.shortcut;
-  if (!settings) return c.json({ error: SHORTCUT_UNAVAILABLE }, 503);
-  if (conn.status === "needs_reauth") return c.json({ error: SHORTCUT_REJECTED, code: "needs_reauth" }, 409);
-  let creds: ShortcutCredentials;
-  try {
-    creds = await openShortcut(settings, conn);
-  } catch (err) {
-    if (!(err instanceof UnreadableCredentialsError)) throw err;
-    // Not marked: restoring the right key has to be enough to heal it.
-    reportUnreadableToken(conn, err);
-    return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-  }
-  try {
-    return c.json(await run(shortcutCatalogFor(settings, creds.token)));
-  } catch (err) {
-    if (!(err instanceof ShortcutApiError)) throw err;
-    if (err.status === 401) {
-      // Only the token this request used: a reconnect since has sealed a new one.
-      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-      return c.json({ error: SHORTCUT_REJECTED, code: "needs_reauth" }, 409);
-    }
-    return c.json({ error: err.message }, 502);
-  }
+  return catalogLookup(
+    c,
+    {
+      provider: "shortcut",
+      settings: (d) => d.integrations.shortcut,
+      unavailable: SHORTCUT_UNAVAILABLE,
+      rejected: SHORTCUT_REJECTED,
+      apiError: ShortcutApiError,
+      open: async (settings, _integrations, conn) => ({
+        client: shortcutCatalogFor(settings, (await openShortcut(settings, conn)).token),
+      }),
+    },
+    run,
+  );
 }
 
 const CLICKUP_UNAVAILABLE = "ClickUp is not configured on this deployment";
@@ -426,6 +494,68 @@ async function asanaLookup<T>(c: Context<AppEnv>, run: (catalog: AsanaCatalog) =
   }
 }
 
+/** How a Zendesk sign-in ended, as the dashboard is told in `?zendesk=`. */
+type ZendeskInstallResult = "connected" | "cancelled" | "error";
+
+/** How an Intercom install ended, as the dashboard is told in `?intercom=`. */
+type IntercomInstallResult = "connected" | "cancelled" | "error";
+
+const ZENDESK_UNAVAILABLE = "Zendesk is not configured on this deployment";
+const ZENDESK_REJECTED = "Zendesk rejected the token. Connect Zendesk again.";
+const INTERCOM_UNAVAILABLE = "Intercom is not configured on this deployment";
+const INTERCOM_REJECTED = "Intercom rejected the token. Connect Intercom again.";
+
+/** A Zendesk sign-in: the project it starts from, and the account's
+ *  subdomain (or its address, pasted), which is where it signs in. */
+const zendeskInstallSchema = installSchema.extend({
+  subdomain: z
+    .string()
+    .max(300)
+    .transform((s) => zendeskSubdomainOf(s) ?? "")
+    .refine((s) => s !== "", "Not a Zendesk subdomain"),
+});
+
+/** One lookup a Zendesk connection the caller administers makes, as a
+ *  response: Zendesk's own message on failure, and a rejected token marks
+ *  the connection. Never a 401, which the dashboard reads as its own
+ *  session ending. */
+function zendeskLookup<T>(c: Context<AppEnv>, run: (catalog: ZendeskCatalog) => Promise<T>): Promise<Response> {
+  return catalogLookup(
+    c,
+    {
+      provider: "zendesk",
+      settings: (d) => d.integrations.zendesk,
+      unavailable: ZENDESK_UNAVAILABLE,
+      rejected: ZENDESK_REJECTED,
+      apiError: ZendeskApiError,
+      passNotFound: true,
+      open: async (settings, _integrations, conn) => ({
+        client: zendeskCatalogFor(settings, conn.externalId, await openToken(settings.encryptionKey, conn)),
+      }),
+    },
+    run,
+  );
+}
+
+/** The same for an Intercom connection. */
+function intercomLookup<T>(c: Context<AppEnv>, run: (catalog: IntercomCatalog) => Promise<T>): Promise<Response> {
+  return catalogLookup(
+    c,
+    {
+      provider: "intercom",
+      settings: (d) => d.integrations.intercom,
+      unavailable: INTERCOM_UNAVAILABLE,
+      rejected: INTERCOM_REJECTED,
+      apiError: IntercomApiError,
+      passNotFound: true,
+      open: async (settings, _integrations, conn) => ({
+        client: intercomCatalogFor(settings, await openToken(settings.encryptionKey, conn)),
+      }),
+    },
+    run,
+  );
+}
+
 /** How a Notion sign-in ended, as the dashboard is told in `?notion=`. */
 type NotionInstallResult = "connected" | "cancelled" | "error";
 
@@ -480,8 +610,8 @@ async function notionLookup<T>(c: Context<AppEnv>, run: (catalog: NotionCatalog)
 /** How a monday.com sign-in ended, as the dashboard is told in `?monday=`. */
 type MondayInstallResult = "connected" | "cancelled" | "error";
 
-const MONDAY_UNAVAILABLE = "monday.com is not configured on this deployment";
-const MONDAY_REJECTED = "monday.com rejected the connection. Connect monday.com again.";
+const MONDAY_UNAVAILABLE = "Monday.com is not configured on this deployment";
+const MONDAY_REJECTED = "Monday.com rejected the connection. Connect Monday.com again.";
 
 /**
  * One lookup a monday connection the caller administers makes, as a
@@ -658,12 +788,14 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "monday", "basecamp", "wrike"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp", "wrike"]).optional(),
+  /** A Zendesk sign-in's account: where its code is exchanged. */
+  subdomain: z.string().optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday" | "basecamp" | "wrike"
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp" | "wrike"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -671,7 +803,7 @@ type InstallProvider = Extract<
 function signState(
   secret: string,
   provider: InstallProvider,
-  from: { uid: string; teamId: string; projectId: string },
+  from: { uid: string; teamId: string; projectId: string; subdomain?: string },
 ): string {
   return sign(
     JSON.stringify({
@@ -680,6 +812,7 @@ function signState(
       projectId: from.projectId,
       exp: Date.now() + STATE_TTL_MS,
       ...(provider !== "github" && { provider }),
+      ...(from.subdomain && { subdomain: from.subdomain }),
     }),
     secret,
   );
@@ -770,6 +903,88 @@ async function jiraLookup<T>(c: Context<AppEnv>, run: (catalog: JiraCatalog) => 
 /** How a Linear install ended, as the dashboard is told in `?linear=`. */
 type LinearInstallResult = "connected" | "cancelled" | "error";
 
+/** How a gitlab.com sign-in ended, as the dashboard is told in `?gitlab=`. */
+type GitlabInstallResult = "connected" | "cancelled" | "error";
+
+/** The providers whose OAuth callback runs through `oauthCallback`. */
+type OauthCallbackProvider = Extract<
+  InstallProvider,
+  "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp" | "wrike"
+>;
+
+type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
+  ? "connected" | "error"
+  : P extends "slack"
+    ? SlackInstallResult
+    : P extends "linear"
+      ? LinearInstallResult
+      : P extends "asana"
+        ? AsanaInstallResult
+        : P extends "notion"
+          ? NotionInstallResult
+          : P extends "zendesk"
+            ? ZendeskInstallResult
+            : P extends "intercom"
+              ? IntercomInstallResult
+              : P extends "monday"
+                ? MondayInstallResult
+                : P extends "basecamp"
+                  ? BasecampInstallResult
+                  : P extends "wrike"
+                    ? WrikeInstallResult
+                    : GitlabInstallResult;
+
+/** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
+ *  builds the dashboard redirect helper, checks provider settings, handles
+ *  `?error=`, requires `code`, and confirms the caller is still a Team admin. */
+async function oauthCallback<P extends OauthCallbackProvider, TSettings = true>(
+  c: Context<AppEnv>,
+  provider: P,
+  opts: {
+    settings?: (deps: AppEnv["Variables"]["deps"]) => TSettings | null;
+    onRefusedLog?: string;
+  } = {},
+): Promise<
+  | {
+      deps: AppEnv["Variables"]["deps"];
+      state: z.infer<typeof stateSchema>;
+      stateToken: string;
+      code: string;
+      settings: TSettings;
+      back: (result: CallbackResult<P>) => Response;
+    }
+  | Response
+> {
+  const uid = c.get("authUser").token?.sub;
+  if (!uid) return c.json({ error: "Unauthorized" }, 401);
+  const deps = c.get("deps");
+  const stateToken = c.req.query("state");
+  const state = readState(stateToken, deps.options.secret, provider);
+  if (!state || !stateToken || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+
+  const back = (result: CallbackResult<P>) =>
+    c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?${provider}=${result}`, 302);
+
+  const settings = opts.settings ? opts.settings(deps) : (true as TSettings);
+  if (!settings) return back("error" as CallbackResult<P>);
+  if (opts.onRefusedLog) {
+    const refused = c.req.query("error");
+    // "Cancel" on the provider's screen. Anything else it sends back is ours to fix.
+    if (refused === "access_denied") return back("cancelled" as CallbackResult<P>);
+    if (refused) {
+      // Quoted so a line break in it can't forge a log line.
+      console.error(opts.onRefusedLog, JSON.stringify(refused.slice(0, 100)));
+      return back("error" as CallbackResult<P>);
+    }
+  }
+  const code = c.req.query("code");
+  if (!code) return back("error" as CallbackResult<P>);
+  // Still an admin of the Team: a role can change while the provider's screen is open.
+  if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error" as CallbackResult<P>);
+
+  return { deps, state, stateToken, code, settings, back };
+}
+
 const LINEAR_UNAVAILABLE = "Linear is not configured on this deployment";
 const LINEAR_REJECTED = "Linear rejected the token. Connect Linear again.";
 
@@ -783,38 +998,23 @@ async function linearLookup<T>(
   c: Context<AppEnv>,
   run: (catalog: ReturnType<typeof linearCatalogFor>) => Promise<T>,
 ): Promise<Response> {
-  const deps = c.get("deps");
-  const integrations = requireModule(deps.store, "integrations");
-  const conn = await integrations.getConnection(c.req.param("id") ?? "");
-  if (!conn || conn.provider !== "linear") return c.json({ error: "Not found" }, 404);
-  const access = await teamAccess(c, conn.teamId, "admin");
-  if (access instanceof Response) return access;
-  const settings = deps.integrations.linear;
-  if (!settings) return c.json({ error: LINEAR_UNAVAILABLE }, 503);
-  if (conn.status === "needs_reauth") return c.json({ error: LINEAR_REJECTED, code: "needs_reauth" }, 409);
-  let credentials = conn.credentials;
-  try {
-    const access = await linearAccess(settings, integrations, conn);
-    credentials = access.credentials;
-    return c.json(await run(linearCatalogFor(settings, access.token)));
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      // Not marked: restoring the right key has to be enough to heal it.
-      reportUnreadableToken(conn, err);
-      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-    }
-    if (!(err instanceof LinearApiError)) throw err;
-    if (err.status === 401) {
-      // Only the tokens this request used: a reconnect since has sealed new ones.
-      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-      return c.json({ error: LINEAR_REJECTED, code: "needs_reauth" }, 409);
-    }
-    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
-  }
+  return catalogLookup(
+    c,
+    {
+      provider: "linear",
+      settings: (d) => d.integrations.linear,
+      unavailable: LINEAR_UNAVAILABLE,
+      rejected: LINEAR_REJECTED,
+      apiError: LinearApiError,
+      passNotFound: true,
+      open: async (settings, integrations, conn) => {
+        const access = await linearAccess(settings, integrations, conn);
+        return { client: linearCatalogFor(settings, access.token), credentials: access.credentials };
+      },
+    },
+    run,
+  );
 }
-
-/** How a gitlab.com sign-in ended, as the dashboard is told in `?gitlab=`. */
-type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 const GITLAB_UNAVAILABLE = "GitLab is not configured on this deployment";
 const GITLAB_OAUTH_UNAVAILABLE = "Signing in to GitLab is not set up on this deployment. Connect with an access token instead.";
@@ -837,34 +1037,22 @@ async function gitlabLookup<T>(
   c: Context<AppEnv>,
   run: (catalog: ReturnType<typeof gitlabCatalogFor>) => Promise<T>,
 ): Promise<Response> {
-  const deps = c.get("deps");
-  const integrations = requireModule(deps.store, "integrations");
-  const conn = await integrations.getConnection(c.req.param("id") ?? "");
-  if (!conn || conn.provider !== "gitlab") return c.json({ error: "Not found" }, 404);
-  const access = await teamAccess(c, conn.teamId, "admin");
-  if (access instanceof Response) return access;
-  const settings = deps.integrations.gitlab;
-  if (!settings) return c.json({ error: GITLAB_UNAVAILABLE }, 503);
-  if (conn.status === "needs_reauth") return c.json({ error: GITLAB_REJECTED, code: "needs_reauth" }, 409);
-  let credentials = conn.credentials;
-  try {
-    const gl = await gitlabAccess(settings, integrations, conn);
-    credentials = gl.credentials;
-    return c.json(await run(gitlabCatalogFor(settings, gl.baseUrl, gl.token)));
-  } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      // Not marked: restoring the right key has to be enough to heal it.
-      reportUnreadableToken(conn, err);
-      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-    }
-    if (!(err instanceof GitlabApiError)) throw err;
-    if (err.status === 401) {
-      // Only the tokens this request used: a reconnect since has sealed new ones.
-      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials });
-      return c.json({ error: GITLAB_REJECTED, code: "needs_reauth" }, 409);
-    }
-    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
-  }
+  return catalogLookup(
+    c,
+    {
+      provider: "gitlab",
+      settings: (d) => d.integrations.gitlab,
+      unavailable: GITLAB_UNAVAILABLE,
+      rejected: GITLAB_REJECTED,
+      apiError: GitlabApiError,
+      passNotFound: true,
+      open: async (settings, integrations, conn) => {
+        const gl = await gitlabAccess(settings, integrations, conn);
+        return { client: gitlabCatalogFor(settings, gl.baseUrl, gl.token), credentials: gl.credentials };
+      },
+    },
+    run,
+  );
 }
 
 // Connections to trackers, and what each offers. Mounted with the
@@ -896,7 +1084,9 @@ export const integrationsRoute = new Hono<AppEnv>()
       clickup: { available: integrations.configured("clickup") },
       trello: { available: integrations.configured("trello") },
       asana: { available: integrations.configured("asana") },
-      notion: { available: integrations.configured("notion") },
+      zendesk: { available: integrations.configured("zendesk") },
+      intercom: { available: integrations.configured("intercom") },
+      notion: { available: integrations.configured("notion"), webhooks: !!integrations.notion?.webhookToken },
       monday: { available: integrations.configured("monday") },
       basecamp: { available: integrations.configured("basecamp") },
       wrike: { available: integrations.configured("wrike") },
@@ -917,20 +1107,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // GitHub redirects the browser here after an install. installation_id is
   // attacker-controllable; the OAuth code proves the user can see it.
   .get("/github/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const state = readState(c.req.query("state"), deps.options.secret, "github");
-    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
-
-    const back = (result: "connected" | "error") =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?github=${result}`, 302);
+    const cb = await oauthCallback(c, "github");
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, back } = cb;
 
     const installationId = c.req.query("installation_id") ?? "";
-    const code = c.req.query("code");
-    if (!/^\d+$/.test(installationId) || !code) return back("error");
-    // Still an admin of the Team: a role can change while GitHub is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+    if (!/^\d+$/.test(installationId)) return back("error");
 
     try {
       const github = deps.integrations.githubApp();
@@ -968,29 +1150,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // install this person started. Connecting a workspace again replaces its
   // token and makes the connection active.
   .get("/slack/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const state = readState(c.req.query("state"), deps.options.secret, "slack");
-    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
-
-    const back = (result: SlackInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?slack=${result}`, 302);
-
-    const slack = deps.integrations.slack;
-    if (!slack) return back("error");
-    const refused = c.req.query("error");
-    // "Cancel" on Slack's screen. Anything else Slack sends back is ours to fix.
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Slack sent the install back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Slack is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+    const cb = await oauthCallback(c, "slack", {
+      settings: (d) => d.integrations.slack,
+      onRefusedLog: "[integrations] Slack sent the install back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings: slack, back } = cb;
 
     try {
       const install = await slackAppFor(slack, deps.options.publicUrl).exchangeCode(code);
@@ -1113,28 +1278,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // install this person started. Connecting a workspace again replaces its
   // tokens and makes the connection active.
   .get("/linear/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const state = readState(c.req.query("state"), deps.options.secret, "linear");
-    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
-
-    const back = (result: LinearInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?linear=${result}`, 302);
-
-    const settings = deps.integrations.linear;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Linear sent the install back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Linear is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+    const cb = await oauthCallback(c, "linear", {
+      settings: (d) => d.integrations.linear,
+      onRefusedLog: "[integrations] Linear sent the install back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
 
     try {
       const tokens = await linearAppFor(settings, deps.options.publicUrl).exchangeCode(code);
@@ -1309,36 +1458,21 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Asana user: approving again (a revoked grant) replaces its tokens and
   // makes it active.
   .get("/asana/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const stateToken = c.req.query("state");
-    const state = readState(stateToken, deps.options.secret, "asana");
-    if (!stateToken || !state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+    const cb = await oauthCallback(c, "asana", {
+      settings: (d) => d.integrations.asana,
+      onRefusedLog: "[integrations] Asana sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
 
-    const back = (result: AsanaInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?asana=${result}`, 302);
-
-    const settings = deps.integrations.asana;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Asana sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Asana is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
-
+    const store = requireModule(deps.store, "integrations");
+    let row;
     try {
       const { verifier } = await asanaPkce(deps.options.secret, stateToken);
       const tokens = await asanaAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
       const user = await asanaCatalogFor(settings, tokens.accessToken).me();
       const identity = { teamId: state.teamId, provider: "asana" as const, externalId: user.id };
-      await requireModule(deps.store, "integrations").saveConnection({
+      row = await store.saveConnection({
         ...identity,
         label: user.name,
         auth: "oauth",
@@ -1350,6 +1484,8 @@ export const integrationsRoute = new Hono<AppEnv>()
       console.error("[integrations] Asana sign-in callback failed:", reason);
       return back("error");
     }
+    // Connected again: the old grant's webhooks may have gone with its token.
+    runInBackground(c, resyncAsanaWebhooks(settings, store, deps.options.publicUrl, row));
     return back("connected");
   })
   // What an Asana connection offers the destination pickers: the user's
@@ -1361,6 +1497,128 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/asana-projects/:projectId/sections", (c) =>
     asanaLookup(c, (catalog) => catalog.sections(c.req.param("projectId"))),
   )
+  // Where to send the browser to approve our Zendesk client, on the account's
+  // own sign-in, so the subdomain comes first. The state carries it, and ties
+  // what comes back to the person, Team and project that started it; the
+  // PKCE challenge is worked out from it (zendeskPkce).
+  .post("/zendesk/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.zendesk) return c.json({ error: ZENDESK_UNAVAILABLE }, 503);
+    const parsed = zendeskInstallSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const access = await projectAccess(c, parsed.data.projectId, "admin");
+    if (access instanceof Response) return access;
+    const state = signState(options.secret, "zendesk", {
+      uid: access.uid,
+      teamId: access.project.teamId,
+      projectId: access.project.id,
+      subdomain: parsed.data.subdomain,
+    });
+    const { challenge } = await zendeskPkce(options.secret, state);
+    const baseUrl = zendeskBaseUrlOf(integrations.zendesk, parsed.data.subdomain);
+    return c.json({ url: zendeskAppFor(integrations.zendesk, options.publicUrl).authorizeUrl({ baseUrl, state, codeChallenge: challenge }) });
+  })
+  // Zendesk redirects the browser here once someone allows the client, or
+  // declines (`?error=access_denied`). The code is only worth anything with
+  // our client secret and the PKCE verifier, at the account the state names.
+  // The connection is the Zendesk account: allowing again (a revoked token)
+  // replaces its token and makes it active.
+  .get("/zendesk/callback", async (c) => {
+    const cb = await oauthCallback(c, "zendesk", {
+      settings: (d) => d.integrations.zendesk,
+      onRefusedLog: "[integrations] Zendesk sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
+    // Signed by us, so it was checked when the sign-in started; checked again all the same.
+    const subdomain = state.subdomain;
+    if (!subdomain || !isZendeskSubdomain(subdomain)) return back("error");
+
+    const store = requireModule(deps.store, "integrations");
+    let row;
+    try {
+      const { verifier } = await zendeskPkce(deps.options.secret, stateToken);
+      const baseUrl = zendeskBaseUrlOf(settings, subdomain);
+      const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({ baseUrl, code, codeVerifier: verifier });
+      // Proves the token works on that account.
+      await zendeskCatalogFor(settings, subdomain, token).me();
+      const identity = { teamId: state.teamId, provider: "zendesk" as const, externalId: subdomain };
+      row = await store.saveConnection({
+        ...identity,
+        label: `${subdomain}.zendesk.com`,
+        auth: "oauth",
+        credentials: await sealToken(settings.encryptionKey, identity, token),
+      });
+    } catch (err) {
+      // Zendesk's message only: never the token or the client secret.
+      const reason = err instanceof ZendeskApiError ? err.message : err;
+      console.error("[integrations] Zendesk sign-in callback failed:", reason);
+      return back("error");
+    }
+    // Connected again: a webhook or trigger removed or turned off meanwhile is made again.
+    runInBackground(c, resyncConnectionZendeskWebhooks(settings, store, deps.options.publicUrl, row));
+    return back("connected");
+  })
+  // What a Zendesk connection offers the destination picker: the groups
+  // tickets can be assigned to.
+  .get("/connections/:id/zendesk-groups", (c) => zendeskLookup(c, (catalog) => catalog.groups()))
+  // Where to send the browser to install our Intercom app. The state ties
+  // what comes back to the person, Team and project that started it.
+  .post("/intercom/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.intercom) return c.json({ error: INTERCOM_UNAVAILABLE }, 503);
+    const state = await installState(c, "intercom");
+    if (state instanceof Response) return state;
+    return c.json({ url: intercomAppFor(integrations.intercom, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Intercom redirects the browser here once someone installs the app in a
+  // workspace. The code is only worth anything with our client secret; the
+  // state proves the redirect is the answer to an install this person
+  // started. The connection is the workspace: installing again (after the
+  // app was removed) replaces its token and makes it active. Intercom's app
+  // webhook is the app's own, so there is nothing to make again.
+  .get("/intercom/callback", async (c) => {
+    const cb = await oauthCallback(c, "intercom", {
+      settings: (d) => d.integrations.intercom,
+      onRefusedLog: "[integrations] Intercom sent the install back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
+
+    try {
+      const token = await intercomAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const me = await intercomCatalogFor(settings, token).me();
+      const identity = { teamId: state.teamId, provider: "intercom" as const, externalId: me.workspace.id };
+      const integrations = requireModule(deps.store, "integrations");
+      const conn = await integrations.saveConnection({
+        ...identity,
+        label: me.workspace.name,
+        auth: "oauth",
+        credentials: await sealToken(settings.encryptionKey, identity, token),
+      });
+      // Notes, assignments and status changes go as whoever installed it now:
+      // the teammate who did before may have left the workspace.
+      for (const d of await integrations.listDestinationsByConnection(conn.id)) {
+        if (d.provider !== "intercom" || d.config.admin.id === me.admin.id) continue;
+        await integrations.saveDestination({
+          projectId: d.projectId,
+          connectionId: d.connectionId,
+          enabled: d.enabled,
+          provider: "intercom",
+          config: { ...d.config, admin: me.admin },
+        });
+      }
+    } catch (err) {
+      // Intercom's message only: never the token or the client secret.
+      const reason = err instanceof IntercomApiError ? err.message : err;
+      console.error("[integrations] Intercom install callback failed:", reason);
+      return back("error");
+    }
+    return back("connected");
+  })
+  // What an Intercom connection offers the destination picker: the
+  // workspace's teams, to assign new conversations to.
+  .get("/connections/:id/intercom-teams", (c) => intercomLookup(c, (catalog) => catalog.teams()))
   // Where to send the browser to approve our Notion integration. Notion has
   // no PKCE: the code is only worth anything with our client secret. The
   // state ties what comes back to the person, Team and project that started it.
@@ -1376,28 +1634,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // Notion workspace: approving again (a removed connection, or to share
   // more databases) replaces its tokens and makes it active.
   .get("/notion/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const state = readState(c.req.query("state"), deps.options.secret, "notion");
-    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
-
-    const back = (result: NotionInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?notion=${result}`, 302);
-
-    const settings = deps.integrations.notion;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Notion sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Notion is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+    const cb = await oauthCallback(c, "notion", {
+      settings: (d) => d.integrations.notion,
+      onRefusedLog: "[integrations] Notion sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
 
     try {
       const tokens = await notionAppFor(settings, deps.options.publicUrl).exchangeCode(code);
@@ -1443,36 +1685,21 @@ export const integrationsRoute = new Hono<AppEnv>()
   // connection is the monday account: approving again (a revoked grant, or
   // someone else in the account) replaces its tokens and makes it active.
   .get("/monday/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const stateToken = c.req.query("state");
-    const state = readState(stateToken, deps.options.secret, "monday");
-    if (!stateToken || !state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+    const cb = await oauthCallback(c, "monday", {
+      settings: (d) => d.integrations.monday,
+      onRefusedLog: "[integrations] monday.com sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
 
-    const back = (result: MondayInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?monday=${result}`, 302);
-
-    const settings = deps.integrations.monday;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] monday.com sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while monday is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
-
+    const store = requireModule(deps.store, "integrations");
+    let row;
     try {
       const { verifier } = await mondayPkce(deps.options.secret, stateToken);
       const tokens = await mondayAppFor(settings, deps.options.publicUrl).exchangeCode(code, verifier);
       const me = await mondayCatalogFor(settings, tokens.accessToken).me();
       const identity = { teamId: state.teamId, provider: "monday" as const, externalId: me.account.id };
-      await requireModule(deps.store, "integrations").saveConnection({
+      row = await store.saveConnection({
         ...identity,
         label: me.account.name,
         auth: "oauth",
@@ -1484,6 +1711,8 @@ export const integrationsRoute = new Hono<AppEnv>()
       console.error("[integrations] monday.com sign-in callback failed:", reason);
       return back("error");
     }
+    // Connected again: an app installed again comes without its old webhooks.
+    runInBackground(c, resyncMondayWebhooks(settings, store, deps.options.publicUrl, row));
     return back("connected");
   })
   // What a monday connection offers the destination pickers: its boards, and
@@ -1506,35 +1735,21 @@ export const integrationsRoute = new Hono<AppEnv>()
   // approving again (a lapsed or revoked grant) replaces its tokens and
   // makes it active. Someone with no Basecamp 4 account isn't connected.
   .get("/basecamp/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const state = readState(c.req.query("state"), deps.options.secret, "basecamp");
-    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
+    const cb = await oauthCallback(c, "basecamp", {
+      settings: (d) => d.integrations.basecamp,
+      onRefusedLog: "[integrations] Basecamp sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
 
-    const back = (result: BasecampInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?basecamp=${result}`, 302);
-
-    const settings = deps.integrations.basecamp;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Basecamp sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Launchpad is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
-
+    const store = requireModule(deps.store, "integrations");
+    let row;
     try {
       const tokens = await basecampAppFor(settings, deps.options.publicUrl).exchangeCode(code);
       const who = await basecampAuthorizationFor(settings, tokens.accessToken);
       if (who.accounts.length === 0) return back("no_account");
       const identity = { teamId: state.teamId, provider: "basecamp" as const, externalId: who.identity.id };
-      await requireModule(deps.store, "integrations").saveConnection({
+      row = await store.saveConnection({
         ...identity,
         label: who.identity.name,
         auth: "oauth",
@@ -1546,8 +1761,61 @@ export const integrationsRoute = new Hono<AppEnv>()
       console.error("[integrations] Basecamp sign-in callback failed:", reason);
       return back("error");
     }
+    // Connected again: a grant revoked and approved again may have lost its
+    // webhooks, or Basecamp turned them off while the token was refused.
+    runInBackground(c, resyncBasecampWebhooks(settings, store, deps.options.publicUrl, row));
     return back("connected");
   })
+  // Where to send the browser to approve our Wrike app (the Default scope,
+  // no PKCE). The state ties what comes back to the person, Team and
+  // project that started it.
+  .post("/wrike/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.wrike) return c.json({ error: WRIKE_UNAVAILABLE }, 503);
+    const state = await installState(c, "wrike");
+    if (state instanceof Response) return state;
+    return c.json({ url: wrikeAppFor(integrations.wrike, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Wrike redirects the browser here once someone approves the app. The code
+  // is only worth anything with our client secret. The connection is the
+  // Wrike user in the account they chose, with the data centre the token
+  // names (`host`, checked to be Wrike's own): approving again (a lapsed or
+  // revoked grant) replaces its tokens and makes it active.
+  .get("/wrike/callback", async (c) => {
+    const cb = await oauthCallback(c, "wrike", {
+      settings: (d) => d.integrations.wrike,
+      onRefusedLog: "[integrations] Wrike sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
+
+    const store = requireModule(deps.store, "integrations");
+    let row;
+    try {
+      const tokens = await wrikeAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const who = await wrikeIdentityFor({ token: tokens.accessToken, apiBase: wrikeApiBaseOf(settings, tokens.host) });
+      const identity = { teamId: state.teamId, provider: "wrike" as const, externalId: wrikeExternalId(who) };
+      row = await store.saveConnection({
+        ...identity,
+        label: `${who.name} (${who.accountName})`,
+        auth: "oauth",
+        credentials: await sealWrikeTokens(settings, identity, tokens),
+      });
+    } catch (err) {
+      // The tool's message only: never a token or the client secret.
+      const reason = err instanceof Error ? err.message : err;
+      console.error("[integrations] Wrike sign-in callback failed:", reason);
+      return back("error");
+    }
+    // Connected again: a grant revoked and approved again may have lost its
+    // webhooks, or Wrike suspended them while the token was refused.
+    runInBackground(c, resyncWrikeWebhooks(settings, store, deps.options.publicUrl, row));
+    return back("connected");
+  })
+  // What a Wrike connection offers the destination pickers: its spaces, and
+  // a space's folders and projects.
+  .get("/connections/:id/wrike-spaces", (c) => wrikeLookup(c, (catalog) => catalog.spaces()))
+  .get("/connections/:id/wrike-spaces/:spaceId/folders", (c) => wrikeLookup(c, (catalog) => catalog.folders(c.req.param("spaceId"))))
   // What a Basecamp connection offers the destination pickers: its Basecamp
   // 4 accounts, an account's projects, and a project's to-do lists.
   .get("/connections/:id/basecamp-accounts", (c) =>
@@ -1562,67 +1830,6 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/basecamp-accounts/:accountId/projects/:projectId/todolists", (c) =>
     basecampLookup(c, async ({ catalog }) => (await catalog(c.req.param("accountId"))).todolists(c.req.param("projectId"))),
   )
-  // Where to send the browser to approve our Wrike app (the Default scope,
-  // no PKCE). The state ties what comes back to the person, Team and
-  // project that started it.
-  .post("/wrike/install", async (c) => {
-    const { integrations, options } = c.get("deps");
-    if (!integrations.wrike) return c.json({ error: WRIKE_UNAVAILABLE }, 503);
-    const state = await installState(c, "wrike");
-    if (state instanceof Response) return state;
-    return c.json({ url: wrikeAppFor(integrations.wrike, options.publicUrl).authorizeUrl({ state }) });
-  })
-  // Wrike redirects the browser here once someone approves the app. The code
-  // is only worth anything with our client secret. The connection is the
-  // Wrike user in the account they chose, with the data centre the token
-  // names (`host`): approving again (a lapsed or revoked grant) replaces its
-  // tokens and makes it active.
-  .get("/wrike/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const state = readState(c.req.query("state"), deps.options.secret, "wrike");
-    if (!state || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
-
-    const back = (result: WrikeInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?wrike=${result}`, 302);
-
-    const settings = deps.integrations.wrike;
-    if (!settings) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] Wrike sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while Wrike is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
-
-    try {
-      const tokens = await wrikeAppFor(settings, deps.options.publicUrl).exchangeCode(code);
-      const who = await wrikeIdentityFor({ token: tokens.accessToken, apiBase: wrikeApiBaseOf(settings, tokens.host) });
-      const identity = { teamId: state.teamId, provider: "wrike" as const, externalId: wrikeExternalId(who) };
-      await requireModule(deps.store, "integrations").saveConnection({
-        ...identity,
-        label: `${who.name} (${who.accountName})`,
-        auth: "oauth",
-        credentials: await sealWrikeTokens(settings, identity, tokens),
-      });
-    } catch (err) {
-      // The tool's message only: never a token or the client secret.
-      const reason = err instanceof Error ? err.message : err;
-      console.error("[integrations] Wrike sign-in callback failed:", reason);
-      return back("error");
-    }
-    return back("connected");
-  })
-  // What a Wrike connection offers the destination pickers: its spaces, and
-  // a space's folders and projects.
-  .get("/connections/:id/wrike-spaces", (c) => wrikeLookup(c, (catalog) => catalog.spaces()))
-  .get("/connections/:id/wrike-spaces/:spaceId/folders", (c) => wrikeLookup(c, (catalog) => catalog.folders(c.req.param("spaceId"))))
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -1648,29 +1855,12 @@ export const integrationsRoute = new Hono<AppEnv>()
   // the answer to a sign-in this person started. Connecting the same user
   // again replaces the tokens and makes the connection active.
   .get("/gitlab/callback", async (c) => {
-    const uid = c.get("authUser").token?.sub;
-    if (!uid) return c.json({ error: "Unauthorized" }, 401);
-    const deps = c.get("deps");
-    const stateToken = c.req.query("state");
-    const state = readState(stateToken, deps.options.secret, "gitlab");
-    if (!state || !stateToken || state.uid !== uid) return c.json({ error: "Invalid state" }, 400);
-
-    const back = (result: GitlabInstallResult) =>
-      c.redirect(`${deps.options.dashboardOrigin}/projects/${state.projectId}/settings?gitlab=${result}`, 302);
-
-    const settings = deps.integrations.gitlab;
-    if (!settings || !hasGitlabOauth(settings)) return back("error");
-    const refused = c.req.query("error");
-    if (refused === "access_denied") return back("cancelled");
-    if (refused) {
-      // Quoted so a line break in it can't forge a log line.
-      console.error("[integrations] GitLab sent the sign-in back with an error:", JSON.stringify(refused.slice(0, 100)));
-      return back("error");
-    }
-    const code = c.req.query("code");
-    if (!code) return back("error");
-    // Still an admin of the Team: a role can change while GitLab is open.
-    if ((await teamAccess(c, state.teamId, "admin")) instanceof Response) return back("error");
+    const cb = await oauthCallback(c, "gitlab", {
+      settings: (d) => (d.integrations.gitlab && hasGitlabOauth(d.integrations.gitlab) ? d.integrations.gitlab : null),
+      onRefusedLog: "[integrations] GitLab sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
 
     try {
       const { verifier } = await gitlabPkce(deps.options.secret, stateToken);
@@ -1857,20 +2047,15 @@ export const integrationsRoute = new Hono<AppEnv>()
   // What a Shortcut workspace needs to tell Tellfix a story moved: the
   // webhook's URL and secret, and whether Tellfix added it. Admins only.
   .get("/connections/:id/shortcut-webhook", async (c) => {
-    const deps = c.get("deps");
-    const conn = await requireModule(deps.store, "integrations").getConnection(c.req.param("id"));
-    if (!conn || conn.provider !== "shortcut") return c.json({ error: "Not found" }, 404);
-    const access = await teamAccess(c, conn.teamId, "admin");
-    if (access instanceof Response) return access;
-    const settings = deps.integrations.shortcut;
-    if (!settings) return c.json({ error: SHORTCUT_UNAVAILABLE }, 503);
-    try {
-      return c.json(webhookSetup(deps.options.publicUrl, conn, await openShortcut(settings, conn)));
-    } catch (err) {
-      if (!(err instanceof UnreadableCredentialsError)) throw err;
-      reportUnreadableToken(conn, err);
-      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-    }
+    const loaded = await adminConnection(c, {
+      provider: "shortcut",
+      settings: (d) => d.integrations.shortcut,
+      unavailable: SHORTCUT_UNAVAILABLE,
+    });
+    if (loaded instanceof Response) return loaded;
+    return withReadableCredentials(c, loaded.conn, async () =>
+      webhookSetup(loaded.deps.options.publicUrl, loaded.conn, await openShortcut(loaded.settings, loaded.conn)),
+    );
   })
   // What a Shortcut connection offers the destination pickers.
   .get("/connections/:id/workflows", (c) => shortcutLookup(c, (catalog) => catalog.workflows()))
@@ -1900,20 +2085,13 @@ export const integrationsRoute = new Hono<AppEnv>()
   // A webhook's URL and signing secret, for its Team's admins only: members
   // see its label. The URL is as good as a key to the automation behind it.
   .get("/connections/:id/webhook", async (c) => {
-    const deps = c.get("deps");
-    const conn = await requireModule(deps.store, "integrations").getConnection(c.req.param("id"));
-    if (!conn || conn.provider !== "webhook") return c.json({ error: "Not found" }, 404);
-    const access = await teamAccess(c, conn.teamId, "admin");
-    if (access instanceof Response) return access;
-    const settings = deps.integrations.webhook;
-    if (!settings) return c.json({ error: WEBHOOK_UNAVAILABLE }, 503);
-    try {
-      return c.json(await openEndpoint(settings.encryptionKey, conn));
-    } catch (err) {
-      if (!(err instanceof UnreadableCredentialsError)) throw err;
-      reportUnreadableToken(conn, err);
-      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-    }
+    const loaded = await adminConnection(c, {
+      provider: "webhook",
+      settings: (d) => d.integrations.webhook,
+      unavailable: WEBHOOK_UNAVAILABLE,
+    });
+    if (loaded instanceof Response) return loaded;
+    return withReadableCredentials(c, loaded.conn, () => openEndpoint(loaded.settings.encryptionKey, loaded.conn));
   })
   // "Roll secret": a new signing secret for the endpoint. For a day every
   // request is signed with the old one too, so receivers can switch without
@@ -1921,26 +2099,18 @@ export const integrationsRoute = new Hono<AppEnv>()
   // secret comes back. A URL that is gone (410) isn't rolled: it needs
   // removing, and the new URL adding.
   .post("/connections/:id/webhook/roll", async (c) => {
-    const deps = c.get("deps");
-    const integrations = requireModule(deps.store, "integrations");
-    const conn = await integrations.getConnection(c.req.param("id"));
-    if (!conn || conn.provider !== "webhook") return c.json({ error: "Not found" }, 404);
-    const access = await teamAccess(c, conn.teamId, "admin");
-    if (access instanceof Response) return access;
-    const settings = deps.integrations.webhook;
-    if (!settings) return c.json({ error: WEBHOOK_UNAVAILABLE }, 503);
-    if (conn.status === "needs_reauth") {
-      return c.json({ error: "This webhook's URL is gone (HTTP 410). Remove it and add the new URL.", code: "needs_reauth" }, 409);
-    }
-    try {
-      const rolled = await rolledEndpoint(settings.encryptionKey, conn);
-      await integrations.saveConnection(rolled.connection);
-      return c.json(rolled.endpoint);
-    } catch (err) {
-      if (!(err instanceof UnreadableCredentialsError)) throw err;
-      reportUnreadableToken(conn, err);
-      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-    }
+    const loaded = await adminConnection(c, {
+      provider: "webhook",
+      settings: (d) => d.integrations.webhook,
+      unavailable: WEBHOOK_UNAVAILABLE,
+      rejected: "This webhook's URL is gone (HTTP 410). Remove it and add the new URL.",
+    });
+    if (loaded instanceof Response) return loaded;
+    return withReadableCredentials(c, loaded.conn, async () => {
+      const rolled = await rolledEndpoint(loaded.settings.encryptionKey, loaded.conn);
+      await loaded.integrations.saveConnection(rolled.connection);
+      return rolled.endpoint;
+    });
   })
   // What an Azure DevOps connection offers the destination pickers, each
   // step narrowed by the one before: project, then its teams and types.
@@ -1990,38 +2160,22 @@ export const integrationsRoute = new Hono<AppEnv>()
   })
   // The channels a Slack connection can post to, for the destination's
   // picker: public ones, and private ones the app has been invited to.
-  .get("/connections/:id/channels", async (c) => {
-    const deps = c.get("deps");
-    const integrations = requireModule(deps.store, "integrations");
-    const conn = await integrations.getConnection(c.req.param("id"));
-    if (!conn || conn.provider !== "slack") return c.json({ error: "Not found" }, 404);
-    const access = await teamAccess(c, conn.teamId, "admin");
-    if (access instanceof Response) return access;
-    const slack = deps.integrations.slack;
-    if (!slack) return c.json({ error: SLACK_UNAVAILABLE }, 503);
-    if (conn.status === "needs_reauth") return c.json({ error: SLACK_REJECTED, code: "needs_reauth" }, 409);
-    let token: string;
-    try {
-      token = await openToken(slack.encryptionKey, conn);
-    } catch (err) {
-      if (!(err instanceof UnreadableCredentialsError)) throw err;
-      // Not marked: restoring the right key has to be enough to heal it.
-      reportUnreadableToken(conn, err);
-      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
-    }
-    try {
-      return c.json(await slackCatalogFor(slack, token).channels());
-    } catch (err) {
-      if (!(err instanceof SlackApiError)) throw err;
-      // Never a 401, which the dashboard reads as its own session ending.
-      if (err.status === 401) {
-        // Only the token this request used: a reconnect since has sealed a new one.
-        await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
-        return c.json({ error: SLACK_REJECTED, code: "needs_reauth" }, 409);
-      }
-      return c.json({ error: err.message }, 502);
-    }
-  })
+  .get("/connections/:id/channels", (c) =>
+    catalogLookup(
+      c,
+      {
+        provider: "slack",
+        settings: (d) => d.integrations.slack,
+        unavailable: SLACK_UNAVAILABLE,
+        rejected: SLACK_REJECTED,
+        apiError: SlackApiError,
+        open: async (settings, _integrations, conn) => ({
+          client: slackCatalogFor(settings, await openToken(settings.encryptionKey, conn)),
+        }),
+      },
+      (catalog) => catalog.channels(),
+    ),
+  )
   .get("/connections/:id/repos", async (c) => {
     const { integrations } = c.get("deps");
     const conn = await requireModule(c.get("store"), "integrations").getConnection(c.req.param("id"));
@@ -2064,6 +2218,15 @@ export const integrationsRoute = new Hono<AppEnv>()
         await removeGitlabHook(c.get("deps").integrations.gitlab, integrations, dest);
       }
     }
+    if (conn.provider === "azure-devops") {
+      const store = c.get("store");
+      for (const project of await store.projects.listForTeams([conn.teamId])) {
+        const dest = (await integrations.listDestinations(project.id)).find(
+          (d) => d.provider === "azure-devops" && d.connectionId === conn.id,
+        );
+        await removeAzureDevopsHook(c.get("deps").integrations.azureDevops, integrations, dest);
+      }
+    }
     // ClickUp's webhooks for this connection's destinations go with it.
     const deps = c.get("deps");
     if (conn.provider === "clickup" && deps.integrations.clickup && conn.status === "active") {
@@ -2073,17 +2236,21 @@ export const integrationsRoute = new Hono<AppEnv>()
     if (conn.provider === "asana" && deps.integrations.asana && conn.status === "active") {
       await removeAsanaWebhooks(deps.integrations.asana, integrations, deps.options.publicUrl, conn);
     }
+    // And Zendesk's webhooks and triggers. Intercom's webhook is the app's own.
+    if (conn.provider === "zendesk" && deps.integrations.zendesk && conn.status === "active") {
+      await removeConnectionZendeskWebhooks(deps.store, deps.integrations.zendesk, conn);
+    }
     // And monday's, one per destination.
     if (conn.provider === "monday" && deps.integrations.monday && conn.status === "active") {
-      await removeMondayWebhooks(deps.integrations.monday, deps.store, deps.options.publicUrl, conn);
+      await removeMondayWebhooks(deps.integrations.monday, integrations, deps.options.publicUrl, conn);
     }
     // And Basecamp's, one per destination.
     if (conn.provider === "basecamp" && deps.integrations.basecamp && conn.status === "active") {
-      await removeBasecampWebhooks(deps.integrations.basecamp, deps.store, deps.options.publicUrl, conn);
+      await removeBasecampWebhooks(deps.integrations.basecamp, integrations, deps.options.publicUrl, conn);
     }
     // And Wrike's, one per folder each destination files into.
     if (conn.provider === "wrike" && deps.integrations.wrike && conn.status === "active") {
-      await removeWrikeWebhooks(deps.integrations.wrike, deps.store, deps.options.publicUrl, conn);
+      await removeWrikeWebhooks(deps.integrations.wrike, integrations, deps.options.publicUrl, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });

@@ -8,9 +8,9 @@
 // project's webhooks. Like Basecamp, it answers 400 to any request that
 // doesn't name its app and a way to reach its makers in `User-Agent`.
 //
-//   pnpm -F @tellfix/backend fake:basecamp     # http://localhost:8805
+//   pnpm -F @tellfix/backend fake:basecamp     # http://localhost:8807
 //
-// Point the backend at it with BASECAMP_URL=http://localhost:8805 (it serves
+// Point the backend at it with BASECAMP_URL=http://localhost:8807 (it serves
 // Launchpad's pages and endpoints, the API under /api/<account id> and the
 // to-do pages), BASECAMP_CLIENT_ID=fake-basecamp-client and
 // BASECAMP_CLIENT_SECRET=fake-basecamp-secret. FAKE_BASECAMP_TOKEN_TTL sets
@@ -24,7 +24,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 import { body, esc, page, redirect, send } from "./fake-http.ts";
 
-const PORT = Number(process.env.FAKE_BASECAMP_PORT ?? 8805);
+const PORT = Number(process.env.FAKE_BASECAMP_PORT ?? 8807);
 const CLIENT_ID = process.env.FAKE_BASECAMP_CLIENT_ID ?? "fake-basecamp-client";
 const CLIENT_SECRET = process.env.FAKE_BASECAMP_CLIENT_SECRET ?? "fake-basecamp-secret";
 const TOKEN_TTL = Number(process.env.FAKE_BASECAMP_TOKEN_TTL ?? 1_209_600);
@@ -118,6 +118,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     refreshes.clear();
     return redirect(res, "/apps");
   }
+  if (method === "POST" && p === "/apps/webhooks-off") {
+    // What Basecamp does to a webhook after ten failed deliveries in a row.
+    for (const hook of hooks.values()) hook.active = false;
+    return redirect(res, "/apps");
+  }
   const projectPage = new RegExp(`^/${ACCOUNT.id}/projects/(\\d+)$`).exec(p);
   if (method === "GET" && projectPage) {
     const project = PROJECTS.find((x) => x.id === Number(projectPage[1]));
@@ -178,6 +183,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const found = TODOLISTS[Number(lists[1])];
     if (!found) return error(res, 404, "Not found");
     return send(res, 200, found.map((l) => ({ id: l.id, title: l.title, name: l.title, type: "Todolist" })));
+  }
+  const list = /^\/todolists\/(\d+)\.json$/.exec(a);
+  if (method === "GET" && list) {
+    const listId = Number(list[1]);
+    const owner = PROJECTS.find((x) => x.todoset !== undefined && (TODOLISTS[x.todoset] ?? []).some((l) => l.id === listId));
+    const found = owner?.todoset !== undefined ? TODOLISTS[owner.todoset]?.find((l) => l.id === listId) : undefined;
+    if (!owner || !found) return error(res, 404, "Not found");
+    return send(res, 200, { id: found.id, status: "active", title: found.title, name: found.title, type: "Todolist", bucket: { id: owner.id, name: owner.name, type: "Project" } });
   }
   if (method === "POST" && a === "/attachments.json") {
     const name = url.searchParams.get("name");
@@ -404,6 +417,7 @@ function appsPage(): string {
       <p>${connected ? "Has access to your 37signals account." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${[...hooks.values()].filter((h) => h.active).length}</p>
+      <form method="post" action="/apps/webhooks-off"><button class="button" type="submit">Turn webhooks off</button></form>
     </div>`);
 }
 

@@ -49,6 +49,9 @@ export function notionApp(options: NotionAppOptions): OAuth2Client {
     // Which workspace, and the bot that is Tellfix in it.
     keepDetails: true,
     defaultExpiresIn: NOTION_TOKEN_LIFETIME_S,
+    // A grant made before Notion handed out refresh tokens has none, and its
+    // access token doesn't expire.
+    refreshTokenOptional: true,
     tokenHeaders: { "notion-version": NOTION_VERSION },
     ...(options.fetch && { fetch: options.fetch }),
     ...(options.now && { now: options.now }),

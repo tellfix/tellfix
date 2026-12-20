@@ -255,7 +255,9 @@ function TodoSettings({
       ? (accounts.data[0]?.id ?? "")
       : "";
   const projects = usePick(useCallback(() => api.basecampProjects(conn, account), [conn, account]), !!account);
-  const project = projects.data?.some((p) => p.id === basecampProjectId) ? basecampProjectId : "";
+  // The saved project and lists stay pickable even past the pages the lists read.
+  const projectList = withSaved(projects.data, saved && saved.account.id === account ? [saved.project] : []);
+  const project = projectList?.some((p) => p.id === basecampProjectId) ? basecampProjectId : "";
   const lists = usePick(useCallback(() => api.basecampTodolists(conn, account, project), [conn, account, project]), !!project);
 
   // Basecamp turned the token down just now: the card has more to say about
@@ -266,7 +268,11 @@ function TodoSettings({
     if (rejected) onRejected();
   }, [rejected]);
 
-  const options = lists.data ?? [];
+  const savedLists =
+    saved && saved.account.id === account && saved.project.id === project
+      ? [saved.todolist, ...(saved.featureTodolist ? [saved.featureTodolist] : [])]
+      : [];
+  const options = withSaved(lists.data, savedLists) ?? [];
   const todolist = options.some((l) => l.id === todolistId) ? todolistId : "";
   const featureTodolist =
     featureTodolistId === null
@@ -277,6 +283,8 @@ function TodoSettings({
   const ready = !!(account && project && todolist);
   const draftKey = JSON.stringify([account, project, todolist, featureTodolist, syncStatus]);
   const loadError = accounts.error ?? projects.error ?? lists.error;
+  // Saved to sync, but Basecamp wouldn't add the webhook that says when a to-do changes.
+  const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
 
   function save() {
     if (!ready) return;
@@ -337,7 +345,7 @@ function TodoSettings({
             placeholder={
               account ? (projects.data?.length === 0 ? "No project here has To-dos" : "Choose a project…") : "Pick an account first"
             }
-            options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+            options={(projectList ?? []).map((p) => ({ value: p.id, label: p.name }))}
             onValueChange={(id) => {
               setBasecampProjectId(id);
               setTodolistId("");
@@ -374,11 +382,18 @@ function TodoSettings({
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Mark to-dos and reports done, and not done, on both sides
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {syncStatus
-            ? "Tellfix adds a webhook to the project, so Basecamp tells it when a to-do is completed or uncompleted."
-            : "To-dos and reports stay as they are on each side."}
-        </p>
+        {syncStatus && webhookMissing ? (
+          <p className="mt-2 text-xs text-error">
+            Basecamp didn't let Tellfix add the webhook that tells it when a to-do is completed or uncompleted, so that
+            side doesn't sync yet. Save again to retry.
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-muted">
+            {syncStatus
+              ? "Tellfix adds a webhook to the project, so Basecamp tells it when a to-do is completed or uncompleted."
+              : "To-dos and reports stay as they are on each side."}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
@@ -425,4 +440,12 @@ function TodoSettings({
       <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the to-do in Basecamp" suffix=". It's safe to delete." />
     </form>
   );
+}
+
+/** A loaded list with the saved picks it doesn't hold put first; one still
+ *  loading (null) stays so. */
+function withSaved<T extends { id: string }>(list: T[] | null, savedPicks: T[]): T[] | null {
+  if (!list) return list;
+  const missing = savedPicks.filter((p, i) => !list.some((l) => l.id === p.id) && savedPicks.findIndex((q) => q.id === p.id) === i);
+  return missing.length > 0 ? [...missing, ...list] : list;
 }

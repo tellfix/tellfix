@@ -1,15 +1,8 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, str } from "../json.ts";
 import { renderTicketBasecamp, type Ticket } from "../ticket.ts";
-import {
-  BASECAMP_APP_URL,
-  UPLOAD_TIMEOUT_MS,
-  basecampErrorMessage,
-  basecampRequest,
-  idOf,
-  seg,
-  str,
-} from "./client.ts";
+import { BASECAMP_APP_URL, basecampErrorMessage, basecampRequest, idOf } from "./client.ts";
 
 export interface BasecampTodosOptions {
   token: string;

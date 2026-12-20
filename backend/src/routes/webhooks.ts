@@ -2,19 +2,15 @@ import {
   asanaCompletedTasks,
   asanaTaskUrl,
   verifyAsanaSignature,
-  notionPageUrl,
   notionPropertiesEvent,
   notionVerificationToken,
   verifyNotionSignature,
+  AZURE_DEVOPS_SECRET_HEADER,
   mondayChallenge,
-  mondayItemUrl,
   mondayStatusEvent,
   verifyMondayJwt,
   basecampTodoEvent,
-  basecampTodoUrl,
-  getWrikeTask,
   verifyWrikeSignature,
-  WrikeApiError,
   wrikeHandshakeAnswer,
   wrikeStatusEvents,
   clickupTaskEvent,
@@ -22,6 +18,7 @@ import {
   shortcutStoriesMoved,
   shortcutStoryUrl,
   trelloCardEvent,
+  verifyAzureDevopsSecret,
   verifyClickupSignature,
   verifyGithubSignature,
   verifyGitlabToken,
@@ -30,6 +27,10 @@ import {
   verifyShortcutSignature,
   verifySlackSignature,
   verifyTrelloSignature,
+  intercomConversationEvent,
+  verifyIntercomSignature,
+  verifyZendeskSignature,
+  zendeskTicketEvent,
 } from "@tellfix/integrations";
 import { Hono } from "hono";
 import { Webhook } from "standardwebhooks";
@@ -42,18 +43,14 @@ import {
   staleWebhookKey,
 } from "../integrations/asana.ts";
 import { pullStatusFromAsana } from "../integrations/asana-sync.ts";
-import { appUrlOf as notionAppUrlOf } from "../integrations/notion.ts";
 import { pullStatusFromNotion } from "../integrations/notion-sync.ts";
-import { appUrlOf as mondayAppUrlOf } from "../integrations/monday.ts";
+import { openAdoWebhookSecret } from "../integrations/azure-devops.ts";
+import { pullStatusFromAzureDevops } from "../integrations/azure-devops-sync.ts";
+import { mondayWebhookUrl } from "../integrations/monday.ts";
 import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
-import { appUrlOf as basecampAppUrlOf, webhookKeyMatches } from "../integrations/basecamp.ts";
+import { webhookKeyMatches } from "../integrations/basecamp.ts";
 import { pullStatusFromBasecamp } from "../integrations/basecamp-sync.ts";
-import {
-  staleWebhookKey as staleWrikeWebhookKey,
-  webhookKeyMatches as wrikeWebhookKeyMatches,
-  wrikeGrant,
-  wrikeWebhookSecret,
-} from "../integrations/wrike.ts";
+import { staleWebhookKey as staleWrikeWebhookKey, webhookKeyMatches as wrikeWebhookKeyMatches, wrikeWebhookSecret } from "../integrations/wrike.ts";
 import { pullStatusFromWrike } from "../integrations/wrike-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
@@ -69,12 +66,16 @@ import { reportUnreadableToken } from "../integrations/tokens.ts";
 import { trelloWebhookUrl } from "../integrations/trello.ts";
 import { cardSync, pullStatusFromTrello, staleCard } from "../integrations/trello-sync.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
+import { pullStatusFromIntercom } from "../integrations/intercom-sync.ts";
+import { openWebhookSecret as openZendeskSecret } from "../integrations/zendesk.ts";
+import { pullStatusFromZendesk } from "../integrations/zendesk-sync.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { planForProductId, type DodoSettings } from "../lib/dodo.ts";
 import { requireBilling } from "../lib/billing.ts";
+import { sendResolutionEmailsForMoves } from "../lib/lifecycle-emails.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
-import type { SubscriptionChange } from "../store/types.ts";
+import type { DestinationRecord, SubscriptionChange } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // Dodo's subscription states -> ours. Anything unmapped is ignored rather than
@@ -200,6 +201,7 @@ export const githubWebhook = new Hono<AppEnv>().post("/github", async (c) => {
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "github"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "github" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
       return c.json({ received: true });
     } catch (err) {
@@ -340,6 +342,7 @@ export const linearWebhook = new Hono<AppEnv>().post("/linear", async (c) => {
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "linear"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "linear" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
       return c.json({ received: true });
     } catch (err) {
@@ -413,6 +416,7 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "shortcut"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "shortcut" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync shortcut story ${storyId}'s status:`, err);
@@ -420,6 +424,102 @@ export const shortcutWebhook = new Hono<AppEnv>().post("/shortcut/:connectionId"
     }
   }
   return c.json({ received: true });
+});
+
+const azureDevopsEvent = z.object({
+  eventType: z.string().optional(),
+  resource: z
+    .object({
+      // In a workitem.updated event, `resource.id` is the update's number:
+      // the work item's is `workItemId`, or the revision's `id`.
+      workItemId: z.number().int().positive().optional(),
+      fields: z.record(z.string(), z.unknown()).optional(),
+      revision: z.object({ id: z.number().int().positive().optional() }).loose().optional(),
+    })
+    .loose()
+    .optional(),
+});
+
+/** Extracts the incoming webhook secret from `X-Tellfix-Secret` (registered
+ *  automatically) or `Authorization` (Bearer / Basic password fallback for
+ *  manual Service Hook setups). */
+function adoIncomingSecret(c: { req: { header: (name: string) => string | undefined } }): string | undefined {
+  const direct = c.req.header(AZURE_DEVOPS_SECRET_HEADER.toLowerCase());
+  if (direct) return direct.trim();
+  const auth = c.req.header("authorization");
+  if (!auth) return undefined;
+  if (auth.startsWith("Bearer ")) return auth.slice("Bearer ".length).trim();
+  if (auth.startsWith("Basic ")) {
+    try {
+      const decoded = atob(auth.slice("Basic ".length).trim());
+      const colon = decoded.indexOf(":");
+      return colon >= 0 ? decoded.slice(colon + 1) : decoded;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+// An Azure DevOps Service Hook for a project's destination, at
+// /webhooks/azure-devops/<projectId>. Authenticated by the per-destination
+// secret encrypted at rest with INTEGRATIONS_ENCRYPTION_KEY and compared in
+// constant time. On workitem.updated with a System.State change, fetches the
+// live work item state and updates Tellfix triage without echo loops.
+export const azureDevopsWebhook = new Hono<AppEnv>().post("/azure-devops/:projectId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.azureDevops;
+  if (!settings) {
+    console.error("[webhooks] Azure DevOps isn't set up (INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const projectId = c.req.param("projectId");
+  const integrations = requireModule(c.get("store"), "integrations");
+  const dest = (await integrations.listDestinations(projectId)).find(
+    (d): d is Extract<DestinationRecord, { provider: "azure-devops" }> => d.provider === "azure-devops",
+  );
+  if (!dest) return c.json({ error: "Not found" }, 404);
+  const sealed = dest.config.hook?.secret;
+  if (!sealed) return c.json({ error: "Invalid secret" }, 401);
+  let expected: string;
+  try {
+    expected = await openAdoWebhookSecret(settings, dest.projectId, dest.connectionId, sealed);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    const conn = await integrations.getConnection(dest.connectionId);
+    if (conn) reportUnreadableToken(conn, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  if (!(await verifyAzureDevopsSecret(adoIncomingSecret(c), expected))) {
+    return c.json({ error: "Invalid secret" }, 401);
+  }
+  let payload: z.infer<typeof azureDevopsEvent>;
+  try {
+    const parsed = azureDevopsEvent.safeParse(await c.req.json());
+    if (!parsed.success) return c.json({ error: "Invalid body" }, 400);
+    payload = parsed.data;
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  if (payload.eventType !== "workitem.updated") return c.json({ received: true });
+  const resource = payload.resource;
+  const stateChanged = resource?.fields !== undefined && "System.State" in resource.fields;
+  const workItemId = resource?.workItemId ?? resource?.revision?.id;
+  if (!stateChanged || workItemId === undefined) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromAzureDevops(deps, { destination: dest, workItemId });
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "azure-devops"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "azure-devops" }));
+    }
+    return c.json({ received: true });
+  } catch (err) {
+    console.error(
+      `[webhooks] failed to sync azure-devops work item #${workItemId}'s status:`,
+      err instanceof Error ? err.message : err,
+    );
+    return c.json({ error: "Processing failed" }, 500);
+  }
 });
 
 const jiraEvent = z.object({
@@ -465,6 +565,7 @@ export const jiraWebhook = new Hono<AppEnv>().post("/jira", async (c) => {
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "jira"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "jira" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
     return c.json({ received: true });
   } catch (err) {
@@ -528,6 +629,7 @@ export const gitlabWebhook = new Hono<AppEnv>().post("/gitlab/:connectionId", as
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "gitlab"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "gitlab" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
     return c.json({ received: true });
   } catch (err) {
@@ -598,6 +700,7 @@ export const clickupWebhook = new Hono<AppEnv>().post("/clickup/:connectionId/:p
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "clickup"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "clickup" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync clickup task ${event.taskId}'s status:`, err);
@@ -662,6 +765,7 @@ export const trelloWebhook = new Hono<AppEnv>()
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "trello"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "trello" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync trello card ${event.shortLink}'s status:`, err);
@@ -739,6 +843,7 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "asana"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "asana" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync asana task ${taskId}'s status:`, err);
@@ -747,6 +852,123 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
   }
   return c.json({ received: true });
 });
+
+// A Zendesk destination's webhook, called by the trigger Tellfix made with it
+// whenever a ticket tagged for the project changes status. The path names
+// the connection and the project, whose Zendesk destination keeps the
+// webhook's id and its sealed signing secret, which signs the timestamp and
+// the body (`X-Zendesk-Webhook-Signature`); a timestamp more than ten
+// minutes off is refused, so a captured call can't be replayed later. A
+// ticket Tellfix filed for this project moves its report to the side the
+// ticket is on now (integrations/zendesk-sync.ts): solved or closed resolves
+// it. Nothing is recorded: a move is applied as the ticket is when it is
+// read, so one handled twice changes nothing.
+export const zendeskWebhook = new Hono<AppEnv>().post("/zendesk/:connectionId/:projectId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.zendesk;
+  if (!settings) {
+    console.error("[webhooks] Zendesk isn't set up (ZENDESK_CLIENT_ID, ZENDESK_CLIENT_SECRET) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  const { connectionId, projectId } = c.req.param();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "zendesk" && t.connection.id === connectionId,
+  );
+  const config = target?.destination.provider === "zendesk" ? target.destination.config : null;
+  // Removed or moved: its webhook was removed with it, or will be.
+  if (!target || !config?.webhook) return c.json({ error: "Unknown webhook" }, 404);
+  // Another webhook's call (Zendesk names the webhook in a header): an older
+  // one for this project, not yet gone, signs with its own secret. Taken and
+  // dropped, so Zendesk doesn't count it as a failed delivery; nothing in it
+  // is acted on.
+  const webhookId = c.req.header("x-zendesk-webhook-id");
+  if (webhookId !== undefined && webhookId !== config.webhook.id) return c.json({ received: true });
+  let secret: string;
+  try {
+    secret = await openZendeskSecret(settings, target.connection, projectId, config.webhook);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // 500 so Zendesk sends it again once the key is put back.
+    reportUnreadableToken(target.connection, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  const signature = c.req.header("x-zendesk-webhook-signature");
+  const timestamp = c.req.header("x-zendesk-webhook-signature-timestamp");
+  if (!(await verifyZendeskSignature(raw, signature, timestamp, secret))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const event = zendeskTicketEvent(payload);
+  if (!event) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromZendesk(deps, { connection: target.connection, projectId, ticketId: event.ticketId });
+    // After the answer: Zendesk gives up on a webhook slower than 12 seconds.
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "zendesk"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "zendesk" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync zendesk ticket ${event.ticketId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});
+
+// Our Intercom app's webhook: one address for every workspace the app is
+// installed in, set on the app in the Developer Hub, and signed with the
+// app's client secret (`X-Hub-Signature`, hex HMAC-SHA1). Intercom sends no
+// signed timestamp, so a notification whose own `created_at` is over an hour
+// old is dropped; one replayed sooner only moves the report to where the
+// conversation already is. A conversation Tellfix filed being closed or
+// reopened (or the customer replying, which reopens it) moves its report to
+// the side the conversation is on now (integrations/intercom-sync.ts). The
+// `ping` Intercom sends when the address is saved, and any other topic, is
+// taken and dropped. Nothing is recorded: a move is applied as the
+// conversation is when it is read, so one handled twice changes nothing.
+export const intercomWebhook = new Hono<AppEnv>()
+  // Intercom may check the address before it saves it.
+  .get("/intercom", (c) => c.body(null, 200))
+  .post("/intercom", async (c) => {
+    const deps = c.get("deps");
+    const settings = deps.integrations.intercom;
+    if (!settings) {
+      console.error("[webhooks] Intercom isn't set up (INTERCOM_CLIENT_ID, INTERCOM_CLIENT_SECRET) - rejecting");
+      return c.json({ error: "Webhooks not configured" }, 500);
+    }
+    const raw = await c.req.text();
+    if (!(await verifyIntercomSignature(raw, c.req.header("x-hub-signature"), settings.clientSecret))) {
+      return c.json({ error: "Invalid signature" }, 400);
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return c.json({ error: "Invalid JSON" }, 400);
+    }
+    const event = intercomConversationEvent(payload);
+    if (!event) return c.json({ received: true });
+    try {
+      const moved = await pullStatusFromIntercom(deps, event);
+      // After the answer: Intercom gives up on a webhook slower than 5 seconds.
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "intercom"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "intercom" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+      }
+    } catch (err) {
+      console.error(`[webhooks] failed to sync intercom conversation ${event.conversationId}'s status:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+    return c.json({ received: true });
+  });
 
 // A Basecamp destination's webhook, on its project: the path names the
 // connection, the project, and the webhook's key. Basecamp signs nothing, so
@@ -757,10 +979,11 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
 // few times, then turns that webhook off. An event only says which to-do to
 // look at: a to-do Tellfix filed being completed or uncompleted moves its
 // report to the side the to-do is on now, read back from Basecamp
-// (integrations/basecamp-sync.ts). Other events, and events for another
-// project, are answered 200 and change nothing. Nothing is recorded: a
-// change is applied as the to-do is when it is read, so one handled twice
-// changes nothing.
+// (integrations/basecamp-sync.ts): the payload itself is never trusted. The
+// report is found by the to-do's id, among this destination's. Other events
+// are answered 200 and change nothing. Nothing is recorded: a change is
+// applied as the to-do is when it is read, so one handled twice changes
+// nothing. A paused destination still syncs.
 export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/:projectId/:key", async (c) => {
   const deps = c.get("deps");
   const settings = deps.integrations.basecamp;
@@ -784,15 +1007,13 @@ export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/
     return c.json({ error: "Invalid JSON" }, 400);
   }
   const event = basecampTodoEvent(payload);
-  if (!event || event.projectId !== config.project.id) return c.json({ received: true });
+  if (!event) return c.json({ received: true });
   try {
-    const moved = await pullStatusFromBasecamp(deps, {
-      connectionId,
-      todoUrl: basecampTodoUrl(config.account.id, event.projectId, event.todoId, basecampAppUrlOf(settings)),
-    });
+    const moved = await pullStatusFromBasecamp(deps, { connectionId, destinationId: target.destination.id, todoId: event.todoId });
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "basecamp"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "basecamp" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync Basecamp to-do ${event.todoId}'s status:`, err);
@@ -805,18 +1026,20 @@ export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/
 // path names the connection, the project, and a key made for the
 // destination's webhooks, and their secret is made from those
 // (integrations/wrike.ts). Every request is signed with it
-// (`X-Hook-Signature`, HMAC-SHA256 of the raw body); one that isn't is
-// refused. Making a webhook starts with Wrike's handshake, before the
-// destination that names it is saved: a challenge in `X-Hook-Secret`,
-// answered with HMAC-SHA256(secret, challenge) in ours, for a new key of a
-// Wrike connection. After that, a key the project's Wrike destination
-// doesn't keep is answered 410 once it is past being saved, which has Wrike
-// suspend that webhook; one still being saved is answered 200. Events are an
-// array; each TaskStatusChanged names a task, which is read from Wrike: one
-// Tellfix filed moves its report to the side the task is on now
-// (integrations/wrike-sync.ts). Wrike suspends a webhook after three failed
-// deliveries or any 4xx but 408 and 429, so anything Tellfix can't use is
-// answered 200; saving the destination again turns a suspended one back on.
+// (`X-Hook-Signature`, HMAC-SHA256 of the raw body, checked in constant
+// time); one that isn't is refused. Making a webhook starts with Wrike's
+// handshake, before the destination that names it is saved: a challenge in
+// `X-Hook-Secret`, answered with HMAC-SHA256(secret, challenge) in ours, for
+// a new key of a Wrike connection. After that, a key the project's Wrike
+// destination doesn't keep is answered 410 once it is past being saved,
+// which has Wrike suspend that webhook; one still being saved is answered
+// 200. Events are an array; each TaskStatusChanged names a task, found by its
+// id among this destination's deliveries and read back from Wrike before its
+// report moves (integrations/wrike-sync.ts): the payload itself is never
+// trusted. Wrike suspends a webhook after three failed deliveries or any 4xx
+// but 408 and 429, so anything Tellfix can't use is answered 200; saving the
+// destination again (or connecting again) turns a suspended one back on. A
+// paused destination still syncs.
 export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:projectId/:key", async (c) => {
   const deps = c.get("deps");
   const settings = deps.integrations.wrike;
@@ -855,9 +1078,6 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
     // (replaced, or its destination changed or went) Wrike suspends.
     return staleWrikeWebhookKey(key) ? c.json({ error: "Unknown webhook" }, 410) : c.json({ received: true });
   }
-  // Nothing can be read until someone connects again; a 200 keeps Wrike from
-  // suspending the webhook meanwhile.
-  if (target.connection.status === "needs_reauth") return c.json({ received: true });
   let payload: unknown;
   try {
     payload = JSON.parse(raw);
@@ -866,42 +1086,13 @@ export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:proje
   }
   const hooks = new Set(config.webhook.hooks.map((h) => h.id));
   const events = wrikeStatusEvents(payload).filter((e) => !e.webhookId || hooks.has(e.webhookId));
-  if (events.length === 0) return c.json({ received: true });
-  let grant;
-  try {
-    grant = await wrikeGrant(settings, integrations, deps.options.publicUrl, target.connection);
-  } catch (err) {
-    if (err instanceof WrikeApiError && err.status === 401) {
-      // The refresh token was refused: nothing can be read until someone
-      // connects again, and a 200 keeps Wrike from suspending the webhook.
-      await integrations.setConnectionStatus(target.connection.id, "needs_reauth", { credentials: target.connection.credentials });
-      return c.json({ received: true });
-    }
-    if (err instanceof UnreadableCredentialsError) reportUnreadableToken(target.connection, err);
-    else console.error("[webhooks] could not get a Wrike token:", err instanceof Error ? err.message : err);
-    // 500 so Wrike sends it again once the key is back or the sign-in answers.
-    return c.json({ error: "Processing failed" }, 500);
-  }
   for (const event of events) {
     try {
-      const task = await getWrikeTask(grant, event.taskId);
-      if (!task.ok) {
-        if (task.status === 401) {
-          // Only the tokens this request used: a refresh on the way sealed new ones.
-          await integrations.setConnectionStatus(target.connection.id, "needs_reauth", {
-            credentials: grant.credentials ?? target.connection.credentials,
-          });
-          return c.json({ received: true });
-        }
-        // Deleted or out of reach: nothing to move.
-        if (task.status !== undefined && task.status >= 400 && task.status < 500 && task.status !== 429) continue;
-        throw new Error(task.error);
-      }
-      if (!task.task.permalink) continue;
-      const moved = await pullStatusFromWrike(deps, { connectionId, permalink: task.task.permalink });
+      const moved = await pullStatusFromWrike(deps, { connectionId, destinationId: target.destination.id, taskId: event.taskId });
       if (moved) {
         runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "wrike"));
         runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "wrike" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
       }
     } catch (err) {
       console.error(`[webhooks] failed to sync Wrike task ${event.taskId}'s status:`, err);
@@ -996,7 +1187,7 @@ export const notionWebhook = new Hono<AppEnv>().post("/notion", async (c) => {
     // so nobody can fill the logs, or offer a token of their own, later.
     if (!settings.webhookToken) {
       console.log(
-        `[webhooks] Notion sent a webhook subscription's verification token: ${verification}. Paste it into the subscription in Notion's integration settings to verify it, and set NOTION_WEBHOOK_TOKEN to it.`,
+        `[webhooks] Notion sent a webhook subscription's verification token: ${verification}. Paste it into the subscription's Verify dialog in Notion's integration settings first (Notion takes only the token it sent), then set NOTION_WEBHOOK_TOKEN to it.`,
       );
     }
     return c.json({ received: true });
@@ -1011,13 +1202,11 @@ export const notionWebhook = new Hono<AppEnv>().post("/notion", async (c) => {
   const event = notionPropertiesEvent(payload);
   if (!event) return c.json({ received: true });
   try {
-    const moved = await pullStatusFromNotion(deps, {
-      workspaceId: event.workspaceId,
-      pageUrl: notionPageUrl(event.pageId, notionAppUrlOf(settings)),
-    });
+    const moved = await pullStatusFromNotion(deps, event);
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "notion"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "notion" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync notion page ${event.pageId}'s status:`, err);
@@ -1062,7 +1251,10 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
     if (!conn || conn.provider !== "monday") return c.json({ error: "Unknown webhook" }, 404);
     return c.json({ challenge });
   }
-  const claims = await verifyMondayJwt(c.req.header("authorization"), settings.signingSecret);
+  // Signed for this webhook's address: a token meant for another of ours doesn't count here.
+  const claims = await verifyMondayJwt(c.req.header("authorization"), settings.signingSecret, {
+    audience: mondayWebhookUrl(deps.options.publicUrl, connectionId, projectId),
+  });
   if (!claims) return c.json({ error: "Invalid signature" }, 401);
   const event = mondayStatusEvent(payload);
   if (!event) return c.json({ received: true });
@@ -1082,13 +1274,11 @@ export const mondayWebhook = new Hono<AppEnv>().post("/monday/:connectionId/:pro
     return c.json({ received: true });
   }
   try {
-    const moved = await pullStatusFromMonday(deps, {
-      connectionId,
-      itemUrl: mondayItemUrl(mondayAppUrlOf(settings, config.account.slug), event.boardId, event.itemId),
-    });
+    const moved = await pullStatusFromMonday(deps, { connectionId, destinationId: target.destination.id, itemId: event.itemId });
     if (moved) {
       runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "monday"));
       runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "monday" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
     }
   } catch (err) {
     console.error(`[webhooks] failed to sync monday.com item ${event.itemId}'s status:`, err);

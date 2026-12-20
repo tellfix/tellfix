@@ -13,11 +13,17 @@ describe("wrikeApiBase", () => {
     expect(() => wrikeApiBase("wrike.com.evil.example")).toThrow();
     expect(() => wrikeApiBase("www.wrike.com/x")).toThrow();
     expect(isWrikeHost("app-us2.wrike.com")).toBe(true);
+    // Only its data centres: no other name under wrike.com, no port, no case games.
+    expect(isWrikeHost("login.wrike.com")).toBe(false);
+    expect(isWrikeHost("evil.app-eu.wrike.com")).toBe(false);
+    expect(isWrikeHost("www.wrike.com:8443")).toBe(false);
+    expect(isWrikeHost("WWW.wrike.com")).toBe(false);
+    expect(() => wrikeApiBase("www.wrike.com@evil.example")).toThrow();
   });
 
   it("with a local fake, takes only the fake's own host, over its scheme", () => {
-    expect(wrikeApiBase("localhost:8806", "http://localhost:8806")).toBe("http://localhost:8806/api/v4");
-    expect(() => wrikeApiBase("www.wrike.com", "http://localhost:8806")).toThrow();
+    expect(wrikeApiBase("localhost:8808", "http://localhost:8808")).toBe("http://localhost:8808/api/v4");
+    expect(() => wrikeApiBase("www.wrike.com", "http://localhost:8808")).toThrow();
   });
 });
 
@@ -31,6 +37,14 @@ describe("wrikeRequest", () => {
     expect(call.headers.authorization).toBe("bearer tok");
     expect(call.headers["content-type"]).toBe("application/x-www-form-urlencoded");
     expect(Object.fromEntries(new URLSearchParams(call.body as string))).toEqual({ title: "A & B", ids: '["x"]' });
+  });
+
+  it("turns a fetch that fails or times out into a 502 WrikeApiError", async () => {
+    const fetch = fakeFetch(new Error("The operation timed out"));
+    const err = (await wrikeRequest({ method: "GET", path: "/spaces", token: "tok", apiBase, fetch }).catch((e: unknown) => e)) as WrikeApiError;
+    expect(err).toBeInstanceOf(WrikeApiError);
+    expect(err.status).toBe(502);
+    expect(err.message).toBe("Wrike could not be reached: The operation timed out");
   });
 
   it("sends a file as the body with its name in X-File-Name", async () => {
@@ -71,6 +85,6 @@ describe("wrikeRequest", () => {
   });
 
   it("leaves undefined fields out of a form", () => {
-    expect(formOf({ a: "1", b: undefined, c: true })).toBe("a=1&c=true");
+    expect(formOf({ a: "1", b: undefined, c: true }).toString()).toBe("a=1&c=true");
   });
 });

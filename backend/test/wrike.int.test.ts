@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueStatus } from "@tellfix/shared";
 
+import type { EmailMessage } from "../src/email/types.ts";
+
 import { app } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
@@ -18,6 +20,7 @@ import {
   authCookie,
   makeIssue,
   makeProject,
+  REPORT_METADATA,
   makeUser,
   makeWrikeConnection,
   makeWrikeDestination,
@@ -149,6 +152,38 @@ describe("connecting Wrike", () => {
     expect(rows[0]).toMatchObject({ id: old.id, status: "active" });
     expect((await openStoredTokens<StoredWrikeTokens>(KEY, rows[0]!)).accessToken).toBe("wr-access-2");
     expect(await stored.destinations()).toHaveLength(1);
+  });
+
+  it("makes a syncing destination's webhooks again on reconnect when Wrike has lost one, turns a suspended one back on, and keeps ones it still delivers to", async () => {
+    const wr = fakeWrike();
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(200);
+    const first = [...wr.hooks.keys()];
+    expect(first).toHaveLength(2);
+
+    // Still delivering: reconnecting keeps them.
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    // The check runs in the background: give it time to (not) act.
+    await vi.waitFor(() => expect(wr.calls.some((c) => c.method === "GET" && c.path === `${API}/webhooks/${first[1]}`)).toBe(true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect([...wr.hooks.keys()]).toEqual(first);
+
+    // Suspended while the token was refused: turned back on.
+    wr.hooks.get(first[0]!)!.status = "Suspended";
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect(wr.hooks.get(first[0]!)?.status).toBe("Active"));
+    expect([...wr.hooks.keys()]).toEqual(first);
+
+    // The grant was revoked, and a webhook went with it: new ones, the old one removed.
+    wr.hooks.delete(first[0]!);
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect([...wr.hooks.keys()].some((k) => first.includes(k))).toBe(false));
+    expect([...wr.hooks.values()].map((h) => h.folder).sort()).toEqual([WR_FOLDERS.bugs, WR_FOLDERS.ideas].sort());
+    await vi.waitFor(async () => {
+      const [dest] = await stored.destinations();
+      expect(dest?.provider === "wrike" && dest.config.webhook?.hooks.map((h) => h.id).sort()).toEqual([...wr.hooks.keys()].sort());
+    });
   });
 
   it("goes back to Settings saying how it ended", async () => {
@@ -395,6 +430,37 @@ describe("saving a Wrike destination", () => {
     expect(wr.hooks.size).toBe(3);
     expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
     expect(wr.hooks.size).toBe(0);
+  });
+
+  it("still removes the other webhooks on disconnect when Wrike won't remove one", async () => {
+    const wr = fakeWrike();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    const other = await makeProject(me.id);
+    await put(headers, other.id, conn.id, { ...input, featureFolderId: undefined });
+    const [stuck] = [...wr.hooks.keys()];
+    wr.failDeletes.add(stuck!);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect([...wr.hooks.keys()]).toEqual([stuck]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove Wrike webhook ${stuck}`), expect.any(String));
+  });
+
+  it("422s when the token now speaks for another Wrike user or account than the connection's", async () => {
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    const conn = await makeWrikeConnection(me.id);
+    wr.who.user = { id: "KUAAAAZZ", firstName: "Grace", lastName: "Hopper" };
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { error: string }).error).toContain("another Wrike user or account than Grace Hopper (Fabrikam)");
+    wr.who.user = { ...wr.who.user, id: "KUAAAADA" };
+    wr.who.account = { id: "IEAAAFZZ", name: "Contoso" };
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(422);
+    expect(await stored.destinations()).toEqual([]);
+    expect(wr.hooks.size).toBe(0);
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("active");
   });
 
   it("still saves when Wrike won't add the webhook, without one", async () => {
@@ -649,6 +715,77 @@ describe("Wrike to Tellfix", () => {
     await sendWrikeEvents(hook!, [statusEvent(task, hook!)]);
     expect(await statusOf(issue.id)).toEqual({ status: "closed", closeReason: "wont_fix" });
     expect(wr.statusChanges()).toHaveLength(1);
+  });
+
+  it("finds the report by the task's id within the destination, not by its permalink", async () => {
+    const { wr, issue, task, hook } = await filed();
+    task.customStatusId = WR_STATUS.shipped;
+    // Wrike gives the task a new permalink since it was filed (a renamed
+    // account, another data centre): the delivery still knows it by its id.
+    task.permalink = "https://app-eu.wrike.com/open.htm?id=99001";
+    expect((await sendWrikeEvents(hook!, [statusEvent(task, hook!)])).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    expect(wr.calls.some((c) => c.method === "GET" && c.path.startsWith(`${API}/tasks?permalink=`))).toBe(false);
+  });
+
+  it("keeps syncing both ways while the destination is paused", async () => {
+    const { wr, issue, task, hook, project, conn, cookie } = await filed();
+    const [dest] = await stored.destinations();
+    const paused = await getStore().integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "wrike",
+      config: dest!.config as never,
+      enabled: false,
+    });
+    expect(paused.id).toBe(dest!.id);
+    task.customStatusId = WR_STATUS.shipped;
+    expect((await sendWrikeEvents(hook!, [statusEvent(task, hook!)])).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
+    await vi.waitFor(() => expect(wr.statusChanges().at(-1)).toEqual({ customStatus: WR_STATUS.fixing }));
+    expect(task.customStatusId).toBe(WR_STATUS.fixing);
+  });
+
+  it("emails the reporter once when a task completed in Wrike resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const wr = fakeWrike();
+    const { me, project, headers } = await setup();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const conn = await makeWrikeConnection(me.id);
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(200);
+    const hook = [...wr.hooks.values()].find((h) => h.folder === WR_FOLDERS.bugs)!;
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const task = wr.tasks.get(delivery!.externalId!)!;
+
+    task.customStatusId = WR_STATUS.shipped;
+    expect((await sendWrikeEvents(hook, [statusEvent(task, hook)], undefined, withMail)).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Back to an Active status and Completed again in Wrike: no second email.
+    task.customStatusId = WR_STATUS.fixing;
+    await sendWrikeEvents(hook, [statusEvent(task, hook, WR_STATUS.shipped)], undefined, withMail);
+    expect((await statusOf(issue.id)).status).toBe("open");
+    task.customStatusId = WR_STATUS.shipped;
+    await sendWrikeEvents(hook, [statusEvent(task, hook, WR_STATUS.fixing)], undefined, withMail);
+    expect((await statusOf(issue.id)).status).toBe("resolved");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
   });
 
   it("401s a delivery whose signature isn't the webhook's", async () => {

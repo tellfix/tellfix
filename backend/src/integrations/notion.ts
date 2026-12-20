@@ -20,7 +20,7 @@ import type {
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, IntegrationStore } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
-import { reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Notion: our public integration's settings, a
 // connection's tokens (sealed at rest, and refreshed: oauth-tokens.ts), and a
@@ -88,12 +88,14 @@ export function notionCatalogFor(settings: NotionSettings, token: string): Notio
 }
 
 /** Seals a connection's token pair: it won't open on any other connection.
- *  What else the token endpoint said (the workspace) isn't kept with it. */
+ *  What else the token endpoint said (the workspace) isn't kept with it. An
+ *  access token that came with no refresh token is kept with no expiry: it
+ *  can't be refreshed, and is used until Notion rejects it. */
 export function sealNotionTokens(settings: NotionSettings, conn: ConnectionIdentity, tokens: OAuthTokenSet) {
   return sealStoredTokens(settings.encryptionKey, conn, {
     accessToken: tokens.accessToken,
     ...(tokens.refreshToken && { refreshToken: tokens.refreshToken }),
-    ...(tokens.expiresAt !== undefined && { expiresAt: tokens.expiresAt }),
+    ...(tokens.refreshToken && tokens.expiresAt !== undefined && { expiresAt: tokens.expiresAt }),
   });
 }
 
@@ -141,10 +143,7 @@ export function pagesOptions(settings: NotionSettings, config: NotionDestination
   };
 }
 
-export type PreparedNotionDestination =
-  | { ok: true; config: NotionDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 409 | 422 | 502; error: string };
+export type PreparedNotionDestination = PreparedDestination<NotionDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: the data
@@ -168,10 +167,7 @@ export async function prepareNotionDestination(
     credentials = access.credentials;
     token = access.token;
   } catch (err) {
-    if (err instanceof UnreadableCredentialsError) {
-      reportUnreadableToken(conn, err);
-      return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
-    }
+    if (err instanceof UnreadableCredentialsError) return unreadableDestination(conn, err);
     if (err instanceof OAuth2Error) return { ok: false, rejected: false, status: 502, error: err.message };
     if (!(err instanceof NotionApiError)) throw err;
     if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials });

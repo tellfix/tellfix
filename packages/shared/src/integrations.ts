@@ -13,6 +13,8 @@ export type IntegrationProvider =
   | "trello"
   | "asana"
   | "notion"
+  | "zendesk"
+  | "intercom"
   | "monday"
   | "basecamp"
   | "wrike";
@@ -20,7 +22,8 @@ export type IntegrationProvider =
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
- *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Monday.com, Basecamp, Wrike), or, for a webhook,
+ *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Zendesk,
+ *  Intercom, Monday.com, Basecamp, Wrike), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -65,6 +68,15 @@ export type AzureDevopsIterationConfig =
   | { kind: "current" }
   | { kind: "fixed"; path: string };
 
+/** Azure DevOps workflow state category, common across Basic, Agile, Scrum, CMMI, and inherited processes. */
+export type AzureDevopsStateCategory = "Proposed" | "InProgress" | "Resolved" | "Completed" | "Removed";
+
+/** One workflow state of an Azure DevOps work item type. */
+export interface AzureDevopsWorkItemState {
+  name: string;
+  category: AzureDevopsStateCategory;
+}
+
 /** How one kind of report (bug or feature request) is filed. */
 export interface AzureDevopsWorkItemConfig {
   /** "Bug", "User Story", ... as the project's process names it. */
@@ -80,6 +92,20 @@ export interface AzureDevopsWorkItemConfig {
   bodyField: string;
   /** Where browser details go, for types that have System Info. Set by the backend. */
   systemInfoField?: string;
+  /** State a resolved or closed report moves this type to (Resolved or Completed category). Set by the backend on save. */
+  doneState?: string;
+  /** State a reopened report moves this type back to (Proposed or InProgress category). Set by the backend on save. */
+  reopenState?: string;
+  /** Discovered workflow states and their Azure DevOps state categories. Set by the backend on save. */
+  states?: AzureDevopsWorkItemState[];
+}
+
+/** The Azure DevOps Service Hook subscription Tellfix manages for status sync. */
+export interface AzureDevopsHookConfig {
+  /** Subscription id when Tellfix registered the Service Hook automatically. */
+  id?: string;
+  /** Sealed per-destination webhook secret at rest; stripped before leaving the backend. */
+  secret?: string;
 }
 
 export interface AzureDevopsDestinationConfig {
@@ -92,6 +118,21 @@ export interface AzureDevopsDestinationConfig {
   assignedTo?: string;
   bug: AzureDevopsWorkItemConfig;
   feature: AzureDevopsWorkItemConfig;
+  /** Whether closing or reopening the work item on one side does the same on
+   *  the other. Absent (saved before two-way sync) means on. */
+  syncStatus?: boolean;
+  /** Service Hook metadata for inbound sync. Set by the backend on save. */
+  hook?: AzureDevopsHookConfig;
+}
+
+/** How an Azure DevOps project tells Tellfix a work item's state changed:
+ *  a Service Hook posting to `url` with `X-Tellfix-Secret: <secret>`.
+ *  `registered`: Tellfix created the subscription with the PAT; otherwise
+ *  an admin adds it in Azure DevOps Project Settings → Service hooks. */
+export interface AzureDevopsWebhookSetup {
+  url: string;
+  secret: string;
+  registered: boolean;
 }
 
 /** A Slack channel as a destination keeps it: Slack is called with the id;
@@ -342,6 +383,50 @@ export interface AsanaDestinationConfig {
   webhook?: AsanaWebhookRef;
 }
 
+/** Something in Zendesk or Intercom a destination names: called with the
+ *  id; the name is what it was called when picked, for showing. */
+export interface SupportRef {
+  id: string;
+  name: string;
+}
+
+/** A Zendesk destination's status-sync webhook and the trigger that calls
+ *  it, both made in the Zendesk account when the destination is saved with
+ *  sync on. `secret` is Zendesk's signing secret, sealed; it never leaves
+ *  the backend. */
+export interface ZendeskWebhookRef {
+  id: string;
+  triggerId?: string;
+  secret?: string;
+}
+
+export interface ZendeskDestinationConfig {
+  /** The account's subdomain: `<subdomain>.zendesk.com`. The connection's. */
+  subdomain: string;
+  /** The group new tickets are assigned to. Absent: Zendesk's default. */
+  group?: SupportRef;
+  /** Put on every ticket, besides `tellfix`. */
+  tags: string[];
+  /** Whether a ticket being solved (or reopened) does the same to the
+   *  report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Zendesk wouldn't make it. */
+  webhook?: ZendeskWebhookRef;
+}
+
+export interface IntercomDestinationConfig {
+  /** The Intercom workspace: its app id (`id_code`) and name. The connection's. */
+  workspace: SupportRef;
+  /** The teammate who connected Intercom: the report's note is theirs, and
+   *  so are the closes and reopens Tellfix makes. */
+  admin: SupportRef;
+  /** The team inbox new conversations are assigned to. Absent: unassigned. */
+  team?: SupportRef;
+  /** Whether a conversation being closed (or reopened) does the same to
+   *  the report, and the other way round. Absent means on. */
+  syncStatus?: boolean;
+}
+
 /** A Notion data source (a database's table of pages) or workspace, as a
  *  destination keeps it: Notion is called with the id; the name is what it
  *  was called when picked, for showing. */
@@ -531,6 +616,8 @@ export interface DestinationConfigs {
   clickup: ClickupDestinationConfig;
   trello: TrelloDestinationConfig;
   asana: AsanaDestinationConfig;
+  zendesk: ZendeskDestinationConfig;
+  intercom: IntercomDestinationConfig;
   notion: NotionDestinationConfig;
   monday: MondayDestinationConfig;
   basecamp: BasecampDestinationConfig;
@@ -544,9 +631,9 @@ export type DestinationConfig = DestinationConfigs[IntegrationProvider];
  *  type puts the report). */
 export interface DestinationInputs {
   github: GithubDestinationConfig;
-  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "bug" | "feature"> & {
-    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
-    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField">;
+  "azure-devops": Omit<AzureDevopsDestinationConfig, "organization" | "hook" | "bug" | "feature"> & {
+    bug: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
+    feature: Omit<AzureDevopsWorkItemConfig, "bodyField" | "systemInfoField" | "doneState" | "reopenState" | "states">;
   };
   /** Channel ids only: the backend reads each one's name from Slack. */
   slack: { channelId: string; featureChannelId?: string };
@@ -610,6 +697,12 @@ export interface DestinationInputs {
     featureSectionId?: string;
     syncStatus?: boolean;
   };
+  /** The group by id: the backend checks it and keeps its name. The
+   *  subdomain comes from the connection, the webhook from the backend. */
+  zendesk: { groupId?: string; tags: string[]; syncStatus?: boolean };
+  /** The team by id: the backend checks it and keeps its name. The
+   *  workspace and the admin come from the connection. */
+  intercom: { teamId?: string; syncStatus?: boolean };
   /** Ids only: the backend reads the data source's schema from Notion, names
    *  each pick, and checks each property has the right type and each option
    *  is the property's. */
@@ -717,9 +810,17 @@ export interface IntegrationsState {
   /** False without our Asana OAuth app (ASANA_CLIENT_ID and
    *  ASANA_CLIENT_SECRET). Absent from a backend older than Asana. */
   asana?: { available: boolean };
-  /** False without our Notion public integration (NOTION_CLIENT_ID and
-   *  NOTION_CLIENT_SECRET). Absent from a backend older than Notion. */
-  notion?: { available: boolean };
+  /** False without our Zendesk OAuth client (ZENDESK_CLIENT_ID and
+   *  ZENDESK_CLIENT_SECRET). Absent from a backend older than Zendesk. */
+  zendesk?: { available: boolean };
+  /** False without our Intercom app (INTERCOM_CLIENT_ID and
+   *  INTERCOM_CLIENT_SECRET). Absent from a backend older than Intercom. */
+  intercom?: { available: boolean };
+  /** `available`: false without our Notion public integration
+   *  (NOTION_CLIENT_ID and NOTION_CLIENT_SECRET). `webhooks`: whether its
+   *  webhook subscription is verified here (NOTION_WEBHOOK_TOKEN), so a page
+   *  changed in Notion moves its report. Absent from a backend older than Notion. */
+  notion?: { available: boolean; webhooks?: boolean };
   /** False without our monday.com app (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET
    *  and MONDAY_SIGNING_SECRET). Absent from a backend older than monday. */
   monday?: { available: boolean };

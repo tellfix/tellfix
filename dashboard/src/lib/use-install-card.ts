@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { isAuthRedirect } from "./api";
@@ -7,7 +7,7 @@ import { useDestinationData } from "./use-destination-data";
 import { usePageRestore } from "./use-page-restore";
 
 /** The tools connected by leaving for their own screen and coming back. */
-type InstallProvider = "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday" | "basecamp" | "wrike";
+export type InstallProvider = "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp" | "wrike";
 
 interface InstallCard<P extends InstallProvider, N> {
   /** The install round-trip's outcome, until something is done about it. */
@@ -27,6 +27,8 @@ interface InstallCard<P extends InstallProvider, N> {
   connect: () => void;
   /** Something was saved or removed: load again. */
   changed: () => void;
+  /** Initial load failed: clear the error and load again. */
+  retry: () => void;
 }
 
 /**
@@ -49,7 +51,7 @@ export function useInstallCard<P extends InstallProvider, N>(opts: {
   // Settings keys the card on the project, so the outcome shows only on the
   // project it came back to, and goes once acted on.
   const [notice, setNotice] = useState(() => opts.result(params));
-  const { data, error, reload } = useDestinationData(teamId, projectId);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   // Back from the tool into the cached page: it was left mid-connect.
@@ -99,5 +101,6 @@ export function useInstallCard<P extends InstallProvider, N>(opts: {
       setNotice(null);
       reload();
     },
+    retry,
   };
 }

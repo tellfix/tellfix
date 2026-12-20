@@ -39,6 +39,27 @@ export function panelClass(p: Position): string {
 
 export const POSITIONS: readonly Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 
+export const POSITION_LABELS: Readonly<Record<Position, string>> = {
+  "top-left": "Top left",
+  "top-right": "Top right",
+  "bottom-left": "Bottom left",
+  "bottom-right": "Bottom right",
+};
+
+export type ArrowDirection = "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight";
+
+export const isArrowDirection = (key: string): key is ArrowDirection =>
+  key === "ArrowUp" || key === "ArrowDown" || key === "ArrowLeft" || key === "ArrowRight";
+
+/** Corner reached by nudging `current` with an arrow key. */
+export function adjacentCorner(current: Position, key: ArrowDirection): Position {
+  const [v, h] = edges(current);
+  if (key === "ArrowUp") return `top-${h}`;
+  if (key === "ArrowDown") return `bottom-${h}`;
+  if (key === "ArrowLeft") return `${v}-left`;
+  return `${v}-right`;
+}
+
 export const isPosition = (value: unknown): value is Position =>
   typeof value === "string" && (POSITIONS as readonly string[]).includes(value);
 
@@ -50,7 +71,7 @@ export interface Insets {
   left: number;
 }
 
-export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 /**
  * The corner a point is closest to, judged against the part of the viewport

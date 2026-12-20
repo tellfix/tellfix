@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { tellfix } from "#lib/tellfix";
+  import { initTellfix } from "@tellfix/web/svelte";
 
   let { data, children } = $props();
 
-  $effect(() => {
-    const user = data.user;
-    tellfix.identify(user ? { id: user.id, email: user.email, name: user.name } : null);
+  initTellfix({
+    projectKey: "pk_your_project_key",
+    endpoint: "https://app.tellfix.app/ingest",
+    identity: () => (data.user ? { id: data.user.id, email: data.user.email, name: data.user.name } : null),
   });
 </script>
 

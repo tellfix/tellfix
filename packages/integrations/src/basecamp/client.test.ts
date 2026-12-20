@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
-import { BASECAMP_USER_AGENT, basecampErrorMessage, basecampList, basecampRequest, nextPage } from "./client.ts";
+import { BASECAMP_USER_AGENT, BasecampApiError, basecampErrorMessage, basecampList, basecampRequest, nextPage } from "./client.ts";
 
 const opts = { token: "bc-token", accountId: "999" };
 
@@ -25,6 +25,18 @@ describe("basecampRequest", () => {
     expect(fetch.calls[0]!.headers["content-type"]).toBe("image/png");
     expect(fetch.calls[0]!.headers["content-length"]).toBe("3");
     expect(fetch.calls[0]!.body).toEqual(new Uint8Array([1, 2, 3]));
+  });
+
+  it("names no person in its User-Agent", () => {
+    expect(BASECAMP_USER_AGENT).not.toContain("@");
+  });
+
+  it("throws a 502 BasecampApiError when Basecamp can't be reached or times out", async () => {
+    const fetch = fakeFetch(new DOMException("The operation timed out.", "TimeoutError"));
+    const err = await basecampRequest({ ...opts, fetch, method: "GET", path: "/projects.json" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(BasecampApiError);
+    expect((err as BasecampApiError).status).toBe(502);
+    expect((err as BasecampApiError).message).toContain("Basecamp could not be reached");
   });
 
   it("waits out a 429's short Retry-After and tries again, twice at most", async () => {

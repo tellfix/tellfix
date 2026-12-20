@@ -19,7 +19,7 @@ import { UnreadableCredentialsError, type SealedCredentials } from "../store/cre
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { newWebhookKey, staleWebhookKey } from "./asana.ts";
 import { freshAccess, openStoredTokens, sealStoredTokens, type OAuthTokenSet } from "./oauth-tokens.ts";
-import { reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 export { newWebhookKey, staleWebhookKey };
 
@@ -209,10 +209,10 @@ export function tasksOptions(config: WrikeDestinationConfig, grant: WrikeGrant):
   };
 }
 
+/** As other tools', with the grant it used: adding the webhooks needs it next. */
 export type PreparedWrikeDestination =
   | { ok: true; config: WrikeDestinationConfig; grant: WrikeGrant }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 409 | 422 | 502; error: string };
+  | Extract<PreparedDestination<WrikeDestinationConfig>, { ok: false }>;
 
 /** Why a token couldn't be had, as `prepareWrikeDestination` answers. A
  *  refresh token Wrike refused marks the connection. */
@@ -221,10 +221,7 @@ async function tokenFailure(
   conn: ConnectionRecord,
   err: unknown,
 ): Promise<Exclude<PreparedWrikeDestination, { ok: true }>> {
-  if (err instanceof UnreadableCredentialsError) {
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
-  }
+  if (err instanceof UnreadableCredentialsError) return unreadableDestination(conn, err);
   if (err instanceof OAuth2Error) return { ok: false, rejected: false, status: 502, error: err.message };
   if (!(err instanceof WrikeApiError)) throw err;
   if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
@@ -232,8 +229,9 @@ async function tokenFailure(
 }
 
 /**
- * What the dashboard picked, by id, as a destination to save: the space
- * checked to be one the connection reaches, and the folders the space's.
+ * What the dashboard picked, by id, as a destination to save: the token
+ * checked to still be the connection's Wrike user in its account, the space
+ * to be one the connection reaches, and the folders the space's.
  * `rejected`: Wrike no longer takes the connection (it is already marked).
  * `unreadable`: the stored token can't be opened. The config has no webhook
  * yet: `syncWebhook` adds it.
@@ -253,6 +251,13 @@ export async function prepareWrikeDestination(
   }
   const invalid = (error: string) => ({ ok: false as const, rejected: false, status: 422 as const, error });
   try {
+    // The token now speaks for someone else, or another account (someone
+    // approved the app again as another user): its spaces aren't this
+    // connection's.
+    const who = await wrikeIdentityFor(grant);
+    if (wrikeExternalId(who) !== conn.externalId) {
+      return invalid(`This connection is for another Wrike user or account than ${who.name} (${who.accountName}). Connect Wrike again.`);
+    }
     const catalog = wrikeCatalogFor(grant);
     const space = (await catalog.spaces()).find((s) => s.id === input.spaceId);
     if (!space) return invalid("Tellfix can't reach that Wrike space any more. Pick another.");
@@ -409,21 +414,68 @@ export async function projectWebhookRemover(
   return () => removeWebhooks(settings, integrations, publicUrl, target.connection, ids);
 }
 
-/** Removes the webhooks of every destination a connection serves, before
- *  it is disconnected. Never throws. */
-export async function removeConnectionWebhooks(settings: WrikeSettings, store: Store, publicUrl: string, conn: ConnectionRecord): Promise<void> {
-  const integrations = store.integrations;
-  if (!integrations) return;
+/**
+ * After a connection is connected again: each of its destinations that syncs
+ * gets its webhooks checked, and made again when Wrike no longer has one or
+ * won't turn a suspended one back on (a grant revoked can take its webhooks
+ * with it, and failed deliveries suspend them). Webhooks Wrike still
+ * delivers to are kept, and ones it won't make leave the destination as it
+ * was, for a save to try again. Never throws.
+ */
+export async function resyncConnectionWebhooks(
+  settings: WrikeSettings,
+  store: TokenStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
+  publicUrl: string,
+  conn: ConnectionRecord,
+): Promise<void> {
   try {
-    const ids: string[] = [];
-    for (const project of await store.projects.listForTeams([conn.teamId])) {
-      for (const dest of await integrations.listDestinations(project.id)) {
-        if (dest.provider === "wrike" && dest.connectionId === conn.id && dest.config.webhook) {
-          ids.push(...dest.config.webhook.hooks.map((h) => h.id));
-        }
+    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
+      (d): d is WrikeDestination => d.provider === "wrike" && d.config.syncStatus !== false,
+    );
+    if (syncing.length === 0) return;
+    const grant = await wrikeGrant(settings, store, publicUrl, conn);
+    for (const destination of syncing) {
+      try {
+        const { config, obsolete } = await syncWebhook(
+          settings,
+          publicUrl,
+          { projectId: destination.projectId, conn, config: destination.config, grant },
+          { destination, connection: conn },
+        );
+        // Kept, or none made: nothing to save.
+        if (!config.webhook || config.webhook.keyHash === destination.config.webhook?.keyHash) continue;
+        await store.saveDestination({
+          projectId: destination.projectId,
+          connectionId: conn.id,
+          provider: "wrike",
+          config,
+          enabled: destination.enabled,
+        });
+        if (obsolete) await removeWebhooks(settings, store, publicUrl, obsolete.conn, obsolete.webhookIds);
+      } catch (err) {
+        console.error(`[integrations] could not check the Wrike webhooks of destination ${destination.id}:`, errorText(err));
       }
     }
-    await removeWebhooks(settings, integrations, publicUrl, conn, ids);
+  } catch (err) {
+    console.error(`[integrations] could not check Wrike connection ${conn.id}'s webhooks:`, errorText(err));
+  }
+}
+
+/** Removes the webhooks of every destination a connection serves, in every
+ *  project of its Team, before it is disconnected. Never throws: one that
+ *  won't go is logged and the rest still go. */
+export async function removeConnectionWebhooks(
+  settings: WrikeSettings,
+  store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection">,
+  publicUrl: string,
+  conn: ConnectionRecord,
+): Promise<void> {
+  try {
+    const ids = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
+      d.provider === "wrike" && d.config.webhook ? d.config.webhook.hooks.map((h) => h.id) : [],
+    );
+    // Each on its own (removeWebhooks): one that won't go doesn't stop the rest.
+    await removeWebhooks(settings, store, publicUrl, conn, ids);
   } catch (err) {
     console.error(`[integrations] could not remove Wrike connection ${conn.id}'s webhooks:`, errorText(err));
   }

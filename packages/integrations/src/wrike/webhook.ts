@@ -1,6 +1,7 @@
-import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
-import { idOf, str } from "./client.ts";
+import { utf8 } from "../encoding.ts";
+import { verifyHmacSha256Base64, verifyHmacSha256Hex } from "../hmac.ts";
+import { isRecord, str } from "../json.ts";
+import { idOf } from "./client.ts";
 
 // Wrike's secure webhooks (https://developers.wrike.com/webhooks/). A webhook
 // made with a `secret` is checked first: Wrike POSTs
@@ -18,10 +19,9 @@ import { idOf, str } from "./client.ts";
 /** The body of Wrike's handshake. */
 export const WRIKE_HANDSHAKE_TYPE = "WebHook secret verification";
 
-async function hmac(secret: string, data: string | Uint8Array): Promise<Uint8Array> {
+async function hmac(secret: string, data: string): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", utf8(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const bytes = typeof data === "string" ? utf8(data) : Uint8Array.from(data);
-  return new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes));
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, utf8(data)));
 }
 
 function hex(bytes: Uint8Array): string {
@@ -29,18 +29,12 @@ function hex(bytes: Uint8Array): string {
 }
 
 /** Whether `header` is the HMAC-SHA256 of the raw body, keyed with `secret`
- *  (hex, or base64). Compared in constant time. */
-export async function verifyWrikeSignature(rawBody: string | Uint8Array, header: string | undefined, secret: string): Promise<boolean> {
+ *  (hex, or base64). Checked in constant time, by WebCrypto's verify. */
+export async function verifyWrikeSignature(rawBody: string, header: string | undefined, secret: string): Promise<boolean> {
   if (!header || !secret) return false;
   const value = header.trim();
-  let given: Uint8Array;
-  if (/^[0-9a-fA-F]{64}$/.test(value)) given = fromHex(value.toLowerCase());
-  else if (/^[A-Za-z0-9+/]{43}=$/.test(value)) given = Uint8Array.from(atob(value), (c) => c.charCodeAt(0));
-  else return false;
-  const want = await hmac(secret, rawBody);
-  let diff = 0;
-  for (let i = 0; i < want.length; i++) diff |= (want[i] ?? 0) ^ (given[i] ?? 0);
-  return diff === 0;
+  if (/^[0-9a-fA-F]{64}$/.test(value)) return verifyHmacSha256Hex(secret, rawBody, value);
+  return verifyHmacSha256Base64(secret, rawBody, value);
 }
 
 /** The handshake's answer for a challenge: HMAC-SHA256(secret, challenge),
@@ -52,7 +46,7 @@ export async function wrikeHandshakeAnswer(challenge: string, secret: string): P
 }
 
 /** The secret's HMAC of something, as hex: how the fake and the tests sign. */
-export async function wrikeSign(secret: string, data: string | Uint8Array): Promise<string> {
+export async function wrikeSign(secret: string, data: string): Promise<string> {
   return hex(await hmac(secret, data));
 }
 

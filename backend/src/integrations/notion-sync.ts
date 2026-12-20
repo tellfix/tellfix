@@ -1,4 +1,4 @@
-import { getNotionPageStatus, NotionApiError, parseNotionPageUrl, setNotionPageDone, type NotionPageRef } from "@tellfix/integrations";
+import { getNotionPageStatus, NotionApiError, notionId, parseNotionPageUrl, setNotionPageDone, type NotionPageRef } from "@tellfix/integrations";
 import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
@@ -27,13 +27,14 @@ interface Opened {
  *  (logged) when it can't be: no status mapped, a token that won't open, or
  *  one Notion refused, which marks the connection. A token endpoint that
  *  can't be reached throws. */
-async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem): Promise<Opened | null> {
+async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl }: SentItem): Promise<Opened | null> {
   const settings = deps.integrations.notion;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
   if (!settings || !integrations || destination.provider !== "notion" || connection.status === "needs_reauth") return null;
   const status = destination.config.status;
-  const pageId = externalUrl === null ? null : parseNotionPageUrl(externalUrl);
+  // By the page's id, whatever address NOTION_URL gave its link.
+  const pageId = (externalId && notionId(externalId)) || (externalUrl ? parseNotionPageUrl(externalUrl) : null);
   if (!status || pageId === null) return null;
   try {
     const access = await notionAccess(settings, integrations, connection);
@@ -117,10 +118,12 @@ export const notionSync: StatusSync = {
  *  store or Notion fails, so the route answers 500 and Notion retries. */
 export function pullStatusFromNotion(
   deps: Deps,
-  event: { workspaceId: string; pageUrl: string },
+  event: { workspaceId: string; pageId: string },
 ): Promise<IssueStatusMove | null> {
+  // By the page's id, which deliver() keeps in Notion's dashed form: a link
+  // made under another NOTION_URL still finds it.
   return pullStatus(deps, notionSync, {
-    externalUrls: [event.pageUrl],
+    externalId: event.pageId,
     from: (conn) => conn.externalId === event.workspaceId,
   });
 }

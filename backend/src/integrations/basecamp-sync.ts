@@ -10,7 +10,7 @@ import type { IssueStatus } from "@tellfix/shared";
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { apiUrlOf, basecampAccess } from "./basecamp.ts";
+import { apiUrlOf, basecampAccess, isBasecampId } from "./basecamp.ts";
 import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
@@ -30,17 +30,21 @@ interface Opened {
  *  (logged) when it can't be: a token that won't open, or one Launchpad
  *  refused, which marks the connection. A token endpoint that can't be
  *  reached throws. */
-async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem): Promise<Opened | null> {
+async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl }: SentItem): Promise<Opened | null> {
   const settings = deps.integrations.basecamp;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
   if (!settings || !integrations || destination.provider !== "basecamp" || connection.status === "needs_reauth") return null;
-  const todo = externalUrl === null ? null : parseBasecampTodoUrl(externalUrl);
-  if (todo === null) return null;
+  // By the to-do's id, whatever address its link was made with; the account
+  // from the link (the one it was filed in), else the destination's.
+  const linked = externalUrl === null ? null : parseBasecampTodoUrl(externalUrl);
+  const todoId = externalId && isBasecampId(externalId) ? externalId : linked?.todoId;
+  if (!todoId) return null;
+  const accountId = linked?.accountId ?? destination.config.account.id;
   try {
     const access = await basecampAccess(settings, integrations, deps.options.publicUrl, connection);
     return {
-      ref: { accountId: todo.accountId, todoId: todo.todoId, token: access.token, apiUrl: apiUrlOf(settings) },
+      ref: { accountId, todoId, token: access.token, apiUrl: apiUrlOf(settings) },
       credentials: access.credentials,
     };
   } catch (err) {
@@ -87,6 +91,8 @@ export const basecampSync: StatusSync = {
         return { ok: false, error: now.error };
       }
       const done = isDone(status);
+      // Already on that side: nothing to send, which is also what keeps a
+      // change Basecamp told us about from going back to it.
       if (now.completed === done) return { ok: true };
       const set = await setBasecampTodoCompleted(todo, done);
       if (!set.ok && set.status === 401) await rejected(deps, target.connection, credentials);
@@ -112,15 +118,19 @@ export const basecampSync: StatusSync = {
 };
 
 /** A to-do Tellfix filed was completed or uncompleted, as the webhook of
- *  `connectionId` says: move its report to the side the to-do is on now
- *  (`pullStatus`). Returns the report it moved, or null. Throws when the
- *  store or Basecamp fails, so the route answers 500. */
+ *  `connectionId` on `destinationId` says: move its report to the side the
+ *  to-do is on now, read back from Basecamp (`pullStatus`). Returns the
+ *  report it moved, or null. Throws when the store or Basecamp fails, so the
+ *  route answers 500. */
 export function pullStatusFromBasecamp(
   deps: Deps,
-  event: { connectionId: string; todoUrl: string },
+  event: { connectionId: string; destinationId: string; todoId: string },
 ): Promise<IssueStatusMove | null> {
+  // By the to-do's id, which deliver() keeps, not a link rebuilt from the
+  // deployment's settings: a to-do filed under another address still counts.
   return pullStatus(deps, basecampSync, {
-    externalUrls: [event.todoUrl],
+    externalId: event.todoId,
+    destinationId: event.destinationId,
     from: (conn) => conn.id === event.connectionId,
   });
 }

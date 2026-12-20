@@ -83,6 +83,9 @@ export const testEnv: Record<string, string> = {
   // Files stay local in both modes: the /api/files tests cover that route.
   // test/convex.int.test.ts covers the Convex driver.
   STORAGE_DRIVER: "local",
+  // Integration tests that call the shared app.request() with single-hop
+  // X-Forwarded-For headers expect one trusted proxy hop.
+  TRUSTED_PROXY: "1",
   PUBLIC_API_URL: file.PUBLIC_API_URL ?? "http://localhost:8787",
   // Tells Auth.js it is mounted at /api/auth, as every deployment does.
   AUTH_URL: file.AUTH_URL ?? "http://localhost:8787/api/auth",
@@ -151,6 +154,13 @@ export const testEnv: Record<string, string> = {
   // An Asana OAuth app, against a stubbed fetch (test/asana-fake.ts).
   ASANA_CLIENT_ID: "asana-test-client",
   ASANA_CLIENT_SECRET: "asana-client-secret-test",
+
+  // A Zendesk global OAuth client, against a stubbed fetch (test/zendesk-fake.ts).
+  ZENDESK_CLIENT_ID: "zdg-tellfix-test",
+  ZENDESK_CLIENT_SECRET: "zendesk-client-secret-test",
+  // An Intercom app, against a stubbed fetch (test/intercom-fake.ts).
+  INTERCOM_CLIENT_ID: "intercom-client-test",
+  INTERCOM_CLIENT_SECRET: "intercom-client-secret-test",
 
   // A Notion public integration and its webhook subscription's verification
   // token, against a stubbed fetch (test/notion-fake.ts).

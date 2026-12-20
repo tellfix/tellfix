@@ -1,8 +1,9 @@
 import type { BasecampRef } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
-import { BasecampApiError, arrayOf, basecampData, basecampList, basecampRequest, idOf, seg, str } from "./client.ts";
+import { seg } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
+import { BasecampApiError, basecampData, basecampList, basecampRequest, idOf } from "./client.ts";
 
 export interface BasecampCatalogOptions {
   token: string;
@@ -37,6 +38,10 @@ export interface BasecampCatalog {
   /** A project's active to-do lists, in Basecamp's order. Empty when the
    *  project has no To-dos tool. */
   todolists(projectId: string): Promise<BasecampRef[]>;
+  /** One active to-do list of the project, read on its own (so a list past
+   *  the pages `todolists` reads is found too); null when it is gone,
+   *  archived or trashed, or in another project. */
+  todolist(projectId: string, todolistId: string): Promise<BasecampRef | null>;
   /** Asks Basecamp to tell `payloadUrl` about the project's to-dos. */
   addWebhook(projectId: string, payloadUrl: string, types: readonly string[]): Promise<{ id: string }>;
   /** One webhook; null when Basecamp has no such webhook. */
@@ -83,6 +88,18 @@ export function basecamp(options: BasecampCatalogOptions): BasecampCatalog {
         const name = str(r.title) ?? str(r.name);
         return id && name !== undefined ? [{ id, name }] : [];
       });
+    },
+    async todolist(projectId, todolistId) {
+      const res = await basecampRequest({ ...opts, method: "GET", path: `/todolists/${seg(todolistId)}.json` });
+      if (res.status === 404 || res.status === 403) return null;
+      if (res.status !== 200) throw new BasecampApiError(res.status, res.body);
+      if (!isRecord(res.body)) throw unexpected("to-do list");
+      const id = idOf(res.body.id);
+      const name = str(res.body.title) ?? str(res.body.name);
+      const bucket = isRecord(res.body.bucket) ? idOf(res.body.bucket.id) : undefined;
+      if (!id || name === undefined) throw unexpected("to-do list");
+      if (bucket !== projectId || (str(res.body.status) ?? "active") !== "active") return null;
+      return { id, name };
     },
     async addWebhook(projectId, payloadUrl, types) {
       // Webhooks are still made on the project's own (bucket) path.

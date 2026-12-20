@@ -46,7 +46,7 @@ export interface MondayAppOptions {
 /** Signing in to monday.com as our app. These throw `OAuth2Error`. */
 export function mondayApp(options: MondayAppOptions): OAuth2Client {
   return oauth2Client({
-    name: "monday.com",
+    name: "Monday.com",
     clientId: options.clientId,
     clientSecret: options.clientSecret,
     redirectUri: options.redirectUri,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Delivery, ShortcutWorkflow } from "@tellfix/shared";
+import type { Delivery, ProjectDestination, ShortcutWorkflow } from "@tellfix/shared";
 
 import {
   autoPauseNotice,
@@ -13,6 +13,7 @@ import {
   wrikeFeatureFolder,
   wrikeFolderLabel,
   wrikeInstallResult,
+  wrikeWebhooksComplete,
   basecampFeatureTodolist,
   basecampInstallResult,
   NOTION_INSTALL_NOTICE,
@@ -23,6 +24,12 @@ import {
   mondayFeatureGroup,
   mondayInstallResult,
   mondaySuggestedStatus,
+  INTERCOM_INSTALL_NOTICE,
+  intercomInstallResult,
+  ZENDESK_INSTALL_NOTICE,
+  zendeskInstallResult,
+  zendeskSubdomain,
+  zendeskTags,
   trelloDoneList,
   trelloInstallResult,
   trelloLabelName,
@@ -63,6 +70,7 @@ import {
   slackInstallResult,
   stopSendingConfirmationText,
   syncsStatus,
+  unsentDestinations,
   webhookEventsOf,
 } from "./integrations";
 import { ApiError } from "./api";
@@ -76,6 +84,32 @@ const base: Delivery = {
   createdAt: "2026-10-11T00:00:00.000Z",
   updatedAt: "2026-10-11T00:00:00.000Z",
 };
+
+describe("unsentDestinations", () => {
+  const dest = (id: string, provider: ProjectDestination["provider"], config: unknown = {}) =>
+    ({ id, projectId: "p1", connectionId: `c-${id}`, provider, config, enabled: true, createdAt: "" }) as ProjectDestination;
+  const github = dest("gh", "github");
+  const slack = dest("sl", "slack");
+  const hookA = dest("wa", "webhook", { url: "https://a.example", events: ["issue.created"] });
+  const hookB = dest("wb", "webhook", { url: "https://b.example" });
+  const statusOnly = dest("ws", "webhook", { url: "https://s.example", events: ["issue.status_changed"] });
+
+  it("offers every destination when the report went nowhere yet", () => {
+    expect(unsentDestinations([github, slack], []).map((d) => d.id)).toEqual(["gh", "sl"]);
+  });
+
+  it("leaves out destinations with a sent, failed or pending delivery, matched by destination", () => {
+    expect(unsentDestinations([github, slack, hookA, hookB], [{ destinationId: "sl" }, { destinationId: "wa" }]).map((d) => d.id)).toEqual(["gh", "wb"]);
+  });
+
+  it("still offers a destination when the delivery of its provider went to one since removed", () => {
+    expect(unsentDestinations([github], [{ destinationId: undefined }]).map((d) => d.id)).toEqual(["gh"]);
+  });
+
+  it("never offers a webhook that only takes status changes", () => {
+    expect(unsentDestinations([statusOnly, hookB], []).map((d) => d.id)).toEqual(["wb"]);
+  });
+});
 
 describe("deliveryLabel", () => {
   it("links a sent delivery by issue number", () => {
@@ -743,6 +777,39 @@ describe("Monday.com setup", () => {
   });
 });
 
+describe("Zendesk and Intercom setup", () => {
+  it("cites a Zendesk ticket by its number, and says a report was sent to Intercom", () => {
+    expect(
+      deliveryLabel({ ...base, provider: "zendesk", externalId: "101", url: "https://acme.zendesk.com/agent/tickets/101" }),
+    ).toEqual({ text: "Zendesk #101", tone: "ok", href: "https://acme.zendesk.com/agent/tickets/101" });
+    const url = "https://app.intercom.com/a/inbox/ws1/inbox/conversation/7001";
+    expect(deliveryLabel({ ...base, provider: "intercom", externalId: "7001", url })).toEqual({ text: "Sent to Intercom", tone: "ok", href: url });
+  });
+
+  it("reads how each sign-in ended", () => {
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=connected"))).toBe("connected");
+    expect(zendeskInstallResult(new URLSearchParams("zendesk=other"))).toBeNull();
+    expect(intercomInstallResult(new URLSearchParams("intercom=cancelled"))).toBe("cancelled");
+    expect(intercomInstallResult(new URLSearchParams("zendesk=cancelled"))).toBeNull();
+    expect(ZENDESK_INSTALL_NOTICE.error.error).toBe(true);
+    expect(INTERCOM_INSTALL_NOTICE.cancelled.error).toBe(false);
+  });
+
+  it("takes a Zendesk address however it is typed, and nothing that names another host", () => {
+    for (const typed of ["acme", " Acme ", "acme.zendesk.com", "https://acme.zendesk.com/agent/tickets/1"]) {
+      expect(zendeskSubdomain(typed)).toBe("acme");
+    }
+    for (const typed of ["", "acme.example.com", "a b", "-acme", "acme.zendesk.com.evil.test", "user@evil.test"]) {
+      expect(zendeskSubdomain(typed)).toBeNull();
+    }
+  });
+
+  it("splits Zendesk tags into words, once each", () => {
+    expect(zendeskTags(" Feedback, web  feedback ")).toEqual(["feedback", "web"]);
+    expect(zendeskTags("")).toEqual([]);
+  });
+});
+
 describe("Basecamp setup", () => {
   it("says a report was sent to Basecamp, linking the to-do", () => {
     expect(
@@ -833,5 +900,17 @@ describe("Wrike setup", () => {
     expect(wrikeFeatureFolder([{ id: "1", name: "Bugs", project: false }])).toBeUndefined();
     expect(wrikeFolderLabel({ name: "Roadmap", project: true })).toBe("Roadmap (project)");
     expect(wrikeFolderLabel({ name: "Web / Bugs", project: false })).toBe("Web / Bugs");
+  });
+
+  it("says a destination's webhooks are complete only with one on every folder it files into", () => {
+    const folder = { id: "F1", name: "Bugs" };
+    const featureFolder = { id: "F2", name: "Ideas" };
+    expect(wrikeWebhooksComplete(undefined)).toBe(false);
+    expect(wrikeWebhooksComplete({ folder })).toBe(false);
+    expect(wrikeWebhooksComplete({ folder, webhook: { hooks: [{ id: "W1", folderId: "F1" }] } })).toBe(true);
+    expect(wrikeWebhooksComplete({ folder, featureFolder, webhook: { hooks: [{ id: "W1", folderId: "F1" }] } })).toBe(false);
+    expect(
+      wrikeWebhooksComplete({ folder, featureFolder, webhook: { hooks: [{ id: "W1", folderId: "F1" }, { id: "W2", folderId: "F2" }] } }),
+    ).toBe(true);
   });
 });

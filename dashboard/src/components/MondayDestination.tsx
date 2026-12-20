@@ -256,7 +256,10 @@ function ItemSettings({
   const [sent, setSent] = useState<{ url: string; draft: string } | null>(null);
 
   const boards = usePick(useCallback(() => api.mondayBoards(conn), [conn]));
-  const board = boards.data?.some((b) => b.id === boardId) ? boardId : "";
+  // The saved board stays pickable even past the pages the list reads.
+  const boardList =
+    boards.data && saved && !boards.data.some((b) => b.id === saved.board.id) ? [saved.board, ...boards.data] : boards.data;
+  const board = boardList?.some((b) => b.id === boardId) ? boardId : "";
   const detail = usePick(useCallback(() => api.mondayBoard(conn, board), [conn, board]), !!board);
 
   // monday turned the token down just now: the card has more to say about
@@ -291,6 +294,8 @@ function ItemSettings({
   const ready = !!(board && detail.data) && (column === NO_COLUMN || done !== "");
   const draftKey = JSON.stringify([board, group, featureGroup, column, done, open, syncStatus]);
   const loadError = boards.error ?? detail.error;
+  // Saved to sync, but monday wouldn't add the webhook that says when an item changes.
+  const webhookMissing = !!destination && !!saved?.status && syncsStatus(saved) && !saved.webhook;
 
   function save() {
     if (!ready) return;
@@ -335,7 +340,7 @@ function ItemSettings({
             disabled={busy}
             className={selectClass}
             placeholder="Choose a board…"
-            options={boards.data.map((b) => ({ value: b.id, label: b.name }))}
+            options={(boardList ?? boards.data).map((b) => ({ value: b.id, label: b.name }))}
             onValueChange={(id) => {
               setBoardId(id);
               setGroupId(NO_GROUP);
@@ -417,11 +422,18 @@ function ItemSettings({
           <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
             Mark items and reports done, and not done, on both sides
           </Checkbox>
-          <p className="mt-2 text-xs text-muted">
-            {syncStatus
-              ? "Tellfix adds a webhook to the board, so Monday.com tells it when an item's status changes."
-              : "Items and reports stay as they are on each side."}
-          </p>
+          {syncStatus && webhookMissing ? (
+            <p className="mt-2 text-xs text-error">
+              Monday.com didn't let Tellfix add the webhook that tells it when an item's status changes, so that side
+              doesn't sync yet. Save again to retry.
+            </p>
+          ) : (
+            <p className="mt-2 text-xs text-muted">
+              {syncStatus
+                ? "Tellfix adds a webhook to the board, so Monday.com tells it when an item's status changes."
+                : "Items and reports stay as they are on each side."}
+            </p>
+          )}
         </div>
       )}
 

@@ -10,9 +10,9 @@
 // page, or through the API, sends a signed TaskStatusChanged to the webhooks
 // on its folder.
 //
-//   pnpm -F @tellfix/backend fake:wrike     # http://localhost:8806
+//   pnpm -F @tellfix/backend fake:wrike     # http://localhost:8808
 //
-// Point the backend at it with WRIKE_URL=http://localhost:8806,
+// Point the backend at it with WRIKE_URL=http://localhost:8808,
 // WRIKE_CLIENT_ID=fake-wrike-client and WRIKE_CLIENT_SECRET=fake-wrike-secret.
 // FAKE_WRIKE_TOKEN_TTL sets how many seconds an access token lasts (an hour
 // by default; under a minute makes every call refresh). Unlike Wrike, it
@@ -24,7 +24,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 import { body, esc, page, redirect, send } from "./fake-http.ts";
 
-const PORT = Number(process.env.FAKE_WRIKE_PORT ?? 8806);
+const PORT = Number(process.env.FAKE_WRIKE_PORT ?? 8808);
 const CLIENT_ID = process.env.FAKE_WRIKE_CLIENT_ID ?? "fake-wrike-client";
 const CLIENT_SECRET = process.env.FAKE_WRIKE_CLIENT_SECRET ?? "fake-wrike-secret";
 const TOKEN_TTL = Number(process.env.FAKE_WRIKE_TOKEN_TTL ?? 3600);
@@ -149,6 +149,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     // Revoking the grant ends its tokens. Its webhooks stay, as Wrike keeps them.
     access.clear();
     refreshes.clear();
+    return redirect(res, "/apps");
+  }
+  if (method === "POST" && p === "/apps/webhooks-suspend") {
+    // As Wrike does after three failed deliveries.
+    for (const hook of hooks.values()) hook.status = "Suspended";
     return redirect(res, "/apps");
   }
   const folderPage = /^\/folders\/([A-Z0-9]+)$/.exec(p);
@@ -441,6 +446,7 @@ function appsPage(): string {
       <p>${connected ? "Has access to your Wrike account." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${[...hooks.values()].filter((h) => h.status === "Active").length} active, ${[...hooks.values()].filter((h) => h.status === "Suspended").length} suspended</p>
+      ${hooks.size > 0 ? `<form method="post" action="/apps/webhooks-suspend"><button class="button" type="submit">Suspend webhooks</button></form>` : ""}
     </div>`);
 }
 

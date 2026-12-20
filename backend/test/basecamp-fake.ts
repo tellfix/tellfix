@@ -72,6 +72,8 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
   const todos = new Map<number, FakeTodo>();
   const hooks = new Map<number, FakeHook>();
   const attachments = new Map<string, { name: string; used: boolean }>();
+  /** Webhooks Basecamp won't remove (it answers 500). */
+  const failDeletes = new Set<number>();
   const state = { access: BC_TOKEN, refreshes: new Set([BC_REFRESH]), issued: 1 };
   let nextTodo = 3001;
   let nextHook = 5001;
@@ -157,6 +159,11 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
         headers: { link: `<https://3.basecampapi.com${prefix}/todosets/${TODOSET}/todolists.json?page=2>; rel="next"` },
       };
     }
+    const list = /^\/todolists\/(\d+)\.json$/.exec(p);
+    if (method === "GET" && list) {
+      const found = BC_TODOLISTS.find((l) => l.id === Number(list[1]));
+      return found ? { status: 200, body: { ...found, status: "active", bucket: { id: 2001, name: "Website", type: "Project" } } } : err(404, "Not found");
+    }
     if (method === "POST" && p === "/attachments.json") {
       if (opts.failUploads) return err(507, "Insufficient Storage");
       const name = url.searchParams.get("name");
@@ -209,6 +216,7 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
       const found = hooks.get(Number(hook[1]));
       if (!found) return err(404, "Not found");
       if (method === "DELETE") {
+        if (failDeletes.has(found.id)) return err(500, "Something went wrong");
         hooks.delete(found.id);
         return { status: 204 };
       }
@@ -221,6 +229,7 @@ export function fakeBasecamp(opts: { rejectAll?: boolean; deadGrant?: boolean; f
     calls,
     todos,
     hooks,
+    failDeletes,
     attachments,
     state,
     /** The body of each to-do made. */

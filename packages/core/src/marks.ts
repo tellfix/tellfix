@@ -72,6 +72,19 @@ export const MARK_COLORS: readonly string[] = [
   "#ffffff",
 ];
 
+export const MARK_COLOR_NAMES: Readonly<Record<string, string>> = {
+  "#ff4d4f": "Red",
+  "#faad14": "Yellow",
+  "#52c41a": "Green",
+  "#1677ff": "Blue",
+  "#ffffff": "White",
+};
+
+/** Human-readable name for a mark palette colour, falling back to the raw value. */
+export function colorName(color: string): string {
+  return MARK_COLOR_NAMES[color.toLowerCase()] ?? color;
+}
+
 /** Next colour in the palette, wrapping - what the `c` shortcut cycles through
  *  so a colour change never has to cost a trip to the toolbar. */
 export function nextColor(current: string): string {

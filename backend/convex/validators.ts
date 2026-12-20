@@ -35,6 +35,17 @@ export const requestEntry = v.object({
   status: v.optional(v.number()),
   ms: v.optional(v.number()),
   failed: v.optional(v.union(v.literal("network"), v.literal("aborted"), v.literal("timeout"))),
+  requestHeaders: v.optional(v.record(v.string(), v.string())),
+  responseHeaders: v.optional(v.record(v.string(), v.string())),
+  requestBody: v.optional(v.string()),
+  responseBody: v.optional(v.string()),
+});
+
+export const slowInteraction = v.object({
+  at: v.number(),
+  type: v.union(v.literal("click"), v.literal("keypress")),
+  target: v.optional(v.string()),
+  ms: v.number(),
 });
 
 export const capturedMetadata = v.object({
@@ -50,6 +61,7 @@ export const capturedMetadata = v.object({
   consoleErrors: v.array(v.string()),
   console: v.optional(v.array(consoleEntry)),
   requests: v.optional(v.array(requestEntry)),
+  slowInteractions: v.optional(v.array(slowInteraction)),
   identity: v.optional(
     v.object({
       id: v.optional(v.string()),
@@ -118,6 +130,7 @@ export const issueStatus = v.union(
   v.literal("resolved"),
   v.literal("closed"),
 );
+export const emailCaptureMode = v.union(v.literal("off"), v.literal("optional"), v.literal("required"));
 export const issuePriority = v.union(
   v.literal("none"),
   v.literal("low"),
@@ -136,6 +149,8 @@ export const issueEventKind = v.union(
   v.literal("priority"),
   v.literal("close_reason"),
   v.literal("duplicate_of"),
+  v.literal("assignee"),
+  v.literal("tags"),
 );
 
 export const issueKind = v.union(v.literal("bug"), v.literal("feature"));
@@ -162,6 +177,8 @@ export const provider = v.union(
   v.literal("clickup"),
   v.literal("trello"),
   v.literal("asana"),
+  v.literal("zendesk"),
+  v.literal("intercom"),
   v.literal("notion"),
   v.literal("monday"),
   v.literal("basecamp"),
@@ -179,6 +196,13 @@ export const githubConfig = v.object({
   syncStatus: v.optional(v.boolean()),
 });
 const named = v.object({ id: v.string(), name: v.string() });
+const azureDevopsStateCategory = v.union(
+  v.literal("Proposed"),
+  v.literal("InProgress"),
+  v.literal("Resolved"),
+  v.literal("Completed"),
+  v.literal("Removed"),
+);
 const azureDevopsWorkItem = v.object({
   type: v.string(),
   iteration: v.union(
@@ -191,6 +215,9 @@ const azureDevopsWorkItem = v.object({
   fields: v.array(v.object({ referenceName: v.string(), value: v.string() })),
   bodyField: v.string(),
   systemInfoField: v.optional(v.string()),
+  doneState: v.optional(v.string()),
+  reopenState: v.optional(v.string()),
+  states: v.optional(v.array(v.object({ name: v.string(), category: azureDevopsStateCategory }))),
 });
 export const azureDevopsConfig = v.object({
   organization: v.string(),
@@ -200,6 +227,8 @@ export const azureDevopsConfig = v.object({
   assignedTo: v.optional(v.string()),
   bug: azureDevopsWorkItem,
   feature: azureDevopsWorkItem,
+  syncStatus: v.optional(v.boolean()),
+  hook: v.optional(v.object({ id: v.optional(v.string()), secret: v.optional(v.string()) })),
 });
 const shortcutState = v.object({ id: v.number(), name: v.string() });
 export const shortcutConfig = v.object({
@@ -281,6 +310,19 @@ export const asanaConfig = v.object({
   syncStatus: v.optional(v.boolean()),
   webhook: v.optional(v.object({ id: v.string(), secret: v.optional(v.string()), key: v.optional(v.string()) })),
 });
+export const zendeskConfig = v.object({
+  subdomain: v.string(),
+  group: v.optional(named),
+  tags: v.array(v.string()),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), triggerId: v.optional(v.string()), secret: v.optional(v.string()) })),
+});
+export const intercomConfig = v.object({
+  workspace: named,
+  admin: named,
+  team: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+});
 const notionProperty = <T extends Validator<string>>(type: T) =>
   v.object({ id: v.string(), name: v.string(), type });
 // As loose as NotionPropertyRef: the backend checks which type each mapping
@@ -349,6 +391,8 @@ export const destinationConfig = v.union(
   clickupConfig,
   trelloConfig,
   asanaConfig,
+  zendeskConfig,
+  intercomConfig,
   notionConfig,
   mondayConfig,
   basecampConfig,
@@ -401,6 +445,7 @@ export const issueFields = {
   // the issue merged into (only on one closed as a duplicate), and what the
   // report says as a vector when its project has an AI key of its own.
   duplicateOf: v.optional(nullable(v.string())),
+  assigneeId: v.optional(nullable(v.string())),
   embedding: v.optional(nullable(v.array(v.float64()))),
   // Optional because issues stored before feature requests have neither; the
   // backend's Convex store reads a missing kind as "bug".
@@ -430,6 +475,8 @@ export const issueFields = {
   // before imports have neither, and read as not imported.
   importSource: v.optional(nullable(v.string())),
   importId: v.optional(nullable(v.string())),
+  receiptEmailSentAt: v.optional(nullable(v.number())),
+  resolutionEmailSentAt: v.optional(nullable(v.number())),
 };
 
 export const featureFields = {

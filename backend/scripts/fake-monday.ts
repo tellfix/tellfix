@@ -4,7 +4,8 @@
 // tokens), the GraphQL API the integration calls (/v2) and its file upload
 // (/v2/file), board and item pages to look at, board webhooks (checked with
 // monday's challenge when made, events signed with a JWT keyed with the
-// app's signing secret), and a way to revoke the app's access. Changing an
+// app's signing secret), and a way to uninstall the app (its tokens and
+// webhooks go). Changing an
 // item's status on its page sends the event monday would, to its board's
 // webhooks.
 //
@@ -122,9 +123,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && p === "/oauth_ms/oauth/token") return token(req, res);
   if (method === "GET" && p === "/apps") return page(res, appsPage());
   if (method === "POST" && p === "/apps/revoke") {
-    // Revoking ends the tokens. The webhooks stay until they are deleted.
+    // Uninstalling the app ends its tokens and takes its webhooks with it.
     access.clear();
     refreshes.clear();
+    hooks.clear();
     return redirect(res, "/apps");
   }
   const boardPage = /^\/boards\/(\d+)$/.exec(p);
@@ -350,11 +352,12 @@ function setStatus(item: Item, column: string, labelId: number | null) {
   }
 }
 
-/** A JWT as monday signs a webhook event's: HS256, keyed with the app's signing secret. */
-function jwt(): string {
+/** A JWT as monday signs a webhook event's: HS256, keyed with the app's
+ *  signing secret, for the address it is sent to. */
+function jwt(aud: string): string {
   const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const now = Math.floor(Date.now() / 1000);
-  const head = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ accountId: Number(ACCOUNT.id), userId: Number(USER.id), aud: "https://localhost", iat: now, exp: now + 300, shortLivedToken: "fake" })}`;
+  const head = `${b64({ alg: "HS256", typ: "JWT" })}.${b64({ accountId: Number(ACCOUNT.id), userId: Number(USER.id), aud, iat: now, exp: now + 300, shortLivedToken: "fake" })}`;
   return `${head}.${createHmac("sha256", SIGNING_SECRET).update(head).digest("base64url")}`;
 }
 
@@ -362,7 +365,7 @@ function jwt(): string {
 async function deliver(hook: Hook, event: unknown) {
   await new Promise((r) => setTimeout(r, 200));
   try {
-    const res = await fetch(hook.url, { method: "POST", headers: { "content-type": "application/json", authorization: jwt() }, body: JSON.stringify(event) });
+    const res = await fetch(hook.url, { method: "POST", headers: { "content-type": "application/json", authorization: jwt(hook.url) }, body: JSON.stringify(event) });
     console.log(`[fake-monday] webhook ${hook.url} answered ${res.status}`);
   } catch (err) {
     console.error(`[fake-monday] webhook ${hook.url} failed:`, err);

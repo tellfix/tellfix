@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueStatus, NotionDestinationConfig } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
+import type { EmailMessage } from "../src/email/types.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
@@ -12,7 +13,17 @@ import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
 import { stored, testDeps } from "./harness.ts";
-import { addMember, authCookie, makeIssue, makeNotionConnection, makeNotionDestination, makeProject, makeUser, settled } from "./helpers.ts";
+import {
+  addMember,
+  authCookie,
+  makeIssue,
+  makeNotionConnection,
+  makeNotionDestination,
+  makeProject,
+  makeUser,
+  REPORT_METADATA,
+  settled,
+} from "./helpers.ts";
 import { NO_DS, NO_TOKEN, NO_WORKSPACE, fakeNotion, propertiesUpdated, sendNotionEvent } from "./notion-fake.ts";
 
 vi.mock("../src/lib/transcription.ts", () => ({
@@ -64,7 +75,7 @@ describe("Notion availability", () => {
     const res = await app.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } });
     const raw = await res.text();
     const body = JSON.parse(raw) as { notion: unknown; connections: unknown[] };
-    expect(body.notion).toEqual({ available: true });
+    expect(body.notion).toEqual({ available: true, webhooks: true });
     expect(body.connections).toMatchObject([{ provider: "notion", externalId: NO_WORKSPACE.id, label: NO_WORKSPACE.name, auth: "oauth" }]);
     expect(raw).not.toContain(NO_TOKEN);
   });
@@ -76,7 +87,7 @@ describe("Notion availability", () => {
       integrations: { ...fromEnv().integrations, notion: undefined },
     } as Parameters<typeof createApp>[0]);
     const state = (await (await bare.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } })).json()) as { notion: unknown };
-    expect(state.notion).toEqual({ available: false });
+    expect(state.notion).toEqual({ available: false, webhooks: false });
     const res = await bare.request("/api/integrations/notion/install", {
       method: "POST",
       headers: { cookie, ...JSON_HEADERS },
@@ -123,6 +134,18 @@ describe("connecting Notion", () => {
       body: { grant_type: "authorization_code", code: "good-code", redirect_uri: CALLBACK },
     });
     expect(JSON.stringify(no.calls[0]?.body)).not.toContain(testEnv.NOTION_CLIENT_SECRET);
+  });
+
+  it("keeps a grant that came with no refresh token, with no expiry, and uses it as it is", async () => {
+    const no = fakeNotion({ noRefreshToken: true });
+    const { project, cookie } = await setup();
+    const res = await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?notion=connected`);
+    const [conn] = await stored.connections(project.teamId);
+    expect(await openStoredTokens<OAuthTokenSet>(KEY, conn!)).toEqual({ accessToken: "no-access-2" });
+    const lists = await app.request(`/api/integrations/connections/${conn!.id}/notion-data-sources`, { headers: { cookie } });
+    expect(lists.status).toBe(200);
+    expect(no.calls.filter((c) => c.path === "/v1/oauth/token")).toHaveLength(1);
   });
 
   it("reconnects a connection that needs it, keeping its destination", async () => {
@@ -529,6 +552,77 @@ describe("Notion to Tellfix", () => {
     expect((await verify(app)).status).toBe(200);
     expect(log).not.toHaveBeenCalled();
     log.mockRestore();
+  });
+
+  it("says the deployment doesn't hear from Notion while no webhook token is set", async () => {
+    const { project, cookie } = await setup();
+    const env = fromEnv();
+    const unset = createApp({
+      ...env,
+      integrations: { ...env.integrations, notion: { ...env.integrations?.notion, webhookToken: undefined } },
+    } as Parameters<typeof createApp>[0]);
+    const state = (await (await unset.request(`/api/integrations?teamId=${project.teamId}`, { headers: { cookie } })).json()) as { notion: unknown };
+    expect(state.notion).toEqual({ available: true, webhooks: false });
+  });
+
+  it("emails the reporter once when a page set to done resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const no = fakeNotion();
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const conn = await makeNotionConnection(me.id);
+    await makeNotionDestination(project.id, conn);
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const page = no.pages.get(delivery!.externalId!)!;
+
+    no.setStatus(page.id, "o-done");
+    expect((await sendNotionEvent(propertiesUpdated(page.id), undefined, withMail)).status).toBe(200);
+    expect(await statusOf(issue.id)).toBe("resolved");
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Moved off done and back in Notion: no second email.
+    no.setStatus(page.id, "o-doing");
+    await sendNotionEvent(propertiesUpdated(page.id), undefined, withMail);
+    expect(await statusOf(issue.id)).toBe("open");
+    no.setStatus(page.id, "o-done");
+    await sendNotionEvent(propertiesUpdated(page.id), undefined, withMail);
+    expect(await statusOf(issue.id)).toBe("resolved");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
+  });
+
+  it("keeps syncing both ways while the destination is paused", async () => {
+    const no = fakeNotion();
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const cookie = await authCookie(me.id);
+    const conn = await makeNotionConnection(me.id);
+    const dest = await makeNotionDestination(project.id, conn);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const page = no.pages.get(delivery!.externalId!)!;
+    expect((await makeNotionDestination(project.id, conn, { enabled: false })).id).toBe(dest.id);
+
+    no.setStatus(page.id, "o-done");
+    await sendNotionEvent(propertiesUpdated(page.id));
+    expect(await statusOf(issue.id)).toBe("resolved");
+    expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
+    await vi.waitFor(() => expect(no.updates().at(-1)?.body).toEqual({ properties: { "st%3A": { status: { id: "o-new" } } } }));
   });
 
   it("resolves the report when its page is set to done, and reopens it when it is moved off", async () => {
