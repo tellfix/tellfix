@@ -80,7 +80,7 @@ export function BillingReturn() {
 
   return (
     <BillingShell email={email} showProjects={phase === "active"}>
-      <main className="grid flex-1 place-items-center px-6">
+      <main id="main-content" tabIndex={-1} className="grid flex-1 place-items-center px-6 focus-ring-none">
         <div className="w-full max-w-md text-center">
           {phase === "waiting" && (
             <div role="status">

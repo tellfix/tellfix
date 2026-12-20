@@ -78,6 +78,7 @@ import {
   type TriageTabKey,
 } from "../lib/triage";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
@@ -117,7 +118,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
 }
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
+  return <h2 className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</h2>;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -597,6 +598,7 @@ function moveCounts(
 
 export function Reports() {
   const { project, projects, setProject } = useProject();
+  usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");

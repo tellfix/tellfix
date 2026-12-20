@@ -20,10 +20,11 @@ import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, wai
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
+  return <h2 className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</h2>;
 }
 
 /** How many asked, as the number a voting board would show. */
@@ -109,6 +110,7 @@ function WaitingRow({
 
 export function Features() {
   const { project } = useProject();
+  usePageTitle(project ? `Features · ${project.name}` : null);
   // Features belong to one project; there is no all-projects board.
   if (!project) return <Navigate to="/projects/all" replace />;
   return <FeaturesBoard key={project.id} projectId={project.id} />;

@@ -29,7 +29,11 @@ export function LegacyIssue() {
   if (target) return <Navigate to={target} replace />;
 
   return (
-    <div className="grid min-h-dvh place-items-center bg-background px-6">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="grid min-h-dvh place-items-center bg-background px-6 focus-ring-none"
+    >
       {error ? (
         <div className="text-center">
           <p className="text-sm text-error">{error}</p>
@@ -40,6 +44,6 @@ export function LegacyIssue() {
       ) : (
         <Loading />
       )}
-    </div>
+    </main>
   );
 }

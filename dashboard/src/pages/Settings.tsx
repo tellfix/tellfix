@@ -22,6 +22,7 @@ import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 
 type SettingsTab = "general" | "install" | "destinations" | "tools";
@@ -193,6 +194,7 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
 
 export function Settings() {
   const { project, projects, setProject, removeProject } = useProject();
+  usePageTitle(project ? `Settings · ${project.name}` : null);
   const { has } = useModules();
   const [searchParams, setSearchParams] = useSearchParams();
   const integrationsOn = has("integrations");

@@ -405,7 +405,7 @@ describe("IssueDetailPane note display", () => {
     expect(note.length).toBe(100);
 
     const host = await mountNote("iss_note_short", { text: note });
-    const heading = host.querySelector("h2");
+    const heading = host.querySelector("h1");
     expect(heading?.textContent).toBe(note);
     expect(heading?.className).not.toContain("line-clamp-2");
     expect(noteFigure(host)).toBeUndefined();
@@ -416,7 +416,7 @@ describe("IssueDetailPane note display", () => {
     expect(note.length).toBeLessThan(140);
 
     const host = await mountNote("iss_note_lines", { text: note });
-    expect(host.querySelector("h2")?.className).toContain("line-clamp-2");
+    expect(host.querySelector("h1")?.className).toContain("line-clamp-2");
     const paragraph = noteFigure(host)?.querySelector("p");
     expect(paragraph?.textContent).toBe(note);
     expect(paragraph?.className).toContain("whitespace-pre-wrap");
@@ -426,7 +426,7 @@ describe("IssueDetailPane note display", () => {
     const note = "A".repeat(160);
 
     const host = await mountNote("iss_note_long", { text: note });
-    expect(host.querySelector("h2")?.className).toContain("line-clamp-2");
+    expect(host.querySelector("h1")?.className).toContain("line-clamp-2");
     expect(noteFigure(host)?.querySelector("p")?.textContent).toBe(note);
   });
 
@@ -435,7 +435,7 @@ describe("IssueDetailPane note display", () => {
       text: undefined,
       metadata: { ...makeIssue("x").metadata, title: `Checkout ${"step ".repeat(60)}` },
     });
-    const heading = host.querySelector("h2");
+    const heading = host.querySelector("h1");
     expect(heading?.textContent).toContain("Checkout step");
     expect(heading?.className).toContain("line-clamp-2");
     expect(noteFigure(host)).toBeUndefined();

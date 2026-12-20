@@ -130,7 +130,11 @@ function ActiveBilling({ subscription }: { subscription: Subscription }) {
   const periodRange = formatPeriodRange(subscription.currentPeriodStart, subscription.currentPeriodEnd);
 
   return (
-    <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12 focus-ring-none"
+    >
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-emphasis">Billing</h1>
         <p className="mt-1 text-sm text-muted">Your plan, current-period ticket usage, and billing portal.</p>
@@ -302,7 +306,7 @@ export function Billing() {
   if (page.load.kind === "failed") {
     return (
       <BillingShell email={email} showProjects={false}>
-        <main className="grid flex-1 place-items-center px-6">
+        <main id="main-content" tabIndex={-1} className="grid flex-1 place-items-center px-6 focus-ring-none">
           <div className="w-full max-w-md text-center">
             <p role="alert" className="text-sm text-error">
               Couldn&rsquo;t check your subscription: {page.load.error}
@@ -319,7 +323,7 @@ export function Billing() {
   if (page.load.kind === "loading") {
     return (
       <BillingShell email={email} showProjects={false}>
-        <main className="grid flex-1 place-items-center px-6">
+        <main id="main-content" tabIndex={-1} className="grid flex-1 place-items-center px-6 focus-ring-none">
           <Loading />
         </main>
       </BillingShell>
@@ -333,7 +337,7 @@ export function Billing() {
   if (autoPlan && !state.hasAccess) {
     return (
       <BillingShell email={email} showProjects={false}>
-        <main className="grid flex-1 place-items-center px-6">
+        <main id="main-content" tabIndex={-1} className="grid flex-1 place-items-center px-6 focus-ring-none">
           <p role="status" className="text-center text-sm text-muted">
             Taking you to checkout for {autoPlan.name}&hellip;
           </p>
@@ -357,7 +361,7 @@ export function Billing() {
   if (state.coveredByTeam) {
     return (
       <BillingShell email={email} showProjects={state.hasAccess}>
-        <main className="grid flex-1 place-items-center px-6">
+        <main id="main-content" tabIndex={-1} className="grid flex-1 place-items-center px-6 focus-ring-none">
           <div className="w-full max-w-md text-center">
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Covered by your team</h1>
             <p className="mt-2 text-sm text-muted">
@@ -376,7 +380,7 @@ export function Billing() {
     const summary = accessSummary(state);
     return (
       <BillingShell email={email} showProjects={state.hasAccess}>
-        <main className="grid flex-1 place-items-center px-6">
+        <main id="main-content" tabIndex={-1} className="grid flex-1 place-items-center px-6 focus-ring-none">
           <div className="w-full max-w-md text-center">
             <h1 className="text-lg font-bold tracking-tight text-emphasis">{summary.heading}</h1>
             <p className="mt-2 text-sm text-muted">{summary.description}</p>
@@ -393,7 +397,7 @@ export function Billing() {
 
   return (
     <BillingShell email={email} showProjects={false}>
-      <main className="flex-1 px-6 py-16">
+      <main id="main-content" tabIndex={-1} className="flex-1 px-6 py-16 focus-ring-none">
         <div className="mx-auto max-w-3xl">
           <div className="text-center">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">
