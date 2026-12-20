@@ -105,4 +105,41 @@ describe("select", () => {
     expect(onValueChange).not.toHaveBeenCalledWith("");
     expect(host.querySelector("button")?.textContent).toBe("Web Shop\\Checkout");
   });
+
+  it("forwards id, aria-labelledby, aria-describedby, and aria-invalid to the combobox trigger", () => {
+    const onValueChange = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    act(() =>
+      root.render(
+        createElement(
+          "div",
+          null,
+          createElement("label", { id: "sort-label", htmlFor: "sort-select" }, "Sort order"),
+          createElement(Select, {
+            id: "sort-select",
+            value: "newest",
+            options: SORTS,
+            onValueChange,
+            "aria-labelledby": "sort-label",
+            "aria-describedby": "sort-error",
+            "aria-invalid": true,
+          }),
+          createElement("p", { id: "sort-error", role: "alert" }, "Pick a valid sort"),
+        ),
+      ),
+    );
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[role="combobox"]');
+    expect(trigger).not.toBeNull();
+    expect(trigger?.id).toBe("sort-select");
+    expect(trigger?.getAttribute("aria-labelledby")).toBe("sort-label");
+    expect(trigger?.getAttribute("aria-describedby")).toBe("sort-error");
+    expect(trigger?.getAttribute("aria-invalid")).toBe("true");
+
+    const label = host.querySelector<HTMLLabelElement>('label[for="sort-select"]');
+    expect(label?.control).toBe(trigger);
+  });
 });

@@ -19,6 +19,7 @@ const decode = (value: string) => (value === NONE ? "" : value);
  * that isn't one of the options shows `placeholder`.
  */
 export function Select({
+  id,
   value,
   onValueChange,
   options,
@@ -26,8 +27,12 @@ export function Select({
   disabled,
   className,
   "aria-label": ariaLabel,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-describedby": ariaDescribedBy,
+  "aria-invalid": ariaInvalid,
   align = "start",
 }: {
+  id?: string;
   value: string;
   onValueChange: (value: string) => void;
   options: readonly SelectOption[];
@@ -35,6 +40,9 @@ export function Select({
   disabled?: boolean;
   className?: string;
   "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-describedby"?: string;
+  "aria-invalid"?: boolean | "true" | "false";
   align?: "start" | "end";
 }) {
   const chosen = options.some((o) => o.value === value);
@@ -51,10 +59,14 @@ export function Select({
       disabled={disabled}
     >
       <SelectPrimitive.Trigger
+        id={id}
         aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        aria-describedby={ariaDescribedBy}
+        aria-invalid={ariaInvalid}
         className={cn(
           "flex items-center justify-between gap-2 text-left data-[placeholder]:text-muted [&>span]:truncate",
-          "disabled:cursor-not-allowed",
+          "aria-invalid:border-error disabled:cursor-not-allowed",
           className,
         )}
       >
