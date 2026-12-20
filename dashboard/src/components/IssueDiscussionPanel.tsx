@@ -42,7 +42,7 @@ function activeMentionQuery(text: string): string | null {
 /**
  * Lower right-rail tabbed panel for IssueDetailPane:
  * - Discussion tab: 1-level threaded comments, @mention autocomplete, resolve/reopen, edit/delete.
- * - Activity tab: system triage events only (status, priority, assignee, tags, close_reason, duplicate_of).
+ * - Activity tab: triage events and internal comments in chronological order.
  */
 export function IssueDiscussionPanel({
   issue,
@@ -65,6 +65,8 @@ export function IssueDiscussionPanel({
   onCommentsChange: (next: IssueComment[]) => void;
 }) {
   const [manualTab, setManualTab] = useState<"discussion" | "activity" | null>(null);
+  const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
+  const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
   const [draft, setDraft] = useState("");
   const [mentionedIds, setMentionedIds] = useState<string[]>([]);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -90,6 +92,12 @@ export function IssueDiscussionPanel({
 
   const unresolvedCount = useMemo(() => threads.filter((t) => !t.root.resolvedAt).length, [threads]);
 
+  const timeline = useMemo(() => {
+    const entries: (IssueEvent | IssueComment)[] = [...events];
+    if (collaborationOn) entries.push(...comments);
+    return entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+  }, [events, comments, collaborationOn]);
+
   const mentionQuery = activeMentionQuery(draft);
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
@@ -109,6 +117,8 @@ export function IssueDiscussionPanel({
     e.preventDefault();
     const body = draft.trim();
     if (!body || busy) return;
+    // The first comment changes the default tab. Keep the tab we posted from.
+    setManualTab(effectiveTab);
     setBusy(true);
     setError(null);
     try {
@@ -191,9 +201,6 @@ export function IssueDiscussionPanel({
     }
   }
 
-  const defaultTab = collaborationOn && comments.length > 0 ? "discussion" : "activity";
-  const effectiveTab = collaborationOn ? (manualTab ?? defaultTab) : "activity";
-
   return (
     <section aria-label="Discussion and activity" className="mb-6">
       <div role="tablist" className="mb-3 flex items-center gap-1">
@@ -225,7 +232,7 @@ export function IssueDiscussionPanel({
               : "border-transparent text-muted hover:text-emphasis",
           )}
         >
-          Activity <span className="text-xs tabular-nums">{events.length + 1}</span>
+          Activity <span className="text-xs tabular-nums">{timeline.length + 1}</span>
         </button>
         {collaborationOn && effectiveTab === "discussion" && unresolvedCount > 0 && (
           <span className="ml-auto text-xs text-muted tabular-nums">{unresolvedCount} open</span>
@@ -234,8 +241,6 @@ export function IssueDiscussionPanel({
 
       {effectiveTab === "discussion" ? (
         <div className="space-y-3">
-          {error && <p className="text-xs text-error">{error}</p>}
-
           {threads.length === 0 ? (
             <div className="rounded-xl bg-elevated px-4 py-5 text-center">
               <MessageSquare className="mx-auto mb-1.5 size-4 text-muted" aria-hidden />
@@ -439,7 +444,45 @@ export function IssueDiscussionPanel({
               })}
             </div>
           )}
+        </div>
+      ) : (
+        <ol aria-label="Report activity" className="space-y-2 px-1 text-xs">
+          <li className="flex items-baseline justify-between gap-3">
+            <span className="text-default">Reported</span>
+            <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
+          </li>
+          {timeline.map((entry) =>
+            "kind" in entry ? (
+              <li key={`event-${entry.id}`} className="flex items-baseline justify-between gap-3">
+                <span className="text-default">{describeEvent(entry)}</span>
+                <time dateTime={entry.createdAt} className="shrink-0 text-xs text-muted">
+                  {timeAgo(entry.createdAt)}
+                </time>
+              </li>
+            ) : (
+              <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
+                <div className="flex items-baseline justify-between gap-3 text-muted">
+                  <span className="wrap-anywhere">
+                    Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
+                  </span>
+                  <time dateTime={entry.createdAt} className="shrink-0">
+                    {timeAgo(entry.createdAt)}
+                  </time>
+                </div>
+                <CommentBody body={entry.body} />
+              </li>
+            ),
+          )}
+        </ol>
+      )}
 
+      {collaborationOn && (
+        <div className="mt-3 space-y-2">
+          {error && (
+            <p role="alert" className="text-xs text-error">
+              {error}
+            </p>
+          )}
           <form onSubmit={(e) => void postRootComment(e)} className="rounded-xl bg-elevated p-3 space-y-2">
             <textarea
               value={draft}
@@ -477,26 +520,13 @@ export function IssueDiscussionPanel({
               </ul>
             )}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs text-muted">Cmd/Ctrl + Enter to post</span>
+              <span className="text-xs text-muted">Internal only · Cmd/Ctrl + Enter to post</span>
               <Button type="submit" size="sm" disabled={busy || !draft.trim()}>
                 Post
               </Button>
             </div>
           </form>
         </div>
-      ) : (
-        <ol className="space-y-2 px-1 text-xs">
-          <li className="flex items-baseline justify-between gap-3">
-            <span className="text-default">Reported</span>
-            <span className="shrink-0 text-xs text-muted">{timeAgo(issue.createdAt)}</span>
-          </li>
-          {events.map((e) => (
-            <li key={e.id} className="flex items-baseline justify-between gap-3">
-              <span className="text-default">{describeEvent(e)}</span>
-              <span className="shrink-0 text-xs text-muted">{timeAgo(e.createdAt)}</span>
-            </li>
-          ))}
-        </ol>
       )}
     </section>
   );

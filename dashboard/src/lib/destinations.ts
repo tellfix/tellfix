@@ -1,4 +1,9 @@
-import type { IntegrationConnection, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
+import type {
+  IntegrationConnection,
+  IntegrationProvider,
+  IntegrationsState,
+  ProjectDestination,
+} from "@tellfix/shared";
 
 export const DESTINATION_PROVIDERS: ReadonlyArray<{ provider: IntegrationProvider; name: string }> = [
   { provider: "github", name: "GitHub" },
@@ -55,6 +60,64 @@ export function withoutOauthParams(params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params);
   for (const provider of OAUTH_PROVIDERS) next.delete(provider);
   return next;
+}
+
+/** Whether a provider is configured and available on this deployment. */
+export function isProviderAvailable(provider: IntegrationProvider, state: IntegrationsState): boolean {
+  switch (provider) {
+    case "github":
+      return state.github.available;
+    case "azure-devops":
+      return state.azureDevops.available;
+    case "gitlab":
+      return state.gitlab?.available ?? false;
+    case "jira":
+      return state.jira?.available ?? false;
+    case "linear":
+      return state.linear?.available ?? false;
+    case "shortcut":
+      return state.shortcut?.available ?? false;
+    case "clickup":
+      return state.clickup?.available ?? false;
+    case "trello":
+      return state.trello?.available ?? false;
+    case "asana":
+      return state.asana?.available ?? false;
+    case "zendesk":
+      return state.zendesk?.available ?? false;
+    case "intercom":
+      return state.intercom?.available ?? false;
+    case "notion":
+      return state.notion?.available ?? false;
+    case "monday":
+      return state.monday?.available ?? false;
+    case "basecamp":
+      return state.basecamp?.available ?? false;
+    case "wrike":
+      return state.wrike?.available ?? false;
+    case "teamwork":
+      return state.teamwork?.available ?? false;
+    case "slack":
+      return state.slack?.available ?? false;
+    case "teams":
+      return state.teams?.available ?? false;
+    case "discord":
+      return state.discord?.available ?? false;
+    case "webhook":
+      return state.webhook?.available ?? false;
+  }
+}
+
+/** Quiet footer copy listing how many providers are unavailable on this deployment. */
+export function unavailableProvidersNotice(count: number, hasOther: boolean): string {
+  const noun = hasOther
+    ? count === 1
+      ? "other provider is"
+      : "other providers are"
+    : count === 1
+      ? "provider is"
+      : "providers are";
+  return `${count} ${noun} not set up on this deployment.`;
 }
 
 export type DestinationSummaryStatus = "Sending" | "Paused" | "Not configured";

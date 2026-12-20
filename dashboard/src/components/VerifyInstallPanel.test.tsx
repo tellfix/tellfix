@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@tellfix/shared";
+import type { Issue, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { VerifyInstallPanel } from "./VerifyInstallPanel";
@@ -52,7 +52,7 @@ async function renderPanel(project: Project, onProjectChange = vi.fn()) {
   await act(async () => {
     await Promise.resolve();
   });
-  return { host, onProjectChange };
+  return { host, root, onProjectChange };
 }
 
 const recent = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
@@ -139,5 +139,79 @@ describe("VerifyInstallPanel", () => {
     expect(host.textContent).toContain("Origin not allowed: http://localhost:3000");
     const addBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Add origin");
     expect(addBtn).toBeUndefined();
+  });
+
+  it("creates a sample without verifying the install and clears success on a failed retry", async () => {
+    const project = makeProject();
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    const sampleIssue: Issue = {
+      id: "iss-sample-1",
+      projectId: project.id,
+      kind: "bug",
+      status: "new",
+      priority: "none",
+      text: "Sample report: Apply promo code button throws a console error on the checkout page.",
+      metadata: {
+        url: "https://prod.acmestore.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "Chrome",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+      createdAt: "2026-07-01T00:00:00.000Z",
+    };
+    const sampleSpy = vi.spyOn(api, "createSampleReport").mockResolvedValue(sampleIssue);
+
+    const { host } = await renderPanel(project);
+    const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Create sample report"));
+    expect(sendBtn).toBeDefined();
+
+    await act(async () => {
+      sendBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(sampleSpy).toHaveBeenCalledWith("p1");
+    expect(host.textContent).toContain("Sample report created.");
+    const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("View sample report"));
+    expect(link?.getAttribute("href")).toBe("/projects/p1/issues/iss-sample-1");
+    expect(host.textContent).toContain("Waiting for the widget to load");
+    expect(host.textContent).not.toContain("Verified");
+    sampleSpy.mockRejectedValueOnce(new Error("Could not create sample"));
+    await act(async () => sendBtn?.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not create sample");
+    expect(host.textContent).not.toContain("Sample report created.");
+    expect(host.querySelector('a[href*="/issues/"]')).toBeNull();
+  });
+
+  it("ignores a sample that arrives after switching projects", async () => {
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    let finish!: (issue: Issue) => void;
+    const pending = new Promise<Issue>((resolve) => {
+      finish = resolve;
+    });
+    const create = vi.spyOn(api, "createSampleReport").mockReturnValueOnce(pending);
+    const { host, root } = await renderPanel(makeProject());
+    const sampleButton = () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "Create sample report");
+    act(() => sampleButton()?.click());
+    expect(create).toHaveBeenCalledWith("p1");
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <VerifyInstallPanel project={makeProject({ id: "p2" })} pollIntervalMs={0} />
+        </MemoryRouter>,
+      );
+    });
+    expect(sampleButton()?.disabled).toBe(false);
+    await act(async () => {
+      finish({ id: "old-sample", projectId: "p1" } as Issue);
+      await pending;
+    });
+    expect(host.querySelector('a[href*="/issues/"]')).toBeNull();
+    expect(host.textContent).not.toContain("Sample report created.");
   });
 });

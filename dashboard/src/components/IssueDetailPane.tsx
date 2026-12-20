@@ -11,6 +11,8 @@ import {
   Inbox,
   Lightbulb,
   RotateCcw,
+  Sparkles,
+  Trash2,
   ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,7 +35,9 @@ import "@tellfix/replay/styles.css";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
+import { useFlash } from "../lib/flash";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
@@ -51,9 +55,11 @@ import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { CopyButton } from "./CopyButton";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { Eyebrow } from "./Eyebrow";
@@ -70,6 +76,7 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
@@ -82,7 +89,7 @@ function Figure({ label, aside, children }: { label: string; aside?: string; chi
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow>{label}</Eyebrow>
+        <Eyebrow as="h2">{label}</Eyebrow>
         {aside && <span className="text-xs text-muted">{aside}</span>}
       </div>
       {children}
@@ -180,7 +187,11 @@ function TriageBar({
           <RotateCcw /> Reopen
         </Button>
       )}
-      {error && <span className="text-xs text-error">{error}</span>}
+      {error && (
+        <StatusBanner as="span" className="text-xs">
+          {error}
+        </StatusBanner>
+      )}
     </div>
   );
 }
@@ -261,11 +272,15 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
   const [triage, setTriage] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   // Unticking "Notify reporter" holds for this report only: the pane stays
   // mounted as Resolve moves on, and the next report starts ticked again.
   const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
+  const [copiedForAi, flashCopiedForAi] = useFlash(1500);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -284,7 +299,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, []);
 
   const { has } = useModules();
-  const { projects } = useProject();
+  const { project, projects } = useProject();
+  usePageTitle(issue ? (project ? `${issueTitle(issue)} · ${project.name}` : issueTitle(issue)) : null);
   const triageOn = has("triage");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
@@ -710,6 +726,39 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
     });
   }, [issue, triage.busy, changeTriage]);
 
+  /** Permanently deletes this report and all attached media, then advances
+   *  the queue or returns to the report list. */
+  const deleteCurrent = useCallback(async () => {
+    if (!issue || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    const id = issue.id;
+    const isFeature = issue.kind === "feature";
+    try {
+      await api.deleteIssue(id);
+    } catch (e) {
+      if (!isAuthRedirect(e)) setDeleteError((e as Error).message);
+      setDeleting(false);
+      return;
+    }
+    forgetIssue(id);
+    forgetIssueLists();
+    // The deletion still invalidates caches if the user has already left.
+    if (!mounted.current) return;
+    setConfirmDelete(false);
+    setDeleting(false);
+    toast("Report deleted");
+    leaving.current = true;
+    const onward = queue && at ? afterTriage(queue, id, false) : null;
+    if (onward) {
+      navigate(issuePath(onward.item), { state: { queue: onward.queue } });
+    } else if (queue) {
+      navigate(queue.back, { state: { tab: queue.tab } });
+    } else {
+      navigate(`/projects/${projectId}${isFeature ? "/features" : ""}`);
+    }
+  }, [issue, deleting, queue, at, navigate, projectId]);
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (notForShortcuts(e) || leaving.current) return;
@@ -898,9 +947,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h2 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
           {issueTitle(issue)}
-        </h2>
+        </h1>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           {issue.kind === "feature" && (
             <span className="flex items-center gap-1 text-emphasis">
@@ -912,24 +961,73 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {(triageOn || has("shares")) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            {triageOn ? (
-              <TriageBar
-                issue={issue}
-                busy={triage.busy}
-                error={triage.error}
-                notifyReporter={notifyReporter}
-                onNotifyReporterChange={setNotifyReporter}
-                onChange={(patch) => void changeTriage(patch)}
-                onQuick={quickTriage}
-              />
-            ) : (
-              <div />
-            )}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {triageOn ? (
+            <TriageBar
+              issue={issue}
+              busy={triage.busy}
+              error={triage.error}
+              notifyReporter={notifyReporter}
+              onNotifyReporterChange={setNotifyReporter}
+              onChange={(patch) => void changeTriage(patch)}
+              onQuick={quickTriage}
+            />
+          ) : (
+            <div />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () => {
+                let url = has("shares") ? cachedShareUrl(issue.id) : null;
+                if (url) {
+                  try {
+                    const { share } = await api.getIssueShare(issue.id);
+                    url = rememberShare(issue.id, share);
+                  } catch {
+                    toast.error("Couldn't check the guest link. Try again.");
+                    return;
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(formatAiHandoff(issue, url));
+                  flashCopiedForAi();
+                } catch {
+                  toast.error("Couldn't copy to the clipboard");
+                }
+              }}
+            >
+              {copiedForAi ? (
+                <>
+                  <Check className="size-3.5" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-3.5" />
+                  Copy for AI
+                </>
+              )}
+            </Button>
             {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
+            {triageOn && teamAdmin && (
+              <button
+                type="button"
+                disabled={triage.busy || deleting}
+                onClick={() => {
+                  setDeleteError(null);
+                  setConfirmDelete(true);
+                }}
+                aria-label="Delete report"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+                Delete
+              </button>
+            )}
           </div>
-        )}
+        </div>
         {issue.duplicateOf && (
           <div
             className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-elevated px-3.5 py-2.5"
@@ -1088,7 +1186,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             members={members}
             currentUserId={currentUserId}
             teamAdmin={teamAdmin}
-            collaborationOn={collaborationOn}
+            collaborationOn={triageOn && collaborationOn}
             onCommentsChange={(next) => {
               setComments(next);
               const unresolved = next.filter((c) => !c.parentCommentId && !c.resolvedAt).length;
@@ -1102,7 +1200,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           {transcript && (
             <div className="mb-6">
               <div className="flex items-center justify-between px-1 pb-2">
-                <Eyebrow>{transcript.label}</Eyebrow>
+                <Eyebrow as="h2">{transcript.label}</Eyebrow>
                 {transcript.text && <CopyButton text={transcript.text} />}
               </div>
               {transcript.text ? (
@@ -1119,7 +1217,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <IssueSentry issue={issue} />
 
-          <Eyebrow className="block px-1 pb-1">Environment</Eyebrow>
+          <Eyebrow as="h2" className="block px-1 pb-1">
+            Environment
+          </Eyebrow>
           {issue.imported && (
             <Meta
               label="Imported from"
@@ -1142,6 +1242,18 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
       </div>
 
       {zoomUrl && <Lightbox src={zoomUrl} onClose={() => setZoomUrl(null)} />}
+      <ConfirmDeleteDialog
+        open={confirmDelete}
+        title="Delete this report?"
+        description="This permanently removes the report, its comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => {
+          setConfirmDelete(false);
+          setDeleteError(null);
+        }}
+        onConfirm={() => void deleteCurrent()}
+      />
     </article>
   );
 }

@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
 import type { IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { cn } from "../lib/utils";
 import { AssigneeMenu, BulkTagMenu, PriorityMenu, StatusMenu } from "./TriageControls";
+import { StatusBanner } from "./ui/status-banner";
 
 /**
  * Shown while rows are ticked: one change for all of them.
@@ -22,6 +24,7 @@ export function BulkBar({
   members,
   tags,
   onApply,
+  onDelete,
   onSelectAll,
   onClear,
   returnFocus,
@@ -35,6 +38,8 @@ export function BulkBar({
   members?: readonly TeamMember[];
   tags?: readonly ProjectTag[];
   onApply: (patch: IssueTriagePatch) => void;
+  /** Permanent bulk deletion for team admins and owners. */
+  onDelete?: () => void;
   onSelectAll?: () => void;
   onClear: () => void;
   /** Where focus goes if it was on the bar when the bar closed. */
@@ -93,19 +98,31 @@ export function BulkBar({
           <StatusMenu label="Set status" onChange={onApply} disabled={busy || !open} shortcut="s" />
           <PriorityMenu label="Set priority" onChange={onApply} disabled={busy || !open} shortcut="p" />
           {members && members.length > 0 && (
-            <AssigneeMenu label="Assign" members={members} onChange={onApply} disabled={busy || !open} />
+            <AssigneeMenu label="Assign" members={members} onChange={onApply} disabled={busy || !open} shortcut="u" />
           )}
           {tags && tags.length > 0 && (
             <BulkTagMenu label="Tags" tags={tags} onChange={onApply} disabled={busy || !open} />
           )}
+          {onDelete && (
+            <button
+              type="button"
+              onClick={onDelete}
+              disabled={busy || !open}
+              className="flex h-7 items-center gap-1.5 rounded-md border border-error bg-error px-2 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+            >
+              <Trash2 aria-hidden className="size-3.5 shrink-0" />
+              Delete
+            </button>
+          )}
         </div>
         {error && (
-          <span
+          <StatusBanner
+            as="span"
             title={error}
-            className="order-4 min-w-0 basis-full text-xs text-error wrap-anywhere sm:order-3 sm:basis-auto sm:truncate"
+            className="order-4 min-w-0 basis-full text-xs wrap-anywhere sm:order-3 sm:basis-auto sm:truncate"
           >
             {error}
-          </span>
+          </StatusBanner>
         )}
         <button
           type="button"

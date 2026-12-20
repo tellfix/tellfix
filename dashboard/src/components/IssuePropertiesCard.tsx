@@ -123,6 +123,7 @@ export function IssuePropertiesCard({
             members={members}
             onChange={onTriage}
             disabled={busy}
+            shortcut="u"
             label={issue.assignee ? (issue.assignee.name ?? issue.assignee.email) : "Unassigned"}
           />
         </Row>

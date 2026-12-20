@@ -13,11 +13,13 @@ import {
   Tag,
   User,
   Video,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
   Issue,
   IssueCounts,
+  IssueListItem,
   IssuePriority,
   IssueStatus,
   IssueTriagePatch,
@@ -26,6 +28,7 @@ import type {
 } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
+import { ConfirmDeleteDialog } from "../components/ConfirmDeleteDialog";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
 import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
@@ -40,16 +43,18 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
+import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-group";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
 import { api, isAuthRedirect, type IssuePage } from "../lib/api";
-import { consumeIssuesPage } from "../lib/boot-cache";
+import { consumeIssuesPage, forgetIssueLists } from "../lib/boot-cache";
 import { providerList } from "../lib/integrations";
 import {
   failedDeliveries,
   type IndexedIssue,
   indexIssue,
+  issueErrorCount,
   issueTitle,
   matchesIssue,
   matchesSearch,
@@ -77,7 +82,9 @@ import {
   TRIAGE_TABS,
   type TriageTabKey,
 } from "../lib/triage";
+import { canAdmin } from "../lib/team";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
@@ -117,7 +124,7 @@ function Chip({ error, children }: { error?: boolean; children: React.ReactNode 
 }
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
+  return <h2 className="mb-2 mt-6 px-0.5 text-xs text-muted first:mt-0">{children}</h2>;
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -135,7 +142,7 @@ interface ReportsResult {
   tab: TriageTabKey;
   q: string;
   pages: Readonly<Record<string, ProjectPage>>;
-  issues: Issue[];
+  issues: IssueListItem[];
   issueIndex: Map<string, IndexedIssue>;
   loadingMore: boolean;
   /** Why the last Load more failed: said beside it, the list stays. */
@@ -151,9 +158,9 @@ function isAbortError(err: unknown): boolean {
 /** Update the issue index incrementally: reuse entries for unchanged Issue
  *  references and run `indexIssue` only on newly arrived or updated rows. */
 function updateIssueIndex(
-  prevIssues: readonly Issue[] | undefined,
+  prevIssues: readonly IssueListItem[] | undefined,
   prevIndex: ReadonlyMap<string, IndexedIssue> | undefined,
-  nextIssues: readonly Issue[],
+  nextIssues: readonly IssueListItem[],
 ): Map<string, IndexedIssue> {
   const prevById = prevIssues && prevIndex ? new Map(prevIssues.map((i) => [i.id, i])) : null;
   const next = new Map<string, IndexedIssue>();
@@ -178,15 +185,15 @@ function withPages(
 
 /** What a list holds: its tab's statuses, of the reports read at all (only
  *  bugs when Features has the requests). */
-function listHolds(tab: TriageTabKey, featuresOn: boolean): (issue: Issue) => boolean {
+function listHolds(tab: TriageTabKey, featuresOn: boolean): (issue: IssueListItem) => boolean {
   const { match } = TRIAGE_TABS.find((t) => t.key === tab) ?? TRIAGE_TABS[0];
   return (issue) => match(issue) && (!featuresOn || issue.kind === "bug");
 }
 
-function splitByToday(issues: readonly Issue[]): { today: Issue[]; earlier: Issue[] } {
+function splitByToday(issues: readonly IssueListItem[]): { today: IssueListItem[]; earlier: IssueListItem[] } {
   const now = new Date();
-  const today: Issue[] = [];
-  const earlier: Issue[] = [];
+  const today: IssueListItem[] = [];
+  const earlier: IssueListItem[] = [];
   for (const issue of issues) {
     if (isToday(issue.createdAt, now)) today.push(issue);
     else earlier.push(issue);
@@ -204,7 +211,7 @@ const ReportRow = memo(function ReportRow({
   queue,
   onOpen,
 }: {
-  issue: Issue;
+  issue: IssueListItem;
   title: string;
   path: string;
   reporter: string;
@@ -216,7 +223,7 @@ const ReportRow = memo(function ReportRow({
   onOpen: (id: string) => void;
 }) {
   const to = `/projects/${issue.projectId}/issues/${issue.id}`;
-  const errorCount = issue.metadata.consoleErrors.length;
+  const errorCount = issueErrorCount(issue);
   const failedProviders = [...new Set(failedDeliveries(issue).map((d) => d.provider))];
   // The project pins the domain, so the meta line shows only the path (or an
   // app's screen) - and not even that when issueTitle already fell back to it.
@@ -270,14 +277,14 @@ const ReportRow = memo(function ReportRow({
         {triage && (
           <Tip label={statusLabel(issue.status)}>
             <span className="flex">
-              <StatusDot status={issue.status} />
+              <StatusDot status={issue.status} srLabel />
             </span>
           </Tip>
         )}
         {triage && issue.priority !== "none" && (
           <Tip label={`${priorityLabel(issue.priority)} priority`}>
             <span className="flex">
-              <PriorityIcon priority={issue.priority} />
+              <PriorityIcon priority={issue.priority} srLabel />
             </span>
           </Tip>
         )}
@@ -393,7 +400,7 @@ const ReportListItem = memo(function ReportListItem({
   queue,
   onOpen,
 }: {
-  issue: Issue;
+  issue: IssueListItem;
   title: string;
   path: string;
   reporter: string;
@@ -475,7 +482,7 @@ function ReportList({
   queue,
   onOpen,
 }: {
-  issues: Issue[];
+  issues: IssueListItem[];
   issueIndex: ReadonlyMap<string, IndexedIssue>;
   queue: Queue;
   onOpen: (id: string) => void;
@@ -530,7 +537,10 @@ const QUERY_WRITE_MS = 300;
  * and reaches `?q=` once typing rests (Safari throttles replaceState). A `?q=`
  * that changes from elsewhere - Back, a link - replaces the text.
  */
-function useSearchText(urlQuery: string, write: (q: string) => void): [string, (q: string) => void, () => void] {
+function useSearchText(
+  urlQuery: string,
+  write: (q: string) => void,
+): [string, (q: string) => void, () => void, (syncUrl?: boolean) => void] {
   const [text, setText] = useState(urlQuery);
   const written = useRef(urlQuery);
   const pending = useRef<string | null>(null);
@@ -560,7 +570,18 @@ function useSearchText(urlQuery: string, write: (q: string) => void): [string, (
     },
     [flush],
   );
-  return [text, change, flush];
+  const clear = useCallback(
+    (syncUrl = true) => {
+      clearTimeout(timer.current);
+      pending.current = null;
+      setText("");
+      const prev = written.current;
+      written.current = "";
+      if (syncUrl && prev !== "") write("");
+    },
+    [write],
+  );
+  return [text, change, flush, clear];
 }
 
 /**
@@ -595,8 +616,47 @@ function moveCounts(
   return next;
 }
 
+/** The counts with each deleted report removed from its status bucket. */
+function removeCounts(
+  byProject: Readonly<Record<string, StatusCounts>>,
+  removed: Iterable<{ projectId: string; status: IssueStatus }>,
+): Record<string, StatusCounts> {
+  const next = { ...byProject };
+  for (const { projectId, status } of removed) {
+    const counts = next[projectId];
+    if (!counts) continue;
+    next[projectId] = { ...counts, [status]: Math.max(0, counts[status] - 1) };
+  }
+  return next;
+}
+
+/** Drops deleted issue ids from every project's loaded pages. */
+function removeFromPages(
+  pages: Readonly<Record<string, ProjectPage>>,
+  deletedIds: ReadonlySet<string>,
+): Readonly<Record<string, ProjectPage>> {
+  let touched = false;
+  const next: Record<string, ProjectPage> = {};
+  for (const [projectId, page] of Object.entries(pages)) {
+    const kept = page.issues.filter((issue) => !deletedIds.has(issue.id));
+    const dropped = page.issues.length - kept.length;
+    if (dropped === 0) {
+      next[projectId] = page;
+      continue;
+    }
+    touched = true;
+    next[projectId] = {
+      ...page,
+      issues: kept,
+      total: page.total === null ? null : Math.max(0, page.total - dropped),
+    };
+  }
+  return touched ? next : pages;
+}
+
 export function Reports() {
   const { project, projects, setProject } = useProject();
+  usePageTitle(project ? `Reports · ${project.name}` : "All reports");
   const { has } = useModules();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
@@ -623,7 +683,8 @@ export function Reports() {
   // Sets keyed on their raw text, so a change to ?q= doesn't refilter by project and priority
   const rawHide = searchParams.get("hide");
   const rawPriority = searchParams.get("priority");
-  const hiddenProjects = useMemo(() => parseHide(rawHide), [rawHide]);
+  const projectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
+  const hiddenProjects = useMemo(() => parseHide(rawHide, projectIds), [rawHide, projectIds]);
   const urlPriorities = useMemo(() => parsePriorities(rawPriority), [rawPriority]);
   const activePriorities = triageOn ? urlPriorities : EMPTY_PRIORITIES;
   const location = useLocation();
@@ -637,6 +698,8 @@ export function Reports() {
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
   // keyed by scope too: another project doesn't inherit this one's error
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
   const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
   // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
   // loading rather than stale data
@@ -678,7 +741,7 @@ export function Reports() {
   const setTab = useCallback((next: TriageTabKey) => updateParams({ tab: next }), [updateParams]);
   const setSort = useCallback((next: "newest" | "priority") => updateParams({ sort: next }), [updateParams]);
   const writeQuery = useCallback((next: string) => updateParams({ q: next }), [updateParams]);
-  const [query, setQuery, flushQuery] = useSearchText(params.q, writeQuery);
+  const [query, setQuery, flushQuery, clearSearchText] = useSearchText(params.q, writeQuery);
   const togglePriority = useCallback(
     (priority: IssuePriority, checked: boolean) => {
       editParams((prev) => {
@@ -694,14 +757,26 @@ export function Reports() {
   const toggleHiddenProject = useCallback(
     (projectId: string, visible: boolean) => {
       editParams((prev) => {
-        const next = new Set(parseReportsParams(prev).hide);
+        const next = new Set(parseHide(prev.get("hide"), projectIds));
         if (visible) next.delete(projectId);
         else next.add(projectId);
         return updateReportsParams(prev, { hide: next });
       });
     },
-    [editParams],
+    [editParams, projectIds],
   );
+  const resetFilters = useCallback(() => {
+    clearSearchText(false);
+    setDebouncedQuery("");
+    setCollabFilter(null);
+    updateParams({
+      filter: "all",
+      priorities: EMPTY_PRIORITIES,
+      sort: "newest",
+      q: "",
+      hide: EMPTY_SET,
+    });
+  }, [clearSearchText, updateParams]);
   const prevUrlQuery = useRef(params.q);
   useEffect(() => {
     if (params.q === prevUrlQuery.current) return;
@@ -715,6 +790,11 @@ export function Reports() {
   const search = useRef<HTMLInputElement>(null);
   const toSearch = useCallback(() => search.current?.focus(), []);
   useShortcut("/", toSearch);
+  const clearSearch = useCallback(() => {
+    clearSearchText(true);
+    setDebouncedQuery("");
+    search.current?.focus();
+  }, [clearSearchText]);
   const firstTick = useCallback(() => lists.current?.querySelector<HTMLInputElement>('input[type="checkbox"]'), []);
 
   useEffect(() => {
@@ -1175,7 +1255,7 @@ export function Reports() {
   const visibleIds = useMemo(() => visible?.map((i) => i.id) ?? [], [visible]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
-      return { today: [] as Issue[], earlier: [] as Issue[] };
+      return { today: [] as IssueListItem[], earlier: [] as IssueListItem[] };
     }
     return splitByToday(visible);
   }, [visible, sort]);
@@ -1405,6 +1485,7 @@ export function Reports() {
   // All view with nothing anywhere: no snippet (it's per-project).
   const isAllProjectsEmpty =
     !project &&
+    !tabCounts?.all &&
     !query.trim() &&
     !debouncedQuery &&
     hiddenProjects.size === 0 &&
@@ -1428,6 +1509,7 @@ export function Reports() {
   const singleProjectCount = project ? projectReportCount(project) : undefined;
   const isProjectEmpty =
     Boolean(project) &&
+    !tabCounts?.all &&
     !query.trim() &&
     !debouncedQuery &&
     issues !== null &&
@@ -1435,6 +1517,30 @@ export function Reports() {
     (singleProjectCount === 0 || (singleProjectCount === undefined && activeTab === "all"));
 
   if (isProjectEmpty && project) {
+    const handleSampleCreated = (created: Issue) => {
+      setCounts((prev) => {
+        const byStatus = prev?.byProject[project.id];
+        if (!prev || !byStatus) return prev;
+        const status = created.status;
+        return {
+          ...prev,
+          byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
+        };
+      });
+      setResult((prev) => {
+        if (!prev || prev.scope !== scope) return prev;
+        const existing = prev.pages[project.id];
+        const page: ProjectPage = existing
+          ? {
+              ...existing,
+              issues: [created, ...existing.issues],
+              total: existing.total === null ? null : existing.total + 1,
+            }
+          : firstPage({ issues: [created], next: null, total: 1 });
+        return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
+      });
+    };
+
     return (
       <div className="min-h-0 flex-1 lg:overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
@@ -1447,36 +1553,31 @@ export function Reports() {
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
             <div className="flex flex-col gap-6 lg:col-span-7">
-              <InstallSnippet projectKey={project.key} projectId={project.id} />
-              <VerifyInstallPanel project={project} onProjectChange={setProject} showSettingsLink />
+              <InstallSnippet
+                projectKey={project.key}
+                projectId={project.id}
+                allowedOrigins={project.allowedOrigins}
+                manageDomainsAction={
+                  <Link
+                    to={`/projects/${project.id}/settings?tab=general`}
+                    className="shrink-0 font-bold text-emphasis underline underline-offset-4"
+                  >
+                    Manage domains
+                  </Link>
+                }
+              />
+              <VerifyInstallPanel
+                project={project}
+                onProjectChange={setProject}
+                showSampleAction={false}
+                showSettingsLink
+              />
             </div>
             <div className="lg:col-span-5">
               <PreviewCapturePanel
                 projectId={project.id}
                 projectName={project.name}
-                onSampleCreated={(created) => {
-                  setCounts((prev) => {
-                    const byStatus = prev?.byProject[project.id];
-                    if (!prev || !byStatus) return prev;
-                    const status = created.status;
-                    return {
-                      ...prev,
-                      byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } },
-                    };
-                  });
-                  setResult((prev) => {
-                    if (!prev || prev.scope !== scope) return prev;
-                    const existing = prev.pages[project.id];
-                    const page: ProjectPage = existing
-                      ? {
-                          ...existing,
-                          issues: [created, ...existing.issues],
-                          total: existing.total === null ? null : existing.total + 1,
-                        }
-                      : firstPage({ issues: [created], next: null, total: 1 });
-                    return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
-                  });
-                }}
+                onSampleCreated={handleSampleCreated}
               />
             </div>
           </div>
@@ -1584,6 +1685,79 @@ export function Reports() {
     });
   }
 
+  const canDeleteTicked = (() => {
+    if (!triageOn || ticked.length === 0) return false;
+    if (project) return canAdmin(project.team.role);
+    const projectById = new Map(projects.map((p) => [p.id, p]));
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    return ticked.every((id) => {
+      const item = issueById.get(id);
+      const proj = item ? projectById.get(item.projectId) : undefined;
+      return proj ? canAdmin(proj.team.role) : false;
+    });
+  })();
+
+  async function deleteBulk() {
+    if (bulk.busy || ticked.length === 0) return;
+    const applyScope = scope;
+    const targetIds = [...ticked];
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    setBulk({ scope: applyScope, busy: true, error: null });
+    setBulkDeleteError(null);
+    const deleted = new Set<string>();
+    const shownIds = (project ? [project] : projects).map((p) => p.id);
+    const dropDeleted = () => {
+      if (deleted.size === 0) return;
+      for (const id of deleted) forgetIssue(id);
+      forgetIssueLists();
+      const removedMeta = [...deleted].flatMap((id) => {
+        const item = issueById.get(id);
+        return item ? [{ projectId: item.projectId, status: item.status }] : [];
+      });
+      setCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              byProject: removeCounts(prev.byProject, removedMeta),
+            }
+          : prev,
+      );
+      setResult((prev) =>
+        prev && prev.scope === applyScope && !prev.error
+          ? withPages(prev, shownIds, removeFromPages(prev.pages, deleted))
+          : prev,
+      );
+    };
+    try {
+      for (const chunk of chunkIds(targetIds)) {
+        await api.deleteIssues(chunk);
+        for (const id of chunk) deleted.add(id);
+      }
+    } catch (e) {
+      dropDeleted();
+      const msg = isAuthRedirect(e) ? null : (e as Error).message;
+      setBulk({ scope: applyScope, busy: false, error: msg });
+      setBulkDeleteError(msg);
+      return;
+    }
+    dropDeleted();
+    anchorRef.current = null;
+    setTicks({ scope: applyScope, ids: new Set() });
+    setBulk(null);
+    setConfirmDelete(false);
+    setBulkDeleteError(null);
+    toast(targetIds.length === 1 ? "Deleted 1 report" : `Deleted ${targetIds.length} reports`);
+  }
+
+  const hasOtherFilters =
+    filter !== "all" ||
+    (!project && hiddenProjects.size > 0) ||
+    activePriorities.size > 0 ||
+    assigneeFilter !== "all" ||
+    tagFilter !== "all" ||
+    unresolvedOnly;
+  const hasActiveFilters = query.trim() !== "" || params.q !== "" || sort !== "newest" || hasOtherFilters;
+
   return (
     <div className="min-h-0 flex-1 lg:overflow-y-auto">
       <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
@@ -1595,7 +1769,7 @@ export function Reports() {
             </span>
           </div>
           {hasReports && (
-            <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-ring-within sm:max-w-xs">
+            <div className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-ring-within sm:max-w-xs">
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <input
                 ref={search}
@@ -1611,13 +1785,27 @@ export function Reports() {
                 aria-keyshortcuts={formatAriaKeyShortcuts("/", shortcutMode)}
                 className="peer w-full min-w-0 bg-transparent text-sm text-emphasis focus-ring-none placeholder:text-muted"
               />
-              {/* the key that comes here, until it has */}
-              {searchShortcutHint && (
-                <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">
-                  {searchShortcutHint}
-                </Kbd>
+              {query ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Clear search"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={clearSearch}
+                  className="-my-1 rounded text-muted"
+                >
+                  <X className="size-3.5" aria-hidden />
+                </Button>
+              ) : (
+                /* the key that comes here, until it has */
+                searchShortcutHint && (
+                  <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">
+                    {searchShortcutHint}
+                  </Kbd>
+                )
               )}
-            </label>
+            </div>
           )}
           {hasReports && (
             <div className="ml-auto flex flex-wrap items-center gap-1">
@@ -1636,6 +1824,15 @@ export function Reports() {
                   {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
                 </button>
               ))}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="rounded-md px-2 py-1 text-xs text-muted hover:bg-interactive-hover hover:text-emphasis focus-ring"
+                >
+                  Reset
+                </button>
+              )}
               {/* last in the right-aligned row: its right edge stays put while
                   button widths change, so the open menu doesn't jump around */}
               {!project && (
@@ -1670,34 +1867,35 @@ export function Reports() {
             variant="inline"
             message={partialErrorMessage(failedProjects, project ? 1 : projects.length)}
             onRetry={retryFailedProjects}
+            retryLabel="Retry failed"
             className="mt-4"
           />
         )}
 
         {triageOn && (tabCounts ? tabCounts.all > 0 : countsFailed) && (
           <div className="mt-5 flex flex-wrap items-center gap-1">
-            {TRIAGE_TABS.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => setTab(t.key)}
-                aria-pressed={activeTab === t.key}
-                className={cn(
-                  "border-b-2 px-3 py-2 text-sm",
-                  activeTab === t.key
-                    ? "border-current text-emphasis"
-                    : "border-transparent text-muted hover:text-emphasis",
-                )}
-              >
-                {tabCounts ? (
-                  <>
-                    {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
-                  </>
-                ) : (
-                  t.label
-                )}
-              </button>
-            ))}
+            <FilterToggleGroup
+              aria-label="Filter reports by status"
+              value={activeTab}
+              onValueChange={setTab}
+              className="gap-1"
+            >
+              {TRIAGE_TABS.map((t) => (
+                <FilterToggleItem
+                  key={t.key}
+                  value={t.key}
+                  className="rounded-none border-b-2 border-transparent px-3 py-2 text-sm text-muted hover:text-emphasis data-[state=on]:border-current data-[state=on]:bg-transparent data-[state=on]:text-emphasis"
+                >
+                  {tabCounts ? (
+                    <>
+                      {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
+                    </>
+                  ) : (
+                    t.label
+                  )}
+                </FilterToggleItem>
+              ))}
+            </FilterToggleGroup>
             <div className="ml-auto flex flex-wrap items-center gap-2 pb-1">
               {collaborationOn && project && members.length > 0 && (
                 <Select
@@ -1837,15 +2035,24 @@ export function Reports() {
             </>
           )}
           {visible && visible.length === 0 && !hasMore && failedProjects.length === 0 && (
-            <p className="pb-4 pt-10 text-center text-sm text-muted">
-              {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
-                ? "No projects ticked - pick some in the Projects filter."
-                : query.trim()
-                  ? `No reports match "${query.trim()}".`
-                  : activeTab === "inbox" && filter === "all" && activePriorities.size === 0
-                    ? "Inbox zero. New reports land here until someone triages them."
-                    : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
-            </p>
+            <div className="flex flex-col items-center gap-3 pb-4 pt-10 text-center">
+              <p className="text-sm text-muted">
+                {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
+                  ? "No projects ticked - pick some in the Projects filter."
+                  : query.trim()
+                    ? hasOtherFilters
+                      ? `No reports match "${query.trim()}" with current filters.`
+                      : `No reports match "${query.trim()}".`
+                    : activeTab === "inbox" && !hasOtherFilters
+                      ? "Inbox zero. New reports land here until someone triages them."
+                      : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
+              </p>
+              {hasActiveFilters && (
+                <Button type="button" variant="secondary" size="sm" onClick={resetFilters}>
+                  Clear filters
+                </Button>
+              )}
+            </div>
           )}
           {visible && hasMore && (
             <div className="flex flex-col items-center gap-2 pt-4">
@@ -1885,11 +2092,31 @@ export function Reports() {
           members={project ? members : undefined}
           tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onDelete={
+            canDeleteTicked
+              ? () => {
+                  setBulkDeleteError(null);
+                  setConfirmDelete(true);
+                }
+              : undefined
+          }
           onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}
         />
       )}
+      <ConfirmDeleteDialog
+        open={confirmDelete}
+        title={ticked.length === 1 ? "Delete 1 report?" : `Delete ${ticked.length} reports?`}
+        description="This permanently removes the selected reports, their comments and activity, and all attached media (screenshots, recordings, replays, voice notes, and logs). This cannot be undone."
+        busy={bulk.busy}
+        error={bulkDeleteError}
+        onCancel={() => {
+          setConfirmDelete(false);
+          setBulkDeleteError(null);
+        }}
+        onConfirm={() => void deleteBulk()}
+      />
     </div>
   );
 }

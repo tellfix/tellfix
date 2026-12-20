@@ -30,7 +30,7 @@ test("a report becomes a Notion page, and its status syncs both ways", async ({ 
 
   await test.step("cancel on Notion's screen", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Notion", exact: true }).click();
     await katherine.say("starts connecting Notion, then cancels on Notion's screen");
     await card.getByRole("button", { name: "Connect Notion" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix wants to connect to Demo workspace" })).toBeVisible();
@@ -146,7 +146,6 @@ test("a report becomes a Notion page, and its status syncs both ways", async ({ 
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
       await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

@@ -10,7 +10,9 @@ import { CommentOverlay } from "./components/CommentOverlay.tsx";
 import { CommentPins } from "./components/CommentPins.tsx";
 import { Composer } from "./components/Composer.tsx";
 import { FeatureComposer } from "./components/FeatureComposer.tsx";
+import { FixedNotice } from "./components/FixedNotice.tsx";
 import { Launcher } from "./components/Launcher.tsx";
+import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
 import { MarkTextInput } from "./components/MarkShape.tsx";
 import { MarkupOverlay } from "./components/MarkupOverlay.tsx";
 import { MarkupToolbar } from "./components/MarkupToolbar.tsx";
@@ -667,5 +669,308 @@ describe("widget keyboard accessibility and live regions", () => {
     });
     expect(recordedMarks).toHaveLength(1);
     expect(recordedMarks[0]?.kind).toBe("box");
+  });
+
+  it("mounts persistent empty polite and assertive live regions inside the Shadow DOM root", async () => {
+    const transport: Transport = { send: async () => ({ id: "r1" }) };
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    const polite = shadow()?.querySelector('[data-tellfix-live="polite"]');
+    const assertive = shadow()?.querySelector('[data-tellfix-live="assertive"]');
+    expect(polite?.getAttribute("aria-live")).toBe("polite");
+    expect(polite?.getAttribute("aria-atomic")).toBe("true");
+    expect(polite?.textContent).toBe("");
+
+    expect(assertive?.getAttribute("role")).toBe("alert");
+    expect(assertive?.getAttribute("aria-live")).toBe("assertive");
+    expect(assertive?.getAttribute("aria-atomic")).toBe("true");
+    expect(assertive?.textContent).toBe("");
+  });
+
+  it("routes MarkupOverlay, Composer, and VoiceNote status messages through LiveAnnouncer without duplicate alerts", async () => {
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <MarkupOverlay capturePending onDone={() => {}} onCancel={() => {}} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+    const polite = () => container.querySelector('[data-tellfix-live="polite"]')?.textContent?.trim() ?? "";
+    const assertive = () => container.querySelector('[data-tellfix-live="assertive"]')?.textContent?.trim() ?? "";
+    expect(polite()).toBe("Freezing the page...");
+
+    // Capture failure announces assertively once via LiveAnnouncer, with no duplicate visual role=alert
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <MarkupOverlay captureFailed onDone={() => {}} onCancel={() => {}} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+    expect(assertive()).toBe("Couldn't grab the screenshot");
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+
+    expect(polite()).toBe("");
+    const liveAlert = container.querySelector('[data-tellfix-live="assertive"]');
+    const renderCapture = (pending: boolean) => {
+      act(() => {
+        root.render(
+          <LiveAnnouncerProvider>
+            <MarkupOverlay capturePending={pending} onDone={() => {}} onCancel={() => {}} />
+          </LiveAnnouncerProvider>,
+        );
+      });
+    };
+    renderCapture(true);
+    expect(assertive()).toBe("");
+    expect(polite()).toBe("Freezing the page...");
+    renderCapture(false);
+    expect(polite()).toBe("");
+    expect(container.querySelector('[data-tellfix-live="assertive"]')).toBe(liveAlert);
+    expect(assertive()).toBe("");
+
+    // Composer capturePending announces politely
+    act(() => {
+      root.render(
+        <LiveAnnouncerProvider>
+          <Composer capturePending position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
+        </LiveAnnouncerProvider>,
+      );
+    });
+    expect(polite()).toBe("Grabbing the screenshot...");
+
+    // VoiceNote requesting announces politely when mic permission is pending
+    const coreAudio = await import("../../packages/core/src/audio.ts");
+    const spy = vi.spyOn(coreAudio, "startAudioRecording").mockImplementation(() => new Promise(() => {}));
+    try {
+      act(() => {
+        root.render(
+          <LiveAnnouncerProvider>
+            <VoiceNote onChange={() => {}} />
+          </LiveAnnouncerProvider>,
+        );
+      });
+      const micBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Record a voice note"]');
+      act(() => {
+        micBtn?.click();
+      });
+      expect(polite()).toBe("Waiting for the microphone...");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("exposes sr-only Recording text and announces Recording started once without live-announcing timer ticks", () => {
+    vi.useFakeTimers();
+    try {
+      const annotations: Annotations = {
+        show: () => {},
+        undo: () => false,
+        count: () => 0,
+        inView: () => [],
+        clear: () => {},
+      };
+      act(() => {
+        root.render(
+          <LiveAnnouncerProvider>
+            <RecordOverlay
+              annotations={annotations}
+              onStop={() => {}}
+              micActive={() => false}
+              onMuteChange={() => {}}
+            />
+          </LiveAnnouncerProvider>,
+        );
+      });
+
+      const polite = container.querySelector('[data-tellfix-live="polite"]');
+      expect(polite?.textContent?.trim()).toBe("Recording started");
+
+      // Visually hidden "Recording" text beside the decorative red dot
+      const srLabels = Array.from(container.querySelectorAll("span.sr-only")).map((el) => el.textContent?.trim());
+      expect(srLabels).toContain("Recording");
+
+      // Ticking timer must not live inside any ARIA live region
+      const timer = container.querySelector("span.tabular-nums");
+      expect(timer?.textContent).toBe("0:00");
+      expect(timer?.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+
+      const beforeTicks = polite?.textContent;
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      expect(timer?.textContent).toBe("0:05");
+      expect(polite?.textContent).toBe(beforeTicks);
+      act(() => root.render(<LiveAnnouncerProvider>{null}</LiveAnnouncerProvider>));
+      expect(container.querySelector('[data-tellfix-live="polite"]')).toBe(polite);
+      expect(polite?.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("enforces 24x24px minimum target sizes and focus-ring on widget icon, mark-removal, and compact action buttons", async () => {
+    const assertMinTarget24 = (btn: HTMLButtonElement | null | undefined, label: string) => {
+      expect(btn, label).toBeTruthy();
+      const classes = btn!.className.split(/\s+/);
+      expect(btn!.type, `${label} type`).toBe("button");
+      expect(classes, `${label} focus-ring`).toContain("focus-ring");
+      const hasMinHeight = classes.includes("min-h-[24px]") || classes.includes("h-[24px]");
+      const hasMinWidth = classes.includes("min-w-[24px]") || classes.includes("w-[24px]");
+      expect(hasMinHeight, `${label} >= 24px height (${btn!.className})`).toBe(true);
+      expect(hasMinWidth, `${label} >= 24px width (${btn!.className})`).toBe(true);
+    };
+
+    const prevCreateObjectURL = URL.createObjectURL;
+    const prevRevokeObjectURL = URL.revokeObjectURL;
+    Object.assign(URL, { createObjectURL: () => "blob:test-clip", revokeObjectURL: () => {} });
+
+    const pageEl = document.createElement("button");
+    pageEl.id = "target-size-el";
+    pageEl.textContent = "Target";
+    document.body.appendChild(pageEl);
+    pageEl.getBoundingClientRect = () =>
+      ({ left: 60, top: 60, width: 100, height: 32, right: 160, bottom: 92, x: 60, y: 60 }) as DOMRect;
+
+    const pin: CommentPin = {
+      id: "pin-target-size",
+      text: "Check target size",
+      comment: { element: 'button "Target"' },
+      element: pageEl,
+      selector: "#target-size-el",
+      page: pageOf(),
+    };
+
+    try {
+      // 1. Chooser, Composer, FeatureComposer (with & without screenshot), Result (success & error), VoiceNote, FixedNotice
+      act(() => {
+        root.render(
+          <div>
+            <Chooser
+              position="bottom-right"
+              canRecord
+              onScreenshot={() => {}}
+              onRecord={() => {}}
+              onCancel={() => {}}
+            />
+            <Composer position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />
+            <FeatureComposer
+              position="bottom-right"
+              onScreenshot={() => {}}
+              onRemoveScreenshot={() => {}}
+              onCancel={() => {}}
+              onSubmit={() => {}}
+            />
+            <FeatureComposer
+              position="bottom-right"
+              screenshotUrl="blob:shot"
+              onScreenshot={() => {}}
+              onRemoveScreenshot={() => {}}
+              onCancel={() => {}}
+              onSubmit={() => {}}
+            />
+            <Result kind="success" position="bottom-right" onClose={() => {}} />
+            <Result kind="error" message="Failed" position="bottom-right" onRetry={() => {}} onClose={() => {}} />
+            <VoiceNote clip={new Blob(["voice"])} onChange={() => {}} />
+            <FixedNotice count={1} message={null} position="bottom-right" aboveLauncher={false} onClose={() => {}} />
+          </div>,
+        );
+      });
+
+      const buttons = Array.from(container.querySelectorAll("button"));
+      const byText = (text: string) => buttons.find((b) => b.textContent?.trim() === text);
+      const closeIconButtons = buttons.filter((b) => b.getAttribute("aria-label") === "Close");
+      expect(closeIconButtons).toHaveLength(4);
+      for (const closeBtn of closeIconButtons) assertMinTarget24(closeBtn, "PanelHeader Close");
+
+      assertMinTarget24(
+        container.querySelector<HTMLButtonElement>('button[aria-label="Delete voice note"]'),
+        "VoiceNote Delete",
+      );
+      assertMinTarget24(byText("Prefer to type?"), "Composer Prefer to type?");
+      assertMinTarget24(byText("Add a screenshot"), "FeatureComposer Add a screenshot");
+      assertMinTarget24(byText("Remove"), "FeatureComposer Remove");
+      assertMinTarget24(byText("Close"), "Result Close");
+      assertMinTarget24(byText("Try again"), "Result Try again");
+      const dismissButtons = buttons.filter((b) => b.textContent?.trim() === "Dismiss");
+      expect(dismissButtons).toHaveLength(2);
+      for (const dismissBtn of dismissButtons) assertMinTarget24(dismissBtn, "Dismiss");
+
+      // 2. CommentOverlay Popover close button ("Pick something else")
+      act(() => {
+        root.render(
+          <div data-tellfix-host="">
+            <CommentOverlay
+              onPick={() => ({ element: 'button "Target"' })}
+              onUnpick={() => {}}
+              onSubmit={() => {}}
+              onCancel={() => {}}
+            />
+          </div>,
+        );
+      });
+      act(() => pageEl.click());
+      assertMinTarget24(
+        container.querySelector<HTMLButtonElement>('button[aria-label="Pick something else"]'),
+        "CommentOverlay Pick something else",
+      );
+
+      // 3. CommentPins PinCard close ("Close comment") and compact action ("Remove pin")
+      act(() => {
+        root.render(<CommentPins pins={[pin]} onRemove={() => {}} />);
+      });
+      const pinBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Comment 1"]')!;
+      act(() => pinBtn.click());
+      assertMinTarget24(
+        container.querySelector<HTMLButtonElement>('button[aria-label="Close comment"]'),
+        "CommentPins Close comment",
+      );
+      const removePinBtn = Array.from(container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Remove pin",
+      );
+      assertMinTarget24(removePinBtn, "CommentPins Remove pin");
+
+      // 4. RecordOverlay mark-removal button (24x24px + viewport clamping at innerWidth - 28 / innerHeight - 28)
+      const edgeMark: Mark = {
+        kind: "box",
+        id: "edge-mark",
+        color: "#ff4d4f",
+        x: window.innerWidth,
+        y: window.innerHeight + 40,
+        width: 50,
+        height: 40,
+      };
+      const annotations: Annotations = {
+        show: () => {},
+        undo: () => false,
+        count: () => 1,
+        inView: () => [edgeMark],
+        clear: () => {},
+        remove: () => true,
+      };
+      act(() => {
+        root.render(
+          <RecordOverlay annotations={annotations} onStop={() => {}} micActive={() => false} onMuteChange={() => {}} />,
+        );
+      });
+      await act(async () => {
+        window.dispatchEvent(new Event("resize"));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+      const removeMarkBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Remove mark"]');
+      assertMinTarget24(removeMarkBtn, "RecordOverlay Remove mark");
+      expect(removeMarkBtn!.style.left).toBe(`${window.innerWidth - 28}px`);
+      expect(removeMarkBtn!.style.top).toBe(`${window.innerHeight - 28}px`);
+    } finally {
+      Object.assign(URL, { createObjectURL: prevCreateObjectURL, revokeObjectURL: prevRevokeObjectURL });
+      pageEl.remove();
+    }
   });
 });

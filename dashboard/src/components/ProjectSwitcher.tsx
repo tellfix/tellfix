@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
+import { FormField } from "./ui/form-field";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { groupByTeam, newProjectTeam } from "../lib/team";
 import { cn, normalizeOrigin } from "../lib/utils";
 
@@ -23,8 +25,10 @@ export function ProjectSwitcher({
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
+  const listboxId = useId();
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -47,6 +51,7 @@ export function ProjectSwitcher({
     setCreating(false);
     setName("");
     setDomain("");
+    setDomainError(null);
     setError(null);
     if (restoreFocus) triggerRef.current?.focus();
   }
@@ -111,13 +116,13 @@ export function ProjectSwitcher({
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
+    setError(null);
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
     if (domain.trim() && !origin) {
-      setError("Enter a domain like myapp.com or *.myapp.com");
+      setDomainError("Enter a domain like myapp.com or *.myapp.com");
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const teamId = newProjectTeam(current, projects);
       const project = await api.createProject({
@@ -145,6 +150,7 @@ export function ProjectSwitcher({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
         onClick={() => {
           if (busy) return;
           if (open) close();
@@ -162,7 +168,8 @@ export function ProjectSwitcher({
         className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-interactive px-2.5 py-2 text-left text-sm text-emphasis focus-ring hover:bg-interactive-hover"
       >
         <span className="min-w-0 flex-1 truncate">{current?.name ?? "All projects"}</span>
-        <ChevronsUpDown className="h-3.5 w-3.5 shrink-0 text-muted" />
+        <span className="sr-only">, switch project</span>
+        <ChevronsUpDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted" />
       </button>
 
       {open && (
@@ -171,7 +178,9 @@ export function ProjectSwitcher({
           {/* a long list scrolls itself, not the page behind it */}
           <ul
             ref={listRef}
+            id={listboxId}
             role="listbox"
+            aria-label="Projects"
             onKeyDown={handleListKeyDown}
             className="max-h-64 overflow-y-auto overscroll-contain py-1"
           >
@@ -179,7 +188,7 @@ export function ProjectSwitcher({
               (() => {
                 const idx = optionCursor++;
                 return (
-                  <li className="pb-2">
+                  <li role="none" className="pb-2">
                     <button
                       type="button"
                       role="option"
@@ -196,7 +205,7 @@ export function ProjectSwitcher({
                       )}
                     >
                       <span className="min-w-0 flex-1 truncate">All projects</span>
-                      {current === null && <Check className="h-3.5 w-3.5 shrink-0 text-muted" />}
+                      {current === null && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted" />}
                     </button>
                   </li>
                 );
@@ -209,7 +218,7 @@ export function ProjectSwitcher({
                   {inTeam.map((p) => {
                     const idx = optionCursor++;
                     return (
-                      <li key={p.id}>
+                      <li key={p.id} role="none">
                         <button
                           type="button"
                           role="option"
@@ -226,7 +235,7 @@ export function ProjectSwitcher({
                           )}
                         >
                           <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                          {p.id === current?.id && <Check className="h-3.5 w-3.5 shrink-0 text-muted" />}
+                          {p.id === current?.id && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted" />}
                         </button>
                       </li>
                     );
@@ -238,44 +247,50 @@ export function ProjectSwitcher({
           <div className="pt-1">
             {creating ? (
               <form onSubmit={create} className="space-y-2.5 p-2.5">
-                <div className="space-y-1">
-                  <label htmlFor="new-project-name" className="block text-xs text-muted">
-                    Project name
-                  </label>
-                  <input
-                    id="new-project-name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Project name"
-                    autoFocus
-                    disabled={busy}
-                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label htmlFor="new-project-domain" className="block text-xs text-muted">
-                    Domain (optional) - e.g. myapp.com or *.myapp.com
-                  </label>
-                  <input
-                    id="new-project-domain"
-                    value={domain}
-                    onChange={(e) => {
-                      setDomain(e.target.value);
-                      setError(null);
-                    }}
-                    placeholder="myapp.com or *.myapp.com"
-                    disabled={busy}
-                    className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={busy || !name.trim()}
-                  className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
+                <FormField label="Project name" className="space-y-1" labelClassName="block text-xs text-muted">
+                  {(control) => (
+                    <input
+                      {...control}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Project name"
+                      autoFocus
+                      disabled={busy}
+                      className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error"
+                    />
+                  )}
+                </FormField>
+                <FormField
+                  label="Domain (optional) - e.g. myapp.com or *.myapp.com"
+                  className="space-y-1"
+                  labelClassName="block text-xs text-muted"
+                  error={domainError}
+                  errorClassName="mt-2.5 px-0.5 text-xs text-error"
                 >
-                  {busy ? "Creating…" : "Create project"}
-                </button>
-                {error && <p className="px-0.5 text-xs text-error">{error}</p>}
+                  {(control) => (
+                    <div className="space-y-2.5">
+                      <input
+                        {...control}
+                        value={domain}
+                        onChange={(e) => {
+                          setDomain(e.target.value);
+                          setDomainError(null);
+                        }}
+                        placeholder="myapp.com or *.myapp.com"
+                        disabled={busy}
+                        className="h-8 w-full min-w-0 rounded-md border border-interactive bg-transparent px-2.5 text-sm text-emphasis placeholder:text-muted focus-ring aria-invalid:border-error"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busy || !name.trim()}
+                        className="h-8 w-full rounded-md bg-brand text-sm text-on-brand focus-ring hover:bg-brand-hover disabled:pointer-events-none disabled:opacity-50"
+                      >
+                        {busy ? "Creating…" : "Create project"}
+                      </button>
+                    </div>
+                  )}
+                </FormField>
+                {error && <StatusBanner className="mt-2.5 px-0.5 text-xs">{error}</StatusBanner>}
               </form>
             ) : (
               <button
@@ -283,7 +298,7 @@ export function ProjectSwitcher({
                 onClick={() => setCreating(true)}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis focus-ring-inset"
               >
-                <Plus className="h-3.5 w-3.5" /> New project
+                <Plus aria-hidden className="h-3.5 w-3.5" /> New project
               </button>
             )}
           </div>

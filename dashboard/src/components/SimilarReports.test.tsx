@@ -297,7 +297,9 @@ describe("SimilarReports", () => {
     });
     await flush();
 
-    expect(host.textContent).toContain("Network offline");
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Network offline");
+    expect(alert?.getAttribute("aria-live")).toBe("assertive");
     const retryBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Retry");
     expect(retryBtn).toBeDefined();
 
@@ -309,6 +311,7 @@ describe("SimilarReports", () => {
 
     expect(simSpy).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain("Network offline");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Recovered match");
   });
 });
@@ -345,7 +348,7 @@ describe("IssueDetailPane duplicate grouping", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={modules}>
+        <ModulesContext value={modules}>
           <TooltipProvider>
             <MemoryRouter initialEntries={[`/projects/${issue.projectId}/issues/${issue.id}`]}>
               <Routes>
@@ -358,7 +361,7 @@ describe("IssueDetailPane duplicate grouping", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();

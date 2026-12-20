@@ -255,8 +255,26 @@ describe("listIssues", () => {
     expect(urls.map((u) => u.searchParams.get("cursor"))).toEqual([null, "c1", "c2"]);
     for (const u of urls) {
       expect(u.searchParams.get("limit")).toBe(String(ISSUE_PAGE_SIZE));
+      expect(u.searchParams.get("view")).toBe("summary");
       expect(u.searchParams.get("kind")).toBe("bug");
     }
+  });
+
+  it("keeps transcripts for voice-only feature titles on every page", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      const params = new URL(url).searchParams;
+      const first = !params.has("cursor");
+      const transcript = first ? "Export to CSV" : "Add dark mode";
+      const audio = params.get("view") === "summary" ? true : { key: "k", mime: "audio/webm", transcript };
+      return new Response(JSON.stringify([{ id: first ? "a" : "b", kind: "feature", audio }]), {
+        headers: { "Content-Type": "application/json", ...(first && { "X-Next-Cursor": "c1" }) },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await freshApi();
+    const { titleFromRequest } = await import("./feature");
+    const issues = await api.listIssues("p1", { kind: "feature" });
+    expect(issues.map(titleFromRequest)).toEqual(["Export to CSV", "Add dark mode"]);
   });
 
   it("reads no further once stopped", async () => {
@@ -306,6 +324,7 @@ describe("listIssuesPage", () => {
     const url = new URL(urlStr);
     expect(url.pathname).toBe("/api/projects/p1/issues");
     expect(url.searchParams.get("limit")).toBe("50");
+    expect(url.searchParams.get("view")).toBe("summary");
     expect(url.searchParams.get("kind")).toBe("bug");
     expect(url.searchParams.get("status")).toBe("open,in_progress");
     expect(url.searchParams.get("q")).toBe("checkout error");
@@ -333,6 +352,7 @@ describe("listIssuesPage", () => {
     });
     const url = new URL(fetch.mock.calls[0]![0]);
     expect(url.searchParams.get("limit")).toBe(String(ISSUE_PAGE_SIZE));
+    expect(url.searchParams.get("view")).toBe("summary");
     expect(url.searchParams.get("cursor")).toBe("cur_2");
     expect(url.searchParams.has("q")).toBe(false);
     expect(url.searchParams.has("status")).toBe(false);

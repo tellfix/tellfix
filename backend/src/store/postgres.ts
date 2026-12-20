@@ -1,3 +1,4 @@
+import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 
@@ -39,7 +40,7 @@ import {
 } from "../db/schema/index.ts";
 import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
-import { planTriageWrite } from "./issue-triage.ts";
+import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
 import { isUniqueViolation, TagConflictError } from "./tag-conflict.ts";
 import { leavesNoOwner, mayManage } from "./team-rules.ts";
@@ -54,6 +55,7 @@ import type {
   FullStore,
   InviteAcceptance,
   IssueFilter,
+  IssueSummaryRecord,
   MembershipChange,
   ShopifyCustomerRef,
 } from "./types.ts";
@@ -278,6 +280,11 @@ export function createPostgresStore(db: DB): FullStore {
           if (actor === "gone" || (actor && !mayManage(actor.role, member.role))) return "forbidden";
           if (leavesNoOwner(owners, member.role, null)) return "last_owner";
           await tx.delete(teamMembers).where(and(eq(teamMembers.teamId, teamId), eq(teamMembers.userId, userId)));
+          const teamProjectIds = tx.select({ id: projects.id }).from(projects).where(eq(projects.teamId, teamId));
+          await tx
+            .update(issues)
+            .set({ assigneeId: null })
+            .where(and(eq(issues.assigneeId, userId), inArray(issues.projectId, teamProjectIds)));
           return "done";
         });
       },
@@ -432,6 +439,101 @@ export function createPostgresStore(db: DB): FullStore {
           .orderBy(desc(issues.createdAt), desc(issues.id));
         return limit === undefined ? rows : rows.limit(limit);
       },
+      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
+        const start =
+          after &&
+          sql`(${issues.createdAt}, ${issues.id}) < (coalesce((select i.created_at from ${issues} as i
+            where i.id = ${after.id} and i.project_id = ${projectId}), ${after.createdAt.toISOString()}::timestamptz),
+            ${after.id})`;
+        const query = db
+          .select({
+            id: issues.id,
+            projectId: issues.projectId,
+            createdAt: issues.createdAt,
+            status: issues.status,
+            priority: issues.priority,
+            closeReason: issues.closeReason,
+            duplicateOf: issues.duplicateOf,
+            assigneeId: issues.assigneeId,
+            kind: issues.kind,
+            importance: issues.importance,
+            featureId: issues.featureId,
+            text: issues.text,
+            screenshotKey: issues.screenshotKey,
+            cropKey: issues.cropKey,
+            videoKey: issues.videoKey,
+            hasSession: sql<boolean>`${issues.sessionKey} is not null`,
+            hasAudio: sql<boolean>`${issues.audioKey} is not null`,
+            hasCrashFile: sql<boolean>`${issues.crashKey} is not null`,
+            crash: issues.crash,
+            consoleErrorCount: sql<number>`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then jsonb_array_length(${issues.metadata}->'consoleErrors') else 0 end::int`,
+            metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+            metaTitle: sql<string>`coalesce(${issues.metadata}->>'title', '')`,
+            metaPlatform: sql<ReportPlatform | null>`${issues.metadata}->>'platform'`,
+            metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+            metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
+            metaApp: sql<AppInfo | null>`${issues.metadata}->'app'`,
+            metaDevice: sql<DeviceInfo | null>`${issues.metadata}->'device'`,
+            metaForAgent: sql<
+              boolean | null
+            >`case when ${issues.metadata}->>'forAgent' = 'true' then true else null end`,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, filter), start))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): IssueSummaryRecord => ({
+            id: r.id,
+            projectId: r.projectId,
+            createdAt: r.createdAt,
+            status: r.status,
+            priority: r.priority,
+            closeReason: r.closeReason,
+            duplicateOf: r.duplicateOf,
+            assigneeId: r.assigneeId,
+            kind: r.kind,
+            importance: r.importance,
+            featureId: r.featureId,
+            text: r.text,
+            screenshotKey: r.screenshotKey,
+            cropKey: r.cropKey,
+            videoKey: r.videoKey,
+            hasSession: r.hasSession,
+            hasAudio: r.hasAudio,
+            hasCrashFile: r.hasCrashFile,
+            crash: r.crash,
+            consoleErrorCount: r.consoleErrorCount,
+            metadata: {
+              url: r.metaUrl,
+              title: r.metaTitle,
+              ...(r.metaPlatform !== null && { platform: r.metaPlatform }),
+              ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+              ...(r.metaFields !== null && { fields: r.metaFields }),
+              ...(r.metaApp !== null && { app: r.metaApp }),
+              ...(r.metaDevice !== null && { device: r.metaDevice }),
+              ...(r.metaForAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
+        const query = db
+          .select({
+            id: issues.id,
+            kind: issues.kind,
+            text: issues.text,
+            audioTranscript: issues.audioTranscript,
+            videoTranscript: issues.videoTranscript,
+            region: issues.region,
+            metadata: issues.metadata,
+            embedding: issues.embedding,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, { status, kind }), isNull(issues.duplicateOf)))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        return limit === undefined ? query : query.limit(limit);
+      },
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
         return row?.n ?? 0;
@@ -540,6 +642,10 @@ export function createPostgresStore(db: DB): FullStore {
           )
           .where(eq(issues.id, id));
       },
+      async setCropKey(id, cropKey) {
+        const [row] = await db.update(issues).set({ cropKey }).where(eq(issues.id, id)).returning({ id: issues.id });
+        return row !== undefined;
+      },
       async markEmailSent(id, kind, at) {
         await db
           .update(issues)
@@ -552,14 +658,37 @@ export function createPostgresStore(db: DB): FullStore {
       async apply(ids, patch, actorId) {
         if (ids.length === 0) return [];
         return db.transaction(async (tx) => {
+          // Removal deletes the membership before clearing assignments. Lock
+          // in the same order, so a concurrent removal either wins here or
+          // clears our assignment after this transaction commits.
+          const assignee = patch.assigneeId;
+          const targets = [...new Set(ids)];
+          const assignable =
+            typeof assignee === "string"
+              ? await tx
+                  .select({ id: issues.id })
+                  .from(issues)
+                  .innerJoin(projects, eq(projects.id, issues.projectId))
+                  .innerJoin(
+                    teamMembers,
+                    and(eq(teamMembers.teamId, projects.teamId), eq(teamMembers.userId, assignee)),
+                  )
+                  .where(inArray(issues.id, targets))
+                  .orderBy(asc(teamMembers.teamId))
+                  .for("key share", { of: teamMembers })
+              : null;
           // Locked, in id order so two bulk edits can't deadlock, and so two
           // people triaging at once log a true from → to.
           const rows = await tx
             .select()
             .from(issues)
-            .where(inArray(issues.id, [...new Set(ids)]))
+            .where(inArray(issues.id, targets))
             .orderBy(asc(issues.id))
             .for("update");
+          if (assignable) {
+            const allowed = new Set(assignable.map((row) => row.id));
+            if (rows.some((row) => !allowed.has(row.id))) throw new InvalidAssigneeError();
+          }
           const now = new Date();
           const writes: Array<{
             current: (typeof rows)[number];
@@ -654,6 +783,14 @@ export function createPostgresStore(db: DB): FullStore {
           .update(issues)
           .set({ embedding: [...embedding] })
           .where(eq(issues.id, issueId));
+      },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        const gone = await db
+          .delete(issues)
+          .where(inArray(issues.id, [...ids]))
+          .returning({ id: issues.id });
+        return gone.length;
       },
     },
 

@@ -4,6 +4,7 @@ import { api } from "../../convex/_generated/api.js";
 import type { ConvexCaller } from "../convex-caller.ts";
 import { createConvexAuthAdapter } from "./convex-auth.ts";
 import { asSealedCredentials } from "./credentials.ts";
+import { InvalidAssigneeError } from "./issue-triage.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
   ApiTokenRecord,
@@ -17,11 +18,13 @@ import type {
   IssueFilter,
   IssueRecord,
   IssueShareRecord,
+  IssueSummaryRecord,
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
   FullStore,
   ShopifyShopRecord,
+  SimilarityCandidate,
   SubscriptionRecord,
   TeamInviteRecord,
   TeamMemberRecord,
@@ -136,6 +139,70 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         };
         return (await convex.query(api.issues.listForProject, args)).map(toIssue);
       },
+      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
+        const args = {
+          projectId,
+          ...issueFilterArgs(filter),
+          ...(limit !== undefined && { limit }),
+          ...(after && { after: { createdAt: after.createdAt.getTime(), id: after.id } }),
+        };
+        const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
+        return rows.map(
+          (i): IssueSummaryRecord => ({
+            id: i.id,
+            projectId: i.projectId,
+            createdAt: i.createdAt,
+            status: i.status,
+            priority: i.priority,
+            closeReason: i.closeReason,
+            duplicateOf: i.duplicateOf,
+            assigneeId: i.assigneeId,
+            kind: i.kind,
+            importance: i.importance,
+            featureId: i.featureId,
+            text: i.text,
+            screenshotKey: i.screenshotKey,
+            cropKey: i.cropKey,
+            videoKey: i.videoKey,
+            hasSession: i.sessionKey !== null,
+            hasAudio: i.audioKey !== null,
+            hasCrashFile: i.crashKey !== null,
+            crash: i.crash,
+            consoleErrorCount: i.metadata.consoleErrors.length,
+            metadata: {
+              url: i.metadata.url,
+              title: i.metadata.title,
+              ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+              ...(i.metadata.identity !== undefined && { identity: i.metadata.identity }),
+              ...(i.metadata.fields !== undefined && { fields: i.metadata.fields }),
+              ...(i.metadata.app !== undefined && { app: i.metadata.app }),
+              ...(i.metadata.device !== undefined && { device: i.metadata.device }),
+              ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
+        const args = {
+          projectId,
+          ...issueFilterArgs({ status, kind }),
+          unmergedOnly: true,
+          ...(limit !== undefined && { limit }),
+        };
+        const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
+        return rows.map(
+          (i): SimilarityCandidate => ({
+            id: i.id,
+            kind: i.kind,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            region: i.region,
+            metadata: i.metadata,
+            embedding: i.embedding,
+          }),
+        );
+      },
       async countForProject(projectId, filter) {
         return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });
       },
@@ -174,6 +241,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           status: outcome.status,
           ...(outcome.status === "done" && { text: outcome.text }),
         });
+      },
+      async setCropKey(id, cropKey) {
+        return convex.mutation(api.issues.setCropKey, { id, cropKey });
       },
       async markEmailSent(id, kind, at) {
         await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
@@ -226,25 +296,29 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
     triage: {
       async apply(ids, patch, actorId) {
-        return (
-          await convex.mutation(api.issues.triage, {
-            ids: [...ids],
-            patch: {
-              ...(patch.status !== undefined && { status: patch.status }),
-              ...(patch.priority !== undefined && { priority: patch.priority }),
-              ...(patch.closeReason !== undefined && { closeReason: patch.closeReason }),
-              ...(patch.duplicateOf !== undefined && { duplicateOf: patch.duplicateOf }),
-              ...(patch.assigneeId !== undefined && { assigneeId: patch.assigneeId }),
-            },
-            actorId,
-          })
-        ).map(toIssue);
+        const rows = await convex.mutation(api.issues.triage, {
+          ids: [...ids],
+          patch: {
+            ...(patch.status !== undefined && { status: patch.status }),
+            ...(patch.priority !== undefined && { priority: patch.priority }),
+            ...(patch.closeReason !== undefined && { closeReason: patch.closeReason }),
+            ...(patch.duplicateOf !== undefined && { duplicateOf: patch.duplicateOf }),
+            ...(patch.assigneeId !== undefined && { assigneeId: patch.assigneeId }),
+          },
+          actorId,
+        });
+        if (rows === null) throw new InvalidAssigneeError();
+        return rows.map(toIssue);
       },
       async listEvents(issueId) {
         return (await convex.query(api.issues.listEvents, { issueId })).map(toIssueEvent);
       },
       async setEmbedding(issueId, embedding) {
         await convex.mutation(api.issues.setEmbedding, { id: issueId, embedding: [...embedding] });
+      },
+      async deleteIssues(ids) {
+        if (ids.length === 0) return 0;
+        return convex.mutation(api.issues.removeMany, { ids: [...ids] });
       },
     },
 

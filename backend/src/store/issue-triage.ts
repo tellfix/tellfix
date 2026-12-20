@@ -2,6 +2,14 @@ import type { IssueEvent, IssueTriagePatch } from "@tellfix/shared";
 
 import type { IssueRecord } from "./types.ts";
 
+/** The assignee left a target team after the route checked membership. */
+export class InvalidAssigneeError extends Error {
+  constructor() {
+    super("Assignee must be a member of the project's team");
+    this.name = "InvalidAssigneeError";
+  }
+}
+
 type TriageFields = Pick<IssueRecord, "id" | "status" | "priority" | "closeReason" | "duplicateOf" | "assigneeId">;
 
 /** What a store writes for one triage change: the new field values, and one

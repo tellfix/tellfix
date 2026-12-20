@@ -81,12 +81,53 @@ export interface StatusSync {
 const MAX_PUSHES = 3;
 
 /** The destination a delivery went through, while it is the tool's and still syncs. */
-function syncing(provider: IntegrationProvider, targets: SyncTarget[], destinationId: string): SyncTarget | undefined {
+export function syncing(
+  provider: IntegrationProvider,
+  targets: SyncTarget[],
+  destinationId: string,
+): SyncTarget | undefined {
   const target = targets.find((t) => t.destination.id === destinationId);
   if (target?.destination.provider !== provider) return undefined;
   const config = target.destination.config;
   if ("syncStatus" in config && config.syncStatus === false) return undefined;
   return target;
+}
+
+/**
+ * Moves one sent tracker item to match `issueId`'s current status, re-reading
+ * before and after each update (up to `MAX_PUSHES`) so two changes made in
+ * quick succession leave the item where the last one left the report. Never
+ * throws: a failure is logged.
+ */
+export async function pushDeliveryStatus(
+  deps: Deps,
+  sync: StatusSync,
+  target: SyncTarget,
+  delivery: SentItem,
+  issueId: string,
+): Promise<void> {
+  try {
+    const set = await sync.setter(deps, target, delivery);
+    if (!set) return;
+    const where = delivery.externalUrl ?? delivery.externalId;
+    let latest = await deps.store.issues.get(issueId);
+    // Another change's push may land before this one does. Once this one
+    // has landed, the report is read again, and sent again if it has since
+    // moved to the other side, so the last request the tool takes is never
+    // older than the report's last change.
+    for (let attempt = 0; latest && attempt < MAX_PUSHES; attempt++) {
+      const sentDone = isDone(latest.status);
+      const result = await set(latest.status);
+      if (!result.ok) {
+        console.error(`[integrations] could not sync issue ${issueId}'s status to ${where}: ${result.error}`);
+        break;
+      }
+      latest = await deps.store.issues.get(issueId);
+      if (latest && isDone(latest.status) === sentDone) break;
+    }
+  } catch (err) {
+    console.error(`[integrations] could not sync issue ${issueId}'s status to ${PROVIDER_NAME[sync.provider]}:`, err);
+  }
 }
 
 /**
@@ -112,24 +153,7 @@ export async function pushStatus(deps: Deps, sync: StatusSync, before: IssueStat
     for (const delivery of sent) {
       const target = syncing(sync.provider, targets, delivery.destinationId);
       if (!target) continue;
-      const set = await sync.setter(deps, target, delivery);
-      if (!set) continue;
-      const where = delivery.externalUrl ?? delivery.externalId;
-      let latest = await deps.store.issues.get(issue.id);
-      // Another change's push may land before this one does. Once this one
-      // has landed, the report is read again, and sent again if it has since
-      // moved to the other side, so the last request the tool takes is never
-      // older than the report's last change.
-      for (let attempt = 0; latest && attempt < MAX_PUSHES; attempt++) {
-        const sentDone = isDone(latest.status);
-        const result = await set(latest.status);
-        if (!result.ok) {
-          console.error(`[integrations] could not sync issue ${issue.id}'s status to ${where}: ${result.error}`);
-          break;
-        }
-        latest = await deps.store.issues.get(issue.id);
-        if (latest && isDone(latest.status) === sentDone) break;
-      }
+      await pushDeliveryStatus(deps, sync, target, delivery, issue.id);
     }
   } catch (err) {
     console.error(`[integrations] could not sync issue ${issue.id}'s status to ${PROVIDER_NAME[sync.provider]}:`, err);

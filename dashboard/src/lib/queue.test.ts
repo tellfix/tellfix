@@ -9,6 +9,15 @@ describe("readQueue", () => {
     expect(readQueue({ queue: q("a", "b") })).toEqual(q("a", "b"));
   });
 
+  it("preserves filtered search parameters in queue.back", () => {
+    const filtered: Queue = {
+      items: [{ id: "a", projectId: "p1" }],
+      back: "/projects/p1?tab=open&filter=errors&sort=priority&q=checkout",
+      tab: "open",
+    };
+    expect(readQueue({ queue: filtered })).toEqual(filtered);
+  });
+
   it("keeps the list's tab, and drops one that isn't a tab", () => {
     expect(readQueue({ queue: { ...q("a"), tab: "open" } })?.tab).toBe("open");
     expect(readQueue({ queue: { ...q("a"), tab: "nope" } })).toEqual(q("a"));

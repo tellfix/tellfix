@@ -220,3 +220,17 @@ export interface CapturedMetadata {
    *  feature request, and from widgets older than it. */
   sentry?: SentryContext;
 }
+
+/** Lean metadata projected for list views (`GET /api/projects/:id/issues?view=summary`).
+ *  Omits heavy log arrays (`console`, `requests`, `consoleErrors`, `slowInteractions`)
+ *  and environment fields only needed in the detail view. */
+export interface IssueSummaryMetadata {
+  url: string;
+  title: string;
+  platform?: ReportPlatform;
+  identity?: Identity;
+  fields?: ReportField[];
+  app?: AppInfo;
+  device?: DeviceInfo;
+  forAgent?: boolean;
+}

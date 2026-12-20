@@ -32,9 +32,23 @@ import {
 } from "./ui/dropdown-menu";
 import { Kbd, Tip } from "./ui/tooltip";
 
-export function StatusDot({ status, className }: { status: IssueStatus; className?: string }) {
+export function StatusDot({
+  status,
+  className,
+  srLabel,
+}: {
+  status: IssueStatus;
+  className?: string;
+  srLabel?: boolean | string;
+}) {
   const dot = STATUSES.find((s) => s.value === status)?.dot;
-  return <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full bg-current", dot, className)} />;
+  const label = typeof srLabel === "string" ? srLabel : srLabel ? `Status: ${statusLabel(status)}` : null;
+  return (
+    <>
+      <span aria-hidden className={cn("inline-block size-2 shrink-0 rounded-full bg-current", dot, className)} />
+      {label && <span className="sr-only">{label}</span>}
+    </>
+  );
 }
 
 const PRIORITY_ICON = {
@@ -45,13 +59,25 @@ const PRIORITY_ICON = {
   none: Minus,
 } as const;
 
-export function PriorityIcon({ priority, className }: { priority: IssuePriority; className?: string }) {
+export function PriorityIcon({
+  priority,
+  className,
+  srLabel,
+}: {
+  priority: IssuePriority;
+  className?: string;
+  srLabel?: boolean | string;
+}) {
   const Icon = PRIORITY_ICON[priority];
+  const label = typeof srLabel === "string" ? srLabel : srLabel ? `${priorityLabel(priority)} priority` : null;
   return (
-    <Icon
-      aria-hidden
-      className={cn("size-3.5 shrink-0", priority === "urgent" ? "text-error" : "text-muted", className)}
-    />
+    <>
+      <Icon
+        aria-hidden
+        className={cn("size-3.5 shrink-0", priority === "urgent" ? "text-error" : "text-muted", className)}
+      />
+      {label && <span className="sr-only">{label}</span>}
+    </>
   );
 }
 
