@@ -1,5 +1,5 @@
 import { PureComponent, useEffect, useState, type ReactNode } from "react";
-import { isRouteErrorResponse, useLocation, useNavigate, useRouteError } from "react-router";
+import { isRouteErrorResponse, Link, useLocation, useNavigate, useRouteError } from "react-router";
 
 import { isChunkLoadError, noteChunkReload, shouldReloadForChunk } from "../lib/chunk-reload";
 import { cn } from "../lib/utils";
@@ -51,9 +51,12 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
         <div role="alert" className="w-full max-w-md text-center">
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
           <p className="mt-2 text-sm text-error">{error.message}</p>
-          <div className="mt-6 flex items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button type="button" variant="secondary" onClick={this.props.onReset}>
               Try again
+            </Button>
+            <Button asChild variant="ghost">
+              <a href="/">Go to projects</a>
             </Button>
             <Button type="button" variant="ghost" onClick={() => window.location.reload()}>
               Reload page
@@ -119,9 +122,12 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
           <p className="mt-2 text-sm text-error">
             This page couldn't be loaded. A new version of Tellfix may be available.
           </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button type="button" variant="secondary" onClick={() => window.location.reload()}>
               Reload page
+            </Button>
+            <Button asChild variant="ghost">
+              <a href="/">Go to projects</a>
             </Button>
           </div>
         </div>
@@ -134,7 +140,7 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
       <div role="alert" className="w-full max-w-md text-center">
         <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
         <p className="mt-2 text-sm text-error">{error.message}</p>
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Button
             type="button"
             variant="secondary"
@@ -148,6 +154,9 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
             }
           >
             Try again
+          </Button>
+          <Button asChild variant="ghost">
+            <Link to="/">Go to projects</Link>
           </Button>
           <Button type="button" variant="ghost" onClick={() => window.location.reload()}>
             Reload page

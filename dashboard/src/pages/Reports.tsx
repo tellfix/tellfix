@@ -1670,6 +1670,7 @@ export function Reports() {
             variant="inline"
             message={partialErrorMessage(failedProjects, project ? 1 : projects.length)}
             onRetry={retryFailedProjects}
+            retryLabel="Retry failed"
             className="mt-4"
           />
         )}

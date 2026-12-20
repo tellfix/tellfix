@@ -844,7 +844,7 @@ describe("Reports", () => {
     );
 
     listIssuesPage.mockClear();
-    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry failed");
     expect(retry).toBeDefined();
 
     await act(async () => {

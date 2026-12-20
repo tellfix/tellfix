@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, useParams } from "react-router";
+import { Navigate, useParams } from "react-router";
 
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 
@@ -9,6 +10,7 @@ export function LegacyIssue() {
   const { id } = useParams<{ id: string }>();
   const [target, setTarget] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!id) return;
@@ -24,22 +26,28 @@ export function LegacyIssue() {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   if (target) return <Navigate to={target} replace />;
+  if (error) {
+    return (
+      <LoadError
+        variant="page"
+        message={error}
+        onRetry={retry}
+        backLink={{ to: "/", label: "Back to projects" }}
+      />
+    );
+  }
 
   return (
     <div className="grid min-h-dvh place-items-center bg-background px-6">
-      {error ? (
-        <div className="text-center">
-          <p className="text-sm text-error">{error}</p>
-          <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
-            Back to projects
-          </Link>
-        </div>
-      ) : (
-        <Loading />
-      )}
+      <Loading />
     </div>
   );
 }

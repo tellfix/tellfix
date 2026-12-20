@@ -91,8 +91,10 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     const buttons = [...host.querySelectorAll("button")];
     const retry = buttons.find((b) => b.textContent?.trim() === "Try again");
     const reload = buttons.find((b) => b.textContent?.trim() === "Reload page");
+    const projectsLink = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Go to projects");
     expect(retry).toBeDefined();
     expect(reload).toBeDefined();
+    expect(projectsLink?.getAttribute("href")).toBe("/");
 
     fail = false;
     act(() => {
@@ -243,5 +245,38 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     expect(router.state.location.search).toBe("?tab=done");
     expect(router.state.location.hash).toBe("#replay");
     expect(router.state.location.state).toEqual({ queue });
+  });
+
+  it("navigates to projects when Go to projects is clicked in RouteErrorFallback", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const router = createMemoryRouter(
+      [
+        { path: "/", element: <p>Projects home</p> },
+        {
+          path: "/projects/:projectId",
+          element: <Crasher shouldThrow />,
+          errorElement: <RouteErrorFallback />,
+        },
+      ],
+      { initialEntries: ["/projects/p1"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(<RouterProvider router={router} />);
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Render boom");
+    const projectsLink = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Go to projects");
+    expect(projectsLink?.getAttribute("href")).toBe("/");
+
+    await act(async () => {
+      projectsLink?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Projects home");
   });
 });
