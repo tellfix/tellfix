@@ -23,7 +23,8 @@ import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
 import { createShadowHost, isTellfixEvent, TELLFIX_HOST_ID, type ShadowHost } from "./lib/shadow-host.ts";
 import { applyTheme } from "./lib/theme.ts";
-import { createVanillaLauncher, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
+import { createVanillaLauncher, type LauncherStatus, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
+import { createVanillaStatusPopover, type VanillaStatusPopoverHandle } from "./lib/vanilla-status.ts";
 import type { StartMode } from "./lib/widget-store.ts";
 import type { WidgetHandle } from "./mount.tsx";
 
@@ -55,6 +56,7 @@ interface BootState {
    *  loads and handed to it. */
   shortcuts: ShortcutModePreference;
   launcher: VanillaLauncherHandle | null;
+  status: VanillaStatusPopoverHandle | null;
   /** Whether this page view gets the widget, as the access check says. */
   shown: boolean;
   /** What asking which of this browser's reports are fixed found (null:
@@ -77,18 +79,30 @@ function choice(): OptInChoice | null {
 }
 let projectKey: string | undefined;
 
+function setLoadStatus(state: BootState, next: LauncherStatus): void {
+  if (state.launcher) state.launcher.setStatus(next);
+  else state.status?.setStatus(next);
+}
+
 function ensureApp(): void {
-  if (widget || !booted || appLoading) return;
+  if (widget || !booted) return;
   // A page view the access check hides the widget from (a project for review
   // links only) gets nothing to open, so nothing to fetch either. The action
   // waits in case the check, still out, says to show it after all.
   if (!booted.shown) return;
+  if (appLoading) {
+    // Repeat clicks keep the single request active; if a background load was
+    // already in flight, start showing loading feedback now that the user asked.
+    if (pendingAction) setLoadStatus(booted, { kind: "loading" });
+    return;
+  }
 
   const state = booted;
+  if (pendingAction) setLoadStatus(state, { kind: "loading" });
   appLoading = loadApp()
     .then(({ mount }) => {
       if (widget) return;
-      const { config, transport, host, optIn, shortcuts, launcher } = state;
+      const { config, transport, host, optIn, shortcuts, launcher, status } = state;
       // Mounted first and only then is our own launcher taken down, so a
       // mount that throws leaves the page as it was, launcher and all, for
       // the next click to try again.
@@ -128,6 +142,7 @@ function ensureApp(): void {
 
       // The UI owns the host from here.
       launcher?.destroy();
+      status?.destroy();
       state.stopShortcuts();
       state.stopOptIn();
       state.stopTheme();
@@ -139,10 +154,22 @@ function ensureApp(): void {
       else if (action?.type === "start") widget.start(action.mode);
     })
     .catch((err: unknown) => {
-      // Forget the failed attempt so the next click or API call retries cleanly.
+      // Forget the failed attempt so the next click or API call retries cleanly,
+      // but preserve pendingAction so "Try again" replays the requested mode.
       appLoading = null;
-      pendingAction = null;
       console.error("[tellfix] couldn't load widget UI", err);
+      if (pendingAction) {
+        setLoadStatus(state, {
+          kind: "error",
+          onRetry: () => ensureApp(),
+          onDismiss: () => {
+            pendingAction = null;
+            setLoadStatus(state, { kind: "idle" });
+          },
+        });
+      } else {
+        setLoadStatus(state, { kind: "idle" });
+      }
     });
 }
 
@@ -191,6 +218,7 @@ const api = {
       return;
     }
     pendingAction = null;
+    if (booted) setLoadStatus(booted, { kind: "idle" });
   },
   /** Opt this user in: with `data-opt-in="on"`, our button shows. Remembered
    *  on this site. */
@@ -294,6 +322,14 @@ function boot() {
         })
       : null;
 
+  const status = launcher
+    ? null
+    : createVanillaStatusPopover({
+        container: host.container,
+        position: config.position,
+        aboveLauncher: false,
+      });
+
   const syncLauncher = () => {
     if (!launcher || widget || !booted) return;
     const enabled = !config.optIn || optIn.isEnabled();
@@ -306,6 +342,7 @@ function boot() {
     const nowEnabled = optIn.isEnabled();
     if (config.optIn && wasEnabled && !nowEnabled) {
       pendingAction = null;
+      if (booted) setLoadStatus(booted, { kind: "idle" });
     }
     wasEnabled = nowEnabled;
     syncLauncher();
@@ -335,6 +372,7 @@ function boot() {
     optIn,
     shortcuts,
     launcher,
+    status,
     // Until the access check answers, shown unless the transport says to hold
     // it back (a project that hid it last time), as TellfixWidget does.
     shown: !(transport.holdForAccess?.() ?? false),

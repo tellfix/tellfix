@@ -6,6 +6,7 @@ import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
 import { Launcher } from "./components/Launcher.tsx";
 import { LiveAnnouncerProvider } from "./components/LiveAnnouncer.tsx";
+import { ErrorStatusPopover, LoadingStatusPopover, WidgetErrorBoundary } from "./components/StatusPopover.tsx";
 import { LoaderHandoffContext } from "./lib/host-context.ts";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
@@ -20,7 +21,13 @@ import { useTellfixWidget } from "./use-tellfix-widget.ts";
 
 // Keep the heavy screens and stylesheet out of the idle launcher bundle.
 const ui = preloadable(() => import("./widget-ui.tsx"));
-const WidgetUi = lazy(ui.load);
+let WidgetUi = lazy(ui.load);
+
+function resetWidgetUi() {
+  ui.reset();
+  WidgetUi = lazy(ui.load);
+  return WidgetUi;
+}
 
 export interface TellfixWidgetProps {
   /** `floating` renders our launcher button; `manual` waits for
@@ -126,9 +133,12 @@ export function TellfixWidget({
   // on (its draft and state outlive a close). A host's own launcher is
   // promised the widget's stylesheet (its reset and utility classes), which
   // only the UI brings, so with one the UI loads straight away as before.
-  const { isOpen, open } = useTellfixWidget();
+  const { isOpen, open, close } = useTellfixWidget();
   const ownLauncher = launcher && !!components?.Launcher;
   const [wanted, setWanted] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [LazyWidgetUi, setLazyWidgetUi] = useState(() => WidgetUi);
   const [moved, setMoved] = useState<Position | null>(loadCorner);
   const movable = draggable && launcher;
   const corner = movable ? (moved ?? position) : position;
@@ -161,8 +171,23 @@ export function TellfixWidget({
   }, [tellfix, access.show, tells, asked]);
   const clearFixed = useCallback(() => setFixed(null), []);
   const notice = tells ? fixed : null;
+  // A fresh open clears a prior error dismissal so the next click retries.
+  if (dismissed && isOpen) setDismissed(false);
   // The notice is drawn by the UI, so a fixed report loads it too.
-  if (!wanted && (isOpen || ownLauncher || notice)) setWanted(true);
+  if (!wanted && !dismissed && (isOpen || ownLauncher || notice)) setWanted(true);
+
+  const retryLoad = useCallback(() => {
+    setLazyWidgetUi(() => resetWidgetUi());
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const dismissLoadError = useCallback(() => {
+    close();
+    setDismissed(true);
+    setWanted(false);
+    setLazyWidgetUi(() => resetWidgetUi());
+    setAttempt((n) => n + 1);
+  }, [close]);
 
   // Before WidgetUi loads, Alt+Shift+F, S and R are heard here, so the first
   // press opens or starts the widget; once it is wanted, App's own listener
@@ -192,6 +217,37 @@ export function TellfixWidget({
       </>
     ) : null;
 
+  const loadingFallback = ownLauncher ? null : (
+    <>
+      <style>{launcherCss}</style>
+      {launcher && (
+        <Launcher
+          position={corner}
+          onClick={open}
+          onMove={movable ? moveLauncher : undefined}
+          onIntent={ui.preload}
+          busy={isOpen}
+        />
+      )}
+      {isOpen && <LoadingStatusPopover position={corner} aboveLauncher={launcher} />}
+    </>
+  );
+
+  const errorFallback = (
+    <>
+      <style>{launcherCss}</style>
+      {launcher && !ownLauncher && (
+        <Launcher position={corner} onClick={retryLoad} onMove={movable ? moveLauncher : undefined} />
+      )}
+      <ErrorStatusPopover
+        position={corner}
+        aboveLauncher={launcher && !ownLauncher}
+        onRetry={retryLoad}
+        onDismiss={dismissLoadError}
+      />
+    </>
+  );
+
   if (!wanted && !idleLauncher) return null;
 
   return createPortal(
@@ -199,32 +255,34 @@ export function TellfixWidget({
       {!wanted ? (
         idleLauncher
       ) : (
-        // a host's own launcher waits for the stylesheet, as it always has
-        <Suspense fallback={ownLauncher ? null : idleLauncher}>
-          <ShortcutModeContext value={shortcutMode}>
-            <WidgetUi
-              tellfix={tellfix}
-              hostEl={host.element}
-              // the UI draws our launcher only for `floating`
-              trigger={launcher ? "floating" : "manual"}
-              position={position}
-              featureRequests={featureRequests}
-              commentsForAgent={commentsForAgent}
-              draggable={draggable}
-              pageShortcuts={tells}
-              components={components}
-              caption={caption}
-              emailCapture={emailCapture ?? access.emailCapture ?? "off"}
-              nameCapture={nameCapture ?? access.nameCapture ?? false}
-              accessPending={access.pending}
-              reviewerEmail={access.reviewerEmail}
-              reviewerName={access.reviewerName}
-              fixed={notice}
-              onFixedClose={clearFixed}
-              draftScope={optInScope ?? "default"}
-            />
-          </ShortcutModeContext>
-        </Suspense>
+        <WidgetErrorBoundary key={attempt} fallback={errorFallback}>
+          {/* a host's own launcher waits for the stylesheet, as it always has */}
+          <Suspense fallback={loadingFallback}>
+            <ShortcutModeContext value={shortcutMode}>
+              <LazyWidgetUi
+                tellfix={tellfix}
+                hostEl={host.element}
+                // the UI draws our launcher only for `floating`
+                trigger={launcher ? "floating" : "manual"}
+                position={position}
+                featureRequests={featureRequests}
+                commentsForAgent={commentsForAgent}
+                draggable={draggable}
+                pageShortcuts={tells}
+                components={components}
+                caption={caption}
+                emailCapture={emailCapture ?? access.emailCapture ?? "off"}
+                nameCapture={nameCapture ?? access.nameCapture ?? false}
+                accessPending={access.pending}
+                reviewerEmail={access.reviewerEmail}
+                reviewerName={access.reviewerName}
+                fixed={notice}
+                onFixedClose={clearFixed}
+                draftScope={optInScope ?? "default"}
+              />
+            </ShortcutModeContext>
+          </Suspense>
+        </WidgetErrorBoundary>
       )}
     </LiveAnnouncerProvider>,
     host.container,

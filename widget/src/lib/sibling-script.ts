@@ -43,7 +43,7 @@ const ownNonce: string = ownScript?.nonce ?? "";
 /** Default timeout for loading a sibling bundle. A request that hangs (a proxy
  *  holding it open, a CDN stall) would otherwise leave every open or capture
  *  waiting on it forever, with no retry. */
-export const SIBLING_LOAD_TIMEOUT_MS = 30_000;
+export const SIBLING_LOAD_TIMEOUT_MS = 10_000;
 
 /** Create a cached loader for one sibling script that publishes `T` on
  *  `window[globalKey]`. A failed or timed-out load is forgotten, and its tag

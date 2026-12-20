@@ -14,5 +14,9 @@ export function preloadable<T>(importModule: () => Promise<T>) {
     // React.lazy caches a rejection. If opening overlaps a speculative
     // request, give the click its own attempt when that request fails.
     load: () => (pending ? pending.catch(load) : load()),
+    /** Forget any in-flight or settled import so a fresh React.lazy retries cleanly. */
+    reset() {
+      pending = undefined;
+    },
   };
 }

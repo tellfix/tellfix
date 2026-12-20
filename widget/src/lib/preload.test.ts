@@ -25,3 +25,15 @@ it("surfaces a failed retry without starting another request", async () => {
   await expect(ui.load()).rejects.toThrow("offline");
   expect(fetchUi).toHaveBeenCalledTimes(2);
 });
+
+it("forgets a cached import when reset() is called so a retry starts fresh", async () => {
+  const fetchUi = vi.fn<() => Promise<string>>().mockResolvedValueOnce("first").mockResolvedValueOnce("second");
+  const ui = preloadable(fetchUi);
+  await expect(ui.load()).resolves.toBe("first");
+  await expect(ui.load()).resolves.toBe("first");
+  expect(fetchUi).toHaveBeenCalledTimes(1);
+
+  ui.reset();
+  await expect(ui.load()).resolves.toBe("second");
+  expect(fetchUi).toHaveBeenCalledTimes(2);
+});
