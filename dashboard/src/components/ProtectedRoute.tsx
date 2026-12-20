@@ -13,9 +13,9 @@ import { Loading as LoadingText } from "./ui/loading";
 /** The whole screen, waiting: the session, the modules, or the page's code. */
 export function PageLoading() {
   return (
-    <div className="grid min-h-dvh place-items-center bg-background">
+    <main id="main-content" tabIndex={-1} className="grid min-h-dvh place-items-center bg-background focus-ring-none">
       <LoadingText />
-    </div>
+    </main>
   );
 }
 

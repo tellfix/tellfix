@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, Smartphone, X } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { normalizeAppId } from "../lib/utils";
 import { Button } from "./ui/button";
 
@@ -103,7 +104,7 @@ export function AppsEditor({
           </button>
         </form>
       </div>
-      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

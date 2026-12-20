@@ -5,6 +5,7 @@ import type { BackendModule, Project } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let enabledModules = new Set<BackendModule>(["tokens", "billing"]);
+let mockUser: { email?: string; name?: string } | undefined = { email: "maya@acme.dev", name: "Maya Lin" };
 let mockSupportUrl: string | null = "https://tellfix.app/support";
 const listProjectsMock = vi.fn<() => Promise<Project[]>>();
 const logoutMock = vi.fn<() => Promise<void>>();
@@ -16,7 +17,7 @@ vi.mock("../lib/support", () => ({
 }));
 
 vi.mock("@hono/auth-js/react", () => ({
-  useSession: () => ({ data: { user: { email: "maya@acme.dev", name: "Maya Lin" } } }),
+  useSession: () => ({ data: mockUser ? { user: mockUser } : null }),
 }));
 
 vi.mock("../lib/modules", () => ({
@@ -50,6 +51,7 @@ const roots: Root[] = [];
 
 beforeEach(() => {
   enabledModules = new Set(["tokens", "billing"]);
+  mockUser = { email: "maya@acme.dev", name: "Maya Lin" };
   mockSupportUrl = "https://tellfix.app/support";
   logoutMock.mockReset();
   listProjectsMock.mockReset();
@@ -129,8 +131,10 @@ describe("UserMenu", () => {
       root.render(createElement(MemoryRouter, null, createElement(UserMenu)));
     });
 
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Account menu"]');
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-slot="dropdown-menu-trigger"]');
+    expect(trigger?.getAttribute("aria-label")).toBeNull();
     expect(trigger?.textContent).toContain("Maya Lin");
+    expect(trigger?.textContent).toContain("Account menu");
 
     await openTrigger(trigger);
 
@@ -177,6 +181,33 @@ describe("UserMenu", () => {
     expect(content?.textContent).toContain("Log out");
   });
 
+  it("derives the desktop trigger name from visible user text and falls back to Account menu when no name exists", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(createElement(MemoryRouter, null, createElement(UserMenu)));
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>('button[data-slot="dropdown-menu-trigger"]');
+    expect(trigger?.getAttribute("aria-label")).toBeNull();
+    const accessibleText = [...(trigger?.children ?? [])]
+      .filter((el) => el.getAttribute("aria-hidden") !== "true")
+      .map((el) => el.textContent ?? "")
+      .join(" ")
+      .trim();
+    expect(accessibleText).toMatch(/^Maya Lin/);
+    expect(accessibleText).toContain("Account menu");
+    expect(trigger?.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+
+    mockUser = {};
+    await act(async () => {
+      root.render(createElement(MemoryRouter, null, createElement(UserMenu)));
+    });
+    expect(trigger?.getAttribute("aria-label")).toBe("Account menu");
+  });
+
   it("renders external support links in UserMenu and ProjectLayout when SUPPORT_URL is set", async () => {
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);
@@ -208,7 +239,7 @@ describe("UserMenu", () => {
     expect(mobileSupport?.textContent?.trim()).toBe("Support");
     expect(mobileSupport?.getAttribute("target")).toBe("_blank");
 
-    const trigger = host.querySelector<HTMLButtonElement>('aside button[aria-label="Account menu"]');
+    const trigger = host.querySelector<HTMLButtonElement>('aside button[data-slot="dropdown-menu-trigger"]');
     await openTrigger(trigger);
 
     const content = document.body.querySelector('[data-slot="dropdown-menu-content"]');
@@ -244,7 +275,7 @@ describe("UserMenu", () => {
     expect(host.querySelector('aside a[target="_blank"]')).toBeNull();
     expect(host.querySelector('header a[target="_blank"]')).toBeNull();
 
-    const trigger = host.querySelector<HTMLButtonElement>('aside button[aria-label="Account menu"]');
+    const trigger = host.querySelector<HTMLButtonElement>('aside button[data-slot="dropdown-menu-trigger"]');
     await openTrigger(trigger);
 
     const content = document.body.querySelector('[data-slot="dropdown-menu-content"]');

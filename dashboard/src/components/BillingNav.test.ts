@@ -81,7 +81,7 @@ describe("Billing navigation links", () => {
       await act(async () => {
         root.render(createElement(MemoryRouter, null, createElement(UserMenu)));
       });
-      const trigger = host.querySelector('button[aria-label="Account menu"]') as HTMLButtonElement | null;
+      const trigger = host.querySelector('button[data-slot="dropdown-menu-trigger"]') as HTMLButtonElement | null;
       await act(async () => {
         trigger?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
       });

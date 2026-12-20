@@ -1460,6 +1460,45 @@ describe("Reports", () => {
     expect(rendered(searched.host)).toEqual(["b1"]);
   });
 
+  it("exposes screen-reader status and priority text inside report rows and a named filter group", async () => {
+    const issues = [makeIssue(1, { id: "a1", status: "new", priority: "urgent", text: "Payment error" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1");
+
+    const rowLink = host.querySelector<HTMLAnchorElement>("a[data-row]");
+    expect(rowLink).not.toBeNull();
+    expect(rowLink?.querySelectorAll("button").length).toBe(0);
+    const srTexts = [...(rowLink?.querySelectorAll(".sr-only") ?? [])].map((el) => el.textContent);
+    expect(srTexts).toContain("Status: New");
+    expect(srTexts).toContain("Urgent priority");
+
+    const filterGroup = host.querySelector('[role="group"][aria-label="Filter reports by status"]');
+    expect(filterGroup).not.toBeNull();
+    const pressed = [...(filterGroup?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? [])];
+    expect(pressed.some((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+  });
+
+  it("keeps the status filters on an empty tab after the first sample report", async () => {
+    const issues: Issue[] = [];
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    vi.spyOn(api, "createSampleReport").mockImplementation(async () => {
+      const sample = makeIssue(1);
+      issues.push(sample);
+      return sample;
+    });
+    const { host } = await mountReports(issues, { ...makeProject(), issueCount: 0 });
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+      expect(button, label).toBeDefined();
+      await act(async () => button?.click());
+      await settle(2);
+    };
+    await click("Send sample report");
+    await click("Done 0");
+    expect(host.textContent).not.toContain("Waiting for the first report");
+    await click("All 1");
+    expect(host.querySelector('[data-issue="iss_1"]')).not.toBeNull();
+  });
+
   it("ignores stale or unknown project IDs in ?hide= so project counts stay accurate", async () => {
     const issues = [
       makeIssue(1, { id: "a1", projectId: "p1", text: "alpha bug" }),

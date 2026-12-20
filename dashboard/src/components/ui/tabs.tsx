@@ -1,0 +1,50 @@
+import { useRef, type ComponentProps } from "react";
+import * as TabsPrimitive from "@radix-ui/react-tabs";
+
+import { cn } from "@/lib/utils";
+
+function Tabs({ onValueChange, ...props }: ComponentProps<typeof TabsPrimitive.Root>) {
+  // Radix focuses the trigger on mousedown. In controlled mode, both focus
+  // and mousedown can request the same change before React commits it.
+  const pending = useRef<string | null>(null);
+  function change(value: string) {
+    if (pending.current === value) return;
+    pending.current = value;
+    queueMicrotask(() => {
+      pending.current = null;
+    });
+    onValueChange?.(value);
+  }
+  return <TabsPrimitive.Root data-slot="tabs" onValueChange={change} {...props} />;
+}
+
+function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.List>) {
+  return (
+    <TabsPrimitive.List
+      data-slot="tabs-list"
+      className={cn("flex flex-wrap items-center gap-1.5", className)}
+      {...props}
+    />
+  );
+}
+
+function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
+  return (
+    <TabsPrimitive.Trigger
+      data-slot="tabs-trigger"
+      className={cn(
+        "h-7 rounded-md px-2.5 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-default",
+        "data-[state=active]:bg-interactive-hover data-[state=active]:font-bold data-[state=active]:text-emphasis",
+        "disabled:pointer-events-none disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    />
+  );
+}
+
+function TabsContent({ className, ...props }: ComponentProps<typeof TabsPrimitive.Content>) {
+  return <TabsPrimitive.Content data-slot="tabs-content" className={cn("focus-ring", className)} {...props} />;
+}
+
+export { Tabs, TabsList, TabsTrigger, TabsContent };

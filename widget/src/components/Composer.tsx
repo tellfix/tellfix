@@ -4,6 +4,7 @@ import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField, NameField } from "./EmailField.tsx";
+import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -124,6 +125,12 @@ export function Composer({
   const dropMicRequest = () => {
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
+
+  const { announce } = useLiveAnnouncer();
+  useEffect(
+    () => (capturePending ? announce("Grabbing the screenshot...", "polite") : undefined),
+    [capturePending, announce],
+  );
 
   const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
   useEffect(() => {
