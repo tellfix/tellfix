@@ -8,7 +8,13 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { optInChoice, shortcutModePreference, takeOptInLink } from "@tellfix/core";
+import {
+  canSessionRecord,
+  captureShortcut,
+  optInChoice,
+  shortcutModePreference,
+  takeOptInLink,
+} from "@tellfix/core";
 import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import type { FixedReports, Tellfix } from "@tellfix/core";
 import { useTellfix } from "@tellfix/react";
@@ -18,7 +24,7 @@ import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { launcherCss } from "./lib/launcher-css.ts";
 import type { Position } from "./lib/position.ts";
 import { TELLFIX_HOST_ID } from "./lib/shadow-host.ts";
-import { ShortcutModeContext } from "./lib/shortcut-mode.ts";
+import { SHORTCUTS_OFF, ShortcutModeContext } from "./lib/shortcut-mode.ts";
 import { useShadowHost } from "./lib/use-shadow-host.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
@@ -62,6 +68,11 @@ export interface TellfixWidgetProps {
    *  Where they drop it is remembered on this site, over `position`; `false`
    *  keeps it at `position`. */
   draggable?: boolean;
+  /** Keyboard shortcuts: Alt+Shift+F, S and R on the page to open the widget
+   *  or start a capture, and the markup step's single keys (default `true`).
+   *  The user can turn them off or onto Alt; `false` turns them all off,
+   *  whatever the user picked. */
+  shortcuts?: boolean;
   /** Your own component for any step, e.g. `{ Composer: MyComposer }`; the
    *  rest stay ours. Typed against the props of the screens exported from
    *  `@tellfix/widget/ui`. */
@@ -88,6 +99,7 @@ export function TellfixWidget({
   optInLink = true,
   optInScope,
   draggable = true,
+  shortcuts = true,
   components,
   caption,
   emailCapture,
@@ -115,7 +127,11 @@ export function TellfixWidget({
     });
   }, [optIn, choice, tellfix]);
   const launcher = trigger === "floating" && (!optIn || enabled);
-  const shortcuts = handoff?.shortcuts ?? shortcutModePreference(optInScope);
+  // Off from the host or from the user is off: the host's turns every
+  // shortcut off, whatever the user picked.
+  const shortcutMode = shortcuts
+    ? (handoff?.shortcuts ?? shortcutModePreference(optInScope))
+    : SHORTCUTS_OFF;
 
   // Our floating launcher renders directly from this wrapper with minimal
   // CSS, so `widget-ui.tsx` (all seven screens and the full stylesheet) is
@@ -161,6 +177,24 @@ export function TellfixWidget({
   // The notice is drawn by the UI, so a fixed report loads it too.
   if (!wanted && (isOpen || ownLauncher || notice)) setWanted(true);
 
+  // Before WidgetUi loads, Alt+Shift+F, S and R are heard here, so the first
+  // press opens or starts the widget; once it is wanted, App's own listener
+  // takes over. Only for a user who can see the widget (opted in, where it
+  // asks) and in a mode that has shortcuts.
+  useEffect(() => {
+    if (wanted || !tellfix || !access.show || !tells) return;
+    const store = widgetStore(tellfix);
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = captureShortcut(e, shortcutMode.get());
+      if (!action || (action === "record" && !canSessionRecord())) return;
+      e.preventDefault();
+      if (action === "open") store.open();
+      else store.start(action);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [shortcutMode, wanted, tellfix, access.show, tells]);
+
   if (!tellfix || !host || !access.show) return null;
 
   const LauncherButton = components?.Launcher ?? Launcher;
@@ -183,7 +217,7 @@ export function TellfixWidget({
   return createPortal(
     // a host's own launcher waits for the stylesheet, as it always has
     <Suspense fallback={ownLauncher ? null : idleLauncher}>
-      <ShortcutModeContext.Provider value={shortcuts}>
+      <ShortcutModeContext.Provider value={shortcutMode}>
       <WidgetUi
         tellfix={tellfix}
         hostEl={host.element}
@@ -193,6 +227,7 @@ export function TellfixWidget({
         featureRequests={featureRequests}
         commentsForAgent={commentsForAgent}
         draggable={draggable}
+        pageShortcuts={tells}
         components={components}
         caption={caption}
         emailCapture={emailCapture ?? access.emailCapture ?? "off"}

@@ -67,6 +67,8 @@ export interface MarkupOverlayProps {
   capturePending?: boolean;
   /** The screenshot could not be taken. */
   captureFailed?: boolean;
+  /** Marks already drawn on this screenshot, when returning to re-edit them. */
+  initialMarks?: Mark[];
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;
   /** What the line above the toolbar says once the screenshot is up. */
@@ -89,6 +91,7 @@ export function MarkupOverlay({
   screenshotUrl,
   capturePending = false,
   captureFailed = false,
+  initialMarks,
   onRetryCapture,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
   onDone,
@@ -97,7 +100,7 @@ export function MarkupOverlay({
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [shortcutMode, setShortcutMode] = useShortcutMode();
-  const [marks, setMarks] = useState<Mark[]>([]);
+  const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [past, setPast] = useState<Mark[][]>([]);
   const [future, setFuture] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);

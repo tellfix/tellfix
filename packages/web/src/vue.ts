@@ -39,6 +39,7 @@ const OPTIONS: Kinds = {
   emailCapture: "value",
   commentsForAgent: "flag",
   draggable: "flag",
+  shortcuts: "flag",
   optIn: "flag",
   optInLink: "flag",
   sentry: "flag",

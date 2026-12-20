@@ -1,5 +1,6 @@
 import {
   captureErrors,
+  captureShortcut,
   captureTrail,
   optInChoice,
   shortcutModePreference,
@@ -67,6 +68,7 @@ interface BootState {
   releaseHost: () => void;
   stopTheme: () => void;
   stopOptIn: () => void;
+  stopShortcuts: () => void;
 }
 let booted: BootState | null = null;
 
@@ -107,6 +109,7 @@ function ensureApp(): void {
           optInLink: config.optInLink,
           optInScope: config.projectKey,
           draggable: config.draggable,
+          shortcuts: config.shortcuts,
           emailCapture: config.emailCapture,
           consoleErrors: listening?.errors ?? true,
           trail: listening?.trail ?? { network: config.network, console: config.console },
@@ -130,6 +133,7 @@ function ensureApp(): void {
 
       // The UI owns the host from here.
       launcher?.destroy();
+      state.stopShortcuts();
       state.stopOptIn();
       state.stopTheme();
       state.releaseHost();
@@ -312,6 +316,23 @@ function boot() {
     syncLauncher();
   });
 
+  // Alt+Shift+F, S and R before the UI has loaded (it listens itself once
+  // it has), as long as the user can see the widget at all and hasn't turned
+  // shortcuts off: off from the tag or from the user is off.
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (widget || !booted?.shown || (config.optIn && !optIn.isEnabled())) return;
+    const action = captureShortcut(e, shortcuts.get());
+    if (!action || (action === "record" && typeof MutationObserver === "undefined")) return;
+    e.preventDefault();
+    if (action === "open") api.open();
+    else api.start(action);
+  };
+  let stopShortcuts = () => {};
+  if (config.shortcuts) {
+    window.addEventListener("keydown", onKeyDown);
+    stopShortcuts = () => window.removeEventListener("keydown", onKeyDown);
+  }
+
   const state: BootState = {
     config,
     transport,
@@ -325,6 +346,7 @@ function boot() {
     releaseHost,
     stopTheme,
     stopOptIn,
+    stopShortcuts,
   };
   booted = state;
   syncLauncher();

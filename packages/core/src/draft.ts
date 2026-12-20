@@ -32,6 +32,8 @@ const MAX_SESSION_BYTES = 15 * 1024 * 1024;
 export interface DraftState {
   /** Object URL of the latest screenshot (plain or baked), for previews. */
   screenshotUrl: string | null;
+  /** Object URL of the unmarked base screenshot, for re-editing marks. */
+  baseScreenshotUrl: string | null;
   /** A screenshot, or the bake of the user's marks onto it, is still rendering. */
   screenshotPending: boolean;
   /** The screenshot could not be taken. The report can still go out without it. */
@@ -44,6 +46,7 @@ export interface DraftState {
 
 const EMPTY: DraftState = {
   screenshotUrl: null,
+  baseScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
   hasSession: false,
@@ -52,6 +55,8 @@ const EMPTY: DraftState = {
 
 /** A session recording in progress. */
 export interface Recording {
+  /** Maximum duration of this recording in milliseconds. */
+  maxMs: number;
   /** Settles once the page is being recorded, and rejects if the recorder
    *  could not be loaded, so the UI can say so straight away instead of
    *  ticking a clock over nothing until Stop. Ignoring it is fine. */
@@ -64,6 +69,12 @@ export interface Recording {
   /** Whether the mic came up (the permission prompt can take a while). */
   micActive(): boolean;
   setMicMuted(muted: boolean): void;
+  /** Pause the recording (countdown, DOM events, and mic). */
+  pause(): void;
+  /** Resume a paused recording. */
+  resume(): void;
+  /** Whether the recording is currently paused. */
+  isPaused(): boolean;
   /** Finish the recording: attach the session and its voice to the draft and
    *  take a last-frame thumbnail. Rejects if the recording is too large or
    *  rrweb never loaded. Safe to call more than once (the cap firing as the
@@ -198,6 +209,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  this, never onto an earlier bake, so marking up twice doesn't stack the
    *  first set of marks under the second. */
   let base: Promise<Blob> | null = null;
+  /** The settled unmarked screenshot blob, kept so `baseScreenshotUrl` can
+   *  stay alive independently of baked `screenshotUrl` replacements. */
+  let baseShot: Blob | null = null;
   let session: Blob | null = null;
   let voice: Blob | null = null;
   let region: Region | null = null;
@@ -255,24 +269,45 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     return { ...bounds, selector: cssPath(el), ...(component && { component }) };
   };
 
-  const setShot = (blob: Blob) => {
+  const setShot = (blob: Blob, isBase = false) => {
     shot = blob;
-    if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
-    set({ screenshotUrl: URL.createObjectURL(blob) });
+    if (isBase) {
+      baseShot = blob;
+      const oldShot = state.screenshotUrl;
+      const oldBase = state.baseScreenshotUrl;
+      if (oldShot) URL.revokeObjectURL(oldShot);
+      if (oldBase && oldBase !== oldShot) URL.revokeObjectURL(oldBase);
+      const url = URL.createObjectURL(blob);
+      set({ screenshotUrl: url, baseScreenshotUrl: url });
+      return;
+    }
+    if (blob === baseShot && state.baseScreenshotUrl) {
+      if (state.screenshotUrl && state.screenshotUrl !== state.baseScreenshotUrl) {
+        URL.revokeObjectURL(state.screenshotUrl);
+      }
+      set({ screenshotUrl: state.baseScreenshotUrl });
+      return;
+    }
+    const oldShot = state.screenshotUrl;
+    const sharedWithBase = oldShot !== null && oldShot === state.baseScreenshotUrl;
+    if (oldShot) URL.revokeObjectURL(oldShot);
+    const nextUrl = URL.createObjectURL(blob);
+    const nextBaseUrl = sharedWithBase && baseShot ? URL.createObjectURL(baseShot) : state.baseScreenshotUrl;
+    set({ screenshotUrl: nextUrl, baseScreenshotUrl: nextBaseUrl });
   };
 
   /** Adopt `next` as the screenshot to send. Its result only counts while it
    *  is still the freshest promise of this run: an older capture or bake that
    *  settles late must neither replace a newer shot nor flag a failure beside
    *  one. Pending clears with the freshest promise, too. */
-  const track = (next: Promise<Blob>, onFail: () => void) => {
+  const track = (next: Promise<Blob>, onFail: () => void, isBase = false) => {
     const r = run;
     const current = () => run === r && pending === next;
     pending = next;
     set({ screenshotPending: true });
     next
       .then((blob) => {
-        if (current()) setShot(blob);
+        if (current()) setShot(blob, isBase);
       })
       .catch(() => {
         if (current()) onFail();
@@ -362,22 +397,38 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       base = shoot();
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
-      track(base, failShot);
+      track(base, failShot, true);
     },
 
     markUp(marks) {
+      const plain = base;
+      if (marks.length === 0) {
+        region = null;
+        if (!plain) return;
+        set({ screenshotFailed: false });
+        if (baseShot) {
+          pending = plain;
+          setShot(baseShot);
+          set({ screenshotPending: false });
+        } else {
+          track(plain, failShot);
+        }
+        return;
+      }
       // What the user drew *is* the region, so the issue still records where
       // on the page it happened.
       region = regionOf(marks) ?? region;
-      const plain = base;
-      if (!plain || marks.length === 0) return;
+      if (!plain) return;
       const hasBlur = marks.some((m) => m.kind === "blur");
       if (hasBlur) {
         // Fail closed for redaction: drop any settled unredacted shot so a
         // failed bake can never fall back to uploading it.
         shot = null;
-        if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
-        set({ screenshotUrl: null, screenshotFailed: false });
+        const oldShot = state.screenshotUrl;
+        const sharedWithBase = oldShot !== null && oldShot === state.baseScreenshotUrl;
+        if (oldShot) URL.revokeObjectURL(oldShot);
+        const nextBaseUrl = sharedWithBase && baseShot ? URL.createObjectURL(baseShot) : state.baseScreenshotUrl;
+        set({ screenshotUrl: null, baseScreenshotUrl: nextBaseUrl, screenshotFailed: false });
       }
       // Without redaction marks, a failed bake falls back to the plain shot.
       // With blur marks, reject so the unredacted base screenshot is never sent.
@@ -470,10 +521,14 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       };
       let stopping: Promise<void> | null = null;
       const handle: Recording = {
+        maxMs: rec.maxMs,
         ready: rec.ready,
         annotations,
         micActive: rec.micActive,
         setMicMuted: rec.setMicMuted,
+        pause: rec.pause,
+        resume: rec.resume,
+        isPaused: rec.isPaused,
         stop() {
           if (!stopping && run === r) holdPage();
           stopping ??= finish();
@@ -510,6 +565,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       run += 1;
       pending = null;
       base = null;
+      baseShot = null;
       shot = null;
       session = null;
       voice = null;
@@ -529,6 +585,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         void rec.raw.stop().catch(() => {});
       }
       if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
+      if (state.baseScreenshotUrl && state.baseScreenshotUrl !== state.screenshotUrl) {
+        URL.revokeObjectURL(state.baseScreenshotUrl);
+      }
       set(EMPTY);
     },
   };

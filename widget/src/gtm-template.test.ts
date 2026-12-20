@@ -149,6 +149,7 @@ describe("the GTM template's code", () => {
       network: false,
       console: "all",
       draggable: true,
+      shortcuts: true,
       optIn: false,
       optInLink: true,
       commentsForAgent: true,

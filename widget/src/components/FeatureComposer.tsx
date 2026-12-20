@@ -108,9 +108,23 @@ export function FeatureComposer({
   const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
   const hasShot = !!screenshotUrl || !!capturePending;
 
+  const submit = () => {
+    if (!canSend) return;
+    dropMicRequest();
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
+    else onSubmit(text, audio, importance);
+  };
+
   return (
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
     >
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
@@ -208,12 +222,7 @@ export function FeatureComposer({
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
 
       <button
-        onClick={() => {
-          dropMicRequest();
-          const trimmed = email.trim();
-          if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
-          else onSubmit(text, audio, importance);
-        }}
+        onClick={submit}
         disabled={!canSend}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >
