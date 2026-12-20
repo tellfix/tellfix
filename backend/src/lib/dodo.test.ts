@@ -1,11 +1,24 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createCustomerPortalSession, type DodoSettings } from "./dodo.ts";
+import {
+  billingConfigured,
+  createCustomerPortalSession,
+  missingProducts,
+  planForProductId,
+  USAGE_EVENT_NAME,
+  type DodoSettings,
+} from "./dodo.ts";
 
 const DODO: DodoSettings = {
   apiKey: "dodo_test_key",
   environment: "test_mode",
   products: {
+    "starter:monthly": "pdt_starter_m",
+    "starter:annual": "pdt_starter_a",
+    "team:monthly": "pdt_team_m",
+    "team:annual": "pdt_team_a",
+    "agency:monthly": "pdt_agency_m",
+    "agency:annual": "pdt_agency_a",
     "pro:monthly": "pdt_pro_m",
     "pro:annual": "pdt_pro_a",
     "business:monthly": "pdt_biz_m",
@@ -59,5 +72,55 @@ describe("createCustomerPortalSession", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("customer not found", { status: 404 })));
 
     await expect(createCustomerPortalSession(DODO, { customerId: "cus_missing" })).rejects.toThrow(/-> 404/);
+  });
+});
+
+describe("the tier products", () => {
+  it("needs all six tier products to sell, but not the Founding or Business ones", () => {
+    expect(billingConfigured(DODO)).toBe(true);
+    const tiersOnly: DodoSettings = {
+      ...DODO,
+      products: { ...DODO.products, "pro:monthly": "", "business:annual": undefined },
+    };
+    expect(billingConfigured(tiersOnly)).toBe(true);
+    const noTeam: DodoSettings = { ...DODO, products: { ...DODO.products, "team:annual": "" } };
+    expect(billingConfigured(noTeam)).toBe(false);
+    expect(missingProducts(noTeam)).toEqual(["DODO_PRODUCT_TEAM_ANNUAL"]);
+  });
+
+  it("maps a webhook's product back to its tier, and Founding subscribers' to pro", () => {
+    expect(planForProductId(DODO, "pdt_team_a")).toEqual({ plan: "team", period: "annual" });
+    expect(planForProductId(DODO, "pdt_pro_m")).toEqual({ plan: "pro", period: "monthly" });
+    expect(planForProductId(DODO, "")).toBeNull();
+  });
+});
+
+describe("ingestUsageEvent", () => {
+  it("sends one event named for the meter, keyed by the report id", async () => {
+    // The shared test setup swaps this out so no test reaches Dodo; this one
+    // tests the real thing against a stubbed fetch.
+    const { ingestUsageEvent } = await vi.importActual<typeof import("./dodo.ts")>("./dodo.ts");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ ingested_count: 1 })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await ingestUsageEvent(DODO, {
+      eventId: "issue_1",
+      customerId: "cus_1",
+      timestamp: new Date("2026-12-20T10:00:00.000Z"),
+      projectId: "proj_1",
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://test.dodopayments.com/events/ingest");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      events: [
+        {
+          event_id: "issue_1",
+          customer_id: "cus_1",
+          event_name: USAGE_EVENT_NAME,
+          timestamp: "2026-12-20T10:00:00.000Z",
+          metadata: { project_id: "proj_1" },
+        },
+      ],
+    });
   });
 });

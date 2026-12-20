@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { resolveDeps, type AppDeps } from "../deps.ts";
 import { isExempt } from "../lib/billing.ts";
+import { PRODUCT_ENV_KEYS } from "../lib/dodo.ts";
 import { activeReviewer } from "./reviewer.ts";
 import type { Store } from "../store/types.ts";
 
@@ -61,7 +62,15 @@ describe("the reviewers' account and the paywall", () => {
     const resolved = resolveDeps({
       ...deps({ emailMode: "code", reviewer: { email: "r@x.test", code: "314159", until: UNTIL } }),
       store: { auth: {}, teams: {}, billing: {} } as unknown as Store,
-      billing: { dodo: { apiKey: "k", environment: "test_mode", products: {} }, exemptEmails: ["us@x.test"] },
+      billing: {
+        // Fully configured, so the paywall is on and only the exempt get past.
+        dodo: {
+          apiKey: "k",
+          environment: "test_mode",
+          products: Object.fromEntries(Object.keys(PRODUCT_ENV_KEYS).map((pair) => [pair, `pdt_${pair}`])),
+        },
+        exemptEmails: ["us@x.test"],
+      },
     } as unknown as AppDeps);
     expect(resolved.billing && isExempt(resolved.billing, "R@x.test")).toBe(true);
     expect(resolved.billing && isExempt(resolved.billing, "us@x.test")).toBe(true);

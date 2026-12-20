@@ -45,11 +45,14 @@ const COOKIE_NAME = "authjs.session-token";
 
 /** Mint a real Auth.js session cookie so verifyAuth() resolves this user.
  *  `email` matters for anything that keys off the address (billing exemptions). */
-export async function authCookie(userId: string, email = "test@local"): Promise<string> {
+export async function authCookie(userId: string, email?: string): Promise<string> {
+  // A session carries its user's own address, as a real sign-in's does: the
+  // trial is keyed by it. "test@local" for an id with no user behind it.
+  const address = email ?? (await getStore().auth.adapter().getUser?.(userId))?.email ?? "test@local";
   const token = await encode({
     salt: COOKIE_NAME,
     secret: testEnv.AUTH_SECRET!,
-    token: { sub: userId, name: "Test User", email },
+    token: { sub: userId, name: "Test User", email: address },
   });
   return `${COOKIE_NAME}=${token}`;
 }
@@ -108,6 +111,21 @@ export async function subscribeUser(
       },
     },
   });
+}
+
+/** Give an Account a trial record with explicit start/end timestamps. */
+export async function seedTrial(user: { id: string; email: string }, opts: { startedAt?: Date; endsAt?: Date } = {}) {
+  const now = Date.now();
+  const startedAt = opts.startedAt ?? new Date(now);
+  const endsAt = opts.endsAt ?? new Date(startedAt.getTime() + 14 * 24 * 60 * 60 * 1000);
+  return getStore().billing.ensureTrial(user.id, user.email, startedAt, endsAt);
+}
+
+/** Give an Account an already-expired 14-day trial, so it hits the paywall. */
+export async function expireTrial(user: { id: string; email: string }) {
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  return seedTrial(user, { startedAt: new Date(now - 15 * day), endsAt: new Date(now - day) });
 }
 
 /** A Team with `ownerId` as its Owner. */
