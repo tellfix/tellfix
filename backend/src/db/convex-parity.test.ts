@@ -1,5 +1,7 @@
 import type {
   AsanaDestinationConfig,
+  IntercomDestinationConfig,
+  ZendeskDestinationConfig,
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
@@ -16,6 +18,7 @@ import type {
   IssuePriority,
   IssueStatus,
   LinearDestinationConfig,
+  NotionDestinationConfig,
   ShortcutDestinationConfig,
   JiraDestinationConfig,
   Region,
@@ -35,6 +38,8 @@ import type { z } from "zod";
 import schema from "../../convex/schema.ts";
 import {
   asanaConfig,
+  intercomConfig,
+  zendeskConfig,
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
@@ -48,6 +53,7 @@ import {
   issueEventKind,
   issueKind,
   issuePriority,
+  notionConfig,
   issueStatus,
   linearConfig,
   shortcutConfig,
@@ -361,6 +367,9 @@ const sameTypes: Array<true> = [
   true satisfies Same<Plain<Infer<typeof clickupConfig>>, Plain<ClickupDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof trelloConfig>>, Plain<TrelloDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof asanaConfig>>, Plain<AsanaDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof zendeskConfig>>, Plain<ZendeskDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof intercomConfig>>, Plain<IntercomDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof notionConfig>>, Plain<NotionDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof webhookConfig>>, Plain<WebhookDestinationConfig>>,
   true satisfies Same<Infer<typeof webhookEventType>, WebhookEventType>,
   true satisfies Same<Infer<typeof issueStatus>, IssueStatus>,

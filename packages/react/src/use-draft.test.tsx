@@ -24,11 +24,12 @@ function fakeDraft(initial: DraftState) {
 
 const idle: DraftState = {
   screenshotUrl: null,
+  baseScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
   hasSession: false,
   hasVoice: false,
-  voiceUrl: null,
+  voice: null,
 };
 
 /** Commits so far. A publish that changes nothing must not add one. */

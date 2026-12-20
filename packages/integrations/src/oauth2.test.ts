@@ -84,6 +84,13 @@ describe("oauth2Client", () => {
       .catch((e: unknown) => e);
     expect((err as OAuth2Error).code).toBe("no_refresh_token");
   });
+
+  it("won't exchange a code without the PKCE verifier, unless the tool has no PKCE", async () => {
+    const fetch = fakeFetch({ status: 200, body: { access_token: "at", refresh_token: "rt" } });
+    await expect(oauth2Client({ ...base, fetch }).exchangeCode("c")).rejects.toThrow("needs the PKCE verifier");
+    expect(fetch.calls).toHaveLength(0);
+    expect((await oauth2Client({ ...base, pkce: false, fetch }).exchangeCode("c")).accessToken).toBe("at");
+  });
 });
 
 describe("pkceChallenge", () => {

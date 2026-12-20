@@ -50,11 +50,12 @@ function drawBox(scope: ParentNode, from: [number, number], to: [number, number]
 function fakeDraft() {
   let state: DraftState = {
     screenshotUrl: null,
+    baseScreenshotUrl: null,
     screenshotPending: false,
     screenshotFailed: false,
     hasSession: false,
     hasVoice: false,
-    voiceUrl: null,
+    voice: null,
   };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<DraftState>) => {
@@ -69,7 +70,6 @@ function fakeDraft() {
     },
     captureScreenshot: vi.fn(() => set({ screenshotPending: true })),
     markUp: vi.fn<(marks: Mark[]) => void>(),
-    baseScreenshot: async () => null,
     clearVoice: vi.fn(),
     pointAt: () => null,
     startRecording: () => {

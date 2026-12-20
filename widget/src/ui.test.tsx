@@ -199,50 +199,6 @@ describe("the exported screens", () => {
     expect(container.textContent).toContain("Session recorded with voice");
   });
 
-  it("Composer renders a clean recording thumbnail without a Play overlay and exposes inline voice controls", () => {
-    const onClearVoice = vi.fn();
-    render(
-      <Composer
-        screenshotUrl="blob:frame"
-        sessionReady
-        voiceCaptured
-        voiceUrl="blob:narration"
-        onClearVoice={onClearVoice}
-        position="bottom-right"
-        onCancel={() => {}}
-        onSubmit={() => {}}
-      />,
-    );
-    // Clean thumbnail with no Play overlay span on top of the image
-    const img = container.querySelector('img[alt="Recording preview"]');
-    expect(img).not.toBeNull();
-    expect(img?.parentElement?.querySelector("svg")).toBeNull();
-    expect(button("Edit markup")).toBeUndefined();
-    // Inline audio playback and delete controls
-    expect(button("Play voice note")).toBeDefined();
-    expect(button("Delete voice note")).toBeDefined();
-
-    act(() => button("Delete voice note")?.click());
-    expect(onClearVoice).toHaveBeenCalledOnce();
-  });
-
-  it("Composer shows Edit markup for screenshot previews and invokes onEditMarkup", () => {
-    const onEditMarkup = vi.fn();
-    render(
-      <Composer
-        screenshotUrl="blob:shot"
-        onEditMarkup={onEditMarkup}
-        position="bottom-right"
-        onCancel={() => {}}
-        onSubmit={() => {}}
-      />,
-    );
-    const editBtn = button("Edit markup");
-    expect(editBtn).toBeDefined();
-    act(() => editBtn?.click());
-    expect(onEditMarkup).toHaveBeenCalledOnce();
-  });
-
   it("FeatureComposer waits for words, and sends them with how much they matter", () => {
     const onSubmit = vi.fn<(text: string, audio: Blob | null, importance: Importance | undefined) => void>();
     const onScreenshot = vi.fn();

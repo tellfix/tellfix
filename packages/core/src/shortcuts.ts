@@ -248,6 +248,26 @@ export function shortcutEventKey(e: KeyboardEvent, mode: ShortcutMode): string |
   return codeToKey(e.code);
 }
 
+/** What a page-wide capture shortcut does: open the chooser, take a
+ *  screenshot, or start a recording. */
+export type CaptureShortcut = "open" | "screenshot" | "record";
+
+const CAPTURE_KEYS: Record<string, CaptureShortcut> = { f: "open", s: "screenshot", r: "record" };
+
+/**
+ * The widget's page-wide capture shortcut `e` presses, or null: Alt+Shift+F
+ * (open), Alt+Shift+S (screenshot), Alt+Shift+R (record). They always need
+ * Alt+Shift, so "single" and "alt" mode both allow them, and "off" turns them
+ * off. Matched like an Alt shortcut (Option's characters, the layout map,
+ * AltGr never), so never while typing, and never once the page has handled
+ * the key itself.
+ */
+export function captureShortcut(e: KeyboardEvent, mode: ShortcutMode): CaptureShortcut | null {
+  if (mode === "off" || !e.shiftKey) return null;
+  const key = shortcutEventKey(e, "alt");
+  return (key && CAPTURE_KEYS[key]) || null;
+}
+
 /**
  * Format a visible shortcut hint for `key` under `mode`.
  * Returns `undefined` when shortcuts are `"off"`.

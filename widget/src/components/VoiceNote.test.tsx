@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "./Composer.tsx";
 import { FeatureComposer } from "./FeatureComposer.tsx";
 import { VoiceNote } from "./VoiceNote.tsx";
+import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
 // jsdom has no mic. Each call to the mic hands back a recorder the test
 // resolves by hand, so the permission prompt can be held open.
@@ -172,42 +173,6 @@ describe("VoiceNote", () => {
       "mic",
     );
     expect(button("Record a voice note")?.disabled).toBe(false);
-  });
-
-  it("plays and deletes an initialUrl clip without revoking it, then reveals the mic control", async () => {
-    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
-    const revoke = vi.fn();
-    Object.assign(URL, { revokeObjectURL: revoke });
-    const onDiscardInitial = vi.fn();
-    const onChange = vi.fn();
-    try {
-      act(() =>
-        root.render(
-          <VoiceNote
-            initialUrl="blob:session-voice"
-            onDiscardInitial={onDiscardInitial}
-            onChange={onChange}
-          />,
-        ),
-      );
-      expect(button("Play voice note")).toBeDefined();
-      expect(button("Delete voice note")).toBeDefined();
-      expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:session-voice");
-
-      await act(async () => button("Play voice note")?.click());
-      expect(play).toHaveBeenCalledOnce();
-
-      act(() => button("Delete voice note")?.click());
-      expect(pause).toHaveBeenCalled();
-      expect(onDiscardInitial).toHaveBeenCalledOnce();
-      expect(onChange).toHaveBeenCalledWith(null);
-      expect(revoke).not.toHaveBeenCalled();
-      expect(button("Record a voice note")).toBeDefined();
-    } finally {
-      play.mockRestore();
-      pause.mockRestore();
-    }
   });
 
   it("resets to idle with a retry error when recording yields a 0-byte clip", async () => {
@@ -467,5 +432,184 @@ describe("Send while a voice note records", () => {
     await settle();
     act(() => button("Send idea")?.click());
     expect(onSubmit).toHaveBeenCalledWith("Dark mode", expect.any(Blob), undefined);
+  });
+});
+
+describe("VoiceNote with a clip handed in", () => {
+  /** Object URLs made and revoked, one fresh URL per call. */
+  function trackUrls() {
+    const made: string[] = [];
+    const revoked: string[] = [];
+    Object.assign(URL, {
+      createObjectURL: () => {
+        made.push(`blob:given-${made.length + 1}`);
+        return made.at(-1);
+      },
+      revokeObjectURL: (url: string) => revoked.push(url),
+    });
+    return { made, revoked };
+  }
+
+  it("plays the clip back, and deleting it pauses, lets it go and brings the mic back with focus", async () => {
+    const urls = trackUrls();
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const onDeleteClip = vi.fn();
+    const onChange = vi.fn();
+    const phases: string[] = [];
+    const clip = new Blob(["voice"], { type: "audio/webm" });
+    try {
+      const render = (given?: Blob) =>
+        root.render(
+          <VoiceNote
+            clip={given}
+            onDeleteClip={onDeleteClip}
+            onChange={onChange}
+            onPhaseChange={(p) => phases.push(p)}
+          />,
+        );
+      act(() => render(clip));
+      expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:given-1");
+      expect(phases.at(-1)).toBe("recorded");
+      expect(button("Record a voice note")).toBeUndefined();
+
+      await act(async () => button("Play voice note")?.click());
+      expect(play).toHaveBeenCalledOnce();
+
+      act(() => button("Delete voice note")?.click());
+      expect(pause).toHaveBeenCalled();
+      expect(onDeleteClip).toHaveBeenCalledOnce();
+      expect(onChange).toHaveBeenCalledWith(null);
+      expect(container.querySelector("audio")).toBeNull();
+      expect(button("Record a voice note")).toBeDefined();
+      expect(document.activeElement).toBe(button("Record a voice note"));
+      expect(phases.at(-1)).toBe("idle");
+
+      // The form drops the clip it handed in: its URL goes with it.
+      act(() => render(undefined));
+      expect(urls.revoked).toEqual(["blob:given-1"]);
+    } finally {
+      play.mockRestore();
+      pause.mockRestore();
+    }
+  });
+
+  it("pauses playback while the form is out of sight, as it is while sending", async () => {
+    trackUrls();
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve());
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    const clip = new Blob(["voice"]);
+    const render = (hidden: boolean) =>
+      root.render(
+        <FormHiddenContext.Provider value={hidden}>
+          <VoiceNote clip={clip} onChange={() => {}} />
+        </FormHiddenContext.Provider>,
+      );
+    try {
+      act(() => render(false));
+      await act(async () => button("Play voice note")?.click());
+      expect(pause).not.toHaveBeenCalled();
+      act(() => render(true));
+      expect(pause).toHaveBeenCalledOnce();
+    } finally {
+      play.mockRestore();
+      pause.mockRestore();
+    }
+  });
+
+  it("revokes the clip's URL when the clip is replaced and on unmount", () => {
+    const urls = trackUrls();
+    act(() => root.render(<VoiceNote clip={new Blob(["a"])} onChange={() => {}} />));
+    act(() => root.render(<VoiceNote clip={new Blob(["b"])} onChange={() => {}} />));
+    expect(urls.revoked).toEqual(["blob:given-1"]);
+    expect(container.querySelector("audio")?.getAttribute("src")).toBe("blob:given-2");
+
+    act(() => root.unmount());
+    expect(urls.revoked).toEqual(["blob:given-1", "blob:given-2"]);
+    root = createRoot(container);
+  });
+
+  it("draws the clip's bars and length from its decoded samples", async () => {
+    trackUrls();
+    const samples = Float32Array.from({ length: 64 }, (_, i) => (i < 32 ? 0.5 : 0));
+    class FakeOfflineAudioContext {
+      decodeAudioData = async () => ({ duration: 7.4, getChannelData: () => samples });
+    }
+    vi.stubGlobal("OfflineAudioContext", FakeOfflineAudioContext);
+    try {
+      // jsdom's Blob can't hand over its bytes; a browser's can.
+      const clip = Object.assign(new Blob(["voice"]), { arrayBuffer: async () => new ArrayBuffer(8) });
+      act(() => root.render(<VoiceNote clip={clip} onChange={() => {}} />));
+      await settle();
+      expect(container.textContent).toContain("0:07");
+      const bars = Array.from(
+        container.querySelectorAll<HTMLElement>('[aria-hidden="true"] > span'),
+        (b) => b.style.transform,
+      );
+      expect(bars).toHaveLength(32);
+      expect(bars[0]).toBe("scaleY(1)");
+      expect(bars[31]).toBe("scaleY(0.05)");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows the clip with flat bars where the browser can't decode it", async () => {
+    trackUrls();
+    class FailingOfflineAudioContext {
+      decodeAudioData = async () => {
+        throw new Error("EncodingError");
+      };
+    }
+    vi.stubGlobal("OfflineAudioContext", FailingOfflineAudioContext);
+    try {
+      act(() => root.render(<VoiceNote clip={new Blob(["voice"])} onChange={() => {}} />));
+      await settle();
+      expect(button("Play voice note")).toBeDefined();
+      expect(container.textContent).toContain("0:00");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Composer with the recording's voice", () => {
+  it("plays the voice back, and deleting it leaves it out and offers the mic", () => {
+    const onDeleteVoice = vi.fn();
+    const onSubmit = vi.fn();
+    const props = {
+      sessionReady: true,
+      position: "bottom-right" as const,
+      onCancel: () => {},
+      onSubmit,
+      onDeleteVoice,
+    };
+    act(() =>
+      root.render(<Composer {...props} voiceCaptured voiceClip={new Blob(["voice"])} />),
+    );
+    expect(container.textContent).toContain("Session recorded with voice");
+    expect(button("Play voice note")).toBeDefined();
+    expect(button("Record a voice note")).toBeUndefined();
+
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    act(() => button("Delete voice note")?.click());
+    pause.mockRestore();
+    expect(onDeleteVoice).toHaveBeenCalledOnce();
+    // The draft drops the voice: the form says so and asks for a note instead.
+    act(() => root.render(<Composer {...props} />));
+    expect(container.textContent).not.toContain("with voice");
+    expect(button("Record a voice note")).toBeDefined();
+    act(() => button("Send")?.click());
+    expect(onSubmit).toHaveBeenCalledWith("", null);
+  });
+
+  it("only says a voice was caught when it isn't handed the clip", () => {
+    act(() =>
+      root.render(
+        <Composer sessionReady voiceCaptured position="bottom-right" onCancel={() => {}} onSubmit={() => {}} />,
+      ),
+    );
+    expect(button("Play voice note")).toBeUndefined();
+    expect(button("Record a voice note")).toBeUndefined();
   });
 });

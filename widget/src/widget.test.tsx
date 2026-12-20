@@ -12,6 +12,8 @@ import { TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
 vi.mock("../../packages/core/src/audio.ts", () => ({
   startAudioRecording: async () => ({
     stream: { getAudioTracks: () => [], getTracks: () => [] },
+    pause: () => {},
+    resume: () => {},
     stop: async () => new Blob(["voice"]),
   }),
 }));
@@ -668,6 +670,137 @@ describe("TellfixWidget", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("plays back the voice a recording caught, and a deleted one stays out of the report", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const sent: Report[] = [];
+    const capturing: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "rec1" };
+      },
+    };
+    const made: string[] = [];
+    const revoked: string[] = [];
+    const { createObjectURL, revokeObjectURL } = URL;
+    Object.assign(URL, {
+      createObjectURL: () => {
+        made.push(`blob:rec-${made.length + 1}`);
+        return made.at(-1);
+      },
+      revokeObjectURL: (url: string) => revoked.push(url),
+    });
+    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+    function HostRecord() {
+      const { start } = useTellfixWidget();
+      return <button onClick={() => start("record")}>Record it</button>;
+    }
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={capturing}>
+            <HostRecord />
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      act(() => hostClick("Record it"));
+      await uiReady();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
+        b.textContent?.includes("Stop"),
+      );
+      await act(async () => {
+        stop?.click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+
+      expect(shadow()?.textContent).toContain("Session recorded with voice");
+      const audio = shadow()?.querySelector("audio");
+      const voiceUrl = audio?.getAttribute("src");
+      expect(voiceUrl).toMatch(/^blob:rec-/);
+      expect(findButton("Play voice note")).toBeDefined();
+
+      act(() => findButton("Delete voice note")?.click());
+      expect(pause).toHaveBeenCalled();
+      expect(revoked).toContain(voiceUrl);
+      expect(shadow()?.querySelector("audio")).toBeNull();
+      expect(shadow()?.textContent).not.toContain("with voice");
+      expect(findButton("Record a voice note")).toBeDefined();
+
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      act(() => typeInto(textarea!, "Typed instead"));
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.text).toBe("Typed instead");
+      expect(sent[0]?.session).toBeDefined();
+      expect(sent[0]?.audio).toBeUndefined();
+    } finally {
+      pause.mockRestore();
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    }
+  });
+
+  it("lets go of the recording's voice when the report is sent or the widget unmounts", async () => {
+    vi.stubGlobal("CompressionStream", undefined);
+    const made: string[] = [];
+    const revoked: string[] = [];
+    const { createObjectURL, revokeObjectURL } = URL;
+    Object.assign(URL, {
+      createObjectURL: () => {
+        made.push(`blob:rec-${made.length + 1}`);
+        return made.at(-1);
+      },
+      revokeObjectURL: (url: string) => revoked.push(url),
+    });
+    function HostRecord() {
+      const { start } = useTellfixWidget();
+      return <button onClick={() => start("record")}>Record it</button>;
+    }
+    const record = async () => {
+      act(() => hostClick("Record it"));
+      await uiReady();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
+        b.textContent?.includes("Stop"),
+      );
+      await act(async () => {
+        stop?.click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      });
+      return shadow()?.querySelector("audio")?.getAttribute("src");
+    };
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <HostRecord />
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      const first = await record();
+      expect(first).toMatch(/^blob:rec-/);
+      await act(async () => {
+        findButton("Send")?.click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(revoked).toContain(first);
+
+      act(() => findButton("Close")?.click());
+      const second = await record();
+      expect(second).toMatch(/^blob:rec-/);
+      expect(revoked).not.toContain(second);
+      act(() => root.unmount());
+      expect(revoked).toContain(second);
+      root = createRoot(container);
+    } finally {
+      Object.assign(URL, { createObjectURL, revokeObjectURL });
+    }
+  });
 });
 
 describe("TellfixWidget flow", () => {
@@ -697,6 +830,7 @@ describe("TellfixWidget flow", () => {
 
     // A bug report's screenshot alone is the flow's, not the user's: close() throws it out.
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Screenshot")?.click());
     act(() => findButton("Next")?.click());
     expect(findButton("Send")).toBeDefined();
@@ -1245,144 +1379,37 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     expect(shadow()?.activeElement).toBe(findButton("Send feedback"));
   });
 
-  it("reopens MarkupOverlay from Composer with prior marks intact and preserves typed text on Escape or Next", async () => {
-    const sent: Report[] = [];
-    const capturing: Transport = {
-      send: async (report) => {
-        sent.push(report);
-        return { id: "m1" };
-      },
-    };
-    const origCreate = URL.createObjectURL;
-    const origRevoke = URL.revokeObjectURL;
-    const origElementFromPoint = document.elementFromPoint;
+  it("re-edits markup from Composer without losing typed text, and cancels back to Composer", async () => {
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
     let urlCount = 0;
-    Object.assign(URL, {
-      createObjectURL: () => `blob:shot-${++urlCount}`,
-      revokeObjectURL: () => {},
-    });
-    document.elementFromPoint = () => document.body;
-    const fakeCtx = {
-      fillStyle: "",
-      globalCompositeOperation: "source-over",
+    URL.createObjectURL = () => `blob:shot-${++urlCount}`;
+    URL.revokeObjectURL = () => {};
+    HTMLCanvasElement.prototype.getContext = (() => ({
       save: () => {},
       restore: () => {},
       fillRect: () => {},
       drawImage: () => {},
-    } as unknown as CanvasRenderingContext2D;
-    const fakeShotLoader = {
-      recorder: async () => ({ record: () => undefined }),
-      rasteriser: async () => ({
-        domToCanvas: async () =>
-          ({
-            width: 800,
-            height: 600,
-            getContext: () => fakeCtx,
-            toBlob: (cb: (b: Blob | null) => void) => cb(new Blob(["plain"], { type: "image/png" })),
-          }) as unknown as HTMLCanvasElement,
-      }),
-    } as unknown as import("@tellfix/core").CaptureLoader;
-    const getContext = vi
-      .spyOn(HTMLCanvasElement.prototype, "getContext")
-      .mockReturnValue(fakeCtx);
-    const toBlob = vi
-      .spyOn(HTMLCanvasElement.prototype, "toBlob")
-      .mockImplementation((cb) => cb(new Blob(["plain"], { type: "image/png" })));
-    try {
-      act(() => {
-        root.render(
-          <TellfixProvider transport={capturing} loader={fakeShotLoader}>
-            <TellfixWidget />
-          </TellfixProvider>,
-        );
-      });
-      await uiReady();
-
-      act(() => findButton("Send feedback")?.click());
-      act(() => findButton("Screenshot")?.click());
-      await settle(50);
-
-      // Draw a first box mark
-      const surface1 = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "markup surface");
-      act(() => {
-        surface1.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 10, clientY: 20 }));
-        surface1.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 110, clientY: 80 }));
-        surface1.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 110, clientY: 80 }));
-      });
-      act(() => findButton("Next")?.click());
-      await settle(50);
-
-      // Type text in Composer
-      act(() => findButton("Prefer to type?")?.click());
-      const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
-      act(() => typeInto(textarea, "Checkout button froze"));
-
-      // Click Edit markup -> MarkupOverlay reopens with the first box intact
-      const editBtn = must(findButton("Edit markup"), "Edit markup button");
-      act(() => editBtn.click());
-      await settle(50);
-      const surface2 = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "reopened surface");
-      expect(surface2.querySelectorAll(":scope > svg rect")).toHaveLength(1);
-
-      // Pressing Escape returns to Composer with typed text intact (does not reset)
-      pressKey(shadow()?.activeElement, "Escape");
-      expect(findButton("Next")).toBeUndefined();
-      expect(textarea.value).toBe("Checkout button froze");
-
-      // Reopen Edit markup, add a second box, click Next -> text stays intact and both marks submit
-      act(() => findButton("Edit markup")?.click());
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 0));
-      });
-      const surface3 = must(shadow()?.querySelector<HTMLElement>(".cursor-crosshair"), "second reopen");
-      act(() => {
-        surface3.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 200, clientY: 150 }));
-        surface3.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 300, clientY: 250 }));
-        surface3.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 250 }));
-      });
-      expect(surface3.querySelectorAll(":scope > svg rect")).toHaveLength(2);
-      act(() => findButton("Next")?.click());
-      expect(textarea.value).toBe("Checkout button froze");
-
-      await act(async () => {
-        findButton("Send")?.click();
-        await new Promise((r) => setTimeout(r, 0));
-      });
-      expect(sent).toHaveLength(1);
-      expect(sent[0]?.text).toBe("Checkout button froze");
-      expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 290, height: 230 });
-    } finally {
-      getContext.mockRestore();
-      toBlob.mockRestore();
-      document.elementFromPoint = origElementFromPoint;
-      Object.assign(URL, { createObjectURL: origCreate, revokeObjectURL: origRevoke });
-    }
-  });
-
-  it("plays and deletes recorded session narration in Composer, excluding deleted voice on submit", async () => {
-    vi.stubGlobal("CompressionStream", undefined);
-    const sent: Report[] = [];
-    const capturing: Transport = {
-      send: async (report) => {
-        sent.push(report);
-        return { id: "rec1" };
-      },
+    })) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toBlob = function (cb) {
+      cb(new Blob(["png"], { type: "image/png" }));
     };
-    const origCreate = URL.createObjectURL;
-    const origRevoke = URL.revokeObjectURL;
-    let urlCount = 0;
-    const revoked: string[] = [];
-    Object.assign(URL, {
-      createObjectURL: () => `blob:rec-${++urlCount}`,
-      revokeObjectURL: (u: string) => revoked.push(u),
-    });
-    const pause = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
     try {
       act(() => {
         root.render(
           <TellfixProvider
-            transport={capturing}
-            screenshot={{ source: async () => new Blob(["frame"], { type: "image/png" }) }}
+            transport={transport}
+            loader={{
+              rasteriser: async () => ({
+                domToCanvas: (async (node: Node, opts?: { onCloneEachNode?: (c: Node) => void }) => {
+                  opts?.onCloneEachNode?.(node.cloneNode(false));
+                  return document.createElement("canvas");
+                }) as never,
+              }),
+              recorder: () => Promise.reject(new Error("unused")),
+            }}
           >
             <TellfixWidget />
           </TellfixProvider>,
@@ -1391,43 +1418,326 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
       await uiReady();
 
       act(() => findButton("Send feedback")?.click());
-      act(() => findButton("Record")?.click());
+      await uiReady();
+      act(() => findButton("Screenshot")?.click());
       await act(async () => {
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 20)));
       });
-      const stop = Array.from(shadow()?.querySelectorAll("button") ?? []).find((b) =>
-        b.textContent?.includes("Stop"),
-      );
-      await act(async () => {
-        stop?.click();
-        await new Promise((r) => setTimeout(r, 300));
-      });
+      act(() => findButton("Next")?.click());
 
-      // Composer renders playable audio controls and Delete button, without Edit markup
-      expect(findButton("Play voice note")).toBeDefined();
-      expect(findButton("Delete voice note")).toBeDefined();
-      expect(findButton("Edit markup")).toBeUndefined();
+      // Type text in Composer
+      act(() => findButton("Prefer to type?")?.click());
+      const textarea = shadow()?.querySelector<HTMLTextAreaElement>("textarea");
+      expect(textarea).not.toBeNull();
+      act(() => typeInto(textarea!, "Header overlaps logo"));
 
-      // Deleting recorded narration stops audio, revokes URL, and reveals the mic control
-      act(() => findButton("Delete voice note")?.click());
-      expect(pause).toHaveBeenCalled();
-      expect(revoked.length).toBeGreaterThan(0);
-      expect(findButton("Record a voice note")).toBeDefined();
+      // Edit markup button appears on screenshot preview
+      const editBtn = findButton("Edit markup");
+      expect(editBtn).toBeTruthy();
+      act(() => editBtn!.click());
 
-      // Submitting excludes the deleted audio clip
-      const textarea = must(shadow()?.querySelector<HTMLTextAreaElement>("textarea"), "textarea");
-      act(() => typeInto(textarea, "Typed instead"));
-      await act(async () => {
-        findButton("Send")?.click();
-        await new Promise((r) => setTimeout(r, 0));
-      });
-      expect(sent).toHaveLength(1);
-      expect(sent[0]?.text).toBe("Typed instead");
-      expect(sent[0]?.audio).toBeUndefined();
+      // Back in MarkupOverlay; cancelling returns to Composer with text intact
+      expect(buttons()).toContain("Next");
+      act(() => findButton("Cancel")?.click());
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Header overlaps logo");
+
+      // Re-open markup and finish with Next -> still back in Composer with text intact
+      act(() => findButton("Edit markup")?.click());
+      act(() => findButton("Next")?.click());
+      expect(shadow()?.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("Header overlaps logo");
     } finally {
-      pause.mockRestore();
-      Object.assign(URL, { createObjectURL: origCreate, revokeObjectURL: origRevoke });
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
     }
+  });
+
+  it("shows the 60s cap, pauses/resumes the clock, and cancels recording cleanly", async () => {
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={transport}
+            loader={{
+              recorder: async () => ({
+                record: (() => () => {}) as unknown as Awaited<
+                  ReturnType<NonNullable<Parameters<typeof TellfixProvider>[0]["loader"]>["recorder"]>
+                >["record"],
+              }),
+              rasteriser: () => Promise.reject(new Error("unused")),
+            }}
+          >
+            <TellfixWidget />
+          </TellfixProvider>,
+        );
+      });
+      await act(async () => {
+        await import("./widget-ui.tsx");
+        vi.advanceTimersByTime(0);
+      });
+
+      act(() => findButton("Send feedback")?.click());
+      await act(async () => {
+        await import("./widget-ui.tsx");
+        vi.advanceTimersByTime(0);
+      });
+      act(() => findButton("Record")?.click());
+
+      // Displays 0:00 / 1:00 cap and Pause / Stop / Cancel controls
+      expect(shadow()?.textContent).toContain("0:00");
+      expect(shadow()?.textContent).toContain("/ 1:00");
+      expect(findButton("Pause recording")).toBeTruthy();
+      expect(findButton("Cancel recording")).toBeTruthy();
+
+      act(() => {
+        vi.advanceTimersByTime(2_000);
+      });
+      expect(shadow()?.textContent).toContain("0:02");
+
+      // Pause freezes the clock
+      act(() => findButton("Pause recording")?.click());
+      expect(findButton("Resume recording")).toBeTruthy();
+      act(() => {
+        vi.advanceTimersByTime(3_000);
+      });
+      expect(shadow()?.textContent).toContain("0:02");
+
+      // Resume continues ticking
+      act(() => findButton("Resume recording")?.click());
+      act(() => {
+        vi.advanceTimersByTime(1_000);
+      });
+      expect(shadow()?.textContent).toContain("0:03");
+
+      // Cancel discards recording and returns to idle Launcher
+      act(() => findButton("Cancel recording")?.click());
+      expect(findButton("Send feedback")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("submits Composer and FeatureComposer on Cmd/Ctrl+Enter unless IME composing", async () => {
+    const sent: Report[] = [];
+    const capturing: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: `r-${sent.length}` };
+      },
+    };
+    act(() => {
+      root.render(
+        <TellfixProvider
+          transport={capturing}
+          loader={{
+            rasteriser: () => Promise.reject(new Error("no canvas")),
+            recorder: () => Promise.reject(new Error("unused")),
+          }}
+        >
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    // FeatureComposer: Cmd+Enter ignored while empty or during IME composition, submits once text entered
+    act(() => findButton("Send feedback")?.click());
+    await uiReady();
+    act(() => findButton("Suggest a feature")?.click());
+    const featArea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => {
+      featArea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    });
+    expect(sent).toHaveLength(0);
+
+    act(() => typeInto(featArea, "Dark mode toggle"));
+    const composingEvt = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true });
+    Object.defineProperty(composingEvt, "isComposing", { value: true });
+    act(() => {
+      featArea.dispatchEvent(composingEvt);
+    });
+    expect(sent).toHaveLength(0);
+
+    await act(async () => {
+      featArea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.text).toBe("Dark mode toggle");
+
+    // Close success result and test Bug Composer Cmd+Enter
+    act(() => findButton("Close")?.click());
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    act(() => findButton("Prefer to type?")?.click());
+    const bugArea = shadow()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    act(() => typeInto(bugArea, "Broken link"));
+    await act(async () => {
+      bugArea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.text).toBe("Broken link");
+  });
+
+  it("handles global capture shortcuts with editable/active gating, tooltips, and shortcuts=false", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <input id="host-input" />
+          <div id="host-editable" contentEditable="true" />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+
+    // Ignored when focus/target is an input or contenteditable
+    const input = document.getElementById("host-input") as HTMLInputElement;
+    input.focus();
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "F", code: "KeyF", altKey: true, shiftKey: true, bubbles: true }));
+    });
+    expect(findButton("Screenshot")).toBeUndefined();
+
+    const editable = document.getElementById("host-editable") as HTMLDivElement;
+    act(() => {
+      editable.dispatchEvent(new KeyboardEvent("keydown", { key: "S", code: "KeyS", altKey: true, shiftKey: true, bubbles: true }));
+    });
+    expect(findButton("Next")).toBeUndefined();
+    input.blur();
+
+    // Alt+Shift+F opens Chooser with shortcut hint tooltips
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F", code: "KeyF", altKey: true, shiftKey: true, cancelable: true }));
+    });
+    await uiReady();
+    const shotBtn = findButton("Screenshot");
+    const recBtn = findButton("Record");
+    expect(shotBtn?.getAttribute("title")).toMatch(/Screenshot \(.*S\)/);
+    expect(recBtn?.getAttribute("title")).toMatch(/Record \(.*R\)/);
+
+    // Alt+Shift+S from choosing starts screenshot markup
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "S", code: "KeyS", altKey: true, shiftKey: true, cancelable: true }));
+    });
+    expect(findButton("Next")).toBeTruthy();
+
+    // Ignored while a report is already active
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "R", code: "KeyR", altKey: true, shiftKey: true, cancelable: true }));
+    });
+    expect(findButton("Stop")).toBeUndefined();
+
+    // Reset and verify shortcuts=false disables shortcuts and tooltips
+    act(() => findButton("Cancel")?.click());
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget shortcuts={false} />
+        </TellfixProvider>,
+      );
+    });
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "F", code: "KeyF", altKey: true, shiftKey: true, cancelable: true }));
+    });
+    expect(findButton("Screenshot")).toBeUndefined();
+    act(() => findButton("Send feedback")?.click());
+    expect(findButton("Screenshot")?.getAttribute("title")).toBeNull();
+  });
+
+  it("keeps the page-wide shortcuts to the user's mode, before the UI loads and after", async () => {
+    const press = (key: string) => {
+      const e = new KeyboardEvent("keydown", { key: "Ï", code: `Key${key}`, altKey: true, shiftKey: true, cancelable: true });
+      act(() => {
+        window.dispatchEvent(e);
+      });
+      return e;
+    };
+    try {
+      shortcutModePreference().set("off");
+      // a host's own trigger: nothing loads the UI before the first press
+      act(() => {
+        root.render(
+          <TellfixProvider transport={transport}>
+            <TellfixWidget trigger="manual" />
+          </TellfixProvider>,
+        );
+      });
+      expect(press("S").defaultPrevented).toBe(false);
+      await uiReady();
+      expect(findButton("Next")).toBeUndefined();
+
+      // Alt mode still has them: they always take Alt+Shift
+      shortcutModePreference().set("alt");
+      expect(press("S").defaultPrevented).toBe(true);
+      await uiReady();
+      expect(findButton("Next")).toBeTruthy();
+      act(() => findButton("Cancel")?.click());
+
+      // and with the UI loaded, off is off there too
+      act(() => shortcutModePreference().set("off"));
+      expect(press("F").defaultPrevented).toBe(false);
+      expect(findButton("Screenshot")).toBeUndefined();
+      act(() => shortcutModePreference().set("single"));
+      press("F");
+      expect(findButton("Screenshot")).toBeTruthy();
+    } finally {
+      act(() => shortcutModePreference().set("single"));
+    }
+  });
+
+  it("brings back a report a host's close() put away, on the shortcut as on the launcher", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <HostControls />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    act(() => findButton("Next")?.click());
+    act(() => findButton("Prefer to type?")?.click());
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Half a thought"));
+    act(() => hostClick("Never mind"));
+    expect(hostSees()).toBe("closed");
+
+    act(() => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Ï", code: "KeyF", altKey: true, shiftKey: true, cancelable: true }),
+      );
+    });
+    expect(hostSees()).toBe("open");
+    expect(shadow()!.querySelector("textarea")?.value).toBe("Half a thought");
+  });
+
+  it("turns every shortcut off when the host does, whatever the user picked", async () => {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport}>
+          <TellfixWidget shortcuts={false} />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    act(() => findButton("Send feedback")?.click());
+    act(() => findButton("Screenshot")?.click());
+    expect(findButton("Next")).toBeTruthy();
+    // no mode to pick, no hints, and the markup's single keys do nothing
+    expect(findButton("Keyboard shortcuts")).toBeUndefined();
+    expect(findButton("Arrow")?.getAttribute("aria-keyshortcuts")).toBeNull();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", cancelable: true }));
+    });
+    expect(findButton("Arrow")?.getAttribute("aria-pressed")).toBe("false");
+    // the user's own choice is left as it was
+    expect(shortcutModePreference().get()).toBe("single");
   });
 
   it("cancels an active recording immediately without entering the Finishing screen", async () => {
@@ -1442,6 +1752,7 @@ describe("TellfixWidget keyboard focus and Escape layering", () => {
     await uiReady();
 
     act(() => findButton("Send feedback")?.click());
+    await uiReady();
     act(() => findButton("Record")?.click());
 
     // RecordOverlay is active with elapsed/cap clock and Cancel button

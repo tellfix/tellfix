@@ -3,6 +3,7 @@ import type { Recording } from "@tellfix/core";
 import { canStart, formMounted, initialFlow, reduceFlow, type Flow, type FlowAction } from "./flow.ts";
 
 const recording = (): Recording => ({
+  maxMs: 60_000,
   ready: Promise.resolve(),
   annotations: {
     show: () => {},
@@ -14,6 +15,9 @@ const recording = (): Recording => ({
   },
   micActive: () => false,
   setMicMuted: () => {},
+  pause: () => {},
+  resume: () => {},
+  isPaused: () => false,
   stop: async () => {},
 });
 const run = (actions: FlowAction[], from: Flow = initialFlow(true)) =>
@@ -127,29 +131,21 @@ describe("reduceFlow", () => {
     expect(reset).toEqual({ step: { name: "idle" }, kind: "bug", run: 1 });
   });
 
-  it("allows editing markup from composing when no session recording is attached", () => {
-    const initialMarking = run([{ type: "mark" }]);
-    expect(formMounted(initialMarking)).toBe(false);
+  it("allows returning from composing to marking while keeping Composer mounted, and cancelling back", () => {
+    const initial = run([{ type: "mark" }]);
+    expect(initial.step).toEqual({ name: "marking" });
+    expect(formMounted(initial)).toBe(false);
+    // cancelMark is a no-op during initial marking
+    expect(reduceFlow(initial, { type: "cancelMark" })).toBe(initial);
 
-    const composing = reduceFlow(initialMarking, { type: "marked" });
-    const editing = reduceFlow(composing, { type: "mark" });
-    expect(editing.step).toEqual({ name: "marking", editing: true });
-    expect(formMounted(editing)).toBe(true);
-
-    expect(reduceFlow(editing, { type: "cancelMark" }).step.name).toBe("composing");
-    expect(reduceFlow(editing, { type: "marked" }).step.name).toBe("composing");
-    // cancelMark is a no-op during initial markup
-    expect(reduceFlow(initialMarking, { type: "cancelMark" })).toBe(initialMarking);
-  });
-
-  it("blocks marking from composing when a session recording is attached", () => {
-    const rec = recording();
-    const composing = run([
-      { type: "record", recording: rec },
-      { type: "stop", recording: rec },
-      { type: "stopped", run: 0 },
-    ]);
+    const composing = reduceFlow(initial, { type: "marked" });
     expect(composing.step.name).toBe("composing");
-    expect(reduceFlow(composing, { type: "mark" })).toBe(composing);
+
+    const reEditing = reduceFlow(composing, { type: "mark" });
+    expect(reEditing.step).toEqual({ name: "marking", fromComposing: true });
+    expect(formMounted(reEditing)).toBe(true);
+
+    expect(reduceFlow(reEditing, { type: "cancelMark" }).step.name).toBe("composing");
+    expect(reduceFlow(reEditing, { type: "marked" }).step.name).toBe("composing");
   });
 });

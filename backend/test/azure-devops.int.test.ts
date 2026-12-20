@@ -540,7 +540,7 @@ describe("a rejection that lands after a reconnect", () => {
     await makeAzureDevopsConnection(me.id, "new-token");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const result = await sendTicket(testDeps, dest, before, testTicket("https://dash.test", project));
+    const result = await sendTicket(testDeps, dest, before, testTicket("https://dash.test", project), project);
     expect(result).toMatchObject({ ok: false, status: 401 });
     expect((await getStore().integrations.getConnection(before.id))?.status).toBe("active");
     error.mockRestore();

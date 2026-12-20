@@ -22,6 +22,9 @@ const recorder = vi.hoisted(() => ({
   start: vi.fn<(options: SessionRecordingOptions) => void>(),
   /** `events` defaults to a few: a log the recorder actually wrote to. */
   stop: vi.fn<() => Promise<{ session: Blob; audio: Blob | null; events?: number }>>(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  paused: false,
   /** What each recording's `ready` is; resolved unless a test says otherwise. */
   ready: { current: Promise.resolve() as Promise<void> },
 }));
@@ -29,11 +32,22 @@ vi.mock("./session.ts", () => ({
   canSessionRecord: () => true,
   startSessionRecording: (options: SessionRecordingOptions) => {
     recorder.start(options);
+    recorder.paused = false;
     return {
+      maxMs: options.maxMs ?? 60_000,
       ready: recorder.ready.current,
       stop: () => recorder.stop().then((c) => ({ events: 3, ...c })),
       micActive: () => true,
       setMicMuted: () => {},
+      pause: () => {
+        recorder.paused = true;
+        recorder.pause();
+      },
+      resume: () => {
+        recorder.paused = false;
+        recorder.resume();
+      },
+      isPaused: () => recorder.paused,
     };
   },
 }));
@@ -351,6 +365,7 @@ describe("Draft recordings", () => {
     expect(draft.getState()).toMatchObject({
       hasSession: true,
       hasVoice: true,
+      voice,
       screenshotUrl: "blob:1",
     });
     await draft.submit({});
@@ -361,64 +376,43 @@ describe("Draft recordings", () => {
     expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 100, height: 50 });
   });
 
-  it("exposes voiceUrl, revokes it on clearVoice and cancel, and excludes cleared voice on submit", async () => {
+  it("drops the recording's voice on clearVoice, keeping the session", async () => {
     const events = blob("events");
-    const voice = blob("voice");
-    const thumb = blob("thumb");
-    recorder.stop.mockResolvedValue({ session: events, audio: voice });
-    capture.captureViewport.mockResolvedValue(thumb);
-    capture.bakeMarks.mockResolvedValue(thumb);
+    recorder.stop.mockResolvedValue({ session: events, audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
     const draft = bb.draft();
-
-    const rec = draft.startRecording();
-    await rec.stop();
-    expect(draft.getState()).toMatchObject({
-      hasSession: true,
-      hasVoice: true,
-      voiceUrl: "blob:2",
-    });
+    await draft.startRecording().stop();
 
     draft.clearVoice();
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:2");
-    expect(draft.getState()).toMatchObject({
-      hasSession: true,
-      hasVoice: false,
-      voiceUrl: null,
-    });
-
-    await draft.submit({ text: "no voice" });
+    expect(draft.getState()).toMatchObject({ hasSession: true, hasVoice: false, voice: null });
+    await draft.submit({ text: "typed instead" });
+    expect(sent[0]?.session).toBe(events);
     expect(sent[0]?.audio).toBeUndefined();
-
-    // A second recording's voiceUrl is revoked on cancel().
-    draft.cancel();
-    revokeObjectURL.mockClear();
-    const rec2 = draft.startRecording();
-    await rec2.stop();
-    const secondVoiceUrl = draft.getState().voiceUrl;
-    expect(secondVoiceUrl).toMatch(/^blob:/);
-    draft.cancel();
-    expect(revokeObjectURL).toHaveBeenCalledWith(secondVoiceUrl);
-    expect(draft.getState().voiceUrl).toBeNull();
   });
 
-  it("exposes the unmarked baseScreenshot and reverts to it when markUp([]) clears all marks", async () => {
-    const plain = blob("plain");
-    const baked = blob("baked");
-    capture.captureViewport.mockResolvedValue(plain);
-    capture.bakeMarks.mockResolvedValue(baked);
+  it("sends a voice note recorded after clearVoice in the clip's place", async () => {
+    recorder.stop.mockResolvedValue({ session: blob("events"), audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
     const draft = bb.draft();
+    await draft.startRecording().stop();
 
-    draft.captureScreenshot();
-    await flush();
-    draft.markUp([box]);
-    await flush();
-    expect(await draft.baseScreenshot()).toBe(plain);
+    draft.clearVoice();
+    const note = blob("note");
+    await draft.submit({ audio: note });
+    expect(sent[0]?.audio).toBe(note);
+  });
 
-    draft.markUp([]);
-    await flush();
-    await draft.submit({});
-    expect(sent[0]?.screenshot).toBe(plain);
-    expect(sent[0]?.region).toBeUndefined();
+  it("forgets the recording's voice on cancel", async () => {
+    recorder.stop.mockResolvedValue({ session: blob("events"), audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.cancel();
+    expect(draft.getState()).toMatchObject({ hasVoice: false, voice: null });
   });
 
   it("leaves the region out when nothing drawn is in view", async () => {
@@ -1128,5 +1122,54 @@ describe("Draft comments", () => {
     await draft.submit({ text: "second" });
     expect(sent[1]?.metadata.comment).toBeUndefined();
     expect(sent[1]?.region).toBeUndefined();
+  });
+});
+
+describe("Draft markup re-editing and recording controls", () => {
+  it("keeps baseScreenshotUrl unmarked and restores base screenshot + clears region on markUp([])", async () => {
+    const plain = blob("plain");
+    const baked = blob("baked");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockResolvedValue(baked);
+    const draft = bb.draft();
+
+    draft.captureScreenshot();
+    await flush();
+    expect(draft.getState().baseScreenshotUrl).toBe("blob:1");
+    expect(draft.getState().screenshotUrl).toBe("blob:1");
+
+    draft.markUp([box]);
+    await flush();
+    expect(draft.getState().screenshotUrl).not.toBeNull();
+    expect(draft.getState().baseScreenshotUrl).not.toBeNull();
+    expect(draft.getState().baseScreenshotUrl).not.toBe(draft.getState().screenshotUrl);
+
+    // Clearing all marks restores the unmarked base screenshot and clears region.
+    draft.markUp([]);
+    await flush();
+    expect(draft.getState().screenshotUrl).toBe(draft.getState().baseScreenshotUrl);
+
+    await draft.submit({ text: "no marks left" });
+    expect(sent[0]?.screenshot).toBe(plain);
+    expect(sent[0]?.region).toBeUndefined();
+  });
+
+  it("forwards maxMs, pause, resume, and isPaused on Recording", async () => {
+    recorder.pause.mockClear();
+    recorder.resume.mockClear();
+    recorder.stop.mockResolvedValue({ session: blob("s"), audio: null });
+    const draft = bb.draft();
+
+    const rec = draft.startRecording({ maxMs: 30_000 });
+    expect(rec.maxMs).toBe(30_000);
+    expect(rec.isPaused()).toBe(false);
+    rec.pause();
+    expect(rec.isPaused()).toBe(true);
+    expect(recorder.pause).toHaveBeenCalledOnce();
+    rec.resume();
+    expect(rec.isPaused()).toBe(false);
+    expect(recorder.resume).toHaveBeenCalledOnce();
+
+    draft.cancel();
   });
 });

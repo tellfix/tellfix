@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
-import { ImageOff, Pencil, Send, X } from "./icons.tsx";
+import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
@@ -16,12 +16,12 @@ export interface ComposerProps {
   sessionReady?: boolean;
   /** The recording caught the user's voice, so the composer needn't ask for it. */
   voiceCaptured?: boolean;
-  /** Object URL of voice captured during the recording, for inline playback. */
-  voiceUrl?: string;
-  /** Drop the voice captured during the recording so the user can omit or re-record it. */
-  onClearVoice?: () => void;
-  /** Reopen MarkupOverlay on the screenshot to revise marks or blur redactions. */
-  onEditMarkup?: () => void;
+  /** That voice, played back in the form so the user can hear what goes out,
+   *  and delete it to record a note in its place. Unset, the form only says a
+   *  voice was caught. */
+  voiceClip?: Blob;
+  /** The user deleted `voiceClip`: leave it out of the report. */
+  onDeleteVoice?: () => void;
   /** Screenshot still rasterising - the composer opens without waiting for it. */
   capturePending?: boolean;
   /** The screenshot could not be taken. The report still goes out with words. */
@@ -30,6 +30,8 @@ export interface ComposerProps {
   position: Position;
   /** Throw the report away and close. */
   onCancel: () => void;
+  /** Return to the markup overlay to adjust screenshot annotations. */
+  onEditMarkup?: () => void;
   /** Send the report with what the user typed, the voice note, and their
    *  optional email. Send is held while a voice note is still recording. */
   onSubmit: (text: string, audio: Blob | null, email?: string) => void;
@@ -57,13 +59,13 @@ export function Composer({
   screenshotUrl,
   sessionReady,
   voiceCaptured,
-  voiceUrl,
-  onClearVoice,
-  onEditMarkup,
+  voiceClip,
+  onDeleteVoice,
   capturePending,
   captureFailed,
   position,
   onCancel,
+  onEditMarkup,
   onSubmit,
   caption,
   emailMode = "off",
@@ -78,9 +80,9 @@ export function Composer({
   const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
-  // The record flow already captures voice: when a clip URL is provided, show
-  // it inline for playback/delete; when only `voiceCaptured` is set, skip the mic.
-  const voiceDone = !!voiceCaptured || !!voiceUrl;
+  // The record flow already captures voice, so the composer only offers a mic
+  // when there isn't one attached already, or plays back the one there is.
+  const voiceDone = !!voiceCaptured;
   const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
   // Whether the textarea takes focus when it opens. Not when it opens beside
   // a voice error the mic is worth retrying (focus stays on the mic), nor
@@ -119,9 +121,23 @@ export function Composer({
     (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
     isEmailReady(emailMode, email);
 
+  const submit = () => {
+    if (!canSend) return;
+    dropMicRequest();
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+    else onSubmit(text, audio);
+  };
+
   return (
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
     >
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Send feedback</span>
@@ -150,50 +166,53 @@ export function Composer({
           note still gets through.
         </p>
       ) : sessionReady && screenshotUrl ? (
-        <div className="mb-3">
-          <div className="overflow-hidden rounded-lg border border-default bg-background">
+        <>
+          <div className="relative mb-3 overflow-hidden rounded-lg">
             <img
               src={screenshotUrl}
               alt="Recording preview"
-              className="max-h-44 w-full object-contain"
+              className="max-h-44 w-full bg-background object-contain"
             />
+            <span className="absolute inset-0 flex items-center justify-center">
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand">
+                <Play className="h-4 w-4 text-on-brand" />
+              </span>
+            </span>
           </div>
-          <SessionNote voice={voiceDone} className="mt-2" />
-        </div>
+          {/* What was captured, voice included, is said in the body rather
+              than in a caption laid over the preview. */}
+          <SessionNote voice={voiceCaptured} />
+        </>
       ) : screenshotUrl ? (
-        <div className="mb-3">
-          <div className="overflow-hidden rounded-lg border border-default bg-background">
-            <img
-              src={screenshotUrl}
-              alt="Captured screenshot"
-              className="max-h-44 w-full object-contain"
-            />
-          </div>
+        <div className="relative mb-3 overflow-hidden rounded-lg">
+          <img
+            src={screenshotUrl}
+            alt="Captured screenshot"
+            className="max-h-44 w-full bg-background object-contain"
+          />
           {onEditMarkup && (
-            <div className="mt-2 flex items-center justify-end">
-              <button
-                type="button"
-                onClick={onEditMarkup}
-                className="flex items-center gap-1 rounded-md text-xs font-bold text-muted focus-ring hover:text-emphasis"
-              >
-                <Pencil className="h-3 w-3" /> Edit markup
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={onEditMarkup}
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+            >
+              <Pencil className="h-3 w-3" /> Edit markup
+            </button>
           )}
         </div>
       ) : sessionReady ? (
-        <SessionNote voice={voiceDone} />
+        <SessionNote voice={voiceCaptured} />
       ) : null}
 
       {/* Voice leads and is the only thing on screen by default - an empty
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-        {(!!voiceUrl || !voiceCaptured) && (
+        {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={voiceKey}
-            initialUrl={voiceUrl}
-            onDiscardInitial={onClearVoice}
+            clip={voiceDone ? voiceClip : undefined}
+            onDeleteClip={onDeleteVoice}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             onError={onVoiceError}
@@ -228,12 +247,7 @@ export function Composer({
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
 
       <button
-        onClick={() => {
-          dropMicRequest();
-          const trimmed = email.trim();
-          if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
-          else onSubmit(text, audio);
-        }}
+        onClick={submit}
         disabled={!canSend}
         className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >
@@ -244,10 +258,10 @@ export function Composer({
 }
 
 /** What a recording attached, in the panel's own words. */
-function SessionNote({ voice, className = "mb-3" }: { voice?: boolean; className?: string }) {
+function SessionNote({ voice }: { voice?: boolean }) {
   return (
-    <p className={`${className} text-xs text-muted`}>
-      Session recorded{voice ? " with voice" : ""} - replays in dashboard.
+    <p className="mb-3 text-sm text-default">
+      ✓ Session recorded{voice ? " with voice" : ""} - it will replay in the dashboard.
     </p>
   );
 }

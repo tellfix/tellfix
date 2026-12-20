@@ -315,6 +315,11 @@ export function toDestination(row: DestinationRow): ProjectDestination {
   if (out.provider === "asana" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
   }
+  // A Zendesk webhook's signing secret too; its trigger's id is no secret.
+  if (out.provider === "zendesk" && out.config.webhook) {
+    const { id, triggerId } = out.config.webhook;
+    return { ...out, config: { ...out.config, webhook: { id, ...(triggerId && { triggerId }) } } };
+  }
   return out;
 }
 

@@ -1,21 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Mic, Pause, Play, Square, Trash2, X } from "./icons.tsx";
 import { startAudioRecording, type AudioRecorder } from "@tellfix/core";
-import { downsample, peakLevel } from "../lib/multiband.ts";
+import { downsample, peakLevel, sampleLevels } from "../lib/multiband.ts";
 import { useMultibandVolume } from "../lib/use-multiband.ts";
 import { fmtDuration } from "../lib/time.ts";
 import { BarRow } from "./BarVisualizer.tsx";
+import { FormHiddenContext } from "../lib/use-dismiss-layer.ts";
 
 /** Bars in the meter. More, thinner bars read as a waveform; a couple of dozen
  *  fat ones read as a row of pills. */
 const BARS = 32;
 /** Hard cap so a forgotten recording can't grow unbounded. */
 const MAX_SECS = 120;
-/** Static 32-bar waveform used for pre-recorded clips that have no live envelope. */
-const STATIC_WAVEFORM = [
-  0.26, 0.47, 0.74, 0.42, 0.89, 0.63, 0.37, 0.79, 1.0, 0.68, 0.53, 0.84, 0.58, 0.37, 0.74, 0.95,
-  0.47, 0.63, 0.79, 0.42, 0.68, 0.89, 0.58, 0.32, 0.53, 0.74, 0.47, 0.37, 0.63, 0.42, 0.26, 0.21,
-] as const;
 
 /** Where the voice note is. `requesting`: the mic permission prompt is up,
  *  which can stay up for as long as the user ignores it; clicking the mic
@@ -44,11 +40,6 @@ export interface VoiceNoteProps {
   onPhaseChange?: (phase: VoiceNotePhase) => void;
   /** Mark the primary mic button for initial modal focus when voice leads the form. */
   autoFocus?: boolean;
-  /** An already-recorded clip URL (owned by the caller, never revoked here),
-   *  such as voice captured during a session recording. */
-  initialUrl?: string;
-  /** Called when the user deletes the `initialUrl` clip. */
-  onDiscardInitial?: () => void;
   /** Called when the mic can't be opened or a recording is lost, with the
    *  message shown and which of the two it was, so a form can reveal a
    *  typing fallback. */
@@ -57,6 +48,26 @@ export interface VoiceNoteProps {
    *  widget): a recording stops and keeps its clip, a mic prompt still up is
    *  given up on, and playback pauses. Nothing listens while no one can see. */
   active?: boolean;
+  /** A clip recorded elsewhere, such as the voice a session recording caught,
+   *  shown as if it were recorded here: played back, and deleted to record
+   *  another. This makes and revokes its own object URL for it. */
+  clip?: Blob;
+  /** The user deleted `clip`. */
+  onDeleteClip?: () => void;
+}
+
+/** A clip's levels and length, read from its decoded samples, or null where
+ *  the browser can't decode it (playback still works; the bars stay flat). */
+async function readClip(clip: Blob): Promise<{ levels: number[]; secs: number } | null> {
+  if (typeof OfflineAudioContext === "undefined") return null;
+  try {
+    // Offline, so nothing is played or asks to autoplay; a low rate keeps the
+    // decode cheap, and is plenty for bars.
+    const buffer = await new OfflineAudioContext(1, 1, 8000).decodeAudioData(await clip.arrayBuffer());
+    return { levels: sampleLevels(buffer.getChannelData(0), BARS), secs: buffer.duration };
+  } catch {
+    return null;
+  }
 }
 
 /** Voice capture as the primary way to file a report: one big mic target, bars
@@ -67,15 +78,16 @@ export function VoiceNote({
   prompt = "Say what went wrong",
   onPhaseChange,
   autoFocus,
-  initialUrl,
-  onDiscardInitial,
   onError,
   active = true,
+  clip,
+  onDeleteClip,
 }: VoiceNoteProps) {
   const [phase, setPhase] = useState<Phase>("idle");
-  const [discardedInitial, setDiscardedInitial] = useState(false);
-  const hasInitial = Boolean(initialUrl) && !discardedInitial;
-  const effectivePhase: Phase = phase === "idle" && hasInitial ? "recorded" : phase;
+  /** The `clip` the user deleted (weakly: the draft lets go of it), and the
+   *  bars and length read from one. */
+  const [deleted, setDeleted] = useState<WeakRef<Blob> | null>(null);
+  const [read, setRead] = useState<{ clip: Blob; levels: number[]; secs: number } | null>(null);
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [envelope, setEnvelope] = useState<number[]>([]);
   const [secs, setSecs] = useState(0);
@@ -83,8 +95,16 @@ export function VoiceNote({
   const [clipUrl, setClipUrl] = useState("");
   const [playing, setPlaying] = useState(false);
   const [played, setPlayed] = useState(0);
+  // A clip handed in stands for a recording of the user's own until they
+  // delete it or record over it.
+  const given = phase === "idle" && clip && clip !== deleted?.deref() ? clip : null;
+  const givenRead = given && read?.clip === given ? read : null;
+  const shown: Phase = given ? "recorded" : phase;
+  const levels = given ? (givenRead?.levels ?? []) : envelope;
+  const length = given ? (givenRead?.secs ?? 0) : secs;
   const recRef = useRef<AudioRecorder | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const buttonRef = useRef<HTMLButtonElement | null>(null);
   /** Banked in a ref, not state: this accumulates ~30x a second and is only ever
    *  read once, when recording stops. */
   const envelopeRef = useRef<number[]>([]);
@@ -176,18 +196,23 @@ export function VoiceNote({
   };
 
   const discard = () => {
-    const wasInitial = hasInitial && !clipUrl;
+    const wasGiven = given;
     setErr("");
     audioRef.current?.pause();
     setPlaying(false);
     setPlayed(0);
-    if (wasInitial) setDiscardedInitial(true);
     setClipUrl("");
+    if (wasGiven) {
+      setDeleted(new WeakRef(wasGiven));
+      setRead(null);
+    }
     envelopeRef.current = [];
     setEnvelope([]);
     setSecs(0);
     setPhase("idle");
-    if (wasInitial) onDiscardInitial?.();
+    // Delete goes with the clip: keep focus on the mic that takes its place.
+    buttonRef.current?.focus();
+    if (wasGiven) onDeleteClip?.();
     onChange(null);
   };
 
@@ -201,6 +226,13 @@ export function VoiceNote({
     }
     else el.pause();
   };
+
+  // Out of sight (sending, a failed send, a discard prompt): nothing plays
+  // from a form no one can see.
+  const hidden = useContext(FormHiddenContext);
+  useEffect(() => {
+    if (hidden) audioRef.current?.pause();
+  }, [hidden]);
 
   // Put away: let go of the mic, keeping what was said so far.
   useEffect(() => {
@@ -238,6 +270,26 @@ export function VoiceNote({
     return () => URL.revokeObjectURL(clipUrl);
   }, [clipUrl]);
 
+  // A clip handed in plays from an object URL of its own, revoked as soon as
+  // the clip is deleted, replaced or dropped, and on unmount. Its bars and
+  // length come from its samples (a MediaRecorder clip often can't say how
+  // long it is).
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!given || !el) return;
+    let live = true;
+    const url = URL.createObjectURL(given);
+    el.src = url;
+    void readClip(given).then((r) => {
+      if (live && r) setRead({ clip: given, ...r });
+    });
+    return () => {
+      live = false;
+      el.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+  }, [given]);
+
   // An abandoned recording must release the mic, including one still
   // waiting on the permission prompt (see `start`).
   useEffect(() => {
@@ -257,14 +309,13 @@ export function VoiceNote({
     onPhaseRef.current = onPhaseChange;
   }, [onPhaseChange]);
   useEffect(() => {
-    onPhaseRef.current?.(effectivePhase);
-  }, [effectivePhase]);
+    onPhaseRef.current?.(shown);
+  }, [shown]);
 
-  const recorded = effectivePhase === "recorded";
-  const live = effectivePhase === "recording" || effectivePhase === "stopping";
-  const audioSrc = clipUrl || (hasInitial && phase === "idle" ? (initialUrl ?? "") : "");
+  const recorded = shown === "recorded";
+  const live = shown === "recording" || shown === "stopping";
   const label =
-    effectivePhase === "requesting"
+    shown === "requesting"
       ? "Waiting for the microphone - click to cancel"
       : recorded
         ? playing
@@ -276,16 +327,17 @@ export function VoiceNote({
     <div className="flex flex-col gap-1.5 px-3 py-2.5">
       <div className="flex items-center gap-3">
         <button
+          ref={buttonRef}
           onClick={
-            effectivePhase === "recording"
+            shown === "recording"
               ? () => void stop()
-              : effectivePhase === "requesting"
+              : shown === "requesting"
                 ? cancelRequest
                 : recorded
                   ? togglePlay
                   : start
           }
-          disabled={effectivePhase === "stopping"}
+          disabled={shown === "stopping"}
           data-autofocus={autoFocus ? "" : undefined}
           aria-label={live ? "Stop recording" : label}
           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-ring disabled:opacity-60 ${
@@ -302,7 +354,7 @@ export function VoiceNote({
             ) : (
               <Play className="h-3.5 w-3.5 fill-current" />
             )
-          ) : effectivePhase === "requesting" ? (
+          ) : shown === "requesting" ? (
             // a click here cancels the wait, so it must not still look like "record"
             <X className="h-4 w-4" />
           ) : (
@@ -310,7 +362,7 @@ export function VoiceNote({
           )}
         </button>
 
-        {effectivePhase === "idle" || effectivePhase === "requesting" ? (
+        {shown === "idle" || shown === "requesting" ? (
           // Verb + object, and no gesture verb: "Tap" is wrong on desktop and the
           // mic icon already carries the interaction. Mirrors the textarea's
           // "Describe what went wrong" so both inputs ask for the same thing. A
@@ -324,7 +376,7 @@ export function VoiceNote({
               <span role="alert" aria-live="assertive" className="text-error">
                 {err}
               </span>
-            ) : effectivePhase === "requesting" ? (
+            ) : shown === "requesting" ? (
               <span className="text-muted">Waiting for the microphone…</span>
             ) : (
               <span className="text-emphasis">{prompt}</span>
@@ -333,16 +385,10 @@ export function VoiceNote({
         ) : (
           <>
             <BarRow
-              levels={
-                recorded
-                  ? envelope.length > 0
-                    ? downsample(envelope, BARS)
-                    : STATIC_WAVEFORM
-                  : bands
-              }
+              levels={recorded ? downsample(levels, BARS) : bands}
               dimFrom={recorded && playing ? Math.round(played * BARS) : undefined}
             />
-            <span className="shrink-0 text-xs text-default tabular-nums">{fmtDuration(secs)}</span>
+            <span className="shrink-0 text-xs text-default tabular-nums">{fmtDuration(length)}</span>
           </>
         )}
 
@@ -357,24 +403,24 @@ export function VoiceNote({
         )}
       </div>
 
-      {effectivePhase !== "idle" && effectivePhase !== "requesting" && err && (
+      {shown !== "idle" && shown !== "requesting" && err && (
         <p role="alert" aria-live="assertive" className="text-xs leading-snug text-error">
           {err}
         </p>
       )}
 
-      {audioSrc && (
+      {(clipUrl || given) && (
         <audio
+          // Its own element for a handed-in clip, whose source the effect
+          // above sets and takes away.
+          key={given ? "given" : "own"}
           ref={audioRef}
-          src={audioSrc}
+          src={given ? undefined : clipUrl}
           className="hidden"
           onLoadedMetadata={(e) => {
+            // A handed-in clip the browser couldn't decode may still know its length.
             const d = e.currentTarget.duration;
-            if (Number.isFinite(d) && d > 0) setSecs(d);
-          }}
-          onDurationChange={(e) => {
-            const d = e.currentTarget.duration;
-            if (Number.isFinite(d) && d > 0) setSecs(d);
+            if (given && !givenRead && Number.isFinite(d) && d > 0) setRead({ clip: given, levels: [], secs: d });
           }}
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
@@ -386,8 +432,7 @@ export function VoiceNote({
             // MediaRecorder webm often reports duration as Infinity, so scrub
             // against the length we measured while recording.
             const el = e.currentTarget;
-            const total = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : secs;
-            if (total > 0) setPlayed(Math.min(1, el.currentTime / total));
+            if (length > 0) setPlayed(Math.min(1, el.currentTime / length));
           }}
         />
       )}

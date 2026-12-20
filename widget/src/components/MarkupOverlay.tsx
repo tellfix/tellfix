@@ -67,7 +67,7 @@ export interface MarkupOverlayProps {
   capturePending?: boolean;
   /** The screenshot could not be taken. */
   captureFailed?: boolean;
-  /** Marks already drawn on this screenshot, when re-opening to edit them. */
+  /** Marks already drawn on this screenshot, when returning to re-edit them. */
   initialMarks?: Mark[];
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;
@@ -101,7 +101,6 @@ export function MarkupOverlay({
   const [color, setColor] = useState(DEFAULT_COLOR);
   const [shortcutMode, setShortcutMode] = useShortcutMode();
   const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
-  const [initialSnapshot] = useState(marks);
   const [past, setPast] = useState<Mark[][]>([]);
   const [future, setFuture] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -455,12 +454,10 @@ export function MarkupOverlay({
     onDone(mark ? [...marks, mark] : marks);
   };
 
-  // Cancel, or Escape on the canvas, with unsaved edits asks first: one stray
-  // key shouldn't cost the user what they drew. With nothing changed it closes
-  // at once, as before.
-  const dirty =
-    (initialSnapshot.length > 0 ? marks !== initialSnapshot : marks.length > 0) ||
-    !!typing?.value.trim();
+  // Cancel, or Escape on the canvas, with marks drawn asks first: one stray
+  // key shouldn't cost the user everything they drew. With nothing drawn it
+  // closes at once, as before.
+  const dirty = marks.length > 0 || !!typing?.value.trim();
   const confirming = confirmDiscard && dirty;
   const requestCancel = useCallback(() => {
     if (dirty) setConfirmDiscard(true);

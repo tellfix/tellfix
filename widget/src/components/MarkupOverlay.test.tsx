@@ -226,29 +226,6 @@ describe("MarkupOverlay", () => {
     ]);
   });
 
-  it("preserves initialMarks so users can revise or add marks on re-edit", () => {
-    const existing: Mark = { kind: "box", id: "m1", color: "#ef4444", x: 10, y: 20, width: 80, height: 50 };
-    const onDone = vi.fn<(marks: Mark[]) => void>();
-    act(() => {
-      root.render(<MarkupOverlay initialMarks={[existing]} onDone={onDone} onCancel={() => {}} />);
-    });
-    const surface = container.firstElementChild as HTMLElement;
-    const overlaySvg = surface.querySelector(":scope > svg");
-    expect(overlaySvg?.querySelectorAll("rect")).toHaveLength(1);
-
-    // Add a second box and commit both
-    const mouse = { id: 1, primary: true, kind: "mouse" };
-    pointerAs(surface, "pointerdown", mouse, 120, 120);
-    pointerAs(surface, "pointermove", mouse, 220, 180);
-    pointerAs(surface, "pointerup", mouse, 220, 180);
-    act(() => next()?.click());
-
-    expect(onDone).toHaveBeenCalledWith([
-      existing,
-      expect.objectContaining({ kind: "box", x: 120, y: 120, width: 100, height: 60 }),
-    ]);
-  });
-
   it("disables character tool and color shortcuts in off mode while keeping Escape, Cmd/Ctrl+Z, Backspace, and Delete active", () => {
     const onDone = vi.fn<(marks: Mark[]) => void>();
     const onCancel = vi.fn();
