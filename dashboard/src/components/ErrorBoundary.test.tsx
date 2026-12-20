@@ -103,6 +103,7 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     expect(retry).toBeDefined();
     expect(reload).toBeDefined();
 
+    expect(host.querySelectorAll('a[href="/"]')).toHaveLength(1);
     const homeLink = host.querySelector<HTMLAnchorElement>('a[href="/"]');
     expect(homeLink?.textContent?.trim()).toBe("Go to projects");
     const supportLink = host.querySelector<HTMLAnchorElement>('a[href="https://tellfix.app/support"]');
@@ -277,5 +278,64 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
 
     expect(host.querySelector('a[href="/"]')?.textContent?.trim()).toBe("Go to projects");
     expect(host.querySelector('a[target="_blank"]')).toBeNull();
+  });
+
+  it("navigates to projects when Go to projects is clicked in RouteErrorFallback", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const router = createMemoryRouter(
+      [
+        { path: "/", element: <p>Projects home</p> },
+        {
+          path: "/projects/:projectId",
+          element: <Crasher shouldThrow />,
+          errorElement: <RouteErrorFallback />,
+        },
+      ],
+      { initialEntries: ["/projects/p1"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(<RouterProvider router={router} />);
+    });
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Render boom");
+    const projectsLinks = host.querySelectorAll<HTMLAnchorElement>('a[href="/"]');
+    expect(projectsLinks).toHaveLength(1);
+    expect(projectsLinks[0]?.textContent?.trim()).toBe("Go to projects");
+
+    await act(async () => {
+      projectsLinks[0]?.click();
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Projects home");
+  });
+
+  it("offers a single way home when a chunk still fails after reloading", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    function ChunkFailure(): never {
+      throw new Error("Failed to fetch dynamically imported module");
+    }
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId", element: <ChunkFailure />, errorElement: <RouteErrorFallback /> }],
+      { initialEntries: ["/projects/p1"] },
+    );
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    sessionStorage.setItem("tellfix:chunk-reload", String(Date.now()));
+    try {
+      await act(async () => {
+        root.render(<RouterProvider router={router} />);
+      });
+      const links = host.querySelectorAll('a[href="/"]');
+      expect(links).toHaveLength(1);
+      expect(links[0]?.textContent?.trim()).toBe("Go to projects");
+    } finally {
+      sessionStorage.removeItem("tellfix:chunk-reload");
+    }
   });
 });
