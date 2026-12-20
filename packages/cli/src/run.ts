@@ -159,9 +159,10 @@ async function dispatch(argv: readonly string[], io: Io): Promise<void> {
       `Run \`tellfix ${name(command)} --help\` for its flags.`,
     );
   }
-  const flags: Record<string, string | boolean | undefined> = {};
+  const flags: Record<string, string | boolean | readonly string[] | undefined> = {};
   for (const [flag, value] of Object.entries(parsed.values)) {
     if (typeof value === "string" || typeof value === "boolean") flags[flag] = value;
+    else if (Array.isArray(value)) flags[flag] = value.filter((item): item is string => typeof item === "string");
   }
   if (flags.help) {
     for (const line of commandHelp(command)) io.out(line);

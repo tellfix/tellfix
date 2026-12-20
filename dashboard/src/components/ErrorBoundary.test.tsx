@@ -153,9 +153,9 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <RouterProvider router={router} />
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
 

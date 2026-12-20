@@ -52,6 +52,7 @@ export interface OAuthDestinationCardProps<P extends InstallProvider, N> {
   headerWrap?: boolean;
   selectLabel: string;
   addLabel: string;
+  showAdd?: boolean;
   showStatusBadge?: boolean;
   renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
@@ -76,6 +77,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
   headerWrap = true,
   selectLabel,
   addLabel,
+  showAdd = true,
   showStatusBadge = false,
   renderReauth,
   renderSettings,
@@ -122,6 +124,7 @@ export function OAuthDestinationCard<P extends InstallProvider, N>({
           headerWrap={headerWrap}
           selectLabel={selectLabel}
           addLabel={addLabel}
+          showAdd={showAdd}
           showStatusBadge={showStatusBadge}
           renderReauth={renderReauth}
           renderSettings={renderSettings}
@@ -144,6 +147,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
   headerWrap,
   selectLabel,
   addLabel,
+  showAdd,
   showStatusBadge,
   renderReauth,
   renderSettings,
@@ -159,6 +163,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
   headerWrap: boolean;
   selectLabel: string;
   addLabel: string;
+  showAdd: boolean;
   showStatusBadge: boolean;
   renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
   renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
@@ -207,7 +212,7 @@ function OAuthConnectionShell<P extends InstallProvider>({
           ) : undefined
         }
         addLabel={addLabel}
-        showAdd={!rejected}
+        showAdd={showAdd && !rejected}
         busy={busy}
         connecting={connecting}
         onConnect={onConnect}

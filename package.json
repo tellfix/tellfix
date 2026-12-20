@@ -10,7 +10,7 @@
     "build": "pnpm -r build",
     "format": "biome format --write .",
     "format:check": "biome format .",
-    "lint": "bun lint --type-aware",
+    "lint": "bun lint --type-aware --deny-warnings",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test && pnpm test:repo",
     "test:repo": "bun check -p scripts/tsconfig.json && bun test --preload ./scripts/test-reset.ts scripts",
