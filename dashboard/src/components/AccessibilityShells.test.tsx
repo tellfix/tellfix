@@ -76,6 +76,28 @@ describe("accessibility shells and primitives", () => {
     expect(link?.className).toContain("focus:not-sr-only");
   });
 
+  it("moves focus without a hash navigation that would lose the triage queue", () => {
+    const host = mount(
+      <>
+        <SkipLink />
+        <main id="main-content" tabIndex={-1} />
+      </>,
+    );
+    const before = { state: history.state, url: location.href };
+    const state = { usr: { queue: { back: "/projects/p1", tab: "all" } } };
+    try {
+      history.replaceState(state, "", "#report");
+      const activation = new MouseEvent("click", { bubbles: true, cancelable: true });
+      host.querySelector("a")?.dispatchEvent(activation);
+      expect(activation.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(host.querySelector("main"));
+      expect(location.hash).toBe("#report");
+      expect(history.state).toEqual(state);
+    } finally {
+      history.replaceState(before.state, "", before.url);
+    }
+  });
+
   it("renders Eyebrow as span by default and supports h2 and h3", () => {
     const host = mount(
       <div>

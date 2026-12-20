@@ -19,9 +19,9 @@ import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
+import { usePageTitle } from "../lib/page-title";
 import { cleanIdentity } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
-import { usePageTitle } from "../lib/page-title";
 import { cn, timeAgo } from "../lib/utils";
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
