@@ -219,6 +219,31 @@ describe("findSimilar and similarCounts", () => {
     expect(Object.fromEntries(counts)).toEqual({ [target.id]: 2 });
   });
 
+  it("keeps the cosine rounding boundary for reports with the same error", () => {
+    const a = report({ errors: ["Oops"], embedding: [1, 1] });
+    const b = report({
+      url: "https://app.example.com/settings",
+      errors: ["Oops"],
+      embedding: [7.066060555964672, -0.26606055596467115],
+    });
+    // A cosine of 0.68 gives 0.495 before rounding, just enough to count.
+    expect(cosine(a.embedding, b.embedding)).toBe(0.68);
+    expect(compare(fingerprint(a), fingerprint(b)).score).toBe(0.5);
+    expect(similarCounts([a], [a, b]).get(a.id)).toBe(1);
+  });
+
+  it("uses the listed report when a transcript or embedding arrives between reads", () => {
+    const a = report();
+    const b = report({ text: "Checkout stuck", embedding: [1, 0] });
+    for (const updated of [
+      { ...a, audioTranscript: b.text },
+      { ...a, embedding: b.embedding },
+    ]) {
+      // Only b sees the newer version of a in its candidates.
+      expect(Object.fromEntries(similarCounts([a, b], [updated, b]))).toEqual({ [b.id]: 1 });
+    }
+  });
+
   it("matches brute-force compare on overlapping and non-overlapping rows and candidates", () => {
     const embA = [1, 0.05, 0, 0];
     const embB = [0.99, 0.08, 0.01, 0];

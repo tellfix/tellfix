@@ -39,7 +39,7 @@ interface Fingerprint {
   /** The whole text, normalised, for reports too short to have many words. */
   said: string;
   embedding: readonly number[] | null;
-  embeddingNorm?: number | null;
+  embeddingNormSquared?: number | null;
 }
 
 interface Similarity {
@@ -125,11 +125,11 @@ export function wordsOf(text: string): Set<string> {
   return words;
 }
 
-function vectorNorm(v: readonly number[] | null): number | null {
+function squaredNorm(v: readonly number[] | null): number | null {
   if (!v || v.length === 0) return null;
   let sum = 0;
-  for (const x of v) sum += x * x;
-  return sum === 0 ? null : Math.sqrt(sum);
+  for (const x of v) sum += (x ?? 0) ** 2;
+  return sum === 0 ? null : sum;
 }
 
 export function fingerprint(row: Comparable): Fingerprint {
@@ -143,7 +143,7 @@ export function fingerprint(row: Comparable): Fingerprint {
     words,
     said: [...words].join(" "),
     embedding: row.embedding,
-    embeddingNorm: vectorNorm(row.embedding),
+    embeddingNormSquared: squaredNorm(row.embedding),
   };
 }
 
@@ -194,17 +194,24 @@ export function cosine(a: readonly number[] | null, b: readonly number[] | null)
  *  words, above 0.75. */
 function meaningSimilarity(a: Fingerprint, b: Fingerprint): number | null {
   let cos: number | null;
-  if (a.embeddingNorm !== undefined && b.embeddingNorm !== undefined) {
+  if (a.embeddingNormSquared !== undefined && b.embeddingNormSquared !== undefined) {
     const embA = a.embedding;
     const embB = b.embedding;
-    if (!embA || !embB || a.embeddingNorm === null || b.embeddingNorm === null || embA.length !== embB.length) {
+    if (
+      !embA ||
+      !embB ||
+      a.embeddingNormSquared === null ||
+      b.embeddingNormSquared === null ||
+      embA.length !== embB.length
+    ) {
       return null;
     }
     let dot = 0;
     for (let i = 0; i < embA.length; i++) {
       dot += (embA[i] ?? 0) * (embB[i] ?? 0);
     }
-    cos = dot / (a.embeddingNorm * b.embeddingNorm);
+    // Keep the same rounding as cosine at the similarity threshold.
+    cos = dot / Math.sqrt(a.embeddingNormSquared * b.embeddingNormSquared);
   } else {
     cos = cosine(a.embedding, b.embedding);
   }
@@ -278,6 +285,26 @@ export function findSimilar<R extends Comparable & Pick<IssueRecord, "duplicateO
   return matches.sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+function sameValues<T>(a: readonly T[] | null, b: readonly T[] | null): boolean {
+  return a === b || (a !== null && b !== null && a.length === b.length && a.every((value, i) => value === b[i]));
+}
+
+// The list and the candidate pool are separate reads. A transcript or embedding
+// can arrive between them, so only share comparisons for identical inputs.
+function sameInputs(a: Comparable, b: Comparable): boolean {
+  return (
+    a === b ||
+    (a.kind === b.kind &&
+      a.text === b.text &&
+      a.audioTranscript === b.audioTranscript &&
+      a.videoTranscript === b.videoTranscript &&
+      a.metadata.url === b.metadata.url &&
+      (a.metadata.selector ?? a.region?.selector) === (b.metadata.selector ?? b.region?.selector) &&
+      sameValues(a.metadata.consoleErrors, b.metadata.consoleErrors) &&
+      sameValues(a.embedding, b.embedding))
+  );
+}
+
 function countInPoolPairs(
   pool: readonly Fingerprint[],
   inPoolRequested: Uint8Array,
@@ -325,10 +352,10 @@ export function similarCounts(
   if (openRows.length === 0) return counts;
 
   const pool: Fingerprint[] = [];
-  const poolIndexById = new Map<string, number>();
+  const poolById = new Map<string, { index: number; row: Comparable }>();
   for (const row of candidates) {
     if (row.duplicateOf !== null) continue;
-    poolIndexById.set(row.id, pool.length);
+    poolById.set(row.id, { index: pool.length, row });
     pool.push(fingerprint(row));
   }
   if (pool.length === 0) return counts;
@@ -336,9 +363,9 @@ export function similarCounts(
   const inPoolRequested = new Uint8Array(pool.length);
   const extraRows: (Comparable & Pick<IssueRecord, "status">)[] = [];
   for (const row of openRows) {
-    const idx = poolIndexById.get(row.id);
-    if (idx !== undefined) {
-      inPoolRequested[idx] = 1;
+    const candidate = poolById.get(row.id);
+    if (candidate && sameInputs(row, candidate.row)) {
+      inPoolRequested[candidate.index] = 1;
     } else {
       extraRows.push(row);
     }
