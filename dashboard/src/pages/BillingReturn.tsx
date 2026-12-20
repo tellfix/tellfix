@@ -6,6 +6,7 @@ import { BillingShell } from "../components/BillingShell";
 import { Button } from "../components/ui/button";
 import { track } from "../lib/analytics";
 import { api } from "../lib/api";
+import { SUPPORT_URL } from "../lib/support";
 
 // Dodo redirects the browser back as soon as payment succeeds, but the webhook
 // that actually records the subscription arrives separately and can land a
@@ -109,6 +110,19 @@ export function BillingReturn() {
               <Button className="mt-6" onClick={retryPoll}>
                 Check again
               </Button>
+              {SUPPORT_URL && (
+                <p className="mt-4 text-sm text-muted">
+                  Still waiting?{" "}
+                  <a
+                    href={SUPPORT_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-emphasis underline underline-offset-4"
+                  >
+                    Contact support
+                  </a>
+                </p>
+              )}
             </>
           )}
 

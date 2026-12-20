@@ -5,8 +5,15 @@ import type { BackendModule, Project } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let enabledModules = new Set<BackendModule>(["tokens", "billing"]);
+let mockSupportUrl: string | null = "https://tellfix.app/support";
 const listProjectsMock = vi.fn<() => Promise<Project[]>>();
 const logoutMock = vi.fn<() => Promise<void>>();
+
+vi.mock("../lib/support", () => ({
+  get SUPPORT_URL() {
+    return mockSupportUrl;
+  },
+}));
 
 vi.mock("@hono/auth-js/react", () => ({
   useSession: () => ({ data: { user: { email: "maya@acme.dev", name: "Maya Lin" } } }),
@@ -41,6 +48,7 @@ const roots: Root[] = [];
 
 beforeEach(() => {
   enabledModules = new Set(["tokens", "billing"]);
+  mockSupportUrl = "https://tellfix.app/support";
   logoutMock.mockReset();
   listProjectsMock.mockReset();
   listProjectsMock.mockResolvedValue([
@@ -163,5 +171,79 @@ describe("UserMenu", () => {
     expect(content?.textContent).toContain("Maya Lin");
     expect(content?.querySelector('a[href="/account/tokens"]')?.textContent).toContain("API tokens");
     expect(content?.textContent).toContain("Log out");
+  });
+
+  it("renders external support links in UserMenu and ProjectLayout when SUPPORT_URL is set", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/projects/proj_1"] },
+          createElement(
+            Routes,
+            null,
+            createElement(
+              Route,
+              { path: "/projects/:projectId", element: createElement(ProjectLayout) },
+              createElement(Route, { index: true, element: createElement("div", null, "Reports") }),
+            ),
+          ),
+        ),
+      );
+    });
+
+    const sidebarSupport = host.querySelector<HTMLAnchorElement>('aside a[href="https://tellfix.app/support"]');
+    expect(sidebarSupport?.textContent).toContain("Help & support");
+    expect(sidebarSupport?.getAttribute("target")).toBe("_blank");
+
+    const mobileSupport = host.querySelector<HTMLAnchorElement>('header a[href="https://tellfix.app/support"]');
+    expect(mobileSupport?.textContent?.trim()).toBe("Support");
+    expect(mobileSupport?.getAttribute("target")).toBe("_blank");
+
+    const trigger = host.querySelector<HTMLButtonElement>('aside button[aria-label="Account menu"]');
+    await openTrigger(trigger);
+
+    const content = document.body.querySelector('[data-slot="dropdown-menu-content"]');
+    const menuSupport = content?.querySelector<HTMLAnchorElement>('a[href="https://tellfix.app/support"]');
+    expect(menuSupport?.textContent).toContain("Help & support");
+    expect(menuSupport?.getAttribute("target")).toBe("_blank");
+  });
+
+  it("omits support links in UserMenu and ProjectLayout when SUPPORT_URL is null", async () => {
+    mockSupportUrl = null;
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/projects/proj_1"] },
+          createElement(
+            Routes,
+            null,
+            createElement(
+              Route,
+              { path: "/projects/:projectId", element: createElement(ProjectLayout) },
+              createElement(Route, { index: true, element: createElement("div", null, "Reports") }),
+            ),
+          ),
+        ),
+      );
+    });
+
+    expect(host.querySelector('aside a[target="_blank"]')).toBeNull();
+    expect(host.querySelector('header a[target="_blank"]')).toBeNull();
+
+    const trigger = host.querySelector<HTMLButtonElement>('aside button[aria-label="Account menu"]');
+    await openTrigger(trigger);
+
+    const content = document.body.querySelector('[data-slot="dropdown-menu-content"]');
+    expect(content?.querySelector('a[target="_blank"]')).toBeNull();
   });
 });
