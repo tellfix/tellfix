@@ -1,3 +1,4 @@
+import type { StartMode } from "@tellfix/widget/extension-bridge";
 import type { OpenTarget, Status } from "./messages.ts";
 
 // The popup, drawn from the background's `Status`: sign in, choose whether to
@@ -12,6 +13,7 @@ export type PendingAction =
   | "sign-out"
   | "refresh-projects"
   | "choose-project"
+  | "toggle-auto-capture"
   | "open"
   | "open-dashboard";
 
@@ -21,8 +23,9 @@ export interface PopupActions {
   signOut(): void;
   refreshProjects(): void;
   chooseProject(projectId: string): void;
-  open(target: OpenTarget): void;
+  open(target: OpenTarget, mode?: StartMode): void;
   chooseDestination?(target: OpenTarget): void;
+  toggleAutoCapture?(enabled: boolean): void;
   openDashboard?(): void;
 }
 
@@ -74,7 +77,13 @@ interface ReadyRefs {
   field: HTMLDivElement;
   select: HTMLSelectElement;
   reason: HTMLParagraphElement;
+  captureActions: HTMLDivElement;
+  screenshotBtn: HTMLButtonElement;
+  recordBtn: HTMLButtonElement;
   reportBtn: HTMLButtonElement;
+  autoCaptureRow: HTMLLabelElement;
+  autoCaptureInput: HTMLInputElement;
+  autoCaptureCaption: HTMLSpanElement;
   refreshBtn: HTMLButtonElement;
   signOutBtn: HTMLButtonElement;
 }
@@ -146,6 +155,8 @@ function pendingStatusText(pending: PendingAction | null | undefined): string | 
       return "Refreshing...";
     case "choose-project":
       return "Saving...";
+    case "toggle-auto-capture":
+      return "Updating site capture...";
     case "open":
       return "Opening...";
     case "open-dashboard":
@@ -207,6 +218,14 @@ function patchRadioOption(refs: RadioRefs, selected: boolean, disabled: boolean)
 
 function setText(node: Node, text: string): void {
   if (node.textContent !== text) node.textContent = text;
+}
+
+function hostLabel(origin: string): string {
+  try {
+    return new URL(origin).host;
+  } catch {
+    return origin;
+  }
 }
 
 function getInstance(root: HTMLElement): PopupInstance {
@@ -385,11 +404,44 @@ function mountReady(inst: PopupInstance): ReadyRefs {
   );
 
   const reason = el(doc, "p", { className: "muted" });
-  const reportBtn = button(doc, "Report a bug on this page", "primary", () => inst.actions.open(inst.destination));
+  const screenshotBtn = button(doc, "Screenshot", "primary", () => inst.actions.open(inst.destination, "screenshot"));
+  const recordBtn = button(doc, "Record", "primary", () => inst.actions.open(inst.destination, "record"));
+  const captureActions = el(doc, "div", { className: "capture-actions" }, screenshotBtn, recordBtn);
+  const reportBtn = button(doc, "Report a bug on this page", "secondary", () => inst.actions.open(inst.destination));
+
+  const autoCaptureInput = el(doc, "input", {
+    className: "sr-only",
+    type: "checkbox",
+    id: "auto-capture",
+  });
+  autoCaptureInput.setAttribute("role", "switch");
+  autoCaptureInput.addEventListener("change", () => {
+    inst.actions.toggleAutoCapture?.(autoCaptureInput.checked);
+  });
+  const toggleThumb = el(doc, "span", { className: "toggle-thumb" });
+  const toggleTrack = el(doc, "span", { className: "toggle-track" }, toggleThumb);
+  toggleTrack.setAttribute("aria-hidden", "true");
+  const autoCaptureCaption = el(doc, "span", { className: "toggle-caption" });
+  const autoCaptureCopy = el(
+    doc,
+    "span",
+    { className: "toggle-copy" },
+    el(doc, "span", { className: "toggle-title" }, "Auto-capture logs on this site"),
+    autoCaptureCaption,
+  );
+  const autoCaptureRow = el(
+    doc,
+    "label",
+    { className: "toggle-row", htmlFor: "auto-capture" },
+    autoCaptureInput,
+    autoCaptureCopy,
+    toggleTrack,
+  );
+
   const refreshBtn = button(doc, "Refresh projects", "link", () => inst.actions.refreshProjects());
   const signOutBtn = button(doc, "Sign out", "link", () => inst.actions.signOut());
 
-  inst.view.replaceChildren(field, reportBtn);
+  inst.view.replaceChildren(field, captureActions, reportBtn, autoCaptureRow);
   inst.footerActions.replaceChildren(refreshBtn, signOutBtn);
   return {
     mode: "ready",
@@ -400,7 +452,13 @@ function mountReady(inst: PopupInstance): ReadyRefs {
     field,
     select,
     reason,
+    captureActions,
+    screenshotBtn,
+    recordBtn,
     reportBtn,
+    autoCaptureRow,
+    autoCaptureInput,
+    autoCaptureCaption,
     refreshBtn,
     signOutBtn,
   };
@@ -579,10 +637,24 @@ export function drawPopup(
     const fieldClass = `field${destination === "page" ? " is-dimmed" : ""}`;
     if (refs.field.className !== fieldClass) refs.field.className = fieldClass;
 
+    const canDirectCapture = !canUsePageWidget || destination === "extension";
+    const captureDisabled = busy || !status.page.ok || (destination === "extension" && !activeProjectId);
+
+    refs.screenshotBtn.disabled = captureDisabled;
+    refs.recordBtn.disabled = captureDisabled;
+    if (canDirectCapture) {
+      if (refs.captureActions.parentNode !== inst.view) inst.view.insertBefore(refs.captureActions, refs.reportBtn);
+      if (refs.reportBtn.className !== "secondary") refs.reportBtn.className = "secondary";
+    } else {
+      if (refs.captureActions.parentNode) refs.captureActions.remove();
+      if (refs.reportBtn.className !== "primary") refs.reportBtn.className = "primary";
+    }
+
     if (!status.page.ok) {
       setText(refs.reason, status.page.reason);
-      if (!refs.reason.isConnected) inst.view.insertBefore(refs.reason, refs.reportBtn);
-    } else if (refs.reason.isConnected) {
+      const anchor = refs.captureActions.parentNode === inst.view ? refs.captureActions : refs.reportBtn;
+      if (refs.reason.parentNode !== inst.view) inst.view.insertBefore(refs.reason, anchor);
+    } else if (refs.reason.parentNode) {
       refs.reason.remove();
     }
 
@@ -598,7 +670,24 @@ export function drawPopup(
             : "Report a bug on this page";
     }
     setText(refs.reportBtn, reportLabel);
-    refs.reportBtn.disabled = busy || !status.page.ok || (destination === "extension" && !activeProjectId);
+    refs.reportBtn.disabled = captureDisabled;
+
+    const origin = status.page.ok ? status.page.origin : null;
+    if (origin) {
+      if (refs.autoCaptureRow.parentNode !== inst.view) inst.view.append(refs.autoCaptureRow);
+      if (refs.autoCaptureInput.checked !== status.autoCapture) refs.autoCaptureInput.checked = status.autoCapture;
+      refs.autoCaptureInput.setAttribute("aria-checked", String(status.autoCapture));
+      refs.autoCaptureInput.disabled = busy;
+      const host = hostLabel(origin);
+      setText(
+        refs.autoCaptureCaption,
+        status.autoCapture ? `Pre-click console & network logs on for ${host}` : `Pre-click logs are off for ${host}`,
+      );
+      const toggleClass = `toggle-row${status.autoCapture ? " is-checked" : ""}${busy ? " is-disabled" : ""}`;
+      if (refs.autoCaptureRow.className !== toggleClass) refs.autoCaptureRow.className = toggleClass;
+    } else if (refs.autoCaptureRow.parentNode) {
+      refs.autoCaptureRow.remove();
+    }
 
     setText(refs.refreshBtn, pending === "refresh-projects" ? "Refreshing..." : "Refresh projects");
     refs.refreshBtn.disabled = busy;

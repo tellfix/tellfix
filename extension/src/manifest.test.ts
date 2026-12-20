@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIREFOX_DATA_COLLECTION, GECKO_ID, manifest } from "./manifest.ts";
+import { EXTENSION_COMMANDS, FIREFOX_DATA_COLLECTION, GECKO_ID, manifest } from "./manifest.ts";
 
 describe("manifest", () => {
   const options = { version: "0.1.0", apiUrl: "https://app.tellfix.app" };
@@ -10,7 +10,26 @@ describe("manifest", () => {
       expect(m.manifest_version).toBe(3);
       expect(m.permissions).toEqual(["activeTab", "scripting", "storage"]);
       expect(m.host_permissions).toEqual(["https://app.tellfix.app/*"]);
+      expect(m.optional_host_permissions).toEqual(["https://*/*", "http://*/*"]);
       expect(JSON.stringify(m)).not.toContain("<all_urls>");
+    }
+  });
+
+  it("declares global keyboard commands for chooser, screenshot, and recording in both browsers", () => {
+    for (const browser of ["chrome", "firefox"] as const) {
+      const m = manifest({ browser, ...options }) as {
+        commands: Record<string, { suggested_key: { default: string; mac: string }; description: string }>;
+      };
+      expect(Object.keys(m.commands)).toEqual([
+        EXTENSION_COMMANDS.openChooser,
+        EXTENSION_COMMANDS.startScreenshot,
+        EXTENSION_COMMANDS.startRecording,
+      ]);
+      for (const cmd of Object.values(m.commands)) {
+        expect(cmd.suggested_key.default).toBeTruthy();
+        expect(cmd.suggested_key.mac).toBeTruthy();
+        expect(cmd.description).toBeTruthy();
+      }
     }
   });
 

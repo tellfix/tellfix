@@ -1,4 +1,4 @@
-import type { BridgeReport } from "@tellfix/widget/extension-bridge";
+import type { BridgeReport, StartMode } from "@tellfix/widget/extension-bridge";
 import type { Account, ProjectSummary } from "./api.ts";
 
 // What the popup and the content script ask the background, and what it
@@ -17,7 +17,8 @@ export type PopupMessage =
   | { type: "refresh-projects" }
   | { type: "choose-project"; tabId: number; projectId: string }
   | { type: "choose-destination"; tabId: number; target: OpenTarget }
-  | { type: "open"; tabId: number; target?: OpenTarget };
+  | { type: "set-log-capture"; tabId: number; enabled: boolean }
+  | { type: "open"; tabId: number; target?: OpenTarget; mode?: StartMode };
 
 /** A report as the content script passes it on: runtime messages carry
  *  JSON, so each file travels as a `data:` URL. */
@@ -53,6 +54,9 @@ export interface Status {
   /** Where the person chose to report on this site, when it has its own
    *  widget; null when they haven't chosen (or are signed out). */
   destination: OpenTarget | null;
+  /** Whether automatic pre-click console and network log capture is enabled
+   *  for the current tab's origin. */
+  autoCapture: boolean;
   /** The Tellfix dashboard URL, for onboarding when the account has no projects. */
   dashboardUrl: string;
 }

@@ -1,3 +1,4 @@
+import type { StartMode } from "@tellfix/widget/extension-bridge";
 import type { OpenTarget, PopupMessage, Status } from "./messages.ts";
 import { drawPopup, showPopupError, type PendingAction, type PopupActions } from "./popup-view.ts";
 
@@ -11,6 +12,10 @@ export interface PopupControllerDeps {
   tabId: number;
   send: <T>(message: PopupMessage) => Promise<T>;
   openTab: (url: string) => Promise<unknown>;
+  /** Requests host permission for `origin` inside the popup's user gesture
+   *  handler (required by Firefox MV3 before the background registers a
+   *  dynamic content script). */
+  requestPermission?: (origin: string) => Promise<boolean>;
   close: () => void;
   /** Delay before closing the popup after opening a widget, so status text can
    *  render first. */
@@ -23,6 +28,7 @@ export function createPopupController({
   tabId,
   send,
   openTab,
+  requestPermission,
   close,
   closeDelayMs = 150,
   pollIntervalMs = 1500,
@@ -103,11 +109,33 @@ export function createPopupController({
           () => "Dashboard opened",
           { reload: false },
         ),
-      open: (target) =>
+      toggleAutoCapture: (enabled) => {
+        const origin = current.page.ok ? current.page.origin : null;
+        // Request optional host permission synchronously from the user gesture
+        // before awaiting anything else, so Firefox keeps the gesture token.
+        const permissionPromise = enabled && origin && requestPermission ? requestPermission(origin) : null;
+        void run(
+          "toggle-auto-capture",
+          async () => {
+            if (permissionPromise) {
+              const granted = await permissionPromise;
+              if (!granted) throw new Error("Permission to capture logs on this site was not granted.");
+            }
+            return send<{ enabled: boolean }>({ type: "set-log-capture", tabId, enabled });
+          },
+          (result) => (result.enabled ? "Automatic log capture enabled" : "Automatic log capture disabled"),
+        );
+      },
+      open: (target, mode?: StartMode) =>
         void run(
           "open",
-          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target }),
-          (result) => (result.opened === "page" ? "Opened site widget" : "Widget opened"),
+          () => send<{ opened: OpenTarget }>({ type: "open", tabId, target, ...(mode && { mode }) }),
+          (result) => {
+            if (result.opened === "page") return "Opened site widget";
+            if (mode === "screenshot") return "Screenshot started";
+            if (mode === "record") return "Recording started";
+            return "Widget opened";
+          },
           { reload: false, closeAfter: true },
         ),
     };

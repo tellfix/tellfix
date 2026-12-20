@@ -13,6 +13,7 @@ const signedOut: Status = {
   page: { ok: true, origin: "https://a.test" },
   hasPageWidget: false,
   destination: null,
+  autoCapture: false,
   dashboardUrl: "https://app.tellfix.test",
 };
 
@@ -35,6 +36,7 @@ function draw(status: Status, state: string | null | PopupViewState = null) {
     chooseProject: vi.fn(),
     open: vi.fn(),
     chooseDestination: vi.fn(),
+    toggleAutoCapture: vi.fn(),
     openDashboard: vi.fn(),
   };
   drawPopup(root, status, actions, state);
@@ -369,5 +371,37 @@ describe("the popup", () => {
     expect(document.activeElement).toBe(root.querySelector("#project"));
     expect(document.activeElement).not.toBe(document.body);
     root.remove();
+  });
+
+  it("renders direct Screenshot and Record buttons alongside the secondary chooser button", () => {
+    const { actions, buttonNamed } = draw({ ...signedIn, projectId: "p1" });
+    const screenshotBtn = buttonNamed("Screenshot")!;
+    const recordBtn = buttonNamed("Record")!;
+    const chooserBtn = buttonNamed("Report a bug on this page")!;
+    expect(screenshotBtn.className).toBe("primary");
+    expect(recordBtn.className).toBe("primary");
+    expect(chooserBtn.className).toBe("secondary");
+
+    screenshotBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("extension", "screenshot");
+    recordBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("extension", "record");
+    chooserBtn.click();
+    expect(actions.open).toHaveBeenCalledWith("extension");
+  });
+
+  it("renders the per-origin automatic log capture switch and calls toggleAutoCapture", () => {
+    const off = draw({ ...signedIn, projectId: "p1", autoCapture: false });
+    const toggle = off.root.querySelector<HTMLInputElement>('input[role="switch"]')!;
+    expect(toggle.checked).toBe(false);
+    expect(off.root.textContent).toContain("Pre-click logs are off for a.test");
+
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change"));
+    expect(off.actions.toggleAutoCapture).toHaveBeenCalledWith(true);
+
+    const on = draw({ ...signedIn, projectId: "p1", autoCapture: true });
+    expect(on.root.querySelector<HTMLInputElement>('input[role="switch"]')!.checked).toBe(true);
+    expect(on.root.textContent).toContain("Pre-click console & network logs on for a.test");
   });
 });

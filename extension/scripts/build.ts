@@ -62,7 +62,7 @@ async function buildScript(entry: string, name: string, dir: string, browser: Br
       minify: false,
       lib: {
         entry: join(ROOT, "src", entry),
-        name: `tellfix_${name}`,
+        name: `tellfix_${name.replace(/[^a-zA-Z0-9_]/g, "_")}`,
         formats: ["iife"],
         fileName: () => `${name}.js`,
       },
@@ -86,11 +86,12 @@ for (const browser of ["chrome", "firefox"] as const) {
 
   await buildScript("background.ts", "background", dir, browser);
   await buildScript("content.ts", "content", dir, browser);
+  await buildScript("early-collector.ts", "early-collector", dir, browser);
   await buildScript("popup.ts", "popup", dir, browser);
   for (const file of ["popup.html", "popup.css"]) copyFileSync(join(ROOT, "src", file), join(dir, file));
   for (const icon of readdirSync(join(ROOT, "icons")))
     copyFileSync(join(ROOT, "icons", icon), join(dir, "icons", icon));
-  for (const script of ["background.js", "content.js", "popup.js"]) {
+  for (const script of ["background.js", "content.js", "early-collector.js", "popup.js"]) {
     writeFileSync(join(dir, script), asciiOnly(readFileSync(join(dir, script), "utf8")));
   }
   writeFileSync(join(dir, "widget-ext.js"), asciiOnly(readFileSync(widget, "utf8")));

@@ -1,3 +1,5 @@
+import type { StartMode } from "@tellfix/widget/extension-bridge";
+
 // The extension's manifest, one per browser, from one description. Chrome
 // runs the background as a service worker; Firefox runs Manifest V3
 // backgrounds as event pages, and needs an add-on id and a statement of what
@@ -5,6 +7,23 @@
 // November 2025).
 
 export type Browser = "chrome" | "firefox";
+
+/** Global keyboard command names declared in the manifest and handled by
+ *  `commands.onCommand` in the background. */
+export const EXTENSION_COMMANDS = {
+  openChooser: "open-chooser",
+  startScreenshot: "start-screenshot",
+  startRecording: "start-recording",
+} as const;
+
+export type ExtensionCommand = (typeof EXTENSION_COMMANDS)[keyof typeof EXTENSION_COMMANDS];
+
+/** Maps each keyboard command to the widget start mode (`undefined` opens the chooser). */
+export const COMMAND_MODES: Record<ExtensionCommand, StartMode | undefined> = {
+  [EXTENSION_COMMANDS.openChooser]: undefined,
+  [EXTENSION_COMMANDS.startScreenshot]: "screenshot",
+  [EXTENSION_COMMANDS.startRecording]: "record",
+};
 
 export interface ManifestOptions {
   browser: Browser;
@@ -54,6 +73,23 @@ export function manifest({ browser, version, apiUrl, extraHosts = [] }: Manifest
     // No access to any page before that click, and no <all_urls>.
     permissions: ["activeTab", "scripting", "storage"],
     host_permissions: [`${new URL(apiUrl).origin}/*`, ...extraHosts],
+    // Requested per origin only when the user opts a site into automatic
+    // pre-click console and network log capture.
+    optional_host_permissions: ["https://*/*", "http://*/*"],
+    commands: {
+      [EXTENSION_COMMANDS.openChooser]: {
+        suggested_key: { default: "Alt+Shift+B", mac: "Alt+Shift+B" },
+        description: "Open the Tellfix bug reporter",
+      },
+      [EXTENSION_COMMANDS.startScreenshot]: {
+        suggested_key: { default: "Alt+Shift+S", mac: "Alt+Shift+S" },
+        description: "Take an annotated screenshot with Tellfix",
+      },
+      [EXTENSION_COMMANDS.startRecording]: {
+        suggested_key: { default: "Alt+Shift+R", mac: "Alt+Shift+R" },
+        description: "Start a screen recording with Tellfix",
+      },
+    },
   };
   if (browser === "chrome") {
     return { ...common, background: { service_worker: "background.js" }, minimum_chrome_version: "116" };

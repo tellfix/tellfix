@@ -1,6 +1,16 @@
 import { runInThisContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EARLY_KEY, EARLY_MAX, EARLY_SNIPPET, EARLY_SNIPPET_HASH, earlyErrors, resetEarlyErrors } from "./early.ts";
+import {
+  EARLY_KEY,
+  EARLY_MAX,
+  EARLY_SNIPPET,
+  EARLY_SNIPPET_HASH,
+  EARLY_TRAIL_KEY,
+  earlyErrors,
+  earlyTrail,
+  installEarlyCollector,
+  resetEarlyErrors,
+} from "./early.ts";
 import { captureErrors } from "./metadata.ts";
 import { captureTrail } from "./trail.ts";
 
@@ -19,6 +29,9 @@ beforeEach(() => {
   resetEarlyErrors();
 });
 afterEach(() => {
+  const existing = Reflect.get(window, EARLY_TRAIL_KEY) as { stop?: () => void } | undefined;
+  existing?.stop?.();
+  Reflect.deleteProperty(window, EARLY_TRAIL_KEY);
   console.error = pageConsoleError;
   Reflect.deleteProperty(window, EARLY_KEY);
   vi.restoreAllMocks();
@@ -169,5 +182,116 @@ describe("what the widget keeps", () => {
     const trail = captureTrail({ console: false, network: false });
     expect(trail.snapshot().console).toBeUndefined();
     trail.stop();
+  });
+});
+
+describe("installEarlyCollector and earlyTrail", () => {
+  it("captures pre-click console and redacted fetch requests, then drains and removes wrappers on mount", async () => {
+    const origFetch = window.fetch;
+    const fakeFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("fail")) return new Response("err", { status: 500 });
+      return new Response("ok", { status: 200 });
+    });
+    window.fetch = fakeFetch as unknown as typeof fetch;
+
+    try {
+      const stop = installEarlyCollector();
+      expect(typeof stop).toBe("function");
+
+      // Preserve console return value
+      const ret = (console.error as (...a: unknown[]) => unknown)("pre-click boom");
+      expect(ret).toBe("host's own return");
+      console.warn("pre-click warn");
+      console.log("pre-click log");
+      errorEvent("Uncaught Error: pre-click uncaught");
+      rejection("pre-click rejection");
+
+      // Redact secrets in URLs before storage
+      await window.fetch("https://api.example.test/fail?token=secret123&page=1", { method: "POST" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const errors = captureErrors();
+      const trail = captureTrail({ console: "warn", network: true });
+
+      // Collector wrappers were unwound before live trail wrappers took over
+      console.error("post-click boom");
+      await window.fetch("https://api.example.test/ok");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const snap = trail.snapshot();
+      expect(snap.console?.map((m) => [m.level, m.text])).toEqual([
+        ["error", "pre-click boom"],
+        ["warn", "pre-click warn"],
+        ["error", "Uncaught Error: pre-click uncaught"],
+        ["error", "Unhandled rejection: pre-click rejection"],
+        ["error", "post-click boom"],
+      ]);
+      expect(snap.requests?.map((r) => [r.method, r.url, r.status])).toEqual([
+        ["POST", "https://api.example.test/fail?token=redacted&page=1", 500],
+        ["GET", "https://api.example.test/ok", 200],
+      ]);
+      expect(errors.snapshot()).toEqual([
+        "pre-click boom",
+        "Uncaught Error: pre-click uncaught",
+        "Unhandled rejection: pre-click rejection",
+        "post-click boom",
+      ]);
+
+      errors.stop();
+      trail.stop();
+      expect(console.error).toBe(host);
+      expect(window.fetch).toBe(fakeFetch);
+    } finally {
+      window.fetch = origFetch;
+    }
+  });
+
+  it("caps buffered console and request entries at EARLY_MAX", async () => {
+    const origFetch = window.fetch;
+    window.fetch = vi.fn(async () => new Response("ok", { status: 200 })) as unknown as typeof fetch;
+    try {
+      installEarlyCollector();
+      for (let i = 0; i < EARLY_MAX + 15; i++) {
+        console.error(`err ${i}`);
+        await window.fetch(`https://api.example.test/item/${i}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const drained = earlyTrail();
+      expect(drained.console).toHaveLength(EARLY_MAX);
+      expect(drained.console[0]?.text).toBe("err 15");
+      expect(drained.requests).toHaveLength(EARLY_MAX);
+      expect(drained.requests.at(-1)?.url).toBe(`https://api.example.test/item/${EARLY_MAX + 14}`);
+    } finally {
+      window.fetch = origFetch;
+    }
+  });
+
+  it("is idempotent when installed twice and returns original fetch rejection unchanged", async () => {
+    const origFetch = window.fetch;
+    const boom = new TypeError("Failed to fetch");
+    window.fetch = vi.fn(async () => {
+      throw boom;
+    }) as unknown as typeof fetch;
+    try {
+      installEarlyCollector();
+      const wrappedFetch = window.fetch;
+      installEarlyCollector();
+      expect(window.fetch).toBe(wrappedFetch);
+
+      await expect(window.fetch("https://api.example.test/down")).rejects.toBe(boom);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const drained = earlyTrail();
+      expect(drained.requests).toHaveLength(1);
+      expect(drained.requests[0]).toMatchObject({
+        method: "GET",
+        url: "https://api.example.test/down",
+        failed: "network",
+      });
+    } finally {
+      window.fetch = origFetch;
+    }
   });
 });

@@ -18,4 +18,8 @@ ext.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
+ext.commands.onCommand.addListener((command, tab) => {
+  void background.handleCommand(command, tab).catch(() => undefined);
+});
+
 void background.resume();

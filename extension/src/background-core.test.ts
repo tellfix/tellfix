@@ -1,7 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Api, type PollResult, type ProjectSummary } from "./api.ts";
-import { CAPTURES_PER_MINUTE, createBackground, reportForm, SIGNED_OUT_MESSAGE } from "./background-core.ts";
-import type { ExtensionApi, InjectionTarget, MessageSender, StorageArea, Tab } from "./browser-api.ts";
+import {
+  CAPTURES_PER_MINUTE,
+  collectorScriptId,
+  createBackground,
+  originPattern,
+  reportForm,
+  SIGNED_OUT_MESSAGE,
+} from "./background-core.ts";
+import type {
+  ExtensionApi,
+  InjectionTarget,
+  MessageSender,
+  RegisteredContentScript,
+  StorageArea,
+  Tab,
+} from "./browser-api.ts";
+import { EXTENSION_COMMANDS } from "./manifest.ts";
 import type { Status, WireReport } from "./messages.ts";
 
 // The background against a stand-in browser and a stand-in Tellfix.
@@ -38,14 +53,38 @@ interface Setup {
   signedIn?: boolean;
   dashboardUrl?: string;
   now?: () => number;
+  /** Whether permissions.request grants optional host permissions (default true). */
+  grantPermission?: boolean;
 }
 
-function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl, now }: Setup = {}) {
+function setup({
+  tabs = [],
+  page = {},
+  polls = [],
+  signedIn = true,
+  dashboardUrl,
+  now,
+  grantPermission = true,
+}: Setup = {}) {
   const local = storage();
   const session = storage();
   const injected: InjectionTarget[] = [];
   const created: string[] = [];
+  const grantedOrigins = new Set<string>();
+  const registeredScripts = new Map<string, RegisteredContentScript>();
   const captureVisibleTab = vi.fn(async () => "data:image/png;base64,iVBORw0KGgo=");
+  const permissions = {
+    contains: vi.fn(async ({ origins }: { origins: string[] }) => origins.every((o) => grantedOrigins.has(o))),
+    request: vi.fn(async ({ origins }: { origins: string[] }) => {
+      if (!grantPermission) return false;
+      for (const o of origins) grantedOrigins.add(o);
+      return true;
+    }),
+    remove: vi.fn(async ({ origins }: { origins: string[] }) => {
+      for (const o of origins) grantedOrigins.delete(o);
+      return true;
+    }),
+  };
   const ext: ExtensionApi = {
     runtime: {
       id: "ext-id",
@@ -73,6 +112,26 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl
         if ("func" in injection) return [{ result: page[injection.func.name] }];
         return [{ result: undefined }];
       },
+      async registerContentScripts(scripts) {
+        for (const s of scripts) registeredScripts.set(s.id, s);
+      },
+      async unregisterContentScripts(filter) {
+        if (!filter?.ids) {
+          registeredScripts.clear();
+          return;
+        }
+        for (const id of filter.ids) registeredScripts.delete(id);
+      },
+      async getRegisteredContentScripts(filter) {
+        if (!filter?.ids) return [...registeredScripts.values()];
+        return filter.ids
+          .map((id) => registeredScripts.get(id))
+          .filter((s): s is RegisteredContentScript => Boolean(s));
+      },
+    },
+    permissions,
+    commands: {
+      onCommand: { addListener: () => {} },
     },
   };
   const answers = [...polls];
@@ -110,7 +169,21 @@ function setup({ tabs = [], page = {}, polls = [], signedIn = true, dashboardUrl
     background.handle(message, { id: "ext-id", url: "chrome-extension://ext-id/popup.html" });
   const fromTab = (tab: Tab, message: unknown) =>
     background.handle(message, { id: "ext-id", tab, url: tab.url } satisfies MessageSender);
-  return { background, popup, fromTab, ext, api, local, session, injected, created, captureVisibleTab };
+  return {
+    background,
+    popup,
+    fromTab,
+    ext,
+    api,
+    local,
+    session,
+    injected,
+    created,
+    captureVisibleTab,
+    permissions,
+    grantedOrigins,
+    registeredScripts,
+  };
 }
 
 /** Let a sign-in that runs on its own get to its end. */
@@ -554,5 +627,92 @@ describe("reportForm", () => {
     expect((form.get("session") as File).name).toBe("session.json.gz");
     expect((form.get("audio") as File).type).toBe("audio/webm");
     expect(form.get("screenshot")).toBeNull();
+  });
+});
+
+describe("direct capture modes and keyboard commands", () => {
+  it("passes the requested start mode to openExtensionWidget when open includes mode", async () => {
+    const shop = tab(1, "https://shop.acme.test/");
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: false } });
+    expect(await t.popup({ type: "open", tabId: 1, target: "extension", mode: "screenshot" })).toEqual({
+      opened: "extension",
+    });
+    const last = t.injected.at(-1)!;
+    const { key } = (t.session.data.get("opened") as Record<string, { key: string }>)["1"]!;
+    expect("args" in last && last.args).toEqual([
+      "tellfix.extension",
+      { projectId: "p-shop", projectName: "Shop", key, mode: "screenshot" },
+    ]);
+  });
+
+  it("routes keyboard commands to the active tab with the corresponding mode", async () => {
+    const shop = tab(1, "https://shop.acme.test/");
+    const t = setup({ tabs: [shop], page: { pageWidgetOpened: false, hasExtensionWidget: true } });
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.startScreenshot);
+    const shotCall = t.injected.at(-1)!;
+    expect("args" in shotCall && shotCall.args?.[1]).toMatchObject({ mode: "screenshot" });
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.startRecording, shop);
+    const recCall = t.injected.at(-1)!;
+    expect("args" in recCall && recCall.args?.[1]).toMatchObject({ mode: "record" });
+
+    await t.background.handleCommand(EXTENSION_COMMANDS.openChooser, shop);
+    const chooserCall = t.injected.at(-1)!;
+    expect("args" in chooserCall && chooserCall.args?.[1]).not.toHaveProperty("mode");
+
+    const countBefore = t.injected.length;
+    await t.background.handleCommand("unknown-command", shop);
+    expect(t.injected.length).toBe(countBefore);
+  });
+});
+
+describe("per-origin automatic log capture", () => {
+  it("requests host permission, registers document_start MAIN collector, and revokes both on disable", async () => {
+    const staging = tab(1, "https://shop.acme.test/checkout");
+    const t = setup({ tabs: [staging] });
+    const origin = "https://shop.acme.test";
+    const id = collectorScriptId(origin);
+    const pattern = originPattern(origin);
+
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(false);
+
+    expect(await t.popup({ type: "set-log-capture", tabId: 1, enabled: true })).toEqual({ enabled: true });
+    expect(t.permissions.request).toHaveBeenCalledWith({ origins: [pattern] });
+    expect(t.registeredScripts.get(id)).toEqual({
+      id,
+      matches: [pattern],
+      js: ["early-collector.js"],
+      runAt: "document_start",
+      world: "MAIN",
+      persistAcrossSessions: true,
+    });
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(true);
+
+    expect(await t.popup({ type: "set-log-capture", tabId: 1, enabled: false })).toEqual({ enabled: false });
+    expect(t.registeredScripts.has(id)).toBe(false);
+    expect(t.permissions.remove).toHaveBeenCalledWith({ origins: [pattern] });
+    expect(t.grantedOrigins.has(pattern)).toBe(false);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(false);
+  });
+
+  it("refuses to enable when the user denies the host permission prompt", async () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/")], grantPermission: false });
+    await expect(t.popup({ type: "set-log-capture", tabId: 1, enabled: true })).rejects.toThrow(/not granted/);
+    expect(t.registeredScripts.size).toBe(0);
+    expect(((await t.popup({ type: "status", tabId: 1 })) as Status).autoCapture).toBe(false);
+  });
+
+  it("unregisters all dynamic content scripts and revokes optional host permissions on sign-out", async () => {
+    const t = setup({ tabs: [tab(1, "https://shop.acme.test/"), tab(2, "https://staging.acme.test/")] });
+    await t.popup({ type: "set-log-capture", tabId: 1, enabled: true });
+    await t.popup({ type: "set-log-capture", tabId: 2, enabled: true });
+    expect(t.registeredScripts.size).toBe(2);
+    expect(t.grantedOrigins.size).toBe(2);
+
+    await t.popup({ type: "sign-out" });
+    expect(t.registeredScripts.size).toBe(0);
+    expect(t.grantedOrigins.size).toBe(0);
+    expect(t.local.data.has("autoCaptureOrigins")).toBe(false);
   });
 });

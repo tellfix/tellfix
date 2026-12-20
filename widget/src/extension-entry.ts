@@ -121,7 +121,8 @@ export function open(config: ExtensionOpenConfig): void {
     theme: "system",
     caption: `Reporting to ${config.projectName}`,
   });
-  widget.open();
+  if (config.mode) widget.start(config.mode);
+  else widget.open();
 }
 
 // Injected again on every click of the toolbar button: the first copy keeps

@@ -31,6 +31,7 @@ void targetTab()
       tabId,
       send,
       openTab: (url) => ext.tabs.create({ url }),
+      requestPermission: (origin) => ext.permissions.request({ origins: [`${origin}/*`] }),
       close: () => window.close(),
     });
     void controller.refresh();

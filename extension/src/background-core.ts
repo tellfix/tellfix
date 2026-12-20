@@ -1,7 +1,13 @@
-import { dataUrlToBlob, EXTENSION_GLOBAL, type ExtensionOpenConfig } from "@tellfix/widget/extension-bridge";
+import {
+  dataUrlToBlob,
+  EXTENSION_GLOBAL,
+  type ExtensionOpenConfig,
+  type StartMode,
+} from "@tellfix/widget/extension-bridge";
 import { ApiError, type Account, type Api, type ProjectSummary } from "./api.ts";
 import type { ExtensionApi, MessageSender, Tab } from "./browser-api.ts";
 import { startLogin, waitForApproval, type PendingLogin } from "./login.ts";
+import { COMMAND_MODES, type ExtensionCommand } from "./manifest.ts";
 import type { ContentMessage, OpenTarget, PopupMessage, Status, WireReport } from "./messages.ts";
 import { EMPTY_MEMORY, originOf, pickProject, rememberPick, reportable, type ProjectMemory } from "./projects.ts";
 
@@ -20,6 +26,9 @@ interface Saved {
   /** Per site origin: where the person chose to report, when the page has
    *  its own Tellfix widget. Cleared on sign-out. */
   destinations?: Record<string, OpenTarget>;
+  /** Site origins opted into automatic pre-click console/network log capture.
+   *  Cleared on sign-out. */
+  autoCaptureOrigins?: string[];
   /** The dashboard's origin, as the last sign-in's approval page gave it. */
   dashboard?: string;
 }
@@ -81,7 +90,15 @@ export function createBackground({
   const local = ext.storage.local;
   const session = ext.storage.session;
   const saved = async (): Promise<Saved> =>
-    (await local.get(["token", "account", "projects", "memory", "destinations", "dashboard"])) as Saved;
+    (await local.get([
+      "token",
+      "account",
+      "projects",
+      "memory",
+      "destinations",
+      "autoCaptureOrigins",
+      "dashboard",
+    ])) as Saved;
   const current = async (): Promise<Session> => (await session.get(["login", "loginError", "opened"])) as Session;
 
   /** The login this background is polling for, so a second wait for the
@@ -97,8 +114,18 @@ export function createBackground({
 
   const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
+  async function clearAllAutoCapture(): Promise<void> {
+    const { autoCaptureOrigins = [] } = await saved();
+    if (autoCaptureOrigins.length === 0) return;
+    const ids = autoCaptureOrigins.map(collectorScriptId);
+    const origins = autoCaptureOrigins.map(originPattern);
+    await ext.scripting.unregisterContentScripts({ ids }).catch(() => undefined);
+    await ext.permissions.remove({ origins }).catch(() => false);
+  }
+
   async function signOutLocally(): Promise<void> {
-    await local.remove(["token", "account", "projects", "destinations"]);
+    await clearAllAutoCapture();
+    await local.remove(["token", "account", "projects", "destinations", "autoCaptureOrigins"]);
     await session.remove(["opened"]);
   }
 
@@ -194,7 +221,12 @@ export function createBackground({
     const { url, origin } = await tabOrigin(tabId).catch(() => ({ url: undefined, origin: null }));
     const page = reportable(url);
     const embedded = page.ok && (await probePageWidget(tabId));
-    const { destinations = {}, dashboard } = await saved();
+    const { destinations = {}, autoCaptureOrigins = [], dashboard } = await saved();
+    const optedIn =
+      Boolean(t) &&
+      origin !== null &&
+      autoCaptureOrigins.includes(origin) &&
+      (await ext.permissions.contains({ origins: [originPattern(origin)] }).catch(() => false));
     return {
       account: t ? (account ?? { email: "", name: null }) : null,
       login: login ? { userCode: login.userCode, verificationUrl: login.verificationUrl } : null,
@@ -204,6 +236,7 @@ export function createBackground({
       page: page.ok ? { ok: true, origin } : page,
       hasPageWidget: embedded,
       destination: t && origin ? (destinations[origin] ?? null) : null,
+      autoCapture: optedIn,
       dashboardUrl: dashboard ?? dashboardUrl,
     };
   }
@@ -259,10 +292,49 @@ export function createBackground({
     await local.set({ destinations: { ...destinations, [origin]: target } });
   }
 
+  async function setLogCapture(tabId: number, enabled: boolean): Promise<{ enabled: boolean }> {
+    await token();
+    const { url, origin } = await tabOrigin(tabId);
+    const page = reportable(url);
+    if (!page.ok) throw new Error(page.reason);
+    if (!origin) throw new Error("Automatic log capture only works on http and https sites.");
+    const pattern = originPattern(origin);
+    const id = collectorScriptId(origin);
+    const { autoCaptureOrigins = [] } = await saved();
+
+    if (enabled) {
+      const hasPerm = await ext.permissions.contains({ origins: [pattern] });
+      if (!hasPerm) {
+        const granted = await ext.permissions.request({ origins: [pattern] });
+        if (!granted) throw new Error("Permission to capture logs on this site was not granted.");
+      }
+      await ext.scripting.unregisterContentScripts({ ids: [id] }).catch(() => undefined);
+      await ext.scripting.registerContentScripts([
+        {
+          id,
+          matches: [pattern],
+          js: ["early-collector.js"],
+          runAt: "document_start",
+          world: "MAIN",
+          persistAcrossSessions: true,
+        },
+      ]);
+      const next = autoCaptureOrigins.includes(origin) ? autoCaptureOrigins : [...autoCaptureOrigins, origin];
+      await local.set({ autoCaptureOrigins: next });
+      return { enabled: true };
+    }
+
+    await ext.scripting.unregisterContentScripts({ ids: [id] }).catch(() => undefined);
+    await ext.permissions.remove({ origins: [pattern] }).catch(() => false);
+    const next = autoCaptureOrigins.filter((item) => item !== origin);
+    await local.set({ autoCaptureOrigins: next });
+    return { enabled: false };
+  }
+
   /** Put the widget on the tab and open it; or, when requested (or when no
    *  target is specified and the page has its own widget), open the page's
    *  Tellfix widget instead. */
-  async function open(tabId: number, destination?: OpenTarget): Promise<{ opened: OpenTarget }> {
+  async function open(tabId: number, destination?: OpenTarget, mode?: StartMode): Promise<{ opened: OpenTarget }> {
     const { url, origin } = await tabOrigin(tabId);
     const page = reportable(url);
     if (!page.ok) throw new Error(page.reason);
@@ -280,7 +352,12 @@ export function createBackground({
     if (destination !== "extension") {
       // A page with its own widget reports to its own project, signed in or not.
       const [own] = await inject(() =>
-        ext.scripting.executeScript({ target, world: "MAIN", func: pageWidgetOpened, args: [EXTENSION_GLOBAL] }),
+        ext.scripting.executeScript({
+          target,
+          world: "MAIN",
+          func: pageWidgetOpened,
+          args: mode ? [EXTENSION_GLOBAL, mode] : [EXTENSION_GLOBAL],
+        }),
       );
       if (own?.result === true) return { opened: "page" };
       if (destination === "page") {
@@ -310,7 +387,12 @@ export function createBackground({
       });
       if (loaded?.result !== true)
         await ext.scripting.executeScript({ target, world: "MAIN", files: ["widget-ext.js"] });
-      const config: ExtensionOpenConfig = { projectId: project.id, projectName: project.name, key };
+      const config: ExtensionOpenConfig = {
+        projectId: project.id,
+        projectName: project.name,
+        key,
+        ...(mode && { mode }),
+      };
       await ext.scripting.executeScript({
         target,
         world: "MAIN",
@@ -319,6 +401,18 @@ export function createBackground({
       });
     });
     return { opened: "extension" };
+  }
+
+  async function handleCommand(command: string, tab?: Tab): Promise<void> {
+    if (!(command in COMMAND_MODES)) return;
+    const mode = COMMAND_MODES[command as ExtensionCommand];
+    let tabId = tab?.id;
+    if (tabId === undefined) {
+      const [active] = await ext.tabs.query({ active: true, currentWindow: true });
+      tabId = active?.id;
+    }
+    if (tabId === undefined) return;
+    await open(tabId, undefined, mode);
   }
 
   /** The project a tab's widget reports to, for a request from that tab
@@ -397,12 +491,17 @@ export function createBackground({
           return chooseProject(m.tabId, m.projectId);
         case "choose-destination":
           return chooseDestination(m.tabId, m.target);
+        case "set-log-capture":
+          return setLogCapture(m.tabId, m.enabled);
         case "open":
-          return open(m.tabId, m.target);
+          return open(m.tabId, m.target, m.mode);
         default:
           throw new Error("Unknown message");
       }
     },
+
+    /** Handle a global keyboard shortcut from `commands.onCommand`. */
+    handleCommand,
 
     /** Pick up a sign-in that was waiting when the background last stopped. */
     async resume(): Promise<void> {
@@ -410,6 +509,17 @@ export function createBackground({
       if (login) await finishLogin(login);
     },
   };
+}
+
+/** Match pattern for an origin's optional host permission and content script. */
+export function originPattern(origin: string): string {
+  return `${origin}/*`;
+}
+
+/** Deterministic, URL-safe content script id for an opted-in origin. */
+export function collectorScriptId(origin: string): string {
+  const encoded = btoa(origin).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+  return `tellfix-early-${encoded}`;
 }
 
 /** The dashboard origin from a sign-in's approval page, to keep. */
@@ -455,11 +565,12 @@ function hasPageWidget(key: string): boolean {
 /** Opens the page's own Tellfix widget, when it has one that isn't ours and
  *  that is on the page (a snippet missing its settings publishes
  *  window.Tellfix but mounts nothing), and says whether it did. */
-function pageWidgetOpened(key: string): boolean {
-  const own = (window as unknown as { Tellfix?: { open?: () => void } }).Tellfix;
+function pageWidgetOpened(key: string, mode?: StartMode): boolean {
+  const own = (window as unknown as { Tellfix?: { open?: () => void; start?: (m: StartMode) => void } }).Tellfix;
   if (Reflect.has(window, Symbol.for(key)) || typeof own?.open !== "function") return false;
   if (!document.getElementById("tellfix-widget")) return false;
-  own.open();
+  if (mode && typeof own.start === "function") own.start(mode);
+  else own.open();
   return true;
 }
 

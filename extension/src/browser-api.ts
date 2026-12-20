@@ -32,6 +32,15 @@ export type InjectionTarget = { target: { tabId: number }; world?: "ISOLATED" | 
   | { func: (...args: never[]) => unknown; args?: unknown[] }
 );
 
+export interface RegisteredContentScript {
+  id: string;
+  matches?: string[];
+  js?: string[];
+  runAt?: "document_start" | "document_end" | "document_idle";
+  world?: "ISOLATED" | "MAIN";
+  persistAcrossSessions?: boolean;
+}
+
 export interface ExtensionApi {
   runtime: {
     id: string;
@@ -57,6 +66,19 @@ export interface ExtensionApi {
   };
   scripting: {
     executeScript(injection: InjectionTarget): Promise<Array<{ result?: unknown }>>;
+    registerContentScripts(scripts: RegisteredContentScript[]): Promise<void>;
+    unregisterContentScripts(filter?: { ids?: string[] }): Promise<void>;
+    getRegisteredContentScripts(filter?: { ids?: string[] }): Promise<RegisteredContentScript[]>;
+  };
+  permissions: {
+    contains(permissions: { origins: string[] }): Promise<boolean>;
+    request(permissions: { origins: string[] }): Promise<boolean>;
+    remove(permissions: { origins: string[] }): Promise<boolean>;
+  };
+  commands: {
+    onCommand: {
+      addListener(listener: (command: string, tab?: Tab) => void): void;
+    };
   };
 }
 

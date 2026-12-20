@@ -47,7 +47,15 @@ export {
   type MetadataInput,
   type SlowInteractionLog,
 } from "./metadata.ts";
-export { EARLY_SNIPPET, EARLY_SNIPPET_HASH } from "./early.ts";
+export {
+  EARLY_SNIPPET,
+  EARLY_SNIPPET_HASH,
+  EARLY_TRAIL_KEY,
+  earlyTrail,
+  installEarlyCollector,
+  type EarlyTrail,
+  type EarlyTrailBuffer,
+} from "./early.ts";
 export { isSecretHeader, redactBody, redactHeaders, redactUrl } from "./redact.ts";
 export {
   captureTrail,

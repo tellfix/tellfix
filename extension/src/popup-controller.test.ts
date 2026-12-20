@@ -24,6 +24,7 @@ const baseStatus: Status = {
   page: { ok: true, origin: "https://acme.test" },
   hasPageWidget: true,
   destination: null,
+  autoCapture: false,
   dashboardUrl: "https://app.tellfix.test",
 };
 
@@ -200,7 +201,8 @@ describe("popup controller", () => {
     });
     await controller.refresh();
     expect(root.querySelector<HTMLInputElement>('input[value="extension"]')!.checked).toBe(true);
-    expect(root.querySelector("button.primary")?.textContent).toBe("Report to Acme Staging");
+    expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Report to Acme Staging")).toBe(true);
+    expect(root.querySelector("button.primary")?.textContent).toBe("Screenshot");
     controller.dispose();
   });
 
@@ -366,6 +368,92 @@ describe("popup controller", () => {
     await controller.refresh();
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
     expect(root.textContent).toContain("ana@acme.test");
+    controller.dispose();
+  });
+
+  it("starts screenshot and recording modes directly from popup buttons", async () => {
+    const root = document.createElement("main");
+    const close = vi.fn();
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, hasPageWidget: false };
+      if (message.type === "open") return { opened: "extension" };
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 4,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close,
+      closeDelayMs: 0,
+    });
+
+    await controller.refresh();
+    const screenshotBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Screenshot")!;
+    screenshotBtn.click();
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "open", tabId: 4, target: "extension", mode: "screenshot" });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Screenshot started");
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+
+    const recordBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Record")!;
+    recordBtn.click();
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "open", tabId: 4, target: "extension", mode: "record" });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Recording started");
+    });
+    controller.dispose();
+  });
+
+  it("requests origin permission before enabling auto-capture and handles denial", async () => {
+    const root = document.createElement("main");
+    let autoCapture = false;
+    const requestPermission = vi.fn(async () => true);
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, hasPageWidget: false, autoCapture };
+      if (message.type === "set-log-capture") {
+        autoCapture = message.enabled;
+        return { enabled: message.enabled };
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 9,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      requestPermission,
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    const toggle = root.querySelector<HTMLInputElement>('input[role="switch"]')!;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => {
+      expect(requestPermission).toHaveBeenCalledWith("https://acme.test");
+      expect(send).toHaveBeenCalledWith({ type: "set-log-capture", tabId: 9, enabled: true });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Automatic log capture enabled");
+    });
+
+    // Disabling does not call requestPermission again
+    toggle.checked = false;
+    toggle.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "set-log-capture", tabId: 9, enabled: false });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Automatic log capture disabled");
+    });
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+
+    // Denying permission shows error and skips set-log-capture
+    requestPermission.mockResolvedValueOnce(false);
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => {
+      expect(root.querySelector('[role="alert"]')?.textContent).toContain("not granted");
+    });
     controller.dispose();
   });
 });
