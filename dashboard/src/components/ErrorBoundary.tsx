@@ -73,7 +73,7 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
         <div role="alert" className="w-full max-w-md text-center">
           <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
           <p className="mt-2 text-sm text-error">{error.message}</p>
-          <div className="mt-6 flex items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button type="button" variant="secondary" onClick={this.props.onReset}>
               Try again
             </Button>
@@ -142,7 +142,7 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
           <p className="mt-2 text-sm text-error">
             This page couldn't be loaded. A new version of Tellfix may be available.
           </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <Button type="button" variant="secondary" onClick={() => window.location.reload()}>
               Reload page
             </Button>
@@ -158,7 +158,7 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
       <div role="alert" className="w-full max-w-md text-center">
         <h1 className="text-lg font-bold tracking-tight text-emphasis">Something went wrong</h1>
         <p className="mt-2 text-sm text-error">{error.message}</p>
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
           <Button
             type="button"
             variant="secondary"
