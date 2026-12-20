@@ -185,23 +185,22 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         const args = {
           projectId,
           ...issueFilterArgs({ status, kind }),
+          unmergedOnly: true,
           ...(limit !== undefined && { limit }),
         };
         const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
-        return rows
-          .filter((i) => i.duplicateOf === null)
-          .map(
-            (i): SimilarityCandidate => ({
-              id: i.id,
-              kind: i.kind,
-              text: i.text,
-              audioTranscript: i.audioTranscript,
-              videoTranscript: i.videoTranscript,
-              region: i.region,
-              metadata: i.metadata,
-              embedding: i.embedding,
-            }),
-          );
+        return rows.map(
+          (i): SimilarityCandidate => ({
+            id: i.id,
+            kind: i.kind,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            region: i.region,
+            metadata: i.metadata,
+            embedding: i.embedding,
+          }),
+        );
       },
       async countForProject(projectId, filter) {
         return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });

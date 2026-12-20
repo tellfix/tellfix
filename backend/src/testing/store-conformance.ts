@@ -1319,6 +1319,16 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect(await get().triage.apply([], { status: "open" }, null)).toEqual([]);
   });
 
+  it("excludes merged reports before limiting similarity candidates", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const parent = await newIssue(store, project.id, { createdAt: new Date("2026-01-01T00:00:00Z") });
+    const child = await newIssue(store, project.id, { createdAt: new Date("2026-01-02T00:00:00Z") });
+    await store.triage.apply([child.id], { duplicateOf: parent.id }, null);
+    const candidates = await store.issues.listSimilarityCandidates(project.id, { limit: 1 });
+    expect(candidates.map((row) => row.id)).toEqual([parent.id]);
+  });
+
   it("merges issues into another as duplicates, lists them, and forgets the merge on reopening", async () => {
     const store = get();
     const project = await newProject(store);

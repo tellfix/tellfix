@@ -33,7 +33,6 @@ import type {
   IssueSharePatch,
   IssueShareState,
   IssueStatus,
-  IssueSummary,
   IssueTriagePatch,
   GitlabProject,
   JiraIssueType,
@@ -215,12 +214,16 @@ export interface ListIssuesPageOptions {
 }
 
 /** One page of a project's reports, newest first, and the cursor of the next
- *  page when there is one. Requests the lean `view=summary` projection. */
+ *  page when there is one. The Features board needs the full voice or video
+ *  transcript to title requests that have no typed text. */
 async function listIssuesPage(
   id: string,
   { kind, status, q, cursor, limit, assigneeId, tagId, unresolved, signal, redirects }: ListIssuesPageOptions = {},
 ): Promise<IssuePage> {
-  const query = new URLSearchParams({ limit: String(limit ?? ISSUE_PAGE_SIZE), view: "summary" });
+  const query = new URLSearchParams({
+    limit: String(limit ?? ISSUE_PAGE_SIZE),
+    view: kind === "feature" ? "full" : "summary",
+  });
   if (kind) query.set("kind", kind);
   if (status?.length) query.set("status", status.join(","));
   const trimmed = q?.trim();
@@ -233,7 +236,7 @@ async function listIssuesPage(
   const rawTotal = res.headers.get("X-Total-Count");
   const parsedTotal = rawTotal !== null && rawTotal.trim() !== "" ? Math.trunc(Number(rawTotal)) : Number.NaN;
   return {
-    issues: (await res.json()) as IssueSummary[],
+    issues: (await res.json()) as IssueListItem[],
     next: res.headers.get("X-Next-Cursor"),
     total: Number.isFinite(parsedTotal) ? parsedTotal : null,
   };

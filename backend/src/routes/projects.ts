@@ -424,7 +424,9 @@ export const projectsRoute = new Hono<AppEnv>()
     };
     const isSummary = view === "summary";
     const shouldCount = !cursor && limit !== undefined;
-    const mayIncludeOpen = !filter.status?.length || filter.status.some((s) => OPEN_STATUSES.includes(s));
+    // Merged reports are closed and never part of the similarity pool.
+    const mayIncludeOpen =
+      !filter.duplicateOf && (!filter.status?.length || filter.status.some((s) => OPEN_STATUSES.includes(s)));
 
     const [summaryRead, fullRead, counted, candidates] = await Promise.all([
       isSummary ? store.issues.listSummariesForProject(projectId, pageOpts) : null,

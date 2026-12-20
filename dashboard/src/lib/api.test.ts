@@ -260,6 +260,23 @@ describe("listIssues", () => {
     }
   });
 
+  it("keeps transcripts for voice-only feature titles on every page", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      const params = new URL(url).searchParams;
+      const first = !params.has("cursor");
+      const transcript = first ? "Export to CSV" : "Add dark mode";
+      const audio = params.get("view") === "summary" ? true : { key: "k", mime: "audio/webm", transcript };
+      return new Response(JSON.stringify([{ id: first ? "a" : "b", kind: "feature", audio }]), {
+        headers: { "Content-Type": "application/json", ...(first && { "X-Next-Cursor": "c1" }) },
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await freshApi();
+    const { titleFromRequest } = await import("./feature");
+    const issues = await api.listIssues("p1", { kind: "feature" });
+    expect(issues.map(titleFromRequest)).toEqual(["Export to CSV", "Add dark mode"]);
+  });
+
   it("reads no further once stopped", async () => {
     const fetch = pagedFetch({ "": { ids: ["a"], next: "c1" }, c1: { ids: ["b"], next: "c2" } });
     vi.stubGlobal("fetch", fetch);

@@ -198,6 +198,29 @@ describe("GET /api/projects/:id/issues?view=summary & parallel queries", () => {
     }
   });
 
+  it("skips similarity candidates when listing reports merged into another report", async () => {
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const cookie = await authCookie(me.id);
+    const parent = await makeIssue(project.id);
+    const child = await makeIssue(project.id);
+    const store = getStore();
+    await store.triage?.apply([child.id], { duplicateOf: parent.id }, null);
+    const candidates = vi.spyOn(store.issues, "listSimilarityCandidates");
+    try {
+      for (const view of ["full", "summary"]) {
+        const res = await app.request(`/api/projects/${project.id}/issues?duplicateOf=${parent.id}&view=${view}`, {
+          headers: { cookie },
+        });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject([{ id: child.id, duplicateOf: parent.id }]);
+      }
+      expect(candidates).not.toHaveBeenCalled();
+    } finally {
+      candidates.mockRestore();
+    }
+  });
+
   it("runs page, count, and similarity candidate queries concurrently", async () => {
     const me = await makeUser();
     const project = await makeProject(me.id);
