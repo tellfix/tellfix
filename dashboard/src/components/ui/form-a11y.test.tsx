@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BackendModule, FeatureDetail, Project } from "@tellfix/shared";
+import type { BackendModule, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
 const signInMock = vi.fn();
 
@@ -196,6 +196,13 @@ describe("dashboard form accessibility", () => {
     const alert = describedElement(domainInput!);
     expect(alert?.getAttribute("role")).toBe("alert");
     expect(alert?.textContent).toContain("Enter a domain");
+    vi.spyOn(api, "createProject").mockRejectedValue(new Error("Project limit reached"));
+    await act(async () => setInputValue(domainInput!, ""));
+    await act(async () => {
+      domainInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(domainInput?.hasAttribute("aria-invalid")).toBe(false);
+    expect(domainInput?.closest("form")?.querySelector('[role="alert"]')?.textContent).toBe("Project limit reached");
   });
 
   it("labels DangerZone confirmation input and links deletion errors in Settings.tsx", async () => {
@@ -255,7 +262,9 @@ describe("dashboard form accessibility", () => {
 
   it("labels new feature input and links creation errors in Features.tsx", async () => {
     vi.spyOn(api, "listFeatures").mockResolvedValue([]);
-    vi.spyOn(api, "listIssues").mockResolvedValue([]);
+    vi.spyOn(api, "listIssues").mockResolvedValue([
+      { id: "r1", kind: "feature", text: "Dark mode", metadata: {}, createdAt: "2026-07-01T00:00:00.000Z" } as Issue,
+    ]);
     vi.spyOn(api, "createFeature").mockRejectedValue(new Error("Could not create feature"));
 
     const project = makeProject();
@@ -302,6 +311,13 @@ describe("dashboard form accessibility", () => {
     const alert = describedElement(titleInput!);
     expect(alert?.getAttribute("role")).toBe("alert");
     expect(alert?.textContent).toBe("Could not create feature");
+    await act(async () => newFeatureBtn?.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => newFeatureBtn?.click());
+    await act(async () => host.querySelector<HTMLButtonElement>("li button")!.click());
+    await flush();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not create feature");
+    expect(host.querySelector('input[maxlength="200"]')?.hasAttribute("aria-invalid")).toBe(false);
   });
 
   it("associates Description label with textarea in Feature.tsx", async () => {
@@ -354,7 +370,7 @@ describe("dashboard form accessibility", () => {
     act(() => {
       root.render(
         <div>
-          <DomainsEditor projectId="p1" origins={[]} onChange={vi.fn()} />
+          <DomainsEditor projectId="p1" origins={["https://example.com"]} onChange={vi.fn()} />
           <SentryOrgEditor projectId="p1" sentryOrg={undefined} onChange={vi.fn()} />
           <MemoryRouter>
             <ProjectSwitcher current={project} projects={[project]} onCreated={vi.fn()} />
@@ -376,6 +392,12 @@ describe("dashboard form accessibility", () => {
     expect(domainInput?.getAttribute("aria-invalid")).toBe("true");
     const domainAlert = describedElement(domainInput!);
     expect(domainAlert?.getAttribute("role")).toBe("alert");
+
+    await act(async () => setInputValue(domainInput!, ""));
+    vi.spyOn(api, "updateProject").mockRejectedValue(new Error("Update failed"));
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    expect(domainInput?.hasAttribute("aria-invalid")).toBe(false);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Update failed");
 
     // SentryOrgEditor
     const sentryInput = host.querySelector<HTMLInputElement>('input[placeholder="acme"]');
@@ -418,6 +440,13 @@ describe("dashboard form accessibility", () => {
     expect(psDomainInput?.getAttribute("aria-invalid")).toBe("true");
     const psAlert = describedElement(psDomainInput!);
     expect(psAlert?.getAttribute("role")).toBe("alert");
+    vi.spyOn(api, "createProject").mockRejectedValue(new Error("Project limit reached"));
+    await act(async () => setInputValue(psDomainInput!, ""));
+    await act(async () => {
+      psDomainInput!.closest("form")?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(psDomainInput?.hasAttribute("aria-invalid")).toBe(false);
+    expect(psDomainInput?.closest("form")?.querySelector('[role="alert"]')?.textContent).toBe("Project limit reached");
   });
 
   it("links email sign-in errors via aria-invalid and aria-describedby in Login.tsx", async () => {

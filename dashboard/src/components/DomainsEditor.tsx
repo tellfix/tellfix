@@ -23,6 +23,7 @@ export function DomainsEditor({
 }) {
   const [input, setInput] = useState("");
   const [saving, setSaving] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const hasLocalhost = origins.includes(LOCALHOST_ORIGIN);
   const visibleOrigins = origins.filter((o) => o !== LOCALHOST_ORIGIN);
@@ -41,9 +42,10 @@ export function DomainsEditor({
   }
 
   function add() {
+    setError(null);
     const origin = normalizeOrigin(input);
     if (!origin) {
-      setError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
+      setDomainError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
       return;
     }
     if (origins.includes(origin)) {
@@ -77,7 +79,7 @@ export function DomainsEditor({
           Feedback is accepted from any site. Add your app's domain to lock it down.
         </p>
       )}
-      <FormField label="Allowed domain" hideLabel error={error} errorClassName="mt-2.5 text-xs text-error">
+      <FormField label="Allowed domain" hideLabel error={domainError} errorClassName="mt-2.5 text-xs text-error">
         {(control) => (
           <>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -113,7 +115,7 @@ export function DomainsEditor({
                   value={input}
                   onChange={(e) => {
                     setInput(e.target.value);
-                    setError(null);
+                    setDomainError(null);
                   }}
                   placeholder="myapp.com or *.myapp.com"
                   disabled={saving}
@@ -149,6 +151,11 @@ export function DomainsEditor({
           </>
         )}
       </FormField>
+      {error && (
+        <p role="alert" className="mt-2.5 text-xs text-error">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

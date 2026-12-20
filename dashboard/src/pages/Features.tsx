@@ -123,6 +123,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FeatureFilterKey>("open");
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -174,12 +175,13 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
   async function start(title: string, requestIds: string[] = []) {
     setBusy(true);
-    setError(null);
+    const reportError = requestIds.length === 0 ? setTitleError : setError;
+    reportError(null);
     try {
       const feature = await api.createFeature(projectId, { title, requestIds });
       navigate(`/projects/${projectId}/features/${feature.id}`);
     } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
+      if (!isAuthRedirect(e)) reportError((e as Error).message);
       setBusy(false);
     }
   }
@@ -201,7 +203,10 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             variant="secondary"
             // closing mid-create would hide the form the error belongs to
             disabled={busy}
-            onClick={() => setNewTitle((t) => (t === null ? "" : null))}
+            onClick={() => {
+              setTitleError(null);
+              setNewTitle((t) => (t === null ? "" : null));
+            }}
           >
             <Plus /> New feature
           </Button>
@@ -218,14 +223,17 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
               if (newTitle.trim()) void start(newTitle.trim());
             }}
           >
-            <FormField label="New feature title" hideLabel error={error} errorClassName="mt-4 text-sm text-error">
+            <FormField label="New feature title" hideLabel error={titleError} errorClassName="mt-4 text-sm text-error">
               {(control) => (
                 <div className="flex gap-2">
                   <Input
                     {...control}
                     autoFocus
                     value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
+                    onChange={(e) => {
+                      setTitleError(null);
+                      setNewTitle(e.target.value);
+                    }}
                     placeholder="What should it do? e.g. Export invoices to CSV"
                     maxLength={200}
                     disabled={busy}
@@ -241,7 +249,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
 
-        {newTitle === null && error && (
+        {error && (
           <p role="alert" className="mt-4 text-sm text-error">
             {error}
           </p>

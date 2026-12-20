@@ -880,7 +880,10 @@ describe("Settings page", () => {
     expect(host.textContent).toContain("acme-org.sentry.io");
     expect(host.textContent).toContain("Using an OpenAI key along with heuristics.");
     expect(host.querySelector('input[aria-label="OpenAI API key"]')).toBeNull();
-    expect(host.querySelector('input[aria-label="Sentry organization"]')).toBeNull();
+    expect(
+      [...host.querySelectorAll("label")].find((label) => label.textContent === "Sentry organization")?.control,
+    ).toBeUndefined();
+    expect(host.querySelector('input[placeholder="acme"]')).toBeNull();
   });
 
   it("shares destination fetches between Settings DestinationsList and expanded cards without extra mount requests", async () => {

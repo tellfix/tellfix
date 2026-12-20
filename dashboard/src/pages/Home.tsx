@@ -29,18 +29,19 @@ function Onboarding({ teams }: { teams: Team[] }) {
   const [domain, setDomain] = useState("");
   const [allowLocalhost, setAllowLocalhost] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
+    setError(null);
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
     if (domain.trim() && !origin) {
-      setError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
+      setDomainError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const allowedOrigins = origin
         ? allowLocalhost && origin !== LOCALHOST_ORIGIN
@@ -88,7 +89,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
           <FormField
             label="App domain (optional)"
             hideLabel
-            error={error}
+            error={domainError}
             errorClassName="mt-3 text-center text-sm text-error"
           >
             {(control) => (
@@ -98,7 +99,7 @@ function Onboarding({ teams }: { teams: Team[] }) {
                   value={domain}
                   onChange={(e) => {
                     setDomain(e.target.value);
-                    setError(null);
+                    setDomainError(null);
                   }}
                   placeholder="Your app's domain (optional) - e.g. myapp.com or *.myapp.com"
                 />
@@ -120,6 +121,11 @@ function Onboarding({ teams }: { teams: Team[] }) {
               </div>
             )}
           </FormField>
+          {error && (
+            <p role="alert" className="mt-3 text-center text-sm text-error">
+              {error}
+            </p>
+          )}
         </form>
         {teams.length > 0 && (
           <ul className="mt-10 space-y-1 text-center text-xs text-muted">

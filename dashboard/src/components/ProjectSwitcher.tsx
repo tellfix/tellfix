@@ -24,6 +24,7 @@ export function ProjectSwitcher({
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
   const [busy, setBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
@@ -48,6 +49,7 @@ export function ProjectSwitcher({
     setCreating(false);
     setName("");
     setDomain("");
+    setDomainError(null);
     setError(null);
     if (restoreFocus) triggerRef.current?.focus();
   }
@@ -112,13 +114,13 @@ export function ProjectSwitcher({
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim() || busy) return;
+    setError(null);
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
     if (domain.trim() && !origin) {
-      setError("Enter a domain like myapp.com or *.myapp.com");
+      setDomainError("Enter a domain like myapp.com or *.myapp.com");
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const teamId = newProjectTeam(current, projects);
       const project = await api.createProject({
@@ -256,7 +258,7 @@ export function ProjectSwitcher({
                   label="Domain (optional) - e.g. myapp.com or *.myapp.com"
                   className="space-y-1"
                   labelClassName="block text-xs text-muted"
-                  error={error}
+                  error={domainError}
                   errorClassName="mt-2.5 px-0.5 text-xs text-error"
                 >
                   {(control) => (
@@ -266,7 +268,7 @@ export function ProjectSwitcher({
                         value={domain}
                         onChange={(e) => {
                           setDomain(e.target.value);
-                          setError(null);
+                          setDomainError(null);
                         }}
                         placeholder="myapp.com or *.myapp.com"
                         disabled={busy}
@@ -282,6 +284,11 @@ export function ProjectSwitcher({
                     </div>
                   )}
                 </FormField>
+                {error && (
+                  <p role="alert" className="mt-2.5 px-0.5 text-xs text-error">
+                    {error}
+                  </p>
+                )}
               </form>
             ) : (
               <button
