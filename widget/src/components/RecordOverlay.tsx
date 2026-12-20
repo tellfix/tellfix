@@ -4,7 +4,9 @@ import {
   Mic,
   MicOff,
   MousePointer2,
+  Pause,
   Pencil,
+  Play,
   Square,
   Trash2,
   Type,
@@ -81,6 +83,10 @@ export interface RecordOverlayProps {
    *  answered seconds in. */
   micActive: () => boolean;
   onMuteChange: (muted: boolean) => void;
+  /** Whether the recording is currently paused. */
+  paused?: boolean;
+  /** Toggle pause/resume on the recording. */
+  onPauseToggle?: () => void;
 }
 
 export function RecordOverlay({
@@ -90,6 +96,8 @@ export function RecordOverlay({
   maxMs,
   micActive,
   onMuteChange,
+  paused = false,
+  onPauseToggle,
 }: RecordOverlayProps) {
   const [secs, setSecs] = useState(0);
   const maxSecs = maxMs === undefined ? null : Math.max(1, Math.round(maxMs / 1000));
@@ -128,15 +136,24 @@ export function RecordOverlay({
     muteRef.current = onMuteChange;
   }, [onMuteChange]);
 
+  /** Time recorded before the current stretch, so a pause and resume never
+   *  loses the part-second since the last tick: the clock stays with the
+   *  recording's own cap, which counts the same way. */
+  const recordedMs = useRef(0);
   useEffect(() => {
     setMicOn(micRef.current());
+    if (paused) return;
+    const from = Date.now();
     const t = setInterval(() => {
-      setSecs((s) => s + 1);
+      setSecs(Math.floor((recordedMs.current + Date.now() - from) / 1000));
       // the mic can arrive seconds in, once the permission prompt is answered
       setMicOn(micRef.current());
-    }, 1000);
-    return () => clearInterval(t);
-  }, []);
+    }, 250);
+    return () => {
+      clearInterval(t);
+      recordedMs.current += Date.now() - from;
+    };
+  }, [paused]);
 
   useEffect(() => {
     muteRef.current(muted);
@@ -431,7 +448,9 @@ export function RecordOverlay({
             endingSoon ? "text-error" : "text-emphasis"
           }`}
         >
-          <span className="h-2.5 w-2.5 rounded-full bg-red-9" />
+          <span
+            className={`h-2.5 w-2.5 rounded-full ${paused ? "bg-interactive-hover" : "bg-red-9"}`}
+          />
           <span className="tabular-nums">
             {fmtDuration(elapsedSecs)}
             {maxSecs !== null && ` / ${fmtDuration(maxSecs)}`}
@@ -519,6 +538,19 @@ export function RecordOverlay({
         </IconButton>
 
         <span aria-hidden="true" className="w-2 shrink-0 max-[37rem]:hidden" />
+
+        {onPauseToggle && (
+          <button
+            type="button"
+            onClick={onPauseToggle}
+            aria-label={paused ? "Resume recording" : "Pause recording"}
+            title={paused ? "Resume recording" : "Pause recording"}
+            className="ml-1 flex items-center gap-1.5 rounded-md border border-default px-2.5 py-1 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+          >
+            {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+            {paused ? "Resume" : "Pause"}
+          </button>
+        )}
 
         <button
           type="button"

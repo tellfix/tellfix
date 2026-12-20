@@ -12,6 +12,9 @@ export {
   renderTicketBlocks,
   renderTicketDiscordEmbed,
   renderTicketAsana,
+  renderTicketNotion,
+  kindLabel,
+  importanceLabel,
   renderTicketHtml,
   teamsMessage,
   type AdaptiveCard,
@@ -32,6 +35,9 @@ export {
   type TicketLinks,
   type TicketStep,
   type UploadedFiles,
+  type NotionBlock,
+  type NotionRichText,
+  type RenderedNotionTicket,
 } from "./ticket.ts";
 
 export {
@@ -249,6 +255,71 @@ export {
 export { asanaApp, ASANA_AUTHORIZE_URL, ASANA_SCOPES, ASANA_TOKEN_URL, type AsanaAppOptions } from "./asana/oauth.ts";
 export { ASANA_WEBHOOK_FILTERS, asanaCompletedTasks, verifyAsanaSignature } from "./asana/webhook.ts";
 export { AsanaApiError, ASANA_API_URL, ASANA_APP_URL } from "./asana/client.ts";
+export {
+  driftIn as notionSchemaDrift,
+  getNotionPageStatus,
+  notionPages,
+  notionPageUrl,
+  pageProperties as notionPageProperties,
+  parseNotionPageUrl,
+  setNotionPageDone,
+  type NotionMapping,
+  type NotionPageRef,
+  type NotionPagesOptions,
+  type NotionResult,
+} from "./notion/pages.ts";
+export { notion, type NotionCatalog, type NotionCatalogOptions } from "./notion/catalog.ts";
+export { notionApp, NOTION_AUTHORIZE_URL, NOTION_TOKEN_URL, type NotionAppOptions } from "./notion/oauth.ts";
+export { notionPropertiesEvent, notionVerificationToken, verifyNotionSignature, type NotionPropertiesEvent } from "./notion/webhook.ts";
+export { NotionApiError, NOTION_API_URL, NOTION_APP_URL, NOTION_VERSION, notionId } from "./notion/client.ts";
+
+export {
+  getZendeskTicket,
+  isZendeskDone,
+  parseZendeskTicketUrl,
+  setZendeskTicketStatus,
+  zendeskTickets,
+  zendeskTicketUrl,
+  COMMENT_MAX as ZENDESK_COMMENT_MAX,
+  type ZendeskResult,
+  type ZendeskStatus,
+  type ZendeskTicketNow,
+  type ZendeskTicketRef,
+  type ZendeskTicketsOptions,
+} from "./zendesk/tickets.ts";
+export {
+  zendesk,
+  ZENDESK_TAG,
+  type ZendeskCatalog,
+  type ZendeskCatalogOptions,
+  type ZendeskGroup,
+  type ZendeskUser,
+} from "./zendesk/catalog.ts";
+export { zendeskApp, ZENDESK_SCOPES, type ZendeskApp, type ZendeskAppOptions } from "./zendesk/oauth.ts";
+export { signZendeskWebhook, verifyZendeskSignature, zendeskTicketEvent } from "./zendesk/webhook.ts";
+export { isZendeskId, isZendeskSubdomain, ZendeskApiError, zendeskBaseUrl } from "./zendesk/client.ts";
+
+export {
+  getIntercomConversation,
+  intercomConversations,
+  intercomConversationUrl,
+  parseIntercomConversationUrl,
+  setIntercomConversationOpen,
+  type IntercomConversationNow,
+  type IntercomConversationRef,
+  type IntercomConversationsOptions,
+  type IntercomResult,
+} from "./intercom/conversations.ts";
+export { intercom, type IntercomCatalog, type IntercomCatalogOptions, type IntercomMe, type IntercomTeam } from "./intercom/catalog.ts";
+export { intercomApp, type IntercomApp, type IntercomAppOptions } from "./intercom/oauth.ts";
+export {
+  INTERCOM_WEBHOOK_TOPICS,
+  intercomConversationEvent,
+  signIntercomWebhook,
+  verifyIntercomSignature,
+  type IntercomConversationEvent,
+} from "./intercom/webhook.ts";
+export { INTERCOM_API_URL, INTERCOM_APP_URL, INTERCOM_VERSION, IntercomApiError, isIntercomId } from "./intercom/client.ts";
 
 export {
   oauth2Client,

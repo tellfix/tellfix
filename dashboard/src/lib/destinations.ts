@@ -10,13 +10,16 @@ export const DESTINATION_PROVIDERS: ReadonlyArray<{ provider: IntegrationProvide
   { provider: "clickup", name: "ClickUp" },
   { provider: "trello", name: "Trello" },
   { provider: "asana", name: "Asana" },
+  { provider: "zendesk", name: "Zendesk" },
+  { provider: "intercom", name: "Intercom" },
+  { provider: "notion", name: "Notion" },
   { provider: "slack", name: "Slack" },
   { provider: "teams", name: "Microsoft Teams" },
   { provider: "discord", name: "Discord" },
   { provider: "webhook", name: "Webhook" },
 ];
 
-const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana"] as const;
+const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom"] as const;
 export type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
 
 /** Returns the provider that just redirected back from OAuth, if any. */
@@ -106,6 +109,20 @@ export function destinationSummary(
           : dest.config.project.name,
         status,
       };
+    case "zendesk":
+      return {
+        target: dest.config.group
+          ? `${dest.config.subdomain}.zendesk.com / ${dest.config.group.name}`
+          : `${dest.config.subdomain}.zendesk.com`,
+        status,
+      };
+    case "intercom":
+      return {
+        target: dest.config.team ? `${dest.config.workspace.name} / ${dest.config.team.name}` : dest.config.workspace.name,
+        status,
+      };
+    case "notion":
+      return { target: `${dest.config.workspace.name} / ${dest.config.dataSource.name}`, status };
     case "slack":
       return { target: `#${dest.config.channel.name}`, status };
     case "teams":

@@ -66,6 +66,16 @@ describe("http helpers", () => {
     expect(fetch.calls[2]?.headers["content-type"]).toBeUndefined();
   });
 
+  it("jsonRequest sends raw bytes as they are, with their content-type", async () => {
+    const fetch = fakeFetch({ status: 201, body: { ok: true } }, { status: 200 });
+    const bytes = new Uint8Array([1, 2, 3]);
+    await jsonRequest({ method: "POST", url: "https://example.test/up", body: bytes, contentType: "image/png", fetch });
+    expect(fetch.calls[0]?.headers["content-type"]).toBe("image/png");
+    expect(fetch.calls[0]?.body).toBe(bytes);
+    await jsonRequest({ method: "POST", url: "https://example.test/up", body: bytes, fetch });
+    expect(fetch.calls[1]?.headers["content-type"]).toBe("application/octet-stream");
+  });
+
   it("jsonRequest attaches an AbortSignal timeout", async () => {
     let seenSignal: AbortSignal | null | undefined;
     const res = await jsonRequest({

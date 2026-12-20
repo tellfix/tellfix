@@ -67,7 +67,7 @@ export interface MarkupOverlayProps {
   capturePending?: boolean;
   /** The screenshot could not be taken. */
   captureFailed?: boolean;
-  /** Marks already drawn on this screenshot, when re-opening to edit them. */
+  /** Marks already drawn on this screenshot, when returning to re-edit them. */
   initialMarks?: Mark[];
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;

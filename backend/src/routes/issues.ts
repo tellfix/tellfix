@@ -23,7 +23,7 @@ const featureLink = z.object({ featureId: z.string().min(1).nullable() });
 const sendSchema = z
   .object({
     provider: z
-      .enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana"])
+      .enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello", "asana", "notion", "zendesk", "intercom"])
       .optional(),
     destinationId: z.string().min(1).optional(),
   })

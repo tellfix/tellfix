@@ -99,6 +99,7 @@ describe("widget.js lazy app loading and API queuing", () => {
     expect(options.identity).toEqual({ id: "u-42", email: "dev@acme.co" });
     expect(options.fields).toEqual([{ label: "Tier", value: "Enterprise" }]);
     expect(options.sentry).toBe(false);
+    expect(options.shortcuts).toBe(true);
     expect((options.consoleErrors as ErrorLog).snapshot()).toContain("pre-open crash");
     expect((options.trail as Trail).snapshot().console?.map((m) => m.text)).toContain(
       "pre-open crash",

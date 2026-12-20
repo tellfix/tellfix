@@ -6,7 +6,7 @@ import type { IssueKind, Recording } from "@tellfix/core";
 type Step =
   | { name: "idle" }
   | { name: "choosing" }
-  | { name: "marking"; editing?: boolean }
+  | { name: "marking"; fromComposing?: boolean }
   | { name: "recording"; recording: Recording }
   /** Stop was pressed: the recorder is handing over the session and the
    *  last frame, which can take seconds on a big page. */
@@ -86,7 +86,7 @@ export function formMounted(flow: Flow): boolean {
   if (step.name === "submitting") return true;
   if (step.name === "error") return step.retry;
   if (flow.kind === "feature") return step.name === "requesting" || step.name === "marking";
-  if (step.name === "marking") return Boolean(step.editing);
+  if (step.name === "marking" && step.fromComposing) return true;
   return step.name === form(flow).name;
 }
 
@@ -112,13 +112,13 @@ export function reduceFlow(flow: Flow, action: FlowAction): Flow {
     case "mark":
       if (canStart(flow) || step.name === "requesting") return to({ name: "marking" });
       if (step.name === "composing" && !flow.comment && !flow.session) {
-        return to({ name: "marking", editing: true });
+        return to({ name: "marking", fromComposing: true });
       }
       return flow;
     case "marked":
       return step.name === "marking" ? to(form(flow)) : flow;
     case "cancelMark":
-      return step.name === "marking" && step.editing ? to({ name: "composing" }) : flow;
+      return step.name === "marking" && step.fromComposing ? to({ name: "composing" }) : flow;
     case "feature":
       return canStart(flow) ? to({ name: "requesting" }, "feature") : flow;
     case "comment":

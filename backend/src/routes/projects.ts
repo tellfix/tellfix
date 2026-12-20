@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/asana.ts";
 import { projectWebhookRemover } from "../integrations/clickup.ts";
+import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -342,14 +343,16 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp and Asana webhooks are removed
-    // in those tools.
+    // interface has no delete yet). Its ClickUp, Asana and Zendesk webhooks
+    // are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
     const removeAsanaWebhook = await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id);
+    const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
     await removeAsanaWebhook();
+    await removeZendeskWebhook();
     return c.json({ ok: true });
   })
   // How many of the project's issues match the list's filters, in each status
