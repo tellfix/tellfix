@@ -10,8 +10,9 @@ test.
 
 `pnpm install` points git at `.githooks/` (`scripts/install-githooks.sh`;
 not in CI, and not over a `core.hooksPath` or `.git/hooks` you already use):
-pre-commit runs `pnpm lint` and `pnpm test:repo` on the working tree, and
-pre-push runs `pnpm typecheck`.
+pre-commit runs `pnpm format:check`, `pnpm lint` and `pnpm test:repo` on the
+working tree, and pre-push runs `pnpm typecheck`. Run `.githooks/pre-commit`
+manually at any time; `pnpm verify` remains the full pre-PR check.
 
 A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 `deploy/Caddyfile`) must pass `docker compose build migrate api web`; CI's

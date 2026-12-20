@@ -76,6 +76,7 @@ jobs:
             # every package builds, lints and tests with these
             everything:
               - .github/**
+              - .githooks/**
               - package.json
               - pnpm-lock.yaml
               - pnpm-workspace.yaml

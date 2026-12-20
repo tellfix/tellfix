@@ -671,6 +671,9 @@ describe("git hooks", () => {
     }
     expect(read(".githooks/pre-commit")).toMatch(/\npnpm format:check\npnpm lint\npnpm test:repo\n$/);
     expect(read(".githooks/pre-push")).toMatch(/\npnpm typecheck\n$/);
+    const scope = parseWorkflowWiring(read(".github/workflows/ci.yml")).find((job) => job.id === "scope");
+    const everything = scope?.steps.find((s) => s.filters !== undefined)?.filters?.get("everything");
+    expect(everything).toContain(".githooks/**");
   });
 
   it("installs them from prepare, and only in a local checkout with no hooks of its own", () => {
