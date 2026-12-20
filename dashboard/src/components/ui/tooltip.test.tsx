@@ -48,18 +48,22 @@ describe("TooltipProvider and Tip", () => {
     expect(tooltip).not.toBeNull();
     expect(tooltip?.textContent).toContain("Copy link");
 
-    // Moving pointer off trigger onto tooltip content keeps it open (hoverable content enabled).
-    const contentWrapper = tooltip?.closest("[data-radix-popper-content-wrapper]") ?? tooltip?.parentElement;
-    const pointerLeave = new MouseEvent("pointerleave", {
-      bubbles: true,
-      relatedTarget: contentWrapper,
-    });
-    Object.defineProperty(pointerLeave, "pointerType", { value: "mouse" });
+    // React synthesizes pointer leave from pointerout. Radix also listens
+    // for native pointerleave to start tracking the path to the content.
+    const content = tooltip?.parentElement;
+    if (!content) throw new Error("Missing tooltip content");
     act(() => {
-      trigger?.dispatchEvent(pointerLeave);
+      for (const type of ["pointerout", "pointerleave"]) {
+        const event = new MouseEvent(type, { bubbles: type === "pointerout", relatedTarget: content });
+        Object.defineProperty(event, "pointerType", { value: "mouse" });
+        trigger?.dispatchEvent(event);
+      }
+    });
+    act(() => {
+      content.dispatchEvent(pointerMove);
       vi.advanceTimersByTime(500);
     });
-    expect(document.body.querySelector('[role="tooltip"]')).not.toBeNull();
+    expect(document.body.querySelector('[role="tooltip"]')).toBe(tooltip);
 
     // Focusing trigger and pressing Escape dismisses tooltip while keeping focus on the trigger.
     act(() => {
@@ -72,6 +76,30 @@ describe("TooltipProvider and Tip", () => {
     });
     expect(document.body.querySelector('[role="tooltip"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("does not activate a parent report link when the tooltip text is clicked", async () => {
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const openReport = vi.fn();
+    await act(async () => {
+      root.render(
+        <TooltipProvider>
+          <a href="#report" onClick={openReport}>
+            <Tip label="Resolved" open>
+              <span>Done</span>
+            </Tip>
+          </a>
+        </TooltipProvider>,
+      );
+    });
+    const content = document.body.querySelector('[role="tooltip"]')?.parentElement;
+    if (!content) throw new Error("Missing tooltip content");
+    act(() => content.click());
+    expect(openReport).not.toHaveBeenCalled();
+    act(() => host.querySelector("span")?.click());
+    expect(openReport).toHaveBeenCalledTimes(1);
   });
 
   it("switches immediately when moving from one trigger to an adjacent trigger", () => {

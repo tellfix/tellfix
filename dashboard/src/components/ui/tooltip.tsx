@@ -143,6 +143,8 @@ export function Tip({
       </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
+          // Portal events still bubble to the trigger's React ancestors, including report links.
+          onClick={(event) => event.stopPropagation()}
           side={side}
           sideOffset={6}
           collisionPadding={8}
