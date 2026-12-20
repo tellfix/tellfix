@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Status } from "./messages.ts";
-import { drawPopup, type PopupActions, type PopupViewState } from "./popup-view.ts";
+import { drawPopup, showPopupError, type PopupActions, type PopupViewState } from "./popup-view.ts";
 
 const signedOut: Status = {
   account: null,
@@ -165,5 +167,167 @@ describe("the popup", () => {
 
     const done = draw({ ...signedIn, projectId: "p1" }, { notice: "Projects updated" });
     expect(done.root.querySelector(".status-note")?.textContent).toBe("Projects updated");
+  });
+
+  it("mounts live regions outside main without aria-live on main in popup.html", () => {
+    const html = readFileSync(join(import.meta.dirname, "popup.html"), "utf8");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.getElementById("popup")!;
+    expect(main).not.toBeNull();
+    expect(main.hasAttribute("aria-live")).toBe(false);
+
+    const heading = main.querySelector("h1")!;
+    const alert = main.querySelector('[role="alert"]')!;
+    const status = main.querySelector('[role="status"]')!;
+    expect(heading.textContent).toBe("Tellfix");
+    expect(alert).not.toBeNull();
+    expect(status.getAttribute("aria-live")).toBe("polite");
+
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    drawPopup(main, signedOut, actions);
+    expect(main.querySelector("h1")).toBe(heading);
+    expect(main.querySelector('[role="alert"]')).toBe(alert);
+    expect(main.querySelector('[role="status"]')).toBe(status);
+  });
+
+  it("preserves DOM identity and focus on Cancel across repeated login-poll draws", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const waiting: Status = {
+      ...signedOut,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
+    };
+    const firstActions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+    drawPopup(root, waiting, firstActions);
+    const cancelBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+    cancelBtn.focus();
+    expect(document.activeElement).toBe(cancelBtn);
+
+    const secondActions: PopupActions = {
+      ...firstActions,
+      cancelSignIn: vi.fn(),
+    };
+    drawPopup(root, { ...waiting }, secondActions);
+    expect([...root.querySelectorAll("button")].find((b) => b.textContent === "Cancel")).toBe(cancelBtn);
+    expect(document.activeElement).toBe(cancelBtn);
+
+    cancelBtn.click();
+    expect(firstActions.cancelSignIn).not.toHaveBeenCalled();
+    expect(secondActions.cancelSignIn).toHaveBeenCalledTimes(1);
+    root.remove();
+  });
+
+  it("preserves select identity and focus across project updates, and resets when selected project disappears", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+
+    drawPopup(root, { ...signedIn, projectId: "p2" }, actions);
+    const select = root.querySelector<HTMLSelectElement>("#project")!;
+    const reportBtn = root.querySelector<HTMLButtonElement>("button.primary")!;
+    select.focus();
+    expect(document.activeElement).toBe(select);
+
+    // Refresh updates projects and removes the previously selected projectId "p2"
+    drawPopup(
+      root,
+      {
+        ...signedIn,
+        projects: [{ id: "p1", name: "Shop (renamed)", key: "pk_1", allowedOrigins: [] }],
+        projectId: "p2",
+      },
+      actions,
+    );
+    expect(root.querySelector("#project")).toBe(select);
+    expect(root.querySelector("button.primary")).toBe(reportBtn);
+    expect(document.activeElement).toBe(select);
+    expect(select.value).toBe("");
+    expect(select.options[0]?.textContent).toBe("Choose a project");
+    expect(select.options[0]?.disabled).toBe(true);
+    expect(select.options[1]?.textContent).toBe("Shop (renamed)");
+    expect(reportBtn.disabled).toBe(true);
+    root.remove();
+  });
+
+  it("renders errors in role=alert, preserves h1 on fallback errors, and re-announces repeated errors", async () => {
+    const root = document.createElement("main");
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+
+    drawPopup(root, { ...signedOut, loginError: "Denied in Tellfix." }, actions);
+    const alert = root.querySelector('[role="alert"]')!;
+    expect(alert.textContent).toBe("Denied in Tellfix.");
+    expect(root.querySelector("h1")?.textContent).toBe("Tellfix");
+
+    drawPopup(root, signedOut, actions, { error: "Network failed", errorSeq: 1 });
+    expect(alert.textContent).toBe("Network failed");
+
+    // Same error message on a retry increments errorSeq -> clears and re-populates on microtask
+    drawPopup(root, signedOut, actions, { error: "Network failed", errorSeq: 2 });
+    expect(alert.textContent).toBe("");
+    await Promise.resolve();
+    expect(alert.textContent).toBe("Network failed");
+
+    // Fallback error keeps h1 and routes into the same role=alert container
+    showPopupError(root, "Open a page to report on, then click the Tellfix button.");
+    expect(root.querySelector("h1")?.textContent).toBe("Tellfix");
+    expect(root.querySelector('[role="alert"]')).toBe(alert);
+    expect(alert.textContent).toBe("Open a page to report on, then click the Tellfix button.");
+  });
+
+  it("moves focus to the next primary control when a view-mode transition removes the focused control", () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const actions: PopupActions = {
+      signIn: vi.fn(),
+      cancelSignIn: vi.fn(),
+      signOut: vi.fn(),
+      refreshProjects: vi.fn(),
+      chooseProject: vi.fn(),
+      open: vi.fn(),
+    };
+
+    // Start in pending-login with focus on Cancel
+    drawPopup(
+      root,
+      { ...signedOut, login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli" } },
+      actions,
+    );
+    const cancelBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+    cancelBtn.focus();
+    expect(document.activeElement).toBe(cancelBtn);
+
+    // Transition to ready -> Cancel is removed, focus moves to #project instead of document.body
+    drawPopup(root, { ...signedIn, projectId: "p1" }, actions);
+    expect(document.activeElement).toBe(root.querySelector("#project"));
+    expect(document.activeElement).not.toBe(document.body);
+    root.remove();
   });
 });

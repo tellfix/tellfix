@@ -6,7 +6,20 @@
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <main id="popup" aria-live="polite"></main>
+    <main id="popup">
+      <header>
+        <h1 tabindex="-1">Tellfix</h1>
+        <span class="muted email" hidden></span>
+      </header>
+      <div class="content">
+        <div class="view"></div>
+        <p class="error" role="alert"></p>
+      </div>
+      <footer class="is-empty">
+        <div class="footer-actions"></div>
+        <span class="status-note" role="status" aria-live="polite"></span>
+      </footer>
+    </main>
     <script src="popup.js"></script>
   </body>
 </html>

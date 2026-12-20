@@ -1,5 +1,5 @@
 import type { OpenTarget, PopupMessage, Status } from "./messages.ts";
-import { drawPopup, type PendingAction, type PopupActions } from "./popup-view.ts";
+import { drawPopup, showPopupError, type PendingAction, type PopupActions } from "./popup-view.ts";
 
 // The popup's state and action runner: tracks pending async requests, disables
 // controls while they run, remembers the user's destination pick, and surfaces
@@ -29,9 +29,11 @@ export function createPopupController({
 }: PopupControllerDeps) {
   let status: Status | null = null;
   let error: string | null = null;
+  let errorSeq = 0;
   let pending: PendingAction | null = null;
   let notice: string | null = null;
   let destination: OpenTarget | undefined;
+  let lastSnapshot: string | null = null;
   let waiting: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   /** Counts status requests, so an answer to an older one that arrives late
@@ -41,6 +43,10 @@ export function createPopupController({
   function render(): void {
     if (!status) return;
     const current = status;
+    const snapshot = JSON.stringify({ status: current, error, errorSeq, pending, notice, destination });
+    if (snapshot === lastSnapshot) return;
+    lastSnapshot = snapshot;
+
     const actions: PopupActions = {
       signIn: () =>
         void run(
@@ -82,11 +88,11 @@ export function createPopupController({
         destination = next;
         error = null;
         render();
-        // The redraw replaced the radios: keep the keyboard on the chosen one.
         root.querySelector<HTMLInputElement>(`input[name="destination"][value="${next}"]`)?.focus();
         // Kept for this site, so the next popup starts on the same choice.
         send({ type: "choose-destination", tabId, target: next }).catch((err: unknown) => {
           error = err instanceof Error ? err.message : "Couldn't save that choice";
+          errorSeq += 1;
           render();
         });
       },
@@ -105,7 +111,7 @@ export function createPopupController({
           { reload: false, closeAfter: true },
         ),
     };
-    drawPopup(root, current, actions, { error, pending, notice, destination });
+    drawPopup(root, current, actions, { error, pending, notice, destination, errorSeq });
   }
 
   function schedulePoll(): void {
@@ -127,7 +133,8 @@ export function createPopupController({
       next = await send<Status>({ type: "status", tabId });
     } catch (err) {
       if (ask !== asked) return;
-      root.textContent = err instanceof Error ? err.message : "The Tellfix extension didn't answer. Try again.";
+      lastSnapshot = null;
+      showPopupError(root, err instanceof Error ? err.message : "The Tellfix extension didn't answer. Try again.");
       return;
     }
     if (ask !== asked) return;
@@ -173,6 +180,7 @@ export function createPopupController({
       pending = null;
       notice = null;
       error = err instanceof Error ? err.message : "Something went wrong";
+      errorSeq += 1;
       await refresh();
     }
   }
