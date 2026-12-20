@@ -131,6 +131,7 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
     <input
       ref={ref}
       autoFocus
+      aria-label="Annotation note"
       value={at.value}
       onChange={(e) => onChange(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}

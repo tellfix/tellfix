@@ -55,6 +55,7 @@ function fakeDraft() {
     screenshotFailed: false,
     hasSession: false,
     hasVoice: false,
+    voice: null,
   };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<DraftState>) => {
@@ -69,6 +70,7 @@ function fakeDraft() {
     },
     captureScreenshot: vi.fn(() => set({ screenshotPending: true })),
     markUp: vi.fn<(marks: Mark[]) => void>(),
+    clearVoice: vi.fn(),
     pointAt: () => null,
     startRecording: () => {
       throw new Error("not part of the markup step");
@@ -112,15 +114,13 @@ describe("MarkupOverlay over a plain image", () => {
     const onCancel = vi.fn();
     render(<MarkupOverlay screenshotUrl="blob:design" onDone={() => {}} onCancel={onCancel} />);
 
-    const colourButton = findButton(container, "Colour");
+    const colourButton = findButton(container, "Colour: Red");
     expect(colourButton).toBeDefined();
     expect(colourButton?.getAttribute("aria-expanded")).toBe("false");
 
     act(() => colourButton?.click());
     expect(colourButton?.getAttribute("aria-expanded")).toBe("true");
-    const swatch = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.getAttribute("aria-label")?.startsWith("Colour #"),
-    );
+    const swatch = findButton(container, "Red");
     expect(swatch).toBeDefined();
     swatch?.focus();
     expect(document.activeElement).toBe(swatch);

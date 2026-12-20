@@ -15,6 +15,7 @@ import {
 } from "./icons.tsx";
 import {
   boundsOf,
+  colorName,
   DEFAULT_COLOR,
   nextColor,
   type Annotations,
@@ -519,8 +520,8 @@ export function RecordOverlay({
 
         <button
           type="button"
-          title="Colour"
-          aria-label="Colour"
+          title={`Colour: ${colorName(color)}`}
+          aria-label={`Colour: ${colorName(color)}`}
           onClick={() => setColor(nextColor)}
           className="flex h-8 w-8 items-center justify-center rounded-full focus-ring hover:bg-interactive-hover"
         >

@@ -29,6 +29,7 @@ import {
   reduceFlow,
   type Flow,
   type FlowAction,
+  type StepName,
 } from "./lib/flow.ts";
 import { pageOf, pinStore } from "./lib/comment-pins.ts";
 import { clearStoredDraft } from "./lib/draft-storage.ts";
@@ -252,6 +253,8 @@ export function App({
   const cancelEditMarkup = useCallback(() => {
     dispatch({ type: "cancelMark" });
   }, [dispatch]);
+
+  const clearVoice = useCallback(() => draft.clearVoice(), [draft]);
 
   const retryCapture = useCallback(() => {
     draft.captureScreenshot();
@@ -542,12 +545,15 @@ export function App({
         ? cancelEditMarkup
         : requestDismiss;
 
+  const dialogLabel = dialogLabelFor(step.name, kind);
+
   return (
     <DismissLayerProvider hostEl={hostEl}>
       {/* First, so it commits before any panel below autofocuses. */}
       <DialogMark
         hostEl={hostEl}
         active={modal}
+        label={dialogLabel}
         onBeforeCommit={onBeforeCommit}
         commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
@@ -638,47 +644,53 @@ export function App({
         </FormHiddenContext.Provider>
       )}
       {kind === "bug" && !flow.comment && showForm && (
-        <div hidden={formHidden}>
-          <Composer
-            screenshotUrl={report.screenshotUrl ?? undefined}
-            sessionReady={report.hasSession}
-            voiceCaptured={report.hasVoice}
-            capturePending={report.screenshotPending}
-            captureFailed={report.screenshotFailed}
-            position={corner}
-            onCancel={requestDismiss}
-            onEditMarkup={!report.hasSession ? editMarkup : undefined}
-            onSubmit={(text, audio, email) => void send({ text, audio, email })}
-            onDirtyChange={setFormDirty}
-            draftScope={draftScope}
-            active={!parked}
-            caption={caption}
-            emailMode={effectiveEmailMode}
-            defaultEmail={savedEmail}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <Composer
+              screenshotUrl={report.screenshotUrl ?? undefined}
+              sessionReady={report.hasSession}
+              voiceCaptured={report.hasVoice}
+              voiceClip={report.voice ?? undefined}
+              onDeleteVoice={clearVoice}
+              capturePending={report.screenshotPending}
+              captureFailed={report.screenshotFailed}
+              position={corner}
+              onCancel={requestDismiss}
+              onEditMarkup={!report.hasSession ? editMarkup : undefined}
+              onSubmit={(text, audio, email) => void send({ text, audio, email })}
+              onDirtyChange={setFormDirty}
+              draftScope={draftScope}
+              active={!parked}
+              caption={caption}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {kind === "feature" && showForm && (
-        <div hidden={formHidden}>
-          <FeatureComposer
-            screenshotUrl={report.screenshotUrl ?? undefined}
-            capturePending={report.screenshotPending}
-            captureFailed={report.screenshotFailed}
-            position={corner}
-            onScreenshot={startMarkup}
-            onRemoveScreenshot={dropScreenshot}
-            onCancel={requestDismiss}
-            onSubmit={(text, audio, importance, email) =>
-              void send({ text, audio, kind: "feature", importance, email })
-            }
-            onDirtyChange={setFormDirty}
-            draftScope={draftScope}
-            active={!parked}
-            caption={caption}
-            emailMode={effectiveEmailMode}
-            defaultEmail={savedEmail}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <FeatureComposer
+              screenshotUrl={report.screenshotUrl ?? undefined}
+              capturePending={report.screenshotPending}
+              captureFailed={report.screenshotFailed}
+              position={corner}
+              onScreenshot={startMarkup}
+              onRemoveScreenshot={dropScreenshot}
+              onCancel={requestDismiss}
+              onSubmit={(text, audio, importance, email) =>
+                void send({ text, audio, kind: "feature", importance, email })
+              }
+              onDirtyChange={setFormDirty}
+              draftScope={draftScope}
+              active={!parked}
+              caption={caption}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {confirmingDiscard && !parked && (
         <DiscardConfirmPanel
@@ -782,14 +794,39 @@ const getNoEmailOnServer = () => undefined;
  * layout effect in an earlier sibling is committed ahead of it, so this
  * renders before every panel.
  */
+/** What a screen reader calls the widget's dialog at each step. */
+function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
+  switch (step) {
+    case "choosing":
+    case "composing":
+      return "Send feedback";
+    case "marking":
+      return "Markup screenshot";
+    case "requesting":
+      return "Suggest a feature";
+    case "stopping":
+      return "Finishing recording";
+    case "submitting":
+      return kind === "feature" ? "Sending idea" : "Sending feedback";
+    case "done":
+      return kind === "feature" ? "Idea sent" : "Feedback sent";
+    case "error":
+      return "Feedback error";
+    default:
+      return "Tellfix feedback";
+  }
+}
+
 function DialogMark({
   hostEl,
   active,
+  label,
   onBeforeCommit,
   commitKey,
 }: {
   hostEl: HTMLElement;
   active: boolean;
+  label: string;
   onBeforeCommit: () => void;
   commitKey: string;
 }) {
@@ -801,12 +838,12 @@ function DialogMark({
     if (!active) return;
     hostEl.setAttribute("role", "dialog");
     hostEl.setAttribute("aria-modal", "true");
-    hostEl.setAttribute("aria-label", "Tellfix feedback");
+    hostEl.setAttribute("aria-label", label);
     return () => {
       hostEl.removeAttribute("role");
       hostEl.removeAttribute("aria-modal");
       hostEl.removeAttribute("aria-label");
     };
-  }, [hostEl, active]);
+  }, [hostEl, active, label]);
   return null;
 }

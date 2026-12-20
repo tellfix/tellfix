@@ -42,6 +42,10 @@ export interface DraftState {
   hasSession: boolean;
   /** Voice was captured during the recording. */
   hasVoice: boolean;
+  /** The voice captured during the recording, for playing it back before
+   *  sending. A UI makes and revokes its own object URL for it. Null when
+   *  there is none, or after `clearVoice()`. */
+  voice: Blob | null;
 }
 
 const EMPTY: DraftState = {
@@ -51,6 +55,7 @@ const EMPTY: DraftState = {
   screenshotFailed: false,
   hasSession: false,
   hasVoice: false,
+  voice: null,
 };
 
 /** A session recording in progress. */
@@ -102,6 +107,9 @@ export interface Draft {
   /** Record what the user drew. The marks' bounds become the report's region,
    *  and the marks are baked onto the screenshot in the background. */
   markUp(marks: Mark[]): void;
+  /** Drop the voice a recording caught, so the report goes out without it
+   *  (or with a voice note recorded in its place). The session stays. */
+  clearVoice(): void;
   /** Point the report at one thing on the live page, for a comment: an
    *  element, or a selection of its text. Its box becomes the report's region
    *  and is drawn onto the screenshot (take that first, with
@@ -438,6 +446,11 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       );
     },
 
+    clearVoice() {
+      voice = null;
+      if (state.hasVoice || state.voice) set({ hasVoice: false, voice: null });
+    },
+
     pointAt(target) {
       const pointed = pointAt(target, privacy);
       if (!pointed) return null;
@@ -504,7 +517,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         session = caught ? blob : null;
         voice = audio;
         region = regionOf(marks);
-        set({ hasSession: caught, hasVoice: audio !== null });
+        set({ hasSession: caught, hasVoice: audio !== null, voice: audio });
         // Last-frame thumbnail: shown in the composer and uploaded as the
         // report's screenshot so a list view gets a real preview. Tracked like
         // any screenshot, so submit waits for it. Best-effort, and a failed

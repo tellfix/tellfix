@@ -236,13 +236,13 @@ describe("MarkupOverlay", () => {
     const surface = container.firstElementChild as HTMLElement;
     const boxBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box"]')!;
     const selectBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Select"]')!;
-    const colorBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Colour"]')!;
+    const colorBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour:"]')!;
     const shortcutsBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Keyboard shortcuts"]')!;
 
     // Default single mode hints and aria-keyshortcuts
     expect(boxBtn.getAttribute("title")).toBe("Box (r)");
     expect(boxBtn.getAttribute("aria-keyshortcuts")).toBe("r");
-    expect(colorBtn.getAttribute("title")).toBe("Colour (c)");
+    expect(colorBtn.getAttribute("title")).toBe("Colour: Red (c)");
     expect(colorBtn.getAttribute("aria-keyshortcuts")).toBe("c");
 
     // Open shortcuts popover and choose Off
@@ -256,7 +256,7 @@ describe("MarkupOverlay", () => {
     expect(localStorage.getItem(SHORTCUT_MODE_KEY)).toBe("off");
     expect(boxBtn.getAttribute("title")).toBe("Box");
     expect(boxBtn.getAttribute("aria-keyshortcuts")).toBeNull();
-    expect(colorBtn.getAttribute("title")).toBe("Colour");
+    expect(colorBtn.getAttribute("title")).toBe("Colour: Red");
     expect(colorBtn.getAttribute("aria-keyshortcuts")).toBeNull();
 
     const initialColor = colorBtn.querySelector("span")?.style.background;
@@ -317,11 +317,11 @@ describe("MarkupOverlay", () => {
 
     const boxBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Box"]')!;
     const arrowBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Arrow"]')!;
-    const colorBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Colour"]')!;
+    const colorBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour:"]')!;
 
     expect(boxBtn.getAttribute("title")).toBe("Box (Alt+R)");
     expect(boxBtn.getAttribute("aria-keyshortcuts")).toBe("Alt+R");
-    expect(colorBtn.getAttribute("title")).toBe("Colour (Alt+C)");
+    expect(colorBtn.getAttribute("title")).toBe("Colour: Red (Alt+C)");
     expect(colorBtn.getAttribute("aria-keyshortcuts")).toBe("Alt+C");
 
     const initialColor = colorBtn.querySelector("span")?.style.background;
@@ -621,10 +621,13 @@ describe("MarkupOverlay", () => {
     expect(surface.querySelector(":scope > svg")?.querySelectorAll("rect")).toHaveLength(0);
 
     // Drawing tools, colour, undo, redo, delete are disabled; Cancel and Next stay enabled
-    for (const label of ["Select", "Box", "Arrow", "Draw", "Text", "Blur", "Colour"]) {
+    for (const label of ["Select", "Box", "Arrow", "Draw", "Text", "Blur"]) {
       const btn = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
       expect(btn?.disabled).toBe(true);
     }
+    expect(
+      container.querySelector<HTMLButtonElement>('button[aria-label^="Colour"]')?.disabled,
+    ).toBe(true);
     expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Undo"]')?.disabled).toBe(
       true,
     );
@@ -925,7 +928,7 @@ describe("MarkupOverlay", () => {
     act(() => {
       root.render(<MarkupOverlay onDone={() => {}} onCancel={() => {}} />);
     });
-    const colourBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Colour"]');
+    const colourBtn = container.querySelector<HTMLButtonElement>('button[aria-label^="Colour"]');
     act(() => colourBtn?.click());
     const activeButtons = Array.from(container.querySelectorAll("button"));
     expect(activeButtons.length).toBeGreaterThan(failedButtons.length);
