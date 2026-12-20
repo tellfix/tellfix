@@ -299,7 +299,7 @@ function SpendCapSection({ subscription }: { subscription: Subscription }) {
         </p>
         <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
           <label className="flex flex-col gap-1 text-sm text-muted">
-            Cap on extra reports, in US dollars a month
+            Cap on extra reports, in USD a month.
             <Input
               inputMode="decimal"
               value={value}
@@ -521,7 +521,7 @@ export function Billing() {
   const subtitle = activeTrial
     ? `You have ${activeTrial.daysRemaining} ${activeTrial.daysRemaining === 1 ? "day" : "days"} left in your free trial. Upgrade anytime to keep your dashboard running without interruption.`
     : expiredTrial
-      ? "Choose a plan to pick up where you left off - your projects and feedback reports are untouched, and incoming widget reports are still being saved."
+      ? "Choose a plan to pick up where you left off. Your projects and feedback reports are untouched, and incoming widget reports are still being saved."
       : lapsedSub
         ? subscriptionStatusMessage(lapsedSub.status)
         : planPitchCopy();
@@ -533,7 +533,7 @@ export function Billing() {
           <div className="text-center">
             <h1 className="text-2xl font-bold tracking-tight text-emphasis">{headline}</h1>
             <p className="mx-auto mt-3 max-w-lg text-sm text-muted">
-              {subtitle} Cancel any time. We never drop your users&rsquo; feedback to enforce a limit.
+              {subtitle} Cancel anytime. We never drop your users&rsquo; feedback to enforce a limit.
             </p>
             {activeTrial && (
               <div className="mt-4">

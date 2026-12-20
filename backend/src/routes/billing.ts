@@ -44,10 +44,10 @@ export const billing = new Hono<AppEnv>()
     const billing = requireBilling(c);
     const row = await billing.store.subscriptionFor(uid);
     if (!row) {
-      return c.json({ error: "No subscription: a spend cap applies to a paid plan" }, 404);
+      return c.json({ error: "No subscription. A spend cap requires a paid plan." }, 404);
     }
     if (!hasOverage(planFor(row.plan))) {
-      return c.json({ error: "Your plan has no overage, so there is nothing to cap" }, 409);
+      return c.json({ error: "Your plan has no overage, so there is nothing to cap." }, 409);
     }
     await billing.store.setSpendCap(uid, parsed.data.spendCapCents);
     return c.json({ spendCapCents: parsed.data.spendCapCents });

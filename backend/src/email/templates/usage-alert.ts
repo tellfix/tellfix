@@ -35,8 +35,8 @@ export function usageAlertEmail(input: UsageAlertEmailInput): RenderedEmail {
     : `Nothing changes yet. Past the allowance, each report costs ${overagePrice}, and Tellfix never drops one.`;
   const cap = spendCap
     ? annualSpendCap
-      ? `Your spend cap is ${annualSpendCap} over this billing year (${spendCap} a month): once overage reaches it, reports are still saved but no longer billed.`
-      : `Your monthly spend cap is ${spendCap}: once overage reaches it, reports are still saved but no longer billed.`
+      ? `Your spend cap is ${annualSpendCap} over this billing year (${spendCap} a month). Once overage reaches it, reports are still saved but not billed.`
+      : `Your monthly spend cap is ${spendCap}. Once overage reaches it, reports are still saved but not billed.`
     : "You can set a spend cap, or move to a plan with more reports, on the billing page.";
 
   const text = [lead, "", next, cap, "", url].join("\n");

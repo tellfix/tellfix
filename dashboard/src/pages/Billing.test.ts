@@ -92,7 +92,7 @@ describe("Billing page", () => {
     expect(host.textContent).toContain("Choose a plan");
     expect(host.textContent).toContain("Unlimited seats, every integration, MCP and CLI on every plan.");
     expect(host.textContent).toContain("We never drop your users");
-    expect(host.textContent).toContain("Cancel any time.");
+    expect(host.textContent).toContain("Cancel anytime.");
     expect(host.textContent).not.toMatch(/money-back|60-day|free plan/i);
     expect(host.textContent).not.toContain("Update payment method");
     const buttons = Array.from(host.querySelectorAll("button")).map((b) => b.textContent);

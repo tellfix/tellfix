@@ -263,7 +263,7 @@ describe("PUT /api/billing/spend-cap", () => {
       });
       const res = await put(app, { spendCapCents: 2_500 });
       expect(res.status, plan).toBe(409);
-      expect(await res.json()).toEqual({ error: "Your plan has no overage, so there is nothing to cap" });
+      expect(await res.json()).toEqual({ error: "Your plan has no overage, so there is nothing to cap." });
       expect(setSpendCap).not.toHaveBeenCalled();
     }
   });
