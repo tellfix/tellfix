@@ -253,9 +253,7 @@ export function SimilarReports({
               : "flex items-center justify-between gap-3 text-xs"
           }
         >
-          <StatusBanner variant="status" as="span" className="text-error">
-            {loadError}
-          </StatusBanner>
+          <StatusBanner as="span">{loadError}</StatusBanner>
           <Button size="sm" variant="ghost" onClick={reload}>
             Retry
           </Button>

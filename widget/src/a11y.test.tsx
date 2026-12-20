@@ -717,6 +717,25 @@ describe("widget keyboard accessibility and live regions", () => {
     expect(assertive()).toBe("Couldn't grab the screenshot");
     expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
 
+    expect(polite()).toBe("");
+    const liveAlert = container.querySelector('[data-tellfix-live="assertive"]');
+    const renderCapture = (pending: boolean) => {
+      act(() => {
+        root.render(
+          <LiveAnnouncerProvider>
+            <MarkupOverlay capturePending={pending} onDone={() => {}} onCancel={() => {}} />
+          </LiveAnnouncerProvider>,
+        );
+      });
+    };
+    renderCapture(true);
+    expect(assertive()).toBe("");
+    expect(polite()).toBe("Freezing the page...");
+    renderCapture(false);
+    expect(polite()).toBe("");
+    expect(container.querySelector('[data-tellfix-live="assertive"]')).toBe(liveAlert);
+    expect(assertive()).toBe("");
+
     // Composer capturePending announces politely
     act(() => {
       root.render(
@@ -789,6 +808,9 @@ describe("widget keyboard accessibility and live regions", () => {
       });
       expect(timer?.textContent).toBe("0:05");
       expect(polite?.textContent).toBe(beforeTicks);
+      act(() => root.render(<LiveAnnouncerProvider>{null}</LiveAnnouncerProvider>));
+      expect(container.querySelector('[data-tellfix-live="polite"]')).toBe(polite);
+      expect(polite?.textContent).toBe("");
     } finally {
       vi.useRealTimers();
     }

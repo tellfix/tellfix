@@ -315,9 +315,10 @@ export function VoiceNote({
     onPhaseRef.current?.(shown);
   }, [shown]);
 
-  useEffect(() => {
-    if (shown === "requesting") announce("Waiting for the microphone...", "polite");
-  }, [shown, announce]);
+  useEffect(
+    () => (shown === "requesting" ? announce("Waiting for the microphone...", "polite") : undefined),
+    [shown, announce],
+  );
 
   const recorded = shown === "recorded";
   const live = shown === "recording" || shown === "stopping";

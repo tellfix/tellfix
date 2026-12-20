@@ -1,7 +1,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CapturedMetadata, Issue, Project } from "@tellfix/shared";
 
 import { toast } from "sonner";
@@ -50,6 +50,10 @@ const TEST_MODULES = new Set(ALL_MODULES);
 const ALL_TEST_MODULES = new Set(EVERY_MODULE);
 const roots: Root[] = [];
 const linkIds: string[] = [];
+
+beforeEach(() => {
+  vi.spyOn(api, "listMergedIssues").mockResolvedValue([]);
+});
 
 afterEach(() => {
   act(() => {

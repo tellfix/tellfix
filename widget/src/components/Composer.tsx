@@ -120,9 +120,10 @@ export function Composer({
   };
 
   const { announce } = useLiveAnnouncer();
-  useEffect(() => {
-    if (capturePending) announce("Grabbing the screenshot...", "polite");
-  }, [capturePending, announce]);
+  useEffect(
+    () => (capturePending ? announce("Grabbing the screenshot...", "polite") : undefined),
+    [capturePending, announce],
+  );
 
   const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
   useEffect(() => {

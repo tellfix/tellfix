@@ -303,13 +303,15 @@ export function MarkupOverlay({
     if (captureFailed && anchor) cancelDrawing();
   }, [anchor, captureFailed, cancelDrawing]);
 
-  useEffect(() => {
-    if (capturePending) announce("Freezing the page...", "polite");
-  }, [capturePending, announce]);
+  useEffect(
+    () => (capturePending ? announce("Freezing the page...", "polite") : undefined),
+    [capturePending, announce],
+  );
 
-  useEffect(() => {
-    if (captureFailed) announce("Couldn't grab the screenshot", "assertive");
-  }, [captureFailed, announce]);
+  useEffect(
+    () => (captureFailed ? announce("Couldn't grab the screenshot", "assertive") : undefined),
+    [captureFailed, announce],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

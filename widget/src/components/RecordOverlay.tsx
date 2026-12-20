@@ -161,11 +161,9 @@ export function RecordOverlay({
 
   // Said once when recording starts, leaving the ticking timer outside live regions.
   useEffect(() => {
-    if (hasProvider) {
-      announce("Recording started", "polite");
-    } else {
-      setStatusMessage("Recording started");
-    }
+    if (hasProvider) return announce("Recording started", "polite");
+    setStatusMessage("Recording started");
+    return undefined;
   }, [announce, hasProvider, setStatusMessage]);
 
   // Said once, as the clock crosses into the last ten seconds.

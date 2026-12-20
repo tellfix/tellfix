@@ -3,12 +3,12 @@ import { createContext, useContext } from "react";
 export type AnnouncePoliteness = "polite" | "assertive";
 
 export interface LiveAnnouncerContextValue {
-  announce: (message: string, politeness?: AnnouncePoliteness) => void;
+  announce: (message: string, politeness?: AnnouncePoliteness) => (() => void) | undefined;
   hasProvider: boolean;
 }
 
 const NOOP_ANNOUNCER: LiveAnnouncerContextValue = {
-  announce: () => {},
+  announce: () => undefined,
   hasProvider: false,
 };
 

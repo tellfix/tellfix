@@ -9,6 +9,7 @@ import {
 interface AnnouncementState {
   text: string;
   count: number;
+  id?: symbol;
 }
 
 const EMPTY_ANNOUNCEMENT: AnnouncementState = { text: "", count: 0 };
@@ -45,11 +46,11 @@ export function LiveAnnouncerProvider({ children }: { children: ReactNode }) {
   const announce = useCallback((message: string, politeness: AnnouncePoliteness = "polite") => {
     const trimmed = message.trim();
     if (!trimmed) return;
-    if (politeness === "assertive") {
-      setAssertive((prev) => ({ text: trimmed, count: prev.count + 1 }));
-    } else {
-      setPolite((prev) => ({ text: trimmed, count: prev.count + 1 }));
-    }
+    const setMessage = politeness === "assertive" ? setAssertive : setPolite;
+    const id = Symbol("announcement");
+    setMessage((prev) => ({ id, text: trimmed, count: prev.count + 1 }));
+    // Unmounting an older source must leave any newer announcement intact.
+    return () => setMessage((prev) => (prev.id === id ? EMPTY_ANNOUNCEMENT : prev));
   }, []);
 
   const value = useMemo<LiveAnnouncerContextValue>(() => ({ announce, hasProvider: true }), [announce]);
