@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Project } from "@tellfix/shared";
+import type { Issue, Project } from "@tellfix/shared";
 
 import { api } from "../lib/api";
 import { VerifyInstallPanel } from "./VerifyInstallPanel";
@@ -139,5 +139,69 @@ describe("VerifyInstallPanel", () => {
     expect(host.textContent).toContain("Origin not allowed: http://localhost:3000");
     const addBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Add origin");
     expect(addBtn).toBeUndefined();
+  });
+
+  it("creates a labeled sample test report and links to view or delete it", async () => {
+    const project = makeProject();
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    const sampleIssue: Issue = {
+      id: "iss-sample-1",
+      projectId: project.id,
+      kind: "bug",
+      status: "new",
+      priority: "none",
+      text: "Sample report: Apply promo code button throws a console error on the checkout page.",
+      metadata: {
+        url: "https://prod.acmestore.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1280, height: 800 },
+        devicePixelRatio: 2,
+        userAgent: "Chrome",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: [],
+      },
+      createdAt: "2026-07-01T00:00:00.000Z",
+    };
+    const sampleSpy = vi.spyOn(api, "createSampleReport").mockResolvedValue(sampleIssue);
+
+    const { host } = await renderPanel(project);
+    const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Send test report"));
+    expect(sendBtn).toBeDefined();
+
+    await act(async () => {
+      sendBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(sampleSpy).toHaveBeenCalledWith("p1");
+    expect(host.textContent).toContain("Sample test report created.");
+    const link = [...host.querySelectorAll("a")].find((a) => a.textContent?.includes("View or delete report"));
+    expect(link?.getAttribute("href")).toBe("/projects/p1/issues/iss-sample-1");
+  });
+
+  it("surfaces origin and project key errors with remediation steps when Send test report fails", async () => {
+    const project = makeProject();
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    vi.spyOn(api, "createSampleReport")
+      .mockRejectedValueOnce(new Error("Origin not allowed"))
+      .mockRejectedValueOnce(new Error("Unknown project key"));
+
+    const { host } = await renderPanel(project);
+    const sendBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Send test report"));
+
+    await act(async () => {
+      sendBtn?.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Origin not allowed");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Settings > General > Domains");
+
+    await act(async () => {
+      sendBtn?.click();
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Unknown project key");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("pk_acme");
   });
 });

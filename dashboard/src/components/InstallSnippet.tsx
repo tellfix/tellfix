@@ -1,28 +1,84 @@
 import { ChevronRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 import { track } from "../lib/analytics";
 import { API_URL } from "../lib/authConfig";
-import { EARLY_SNIPPET_HASH, EARLY_TAG, installTabs, type InstallPlatform } from "../lib/snippet";
+import {
+  cmsProviders,
+  DEFAULT_WIDGET_OPTIONS,
+  EARLY_SNIPPET_HASH,
+  EARLY_TAG,
+  installTabs,
+  type CmsProvider,
+  type InstallPlatform,
+  type WidgetConsoleCapture,
+  type WidgetPosition,
+  type WidgetSnippetOptions,
+  type WidgetThemeOption,
+  type WidgetTriggerMode,
+} from "../lib/snippet";
 import { cn } from "../lib/utils";
 import { CopyButton } from "./CopyButton";
+import { Select } from "./ui/select";
 
-/** The install code, presented as a small code editor pane with a copy
- *  action. With more than the web to choose from, it asks where Tellfix goes
- *  first: one tab per platform whose SDK has shipped. On the web, under it,
- *  folded away, is the optional <head> snippet that keeps errors from before
- *  the widget loads. */
-export function InstallSnippet({ projectKey, projectId }: { projectKey: string; projectId?: string }) {
+const POSITION_OPTIONS: ReadonlyArray<{ value: WidgetPosition; label: string }> = [
+  { value: "bottom-right", label: "Bottom right" },
+  { value: "bottom-left", label: "Bottom left" },
+  { value: "top-right", label: "Top right" },
+  { value: "top-left", label: "Top left" },
+];
+
+const THEME_OPTIONS: ReadonlyArray<{ value: WidgetThemeOption; label: string }> = [
+  { value: "dark", label: "Dark" },
+  { value: "light", label: "Light" },
+  { value: "system", label: "System" },
+];
+
+const TRIGGER_OPTIONS: ReadonlyArray<{ value: WidgetTriggerMode; label: string }> = [
+  { value: "floating", label: "Floating button" },
+  { value: "manual", label: "Manual trigger" },
+];
+
+const CONSOLE_OPTIONS: ReadonlyArray<{ value: WidgetConsoleCapture; label: string }> = [
+  { value: "warn", label: "Warnings & errors" },
+  { value: "all", label: "All console logs" },
+];
+
+export interface InstallSnippetProps {
+  projectKey: string;
+  projectId?: string;
+  /** Project's configured `allowedOrigins`; when supplied, shown inline as a
+   *  prerequisite so teams configure domains before testing. */
+  allowedOrigins?: readonly string[];
+  /** Optional link or button to open the Domains editor in Settings. */
+  manageDomainsAction?: ReactNode;
+}
+
+/** Multi-platform install hub with interactive widget configuration controls
+ *  and inline allowed-domain prerequisites. */
+export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDomainsAction }: InstallSnippetProps) {
   const endpoint = `${API_URL}/ingest`;
   const tabs = installTabs(undefined, endpoint);
+  const providers = cmsProviders(endpoint);
   const [picked, setPicked] = useState<InstallPlatform>("web");
+  const [cmsProvider, setCmsProvider] = useState<CmsProvider>("gtm");
+  const [options, setOptions] = useState<WidgetSnippetOptions>(() => ({ ...DEFAULT_WIDGET_OPTIONS }));
+
   const tab = tabs.find((t) => t.platform === picked) ?? tabs[0];
   if (!tab) return null;
-  const code = tab.code(projectKey, endpoint, projectId);
+
+  const activeCms = tab.platform === "cms" ? (providers.find((p) => p.id === cmsProvider) ?? providers[0]) : null;
+  const file = activeCms ? activeCms.file : tab.file;
+  const copyLabel = activeCms?.copyLabel ?? tab.copyLabel ?? "Copy snippet";
+  const showOptions = activeCms ? Boolean(activeCms.supportsOptions) : Boolean(tab.supportsOptions);
+  const code = activeCms
+    ? activeCms.code(projectKey, endpoint, options)
+    : tab.code(projectKey, endpoint, projectId, options);
+
   return (
-    <div>
+    <div className="space-y-3">
       {tabs.length > 1 && (
-        <div role="tablist" aria-label="Choose an install channel" className="mb-2 flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="Choose an install channel" className="flex flex-wrap gap-1.5">
           {tabs.map((t) => (
             <button
               key={t.platform}
@@ -31,7 +87,7 @@ export function InstallSnippet({ projectKey, projectId }: { projectKey: string; 
               aria-selected={t.platform === tab.platform}
               onClick={() => setPicked(t.platform)}
               className={cn(
-                "h-7 rounded-md px-2.5 text-xs",
+                "h-7 rounded-md px-2.5 text-xs focus-ring",
                 t.platform === tab.platform
                   ? "bg-interactive-hover font-bold text-emphasis"
                   : "text-muted hover:bg-interactive-hover hover:text-default",
@@ -42,15 +98,52 @@ export function InstallSnippet({ projectKey, projectId }: { projectKey: string; 
           ))}
         </div>
       )}
-      <CodePane file={tab.file} code={code}>
+
+      {tab.platform === "cms" && providers.length > 1 && activeCms && (
+        <div role="radiogroup" aria-label="Choose a CMS or tag manager" className="flex flex-wrap gap-1.5">
+          {providers.map((provider) => {
+            const active = provider.id === activeCms.id;
+            return (
+              <button
+                key={provider.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setCmsProvider(provider.id)}
+                className={cn(
+                  "h-7 rounded-md px-2.5 text-xs focus-ring",
+                  active
+                    ? "bg-elevated font-bold text-emphasis"
+                    : "text-muted hover:bg-interactive-hover hover:text-default",
+                )}
+              >
+                {provider.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <CodePane file={file} code={code}>
         <CopyButton
           text={code}
-          label={tab.copyLabel ?? "Copy snippet"}
-          onCopied={() => track("install_snippet_copied", { platform: tab.platform })}
+          label={copyLabel}
+          onCopied={() =>
+            track("install_snippet_copied", {
+              platform: activeCms ? `cms:${activeCms.id}` : tab.platform,
+            })
+          }
         />
       </CodePane>
+
+      {showOptions && <WidgetOptionsPanel options={options} onChange={setOptions} />}
+
+      {allowedOrigins !== undefined && (
+        <AllowedDomainsPrerequisite allowedOrigins={allowedOrigins} manageDomainsAction={manageDomainsAction} />
+      )}
+
       {tab.platform === "web" && (
-        <details className="group mt-3 text-sm">
+        <details className="group text-sm">
           <summary className="flex cursor-pointer list-none items-center gap-1 text-muted hover:text-emphasis [&::-webkit-details-marker]:hidden">
             <ChevronRight aria-hidden className="h-3.5 w-3.5 group-open:rotate-90" />
             Optional: errors from before the widget loads
@@ -72,6 +165,135 @@ export function InstallSnippet({ projectKey, projectId }: { projectKey: string; 
           </div>
         </details>
       )}
+    </div>
+  );
+}
+
+function WidgetOptionsPanel({
+  options,
+  onChange,
+}: {
+  options: WidgetSnippetOptions;
+  onChange: (next: WidgetSnippetOptions) => void;
+}) {
+  const baseId = useId();
+  const isCustomized =
+    options.position !== DEFAULT_WIDGET_OPTIONS.position ||
+    options.theme !== DEFAULT_WIDGET_OPTIONS.theme ||
+    options.trigger !== DEFAULT_WIDGET_OPTIONS.trigger ||
+    options.featureRequests !== DEFAULT_WIDGET_OPTIONS.featureRequests ||
+    options.network !== DEFAULT_WIDGET_OPTIONS.network ||
+    options.console !== DEFAULT_WIDGET_OPTIONS.console;
+
+  return (
+    <div className="rounded-xl bg-elevated p-3.5" aria-label="Widget options">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <span className="text-xs font-bold text-emphasis">Widget options</span>
+        {isCustomized && (
+          <button
+            type="button"
+            onClick={() => onChange({ ...DEFAULT_WIDGET_OPTIONS })}
+            className="text-xs text-muted underline underline-offset-4 hover:text-emphasis focus-ring"
+          >
+            Reset defaults
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          <span>Position</span>
+          <Select
+            aria-label="Position"
+            value={options.position}
+            options={POSITION_OPTIONS}
+            onValueChange={(value) => onChange({ ...options, position: value as WidgetPosition })}
+            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          <span>Theme</span>
+          <Select
+            aria-label="Theme"
+            value={options.theme}
+            options={THEME_OPTIONS}
+            onValueChange={(value) => onChange({ ...options, theme: value as WidgetThemeOption })}
+            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          <span>Trigger mode</span>
+          <Select
+            aria-label="Trigger mode"
+            value={options.trigger}
+            options={TRIGGER_OPTIONS}
+            onValueChange={(value) => onChange({ ...options, trigger: value as WidgetTriggerMode })}
+            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1 text-xs text-muted">
+          <span>Console capture</span>
+          <Select
+            aria-label="Console capture"
+            value={options.console}
+            options={CONSOLE_OPTIONS}
+            onValueChange={(value) => onChange({ ...options, console: value as WidgetConsoleCapture })}
+            className="h-8 rounded-lg border border-default bg-background px-2 text-xs text-default focus-ring"
+          />
+        </div>
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-center gap-4">
+        <label htmlFor={`${baseId}-features`} className="flex cursor-pointer items-center gap-2 text-xs text-default">
+          <input
+            id={`${baseId}-features`}
+            type="checkbox"
+            checked={options.featureRequests}
+            onChange={(e) => onChange({ ...options, featureRequests: e.target.checked })}
+            className="h-3.5 w-3.5 rounded border-default focus-ring"
+          />
+          <span>Feature requests</span>
+        </label>
+
+        <label htmlFor={`${baseId}-network`} className="flex cursor-pointer items-center gap-2 text-xs text-default">
+          <input
+            id={`${baseId}-network`}
+            type="checkbox"
+            checked={options.network}
+            onChange={(e) => onChange({ ...options, network: e.target.checked })}
+            className="h-3.5 w-3.5 rounded border-default focus-ring"
+          />
+          <span>Network capture</span>
+        </label>
+      </div>
+    </div>
+  );
+}
+
+function AllowedDomainsPrerequisite({
+  allowedOrigins,
+  manageDomainsAction,
+}: {
+  allowedOrigins: readonly string[];
+  manageDomainsAction?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-elevated px-3.5 py-2.5 text-xs">
+      <p className="text-muted">
+        <span className="font-bold text-emphasis">Allowed domains: </span>
+        {allowedOrigins.length > 0 ? (
+          <>
+            Only <code className="text-default">{allowedOrigins.join(", ")}</code> can load the widget and send reports.
+            Add your local or staging origin before testing elsewhere.
+          </>
+        ) : (
+          "Any site can load the widget right now. Add your allowed origins in Settings before launching."
+        )}
+      </p>
+      {manageDomainsAction}
     </div>
   );
 }

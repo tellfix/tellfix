@@ -2,22 +2,93 @@ import { describe, expect, it } from "vitest";
 
 import {
   CLOUD_ENDPOINT,
+  cmsProviders,
   EARLY_SNIPPET_HASH,
   EARLY_TAG,
   FEATURE_BUTTON_SNIPPET,
+  frameworkSnippetFor,
+  gtmSnippetFor,
   installTabs,
   nativeSdkShipped,
+  reactSnippetFor,
   snippetFor,
   WIDGET_SRC,
   type InstallTab,
+  type WidgetSnippetOptions,
 } from "./snippet";
 
 describe("snippetFor", () => {
-  it("builds a script tag scoped to the project key and endpoint", () => {
+  it("builds a bare script tag scoped to the project key and endpoint by default", () => {
     const snippet = snippetFor("pk_abc123", "https://api.example.com/ingest");
     expect(snippet).toBe(
       `<script src="${WIDGET_SRC}" data-project="pk_abc123" data-endpoint="https://api.example.com/ingest"></script>`,
     );
+  });
+
+  it("emits non-default data-* attributes matching widget/src/lib/config.ts", () => {
+    const options: WidgetSnippetOptions = {
+      position: "top-left",
+      theme: "light",
+      trigger: "manual",
+      featureRequests: false,
+      network: false,
+      console: "all",
+    };
+    const snippet = snippetFor("pk_abc123", CLOUD_ENDPOINT, options);
+    const script = new DOMParser().parseFromString(snippet, "text/html").querySelector("script");
+    expect(script?.getAttribute("data-project")).toBe("pk_abc123");
+    expect(script?.getAttribute("data-endpoint")).toBe(CLOUD_ENDPOINT);
+    expect(script?.getAttribute("data-position")).toBe("top-left");
+    expect(script?.getAttribute("data-theme")).toBe("light");
+    expect(script?.getAttribute("data-mode")).toBe("mount");
+    expect(script?.getAttribute("data-feature-requests")).toBe("off");
+    expect(script?.getAttribute("data-network")).toBe("off");
+    expect(script?.getAttribute("data-console")).toBe("all");
+  });
+});
+
+describe("reactSnippetFor and frameworkSnippetFor", () => {
+  it("omits endpoint for Tellfix Cloud and includes it for self-hosted servers", () => {
+    const cloudReact = reactSnippetFor("pk_abc", CLOUD_ENDPOINT);
+    expect(cloudReact).toContain('import { Tellfix } from "@tellfix/web/react";');
+    expect(cloudReact).toContain('<Tellfix projectKey="pk_abc" />');
+    expect(cloudReact).not.toContain("endpoint=");
+
+    const selfHostedReact = reactSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
+    expect(selfHostedReact).toContain('endpoint="https://feedback.acme.dev/ingest"');
+
+    const cloudFramework = frameworkSnippetFor("pk_abc", CLOUD_ENDPOINT);
+    expect(cloudFramework).toContain('import { init } from "@tellfix/web";');
+    expect(cloudFramework).toContain('init({ projectKey: "pk_abc" });');
+    expect(cloudFramework).not.toContain("endpoint:");
+
+    const selfHostedFramework = frameworkSnippetFor("pk_abc", "https://feedback.acme.dev/ingest");
+    expect(selfHostedFramework).toContain('endpoint: "https://feedback.acme.dev/ingest"');
+  });
+
+  it("maps widget options to React props and init() options", () => {
+    const custom: WidgetSnippetOptions = {
+      position: "bottom-left",
+      theme: "system",
+      trigger: "manual",
+      featureRequests: false,
+      network: false,
+      console: "all",
+    };
+
+    const reactCode = reactSnippetFor("pk_abc", CLOUD_ENDPOINT, custom);
+    expect(reactCode).toContain('position="bottom-left"');
+    expect(reactCode).toContain('theme="system"');
+    expect(reactCode).toContain('trigger="manual"');
+    expect(reactCode).toContain("featureRequests={false}");
+    expect(reactCode).toContain('trail={{ network: false, console: "all" }}');
+
+    const frameworkCode = frameworkSnippetFor("pk_abc", CLOUD_ENDPOINT, custom);
+    expect(frameworkCode).toContain('position: "bottom-left"');
+    expect(frameworkCode).toContain('theme: "system"');
+    expect(frameworkCode).toContain('trigger: "manual"');
+    expect(frameworkCode).toContain("featureRequests: false");
+    expect(frameworkCode).toContain('trail: { network: false, console: "all" }');
   });
 });
 
@@ -29,48 +100,65 @@ describe("FEATURE_BUTTON_SNIPPET", () => {
 });
 
 describe("installTabs", () => {
-  it("offers the channels a customer can install today, HTML first", () => {
-    const tabs = installTabs();
-    expect(tabs.map((tab) => tab.label)).toEqual(["HTML", "CLI", "WordPress", "Shopify", "GTM"]);
-    const code = (platform: string, endpoint = CLOUD_ENDPOINT, id?: string) =>
-      tabs.find((tab) => tab.platform === platform)?.code("pk_abc", endpoint, id);
-    expect(code("web")).toBe(snippetFor("pk_abc", CLOUD_ENDPOINT));
-    // Until the app is on the Shopify App Store, the tag goes in the theme.
-    expect(code("shopify")).toBe(snippetFor("pk_abc", CLOUD_ENDPOINT));
-    expect(code("wordpress")).toContain("https://tellfix.app/downloads/tellfix-wordpress.zip");
-    expect(code("wordpress")).toContain("pk_abc");
+  it("offers all six shipped channels on both cloud and self-hosted servers", () => {
+    const expectedLabels = [
+      "HTML Script",
+      "React & Next.js",
+      "Vue, Svelte & Vite",
+      "CLI",
+      "CMS & Tag Managers",
+      "Browser Extension",
+    ];
+    expect(installTabs().map((tab) => tab.label)).toEqual(expectedLabels);
+    expect(installTabs(undefined, "https://feedback.acme.dev/ingest").map((tab) => tab.label)).toEqual(expectedLabels);
   });
 
   it("gives the published CLI, by project id, with --url only for a self-hosted server", () => {
-    const cli = installTabs().find((tab) => tab.platform === "cli")!;
-    expect(cli.code("pk_abc", CLOUD_ENDPOINT, "0b6f-id")).toBe(
+    const cli = installTabs().find((tab) => tab.platform === "cli");
+    expect(cli).toBeDefined();
+    expect(cli?.code("pk_abc", CLOUD_ENDPOINT, "0b6f-id")).toBe(
       "npx -y @tellfix/cli login\nnpx -y @tellfix/cli init --project 0b6f-id",
     );
-    expect(cli.code("pk_abc", "https://feedback.acme.dev/ingest", "0b6f-id")).toBe(
+    expect(cli?.code("pk_abc", "https://feedback.acme.dev/ingest", "0b6f-id")).toBe(
       "npx -y @tellfix/cli login --url https://feedback.acme.dev\n" +
         "npx -y @tellfix/cli init --project 0b6f-id --url https://feedback.acme.dev",
     );
-    expect(cli.code("pk_abc", CLOUD_ENDPOINT)).toBe("npx -y @tellfix/cli login\nnpx -y @tellfix/cli init");
+    expect(cli?.code("pk_abc", CLOUD_ENDPOINT)).toBe("npx -y @tellfix/cli login\nnpx -y @tellfix/cli init");
   });
 
-  it("gives GTM a Custom HTML tag that loads widget.js configured by its URL", () => {
-    const gtm = installTabs().find((tab) => tab.platform === "gtm")!;
-    const html = gtm.code("pk_abc", "https://feedback.acme.dev/ingest");
+  it("gives GTM a Custom HTML tag that loads widget.js configured by its URL including options", () => {
+    const html = gtmSnippetFor("pk_abc", "https://feedback.acme.dev/ingest", {
+      position: "top-right",
+      theme: "light",
+      trigger: "manual",
+      featureRequests: false,
+      network: false,
+      console: "all",
+    });
     const scripts = new DOMParser().parseFromString(html, "text/html").querySelectorAll("script");
     expect(scripts).toHaveLength(1);
-    // The address it builds: a literal, then the endpoint through encodeURIComponent.
     const built = /tag\.src = "([^"]+)" \+ encodeURIComponent\("([^"]+)"\);/.exec(scripts[0]?.textContent ?? "");
     expect(built).not.toBeNull();
-    const src = new URL(built![1]! + encodeURIComponent(built![2]!));
+    const src = new URL((built?.[1] ?? "") + encodeURIComponent(built?.[2] ?? ""));
     expect(`${src.origin}${src.pathname}`).toBe(WIDGET_SRC);
     expect(src.searchParams.get("project")).toBe("pk_abc");
     expect(src.searchParams.get("endpoint")).toBe("https://feedback.acme.dev/ingest");
+    expect(src.searchParams.get("position")).toBe("top-right");
+    expect(src.searchParams.get("theme")).toBe("light");
+    expect(src.searchParams.get("mode")).toBe("mount");
+    expect(src.searchParams.get("feature-requests")).toBe("off");
+    expect(src.searchParams.get("network")).toBe("off");
+    expect(src.searchParams.get("console")).toBe("all");
     expect(scripts[0]?.textContent).toContain("document.head.appendChild(tag);");
   });
 
-  it("leaves hosted-only channels out for a self-hosted server", () => {
-    const labels = installTabs(undefined, "https://feedback.acme.dev/ingest").map((tab) => tab.label);
-    expect(labels).toEqual(["HTML", "CLI", "Shopify", "GTM"]);
+  it("offers WordPress in CMS providers on cloud only, while keeping GTM, Shopify, and Segment everywhere", () => {
+    expect(cmsProviders(CLOUD_ENDPOINT).map((p) => p.id)).toEqual(["gtm", "shopify", "wordpress", "segment"]);
+    expect(cmsProviders("https://feedback.acme.dev/ingest").map((p) => p.id)).toEqual(["gtm", "shopify", "segment"]);
+
+    const wordpress = cmsProviders(CLOUD_ENDPOINT).find((p) => p.id === "wordpress");
+    expect(wordpress?.code("pk_abc", CLOUD_ENDPOINT)).toContain("https://tellfix.app/downloads/tellfix-wordpress.zip");
+    expect(wordpress?.code("pk_abc", CLOUD_ENDPOINT)).toContain("pk_abc");
   });
 
   it("keeps a platform hidden until its SDK has shipped", () => {
@@ -97,10 +185,9 @@ describe("EARLY_TAG", () => {
       .parseFromString(`<head>${EARLY_TAG}</head>`, "text/html")
       .querySelectorAll("script");
     expect(scripts).toHaveLength(1);
-    const script = scripts[0]!;
-    expect(script.getAttributeNames()).toEqual([]);
-    // A browser hashes the script's text as it stands between the tags.
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script.textContent ?? ""));
+    const script = scripts[0];
+    expect(script?.getAttributeNames()).toEqual([]);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(script?.textContent ?? ""));
     expect(EARLY_SNIPPET_HASH).toBe(`'sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}'`);
   });
 });
