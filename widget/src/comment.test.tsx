@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
+import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
@@ -140,6 +141,27 @@ async function startCommenting() {
 }
 
 describe("comment mode", () => {
+  it("keeps a saved feature draft when discarding a failed comment", async () => {
+    const send = vi.spyOn(transport, "send").mockRejectedValueOnce(new Error("offline"));
+    saveStoredDraft("default", { kind: "feature", text: "Export CSV" });
+    try {
+      await startCommenting();
+      act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+      await settle();
+      act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Typo"));
+      act(() => findButton("Send comment")?.click());
+      await settle();
+      act(() => findButton("Dismiss")?.click());
+      expect(findButton("Discard")).toBeDefined();
+      act(() => findButton("Discard")?.click());
+      expect(container.querySelector("output")?.textContent).toBe("closed");
+      expect(loadStoredDraft("default", "feature")?.text).toBe("Export CSV");
+    } finally {
+      send.mockRestore();
+      sessionStorage.clear();
+    }
+  });
+
   it("comments on a clicked element, sends it for an agent, and pins it to the element", async () => {
     await startCommenting();
     // not a dialog: the user is working in the page
@@ -856,5 +878,53 @@ describe("idle comment pin tracking", () => {
 
     expect(addListener.mock.calls.filter(([type]) => type === "scroll" || type === "resize")).toHaveLength(0);
     expect(setInt).not.toHaveBeenCalled();
+  });
+
+  it("prompts inline before unpick() clears a recorded or active voice note, and unpicks immediately without one", async () => {
+    await startCommenting();
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+
+    // Without a voice note (even with typed text), Close unpicks immediately
+    act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Keep these words"));
+    act(() => findButton("Pick something else")?.click());
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+
+    // Pick again and record a voice note
+    act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+    await settle();
+    act(() => findButton("Record a voice note")?.click());
+    await settle();
+
+    // While actively recording, Escape prompts inline instead of unpicking
+    await press(inWidget('[role="dialog"]')!, "Escape");
+    expect(inWidget('[role="alertdialog"]')?.textContent).toContain("Drop voice note?");
+    expect(shadow()?.activeElement).toBe(findButton("Keep"));
+
+    // Pressing Escape again cancels the prompt and keeps the popover open
+    await press(shadow()?.activeElement ?? inWidget('[role="dialog"]')!, "Escape");
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(inWidget('[role="dialog"]')).not.toBeNull();
+
+    // Finish recording so audio is non-null
+    act(() => findButton("Stop recording")?.click());
+    await settle();
+    expect(findButton("Play voice note")).toBeDefined();
+
+    // Clicking Close prompts inline; Keep preserves the voice note
+    act(() => findButton("Pick something else")?.click());
+    expect(inWidget('[role="alertdialog"]')?.textContent).toContain("Drop voice note?");
+    expect(shadow()?.activeElement).toBe(findButton("Keep"));
+    act(() => findButton("Keep")?.click());
+    expect(inWidget('[role="alertdialog"]')).toBeNull();
+    expect(findButton("Play voice note")).toBeDefined();
+
+    // Pressing Escape prompts inline; Drop unpicks and clears the voice note
+    await press(inWidget('[role="dialog"]')!, "Escape");
+    expect(inWidget('[role="alertdialog"]')?.textContent).toContain("Drop voice note?");
+    act(() => findButton("Drop")?.click());
+    expect(inWidget('[role="dialog"]')).toBeNull();
+    expect(findButton("Stop commenting")).toBeDefined();
   });
 });

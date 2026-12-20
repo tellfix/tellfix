@@ -153,7 +153,7 @@ describe("RecordOverlay", () => {
     expect(container.textContent).not.toContain("Ending soon");
   });
 
-  it("renders a Cancel button on the left of the bar and calls onCancel immediately", () => {
+  it("renders a Discard button beside Stop and calls onCancel immediately within 3s without annotations", () => {
     const onCancel = vi.fn();
     const onStop = vi.fn();
     act(() => {
@@ -171,13 +171,87 @@ describe("RecordOverlay", () => {
 
     expect(container.textContent).toContain("0:00 / 0:30");
     const buttons = Array.from(container.querySelectorAll("button"));
-    const cancelBtn = buttons[0];
-    expect(cancelBtn?.getAttribute("aria-label")).toBe("Cancel recording");
-    expect(cancelBtn?.textContent?.trim()).toBe("Cancel");
+    const stopIdx = buttons.findIndex((b) => b.textContent?.trim() === "Stop");
+    const discardBtn = buttons[stopIdx - 1];
+    expect(discardBtn?.getAttribute("aria-label")).toBe("Discard recording");
+    expect(discardBtn?.textContent?.trim()).toBe("Discard");
 
-    act(() => cancelBtn?.click());
+    act(() => discardBtn?.click());
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onStop).not.toHaveBeenCalled();
+  });
+
+  it("prompts inline before discarding when recording exceeds 3 seconds or has page annotations", () => {
+    const onCancel = vi.fn();
+    const annotations = makeAnnotations();
+    act(() => {
+      root.render(
+        <RecordOverlay
+          annotations={annotations}
+          onStop={() => {}}
+          onCancel={onCancel}
+          maxMs={60_000}
+          micActive={() => false}
+          onMuteChange={() => {}}
+        />,
+      );
+    });
+
+    const discardTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-label="Discard recording"]');
+    const findBtn = (label: string) =>
+      Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === label);
+
+    // Advance past 3s (4s elapsed): Discard prompts inline with Keep focused
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    act(() => discardTrigger()?.click());
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard recording?");
+    expect(document.activeElement).toBe(findBtn("Keep"));
+
+    // Escape cancels the inline prompt and keeps recording
+    act(() => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, composed: true }),
+      );
+    });
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // Clicking Discard again and confirming calls onCancel
+    act(() => discardTrigger()?.click());
+    act(() => findBtn("Discard")?.click());
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("prompts inline before discarding at 0s when page annotations exist", () => {
+    const onCancel = vi.fn();
+    const annotations = makeAnnotations([
+      { kind: "box", id: "m1", color: "#ef4444", x: 10, y: 10, width: 60, height: 40 },
+    ]);
+    act(() => {
+      root.render(
+        <RecordOverlay
+          annotations={annotations}
+          onStop={() => {}}
+          onCancel={onCancel}
+          maxMs={60_000}
+          micActive={() => false}
+          onMuteChange={() => {}}
+        />,
+      );
+    });
+
+    const discardTrigger = container.querySelector<HTMLButtonElement>('button[aria-label="Discard recording"]');
+    act(() => discardTrigger?.click());
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alertdialog"]')?.textContent).toContain("Discard recording?");
+    const keepBtn = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Keep");
+    expect(document.activeElement).toBe(keepBtn);
+    act(() => keepBtn?.click());
+    expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   it("applies standard focus-visible rings to every interactive button including remove-mark buttons", () => {

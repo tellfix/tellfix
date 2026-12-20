@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
 import { CompactActionButton } from "./Buttons.tsx";
 import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
+import { DiscardStrip } from "./DiscardStrip.tsx";
 import { EmailField } from "./EmailField.tsx";
 import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { PanelHeader } from "./PanelHeader.tsx";
@@ -56,6 +57,12 @@ export interface ComposerProps {
   /** False while the form is put away with its draft: a voice note being
    *  recorded stops and keeps its clip. */
   active?: boolean;
+  /** Controlled inline discard confirmation state when managed by App. */
+  confirmDiscard?: boolean;
+  /** Dismiss the controlled inline confirmation and keep editing. */
+  onKeepEditing?: () => void;
+  /** Confirm discarding the draft when managed by App. */
+  onConfirmDiscard?: () => void;
 }
 
 export function Composer({
@@ -76,6 +83,9 @@ export function Composer({
   onDirtyChange,
   draftScope,
   active = true,
+  confirmDiscard,
+  onKeepEditing,
+  onConfirmDiscard,
 }: ComposerProps) {
   const [initialText] = useState(() =>
     draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
@@ -119,8 +129,37 @@ export function Composer({
     onDirtyChange?.(dirty);
   }, [dirty, onDirtyChange]);
 
+  const [localConfirm, setLocalConfirm] = useState(false);
+  const controlledConfirm = confirmDiscard !== undefined;
+  const standaloneDirty = dirty || !!sessionReady || voiceDone;
+  const showConfirm = controlledConfirm ? confirmDiscard : localConfirm && standaloneDirty;
+
+  const requestClose = () => {
+    if (controlledConfirm) {
+      onCancel();
+      return;
+    }
+    if (standaloneDirty) setLocalConfirm(true);
+    else onCancel();
+  };
+
+  const keepEditing = () => {
+    if (controlledConfirm) onKeepEditing?.();
+    else setLocalConfirm(false);
+  };
+
+  const handleConfirmDiscard = () => {
+    if (controlledConfirm) {
+      (onConfirmDiscard ?? onCancel)();
+    } else {
+      setLocalConfirm(false);
+      onCancel();
+    }
+  };
+
   const handleTextChange = (next: string) => {
     setText(next);
+    if (showConfirm) keepEditing();
     if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
   };
   const canSend =
@@ -130,6 +169,7 @@ export function Composer({
 
   const submit = () => {
     if (!canSend) return;
+    if (showConfirm) keepEditing();
     dropMicRequest();
     const trimmed = email.trim();
     if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
@@ -146,8 +186,11 @@ export function Composer({
         }
       }}
     >
-      <PanelHeader title="Send feedback" onClose={onCancel} />
+      <PanelHeader title="Send feedback" onClose={requestClose} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
+      {showConfirm && (
+        <DiscardStrip message="Discard this draft?" onKeep={keepEditing} onDiscard={handleConfirmDiscard} />
+      )}
 
       {capturePending ? (
         // Static words, not a spinner: nothing in the widget moves.
