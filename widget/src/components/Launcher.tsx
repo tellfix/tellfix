@@ -1,5 +1,5 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { MessageSquarePlus } from "./icons.tsx";
+import { MessageSquarePlus } from "./launcher-icon.tsx";
 import {
   adjacentCorner,
   clampOffset,
@@ -36,7 +36,7 @@ interface Drag {
   moved: boolean;
 }
 
-export function Launcher({ position, onClick, onMove }: LauncherProps) {
+export function Launcher({ position, onClick, onMove, onIntent }: LauncherProps & { onIntent?: () => void }) {
   const drag = useRef<Drag | null>(null);
   // The click that ends a drag is not a request to open.
   const swallowClick = useRef(false);
@@ -119,6 +119,8 @@ export function Launcher({ position, onClick, onMove }: LauncherProps) {
           onClick();
         }}
         onKeyDown={onKeyDown}
+        onPointerEnter={onIntent}
+        onFocus={onIntent}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

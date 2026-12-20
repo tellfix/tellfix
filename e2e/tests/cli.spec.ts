@@ -34,6 +34,7 @@ const COMMANDS = [
   "whoami",
   "project list",
   "project view",
+  "project create",
   "issue list",
   "issue view",
   "issue update",
@@ -440,9 +441,9 @@ test("the CLI from install.sh runs every command against the real backend", asyn
     expect(json(me)).toMatchObject({ via: "token", session: { user: { email: lee.email } } });
 
     // a second project, made from the terminal
-    const made = await tellfix(["api", "/api/projects", "--data", JSON.stringify({ name: "Blog" })]);
+    const made = await tellfix(["project", "create", "Blog", "--origin", "https://blog.acme.test", "--json"]);
     expect(made.code).toBe(0);
-    expect((json(made) as { name: string }).name).toBe("Blog");
+    expect(json(made)).toMatchObject({ name: "Blog", allowedOrigins: ["https://blog.acme.test"] });
 
     const missing = await tellfix(["api", "/api/issues/00000000-0000-4000-8000-000000000000"]);
     expect(missing.code).toBe(1);

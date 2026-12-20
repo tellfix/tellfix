@@ -1,15 +1,16 @@
-import type { BillingState, PlanId, SubscriptionStatus } from "@tellfix/shared";
+import type { BillingState, PlanId, Subscription, SubscriptionStatus } from "@tellfix/shared";
 
-import { PLAN_OPTIONS } from "./plans";
+import { planOption } from "./plans";
 
-const FALLBACK_PLAN_NAMES: Record<PlanId, string> = {
-  pro: "Pro",
-  business: "Business",
-};
-
-/** Plain-language display name for a plan ID, preferring the active catalogue. */
+/** Plain-language display name for a plan ID: `pro` reads "Founding", the
+ *  plan every subscriber from before the tiers keeps. */
 export function planDisplayName(planId: PlanId): string {
-  return PLAN_OPTIONS.find((plan) => plan.id === planId)?.name ?? FALLBACK_PLAN_NAMES[planId];
+  return planOption(planId)?.name ?? planId;
+}
+
+/** Whether the plan is the grandfathered Founding plan. */
+export function isFounding(planId: PlanId): boolean {
+  return planId === "pro";
 }
 
 const STATUS_MESSAGES: Record<SubscriptionStatus, string> = {
@@ -64,10 +65,23 @@ export function accessSummary(state: Pick<BillingState, "exempt" | "subscription
   };
 }
 
-/** Plan pitch derived from the number of plans currently offered. */
-export function planPitchCopy(planCount: number = PLAN_OPTIONS.length): string {
-  if (planCount === 1) {
-    return "Unlimited projects, seats and pageviews included.";
-  }
-  return "Unlimited projects, seats and pageviews on all plans. You only pay for the tickets you actually get.";
+/** The pitch above the plan picker. */
+export function planPitchCopy(): string {
+  return "Unlimited seats, every integration, MCP and CLI on every plan. Plans differ in projects, reports and history.";
+}
+
+/**
+ * The nudge shown when an Account has more projects than its plan includes:
+ * never a block, only a suggestion. Null when within the cap.
+ */
+export function projectNudge(
+  sub: Pick<Subscription, "plan" | "projectsUsed" | "projectLimit">,
+  nextTier: { name: string; projectLimit: number | null } | null,
+): string | null {
+  if (sub.projectLimit === null || sub.projectsUsed <= sub.projectLimit) return null;
+  const have = `You have ${sub.projectsUsed} projects; ${planDisplayName(sub.plan)} includes ${sub.projectLimit}.`;
+  const keep = "Everything keeps working and no report is ever blocked.";
+  if (!nextTier) return `${have} ${keep} Contact us for more.`;
+  const up = nextTier.projectLimit === null ? "unlimited projects" : `up to ${nextTier.projectLimit}`;
+  return `${have} ${keep} Move to ${nextTier.name} for ${up}.`;
 }

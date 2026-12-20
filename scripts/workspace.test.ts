@@ -34,9 +34,19 @@ const deps = (dir: string) => Object.keys(manifest(dir).dependencies ?? {});
  *  shared for types only. */
 const PUBLISHED = ["packages/web", "packages/cli"];
 const PRIVATE = [
-  ...["shared", "core", "react", "vue", "svelte", "angular", "server", "integrations", "replay", "vscode"].map(
-    (name) => `packages/${name}`,
-  ),
+  ...[
+    "shared",
+    "core",
+    "react",
+    "vue",
+    "svelte",
+    "angular",
+    "server",
+    "integrations",
+    "pricing",
+    "replay",
+    "vscode",
+  ].map((name) => `packages/${name}`),
   "widget",
   "extension",
   "integrations/segment",
@@ -94,6 +104,21 @@ describe("publishing", () => {
 describe("what each library may depend on", () => {
   it("shared is types only and depends on nothing", () => {
     expect(deps("packages/shared")).toEqual([]);
+  });
+
+  it("pricing is data and takes nothing but shared's types", () => {
+    expect(deps("packages/pricing")).toEqual(["@tellfix/shared"]);
+  });
+
+  it("the backend's Node build bundles every workspace package it imports", () => {
+    // They resolve to TypeScript source, which `node dist/index.js` can't load.
+    const workspace = deps("backend").filter((name) => manifest("backend").dependencies?.[name] === "workspace:*");
+    const config = read("backend/tsup.config.ts");
+    const bundled = [...(config.match(/noExternal:\s*\[([^\]]*)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    expect(workspace.length).toBeGreaterThan(0);
+    expect(bundled.toSorted()).toEqual(workspace.toSorted());
   });
 
   it("core has no React", () => {
@@ -407,7 +432,7 @@ describe("steps that can't be taken back", () => {
     expect(on.length).toBeGreaterThanOrEqual(MIN_RULES_ON);
   });
 
-  it("never leaves a lint rule at warn: `pnpm lint` only fails on errors", () => {
+  it("never leaves a lint rule at warn and fails lint on warnings", () => {
     const config = JSON.parse(read(".oxlintrc.json")) as LintConfig;
     const all = [
       ...Object.entries(config.categories ?? {}).map(([category, v]) => [`category ${category}`, v] as const),
@@ -415,6 +440,7 @@ describe("steps that can't be taken back", () => {
       ...(config.overrides ?? []).flatMap((override) => Object.entries(override.rules ?? {})),
     ];
     expect(all.filter(([, v]) => severity(v) === "warn").map(([name]) => name)).toEqual([]);
+    expect((JSON.parse(read("package.json")) as Manifest).scripts?.lint).toMatch(/\s--deny-warnings(\s|$)/);
   });
 });
 
@@ -637,6 +663,15 @@ describe("typecheck", () => {
   });
 });
 
+describe("Self-hosted support links", () => {
+  it("hides hosted support by default and accepts a Compose override before the dashboard build", () => {
+    const build = read("Dockerfile").split('RUN pnpm --filter "@tellfix/backend..."')[0];
+    expect(build).toMatch(/^ARG VITE_SUPPORT_URL=$/m);
+    const args = read("compose.yaml").split("x-build: &build")[1]?.split("\n\n")[0];
+    expect(args).toContain("    - VITE_SUPPORT_URL");
+  });
+});
+
 describe("Node version parity", () => {
   it("keeps Dockerfile, CI setup action, and @types/node on the same Node major version", () => {
     const dockerfileMajors = [...read("Dockerfile").matchAll(/^FROM\s+(?:--\S+\s+)*node:(\d+)\b/gm)].map((m) => m[1]);
@@ -671,6 +706,9 @@ describe("git hooks", () => {
     }
     expect(read(".githooks/pre-commit")).toMatch(/\npnpm format:check\npnpm lint\npnpm test:repo\n$/);
     expect(read(".githooks/pre-push")).toMatch(/\npnpm typecheck\n$/);
+    const scope = parseWorkflowWiring(read(".github/workflows/ci.yml")).find((job) => job.id === "scope");
+    const everything = scope?.steps.find((s) => s.filters !== undefined)?.filters?.get("everything");
+    expect(everything).toContain(".githooks/**");
   });
 
   it("installs them from prepare, and only in a local checkout with no hooks of its own", () => {
