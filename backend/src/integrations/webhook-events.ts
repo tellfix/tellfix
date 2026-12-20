@@ -276,7 +276,11 @@ async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActo
 
 /** Runs `tasks`, at most `limit` at a time, starting none after `deadline`
  *  (epoch ms). Each handles its own errors. Returns how many never started. */
-export async function pool(tasks: ReadonlyArray<() => Promise<void>>, limit: number, deadline: number): Promise<number> {
+export async function pool(
+  tasks: ReadonlyArray<() => Promise<void>>,
+  limit: number,
+  deadline: number,
+): Promise<number> {
   const queue = [...tasks];
   const worker = async () => {
     while (queue.length > 0 && Date.now() < deadline) await queue.shift()?.();
