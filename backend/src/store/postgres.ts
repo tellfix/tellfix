@@ -466,7 +466,9 @@ export function createPostgresStore(db: DB): FullStore {
             metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
             metaApp: sql<AppInfo | null>`${issues.metadata}->'app'`,
             metaDevice: sql<DeviceInfo | null>`${issues.metadata}->'device'`,
-            metaForAgent: sql<boolean | null>`case when ${issues.metadata}->>'forAgent' = 'true' then true else null end`,
+            metaForAgent: sql<
+              boolean | null
+            >`case when ${issues.metadata}->>'forAgent' = 'true' then true else null end`,
           })
           .from(issues)
           .where(and(issuesWhere(projectId, filter), start))

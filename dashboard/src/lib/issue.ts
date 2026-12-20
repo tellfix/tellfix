@@ -1,4 +1,11 @@
-import type { CapturedMetadata, CrashSummary, Importance, Issue, IssueListItem, IssueSummaryMetadata } from "@tellfix/shared";
+import type {
+  CapturedMetadata,
+  CrashSummary,
+  Importance,
+  Issue,
+  IssueListItem,
+  IssueSummaryMetadata,
+} from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
 import { issueTitle as sharedIssueTitle, pageLabel as sharedPageLabel } from "@tellfix/cli/src/title.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
@@ -20,7 +27,11 @@ export interface IndexedIssue {
 /** Precompute `title`, `path`, `reporter`, and lowercased `searchHaystack`
  *  once per report, matching `issueTitle`, `pageLabel`, `placeLine`,
  *  `cleanIdentity`, and `matchesIssue`. */
-export function indexIssue(issue: { text?: string; metadata: IssueSummaryMetadata; crash?: CrashSummary }): IndexedIssue {
+export function indexIssue(issue: {
+  text?: string;
+  metadata: IssueSummaryMetadata;
+  crash?: CrashSummary;
+}): IndexedIssue {
   const title = issueTitle(issue);
   const path = placeLine(issue);
   const { name, email, phone } = cleanIdentity(issue.metadata.identity);

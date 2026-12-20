@@ -101,8 +101,14 @@ describe("GET /api/projects/:id/issues?view=summary & parallel queries", () => {
     const store = getStore();
     await store.issues.setTranscript(first.id, "audio", { status: "done", text: "Audio transcript secret payload" });
     await store.issues.setTranscript(second.id, "video", { status: "done", text: "Video transcript secret payload" });
-    await store.triage?.setEmbedding(first.id, Array.from({ length: 64 }, () => 0.1));
-    await store.triage?.setEmbedding(second.id, Array.from({ length: 64 }, () => 0.1));
+    await store.triage?.setEmbedding(
+      first.id,
+      Array.from({ length: 64 }, () => 0.1),
+    );
+    await store.triage?.setEmbedding(
+      second.id,
+      Array.from({ length: 64 }, () => 0.1),
+    );
 
     const [summaryRes, fullRes] = await Promise.all([
       app.request(`/api/projects/${project.id}/issues?view=summary&limit=100`, { headers: { cookie } }),
