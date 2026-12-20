@@ -297,7 +297,8 @@ export const triageRoute = new Hono<AppEnv>()
       }
     }
     const deps = c.get("deps");
-    runInBackground(c, pushStatusEverywhere(deps, access.issue.status, row));
+    const deliveriesByIssue = deliveriesForIssues(deps.store, [row.id]);
+    runInBackground(c, pushStatusEverywhere(deps, access.issue.status, row, undefined, { deliveriesByIssue }));
     runInBackground(
       c,
       sendIssueStatusEvents(deps, [{ from: access.issue.status, issue: row }], { type: "user", id: access.uid }),
@@ -307,7 +308,7 @@ export const triageRoute = new Hono<AppEnv>()
     }
     // The reply replaces the report in the list, so it keeps its deliveries.
     const [enriched] = await enrichIssues(deps, [row], {
-      deliveriesByIssue: await deliveriesForIssues(deps.store, [row.id]),
+      deliveriesByIssue: await deliveriesByIssue,
       sentryOrgByIssue: new Map([[row.id, access.project.sentryOrg]]),
       duplicateTargets: true,
       teamIds: [access.project.teamId],
