@@ -153,7 +153,9 @@ export function SharedReport() {
       ? { label: "Recording transcript", text: issue.video.transcript, status: issue.video.transcriptStatus }
       : null;
 
-  const pageHref = isAppReport(m) ? openableUrl(m) : m.url;
+  // Link the page or screen only when its URL is a valid http(s) address:
+  // deep links, custom schemes, relative paths, and unparseable values stay plain text.
+  const pageHref = openableUrl(m);
   const pageText = isAppReport(m) ? m.title.trim() || m.url : pageLabel(m.url);
   const pageLink = pageHref ? (
     <a
