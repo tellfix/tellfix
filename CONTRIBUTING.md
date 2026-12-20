@@ -14,8 +14,8 @@ The README's "Work on it" section gets you a running API and dashboard. Then:
   `pnpm lint`, and `pnpm test:repo`; `pre-push` runs `pnpm typecheck`. You can
   run `.githooks/pre-commit` manually at any time.
 - `pnpm verify` must pass before a change is done (and before opening a PR). It
-  runs format check, lint, the repository's rules (`scripts/`), typecheck, every
-  test and the build.
+  runs format check (`pnpm format:check`, fix with `pnpm format`), lint, the
+  repository's rules (`scripts/`), typecheck, every test and the build.
 - While iterating, `pnpm -F <package> test` runs one package's tests.
 - Backend tests need Postgres. The defaults are in
   `backend/.env.test.example`.

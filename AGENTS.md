@@ -3,10 +3,11 @@
 Tellfix: an embeddable in-app feedback widget plus the SaaS around it, as a
 pnpm monorepo (one package per surface).
 
-`pnpm verify` (lint, repo rules, typecheck, test, build) must pass before a
-change is done; while iterating, `pnpm -F <package> test`. Backend tests need
-Postgres (`backend/.env.test.example`). A change in behaviour comes with its
-test.
+`pnpm verify` (format, lint, repo rules, typecheck, test, build) must pass
+before a change is done; run `pnpm format` to auto-format and
+`pnpm format:check` to check formatting. While iterating, `pnpm -F <package> test`.
+Backend tests need Postgres (`backend/.env.test.example`). A change in
+behaviour comes with its test.
 
 For standalone CLI changes (`packages/cli/install/`, `packages/cli/scripts/`),
 run `pnpm -F @tellfix/cli test` for installer signature/attestation and build
