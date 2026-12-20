@@ -6,7 +6,15 @@ import { fromEnv } from "../src/from-env.ts";
 import { openGrant, signQuery, signSessionToken, webhookHmac } from "../src/lib/shopify.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
-import { authCookie, makeIssue, makeProject, makeUser, REPORT_METADATA, subscribeUser } from "./helpers.ts";
+import {
+  authCookie,
+  expireTrial,
+  makeIssue,
+  makeProject,
+  makeUser,
+  REPORT_METADATA,
+  subscribeUser,
+} from "./helpers.ts";
 import { fakeShopify, PRIMARY_DOMAIN, SHOP } from "./shopify-fake.ts";
 
 // A new app per test. Rate limits are counted in the store, which each test
@@ -339,6 +347,7 @@ describe("the admin page's API", () => {
     fakeShopify();
     await install();
     const me = await makeUser(undefined, { subscribed: false });
+    await expireTrial(me);
     await connect(me.id);
     const res = await call("/project", { name: "Unpaid", restrictOrigins: false });
     expect(res.status).toBe(402);

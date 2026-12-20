@@ -13,6 +13,14 @@ import { clearBootCache } from "../lib/boot-cache";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+let mockSupportUrl: string | null = "https://tellfix.app/support";
+
+vi.mock("../lib/support", () => ({
+  get SUPPORT_URL() {
+    return mockSupportUrl;
+  },
+}));
+
 vi.mock("@hono/auth-js/react", () => ({
   authConfigManager: { setConfig: () => {} },
   signOut: vi.fn(),
@@ -26,6 +34,7 @@ const TEST_MODULES = new Set(ALL_MODULES);
 const roots: Root[] = [];
 
 afterEach(() => {
+  mockSupportUrl = "https://tellfix.app/support";
   // ProjectLayout keeps the project list it loaded for a few seconds
   clearBootCache();
   act(() => {
@@ -91,10 +100,14 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     const buttons = [...host.querySelectorAll("button")];
     const retry = buttons.find((b) => b.textContent?.trim() === "Try again");
     const reload = buttons.find((b) => b.textContent?.trim() === "Reload page");
-    const projectsLink = [...host.querySelectorAll("a")].find((a) => a.textContent?.trim() === "Go to projects");
     expect(retry).toBeDefined();
     expect(reload).toBeDefined();
-    expect(projectsLink?.getAttribute("href")).toBe("/");
+
+    const homeLink = host.querySelector<HTMLAnchorElement>('a[href="/"]');
+    expect(homeLink?.textContent?.trim()).toBe("Go to projects");
+    const supportLink = host.querySelector<HTMLAnchorElement>('a[href="https://tellfix.app/support"]');
+    expect(supportLink?.textContent?.trim()).toBe("Contact support");
+    expect(supportLink?.getAttribute("target")).toBe("_blank");
 
     fail = false;
     act(() => {
@@ -140,9 +153,9 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <RouterProvider router={router} />
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
 
@@ -278,5 +291,25 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
 
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Projects home");
+  });
+
+  it("hides the support link when VITE_SUPPORT_URL is unset while keeping the home link", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    mockSupportUrl = null;
+    const router = createMemoryRouter(
+      [{ path: "/projects/:projectId", element: <Crasher shouldThrow />, errorElement: <RouteErrorFallback /> }],
+      { initialEntries: ["/projects/p1"] },
+    );
+
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+
+    await act(async () => {
+      root.render(<RouterProvider router={router} />);
+    });
+
+    expect(host.querySelector('a[href="/"]')?.textContent?.trim()).toBe("Go to projects");
+    expect(host.querySelector('a[target="_blank"]')).toBeNull();
   });
 });

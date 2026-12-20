@@ -83,7 +83,7 @@ function mount(node: React.ReactElement) {
   const root = createRoot(host);
   roots.push(root);
   act(() => {
-    root.render(<ModulesContext.Provider value={TEST_MODULES}>{node}</ModulesContext.Provider>);
+    root.render(<ModulesContext value={TEST_MODULES}>{node}</ModulesContext>);
   });
   return host;
 }

@@ -179,7 +179,7 @@ async function mountReports(
 
   await act(async () => {
     root.render(
-      <ModulesContext.Provider value={modules}>
+      <ModulesContext value={modules}>
         <TooltipProvider>
           <MemoryRouter initialEntries={[entry]}>
             <Routes>
@@ -190,7 +190,7 @@ async function mountReports(
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
-      </ModulesContext.Provider>,
+      </ModulesContext>,
     );
   });
 
@@ -817,7 +817,7 @@ describe("Reports", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/projects/all"]}>
               <Routes>
@@ -827,7 +827,7 @@ describe("Reports", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await act(async () => {
@@ -888,7 +888,7 @@ describe("Reports", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/projects/all"]}>
               <Routes>
@@ -898,7 +898,7 @@ describe("Reports", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await act(async () => {
@@ -941,7 +941,7 @@ describe("Reports", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/projects/p1"]}>
               <Routes>
@@ -951,7 +951,7 @@ describe("Reports", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await act(async () => {

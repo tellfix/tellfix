@@ -2,6 +2,7 @@ import { PureComponent, useEffect, useState, type ReactNode } from "react";
 import { isRouteErrorResponse, Link, useLocation, useNavigate, useRouteError } from "react-router";
 
 import { isChunkLoadError, noteChunkReload, shouldReloadForChunk } from "../lib/chunk-reload";
+import { SUPPORT_URL } from "../lib/support";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
 import { Loading } from "./ui/loading";
@@ -31,6 +32,27 @@ function toError(value: unknown): Error {
   return new Error(typeof value === "string" && value ? value : "An unexpected error occurred.");
 }
 
+function ErrorRecoveryLinks({ useRouterLink = false }: { useRouterLink?: boolean }) {
+  return (
+    <div className="mt-4 flex items-center justify-center gap-4 text-sm">
+      {useRouterLink ? (
+        <Link to="/" className="text-emphasis underline underline-offset-4">
+          Go to projects
+        </Link>
+      ) : (
+        <a href="/" className="text-emphasis underline underline-offset-4">
+          Go to projects
+        </a>
+      )}
+      {SUPPORT_URL && (
+        <a href={SUPPORT_URL} target="_blank" rel="noreferrer" className="text-emphasis underline underline-offset-4">
+          Contact support
+        </a>
+      )}
+    </div>
+  );
+}
+
 class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInnerState> {
   static getDerivedStateFromError(error: unknown): BoundaryInnerState {
     return { error: toError(error) };
@@ -55,13 +77,11 @@ class ErrorBoundaryInner extends PureComponent<BoundaryInnerProps, BoundaryInner
             <Button type="button" variant="secondary" onClick={this.props.onReset}>
               Try again
             </Button>
-            <Button asChild variant="ghost">
-              <a href="/">Go to projects</a>
-            </Button>
             <Button type="button" variant="ghost" onClick={() => window.location.reload()}>
               Reload page
             </Button>
           </div>
+          <ErrorRecoveryLinks />
         </div>
       </div>
     );
@@ -126,10 +146,8 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
             <Button type="button" variant="secondary" onClick={() => window.location.reload()}>
               Reload page
             </Button>
-            <Button asChild variant="ghost">
-              <a href="/">Go to projects</a>
-            </Button>
           </div>
+          <ErrorRecoveryLinks />
         </div>
       </div>
     );
@@ -155,13 +173,11 @@ export function RouteErrorFallback({ variant = "page" }: { variant?: "page" | "s
           >
             Try again
           </Button>
-          <Button asChild variant="ghost">
-            <Link to="/">Go to projects</Link>
-          </Button>
           <Button type="button" variant="ghost" onClick={() => window.location.reload()}>
             Reload page
           </Button>
         </div>
+        <ErrorRecoveryLinks useRouterLink />
       </div>
     </div>
   );

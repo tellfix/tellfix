@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useParams } from "react-router";
-import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
-import type { Project } from "@tellfix/shared";
+import { LayoutGrid, LifeBuoy, Lightbulb, Settings, Users } from "lucide-react";
+import type { BillingState, Project } from "@tellfix/shared";
 
-import { isAuthRedirect } from "../lib/api";
+import { api, isAuthRedirect } from "../lib/api";
 import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
+import { SUPPORT_URL } from "../lib/support";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
+import { TrialCard } from "./TrialCard";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
 
@@ -65,9 +67,11 @@ export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
   const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
+  const [billing, setBilling] = useState<BillingState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
+  const billingOn = has("billing");
 
   useEffect(() => {
     let cancelled = false;
@@ -93,6 +97,22 @@ export function ProjectLayout() {
     setError(null);
     setAttempt((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (!billingOn) return;
+    let cancelled = false;
+    api
+      .getBillingState()
+      .then((state) => {
+        if (!cancelled) setBilling(state);
+      })
+      .catch(() => {
+        // Non-fatal: the sidebar still renders without the trial strip.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [billingOn]);
 
   // `/` forwards here next session
   useEffect(() => {
@@ -177,8 +197,22 @@ export function ProjectLayout() {
           )}
           {project && <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />}
           {project && has("teams") && <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />}
+          {SUPPORT_URL && (
+            <a
+              href={SUPPORT_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm text-muted hover:text-emphasis [&_svg]:size-4 [&_svg]:shrink-0"
+            >
+              <LifeBuoy />
+              <span className="flex-1">Help &amp; support</span>
+            </a>
+          )}
         </nav>
-        <div className="mt-auto p-2">
+        <div className="mt-auto flex flex-col gap-2 p-2">
+          {billing && !billing.exempt && !billing.subscription?.hasAccess && billing.trial?.status === "active" && (
+            <TrialCard trial={billing.trial} />
+          )}
           <UserMenu />
         </div>
       </aside>
@@ -196,6 +230,16 @@ export function ProjectLayout() {
               {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />}
               {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" />}
               {has("billing") && <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />}
+              {SUPPORT_URL && (
+                <a
+                  href={SUPPORT_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 rounded-md px-3 py-1.5 text-sm text-muted hover:text-emphasis focus-visible:outline-offset-[-2px]"
+                >
+                  Support
+                </a>
+              )}
             </nav>
             <UserMenu compact />
           </div>
