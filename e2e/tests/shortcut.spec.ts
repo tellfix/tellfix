@@ -24,7 +24,7 @@ test("a report becomes a Shortcut story, and its status syncs both ways", async 
 
   await test.step("connect Shortcut with an API token", async () => {
     await page.goto(`/projects/${projectId}/settings?tab=destinations`);
-    await card.getByRole("button", { name: "Configure" }).click();
+    await page.getByRole("button", { name: "Shortcut", exact: true }).click();
     await katherine.say("connects Shortcut with an API token");
     await card.getByLabel("API token").fill(FAKE_SHORTCUT_TOKEN);
     await card.getByRole("button", { name: "Connect" }).click();

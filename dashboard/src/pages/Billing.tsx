@@ -527,7 +527,7 @@ export function Billing() {
         : planPitchCopy();
 
   return (
-    <BillingShell email={email} showProjects={false}>
+    <BillingShell email={email} showProjects={state.hasAccess}>
       <main className="flex-1 px-6 py-16">
         <div className="mx-auto max-w-3xl">
           <div className="text-center">

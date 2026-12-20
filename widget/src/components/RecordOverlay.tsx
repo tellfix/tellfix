@@ -14,11 +14,14 @@ import {
   X,
 } from "./icons.tsx";
 import { boundsOf, colorName, DEFAULT_COLOR, nextColor, type Annotations, type Mark, type Tool } from "@tellfix/core";
+import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
+import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { fmtDuration } from "../lib/time.ts";
+import { DiscardStrip } from "./DiscardStrip.tsx";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 
@@ -108,10 +111,12 @@ export function RecordOverlay({
   const typedByKeyboard = useRef(false);
   const [micOn, setMicOn] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const discardBtnRef = useRef<HTMLButtonElement>(null);
   /** Marks left on the page. They persist now, so the user needs a way back.
    *  Mirrors the recording's own list rather than counting separately - core
    *  clears it too, and two tallies of the same thing drift. */
-  const [onPage, setOnPage] = useState(0);
+  const [onPage, setOnPage] = useState(() => annotations.count());
   /** The marks in view right now, in viewport coordinates, so each can carry
    *  its own remove button. Re-read on scroll: the marks ride the page. */
   const [inView, setInView] = useState<Mark[]>([]);
@@ -282,27 +287,36 @@ export function RecordOverlay({
 
   // Esc backs out of drawing rather than stopping the recording - stopping is a
   // deliberate act and shouldn't share a key with "put the pen down".
-  useEffect(() => {
-    if (!tool) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      if (typing) {
-        setTyping(null);
-        refocusSurface();
-      } else if (anchor) {
-        cancelDrawing();
-        setStatusMessage("Placement cancelled.");
-      } else {
-        setTool(null);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [anchor, cancelDrawing, refocusSurface, setStatusMessage, tool, typing]);
+  const handleToolEscape = useCallback(() => {
+    if (typing) {
+      setTyping(null);
+      refocusSurface();
+    } else if (anchor) {
+      cancelDrawing();
+      setStatusMessage("Placement cancelled.");
+    } else {
+      setTool(null);
+    }
+  }, [anchor, cancelDrawing, refocusSurface, setStatusMessage, typing]);
+
+  const shouldConfirmDiscard = elapsedSecs > 3 || onPage > 0 || !!typing?.value.trim();
+  const requestDiscard = () => {
+    if (!onCancel) return;
+    if (shouldConfirmDiscard) setConfirmDiscard(true);
+    else onCancel();
+  };
+  const keepRecording = useCallback(() => {
+    setConfirmDiscard(false);
+    discardBtnRef.current?.focus();
+  }, []);
+  const confirmDiscardRecording = () => {
+    setConfirmDiscard(false);
+    onCancel?.();
+  };
 
   return (
-    <>
+    <EnsureDismissLayerProvider>
+      <RecordToolDismissLayer active={tool !== null} onDismiss={handleToolEscape} />
       {tool && (
         <div
           ref={surfaceRef}
@@ -379,8 +393,8 @@ export function RecordOverlay({
         <div className="pointer-events-none fixed inset-0 z-[2147483647]">
           {inView.map((m) => {
             const b = boundsOf(m);
-            const left = Math.min(Math.max(b.x + b.width + 2, 4), window.innerWidth - 26);
-            const top = Math.min(Math.max(b.y - 24, 4), window.innerHeight - 26);
+            const left = Math.min(Math.max(b.x + b.width + 2, 4), window.innerWidth - 28);
+            const top = Math.min(Math.max(b.y - 24, 4), window.innerHeight - 28);
             return (
               <button
                 key={m.id}
@@ -389,7 +403,7 @@ export function RecordOverlay({
                 aria-label="Remove mark"
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => remove(m.id)}
-                className="pointer-events-auto absolute flex h-[22px] w-[22px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+                className="pointer-events-auto absolute flex h-[24px] w-[24px] items-center justify-center rounded-full border border-default bg-elevated text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
                 style={{ left, top }}
               >
                 <X className="h-3 w-3" />
@@ -407,24 +421,22 @@ export function RecordOverlay({
           rows, without the gaps between groups, rather than pushing the clock
           and Stop off the edges. Squared off, not a pill, since it holds words;
           no border, its shadow sets it off the page. */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex justify-center">
+      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(1.5rem+env(safe-area-inset-bottom,0px))] z-[2147483647] flex flex-col items-center gap-2">
+        {confirmDiscard && onCancel && (
+          <DiscardStrip
+            message="Discard recording?"
+            keepLabel="Keep"
+            discardLabel="Discard"
+            onKeep={keepRecording}
+            onDiscard={confirmDiscardRecording}
+            dismissPriority={35}
+            className="pointer-events-auto shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)]"
+          />
+        )}
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="pointer-events-auto flex items-center gap-1 rounded-2xl bg-elevated px-3 py-2 shadow-3xl max-[37rem]:max-w-[calc(100%-1rem)] max-[37rem]:flex-wrap max-[37rem]:justify-center"
         >
-          {onCancel && (
-            <button
-              type="button"
-              title="Cancel recording"
-              aria-label="Cancel recording"
-              onClick={onCancel}
-              className="flex h-8 items-center gap-1 rounded-md px-2 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
-            >
-              <X className="h-3.5 w-3.5" />
-              Cancel
-            </button>
-          )}
-
           {/* Capture status in one group: the dot, the clock and whether voice is
             going in all answer the same question - "what is being recorded right
             now?" - so they shouldn't be at opposite ends of the bar. Voice is a
@@ -531,6 +543,20 @@ export function RecordOverlay({
             </button>
           )}
 
+          {onCancel && (
+            <button
+              ref={discardBtnRef}
+              type="button"
+              title="Discard recording"
+              aria-label="Discard recording"
+              onClick={requestDiscard}
+              className="ml-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted focus-ring hover:bg-interactive-hover hover:text-emphasis"
+            >
+              <X className="h-3.5 w-3.5" />
+              Discard
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onStop}
@@ -540,8 +566,13 @@ export function RecordOverlay({
           </button>
         </div>
       </div>
-    </>
+    </EnsureDismissLayerProvider>
   );
+}
+
+function RecordToolDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: () => void }) {
+  useDismissLayer(active, onDismiss, 20);
+  return null;
 }
 
 function ToolButton({

@@ -236,13 +236,14 @@ export function App({
 
   const startMarkup = useCallback(() => {
     if (dispatch({ type: "mark" })) {
+      setConfirmingDiscard(false);
       setMarks([]);
       draft.captureScreenshot();
     }
   }, [draft, dispatch]);
 
   const editMarkup = useCallback(() => {
-    dispatch({ type: "mark" });
+    if (dispatch({ type: "mark" })) setConfirmingDiscard(false);
   }, [dispatch]);
 
   const cancelEditMarkup = useCallback(() => {
@@ -514,16 +515,22 @@ export function App({
   }, []);
 
   const confirmDiscard = useCallback(() => {
-    clearStoredDraft(draftScope);
+    // Comments and recorder failures before the form opens own no saved draft.
+    const current = flowRef.current;
+    if (!current.comment && formMounted(current)) clearStoredDraft(draftScope);
     reset();
   }, [draftScope, reset]);
 
   // The form stays mounted, hidden, through the steps that come back to it
-  // (the feature request's markup, sending, a failed send, discard confirm)
-  // and while it is put away, so what the user typed or said is still there.
+  // (the feature request's markup, sending, a failed send, or custom-slot
+  // discard confirm) and while it is put away, so what the user typed or said
+  // is still there. Built-in forms stay visible and render the discard strip
+  // inline inside the panel.
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
-  const formHidden = step.name !== formStep || parked || confirmingDiscard;
+  const inlineConfirm =
+    (step.name === "composing" && !components.Composer) || (step.name === "requesting" && !components.FeatureComposer);
+  const formHidden = step.name !== formStep || parked || (confirmingDiscard && !inlineConfirm);
 
   const { onBeforeCommit } = useModalDialog({
     hostEl,
@@ -549,7 +556,9 @@ export function App({
       ? dropScreenshot
       : step.name === "marking" && step.fromComposing
         ? cancelEditMarkup
-        : requestDismiss;
+        : step.name === "error" && step.retry
+          ? retry
+          : requestDismiss;
 
   const dialogLabel = dialogLabelFor(step.name, kind);
 
@@ -625,7 +634,7 @@ export function App({
         />
       )}
       {flow.comment && showForm && (
-        <FormHiddenContext.Provider value={formHidden}>
+        <FormHiddenContext value={formHidden}>
           <div hidden={formHidden}>
             <CommentOverlay
               // Afresh for each comment: picking again, its form empty.
@@ -641,10 +650,10 @@ export function App({
               defaultName={savedName}
             />
           </div>
-        </FormHiddenContext.Provider>
+        </FormHiddenContext>
       )}
       {kind === "bug" && !flow.comment && showForm && (
-        <FormHiddenContext.Provider value={formHidden}>
+        <FormHiddenContext value={formHidden}>
           <div hidden={formHidden}>
             <Composer
               screenshotUrl={report.screenshotUrl ?? undefined}
@@ -661,6 +670,9 @@ export function App({
               onDirtyChange={setFormDirty}
               draftScope={draftScope}
               active={!parked}
+              confirmDiscard={confirmingDiscard && step.name === "composing"}
+              onKeepEditing={cancelDiscard}
+              onConfirmDiscard={confirmDiscard}
               caption={caption}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
@@ -668,10 +680,10 @@ export function App({
               defaultName={savedName}
             />
           </div>
-        </FormHiddenContext.Provider>
+        </FormHiddenContext>
       )}
       {kind === "feature" && showForm && (
-        <FormHiddenContext.Provider value={formHidden}>
+        <FormHiddenContext value={formHidden}>
           <div hidden={formHidden}>
             <FeatureComposer
               screenshotUrl={report.screenshotUrl ?? undefined}
@@ -687,6 +699,9 @@ export function App({
               onDirtyChange={setFormDirty}
               draftScope={draftScope}
               active={!parked}
+              confirmDiscard={confirmingDiscard && step.name === "requesting"}
+              onKeepEditing={cancelDiscard}
+              onConfirmDiscard={confirmDiscard}
               caption={caption}
               emailMode={effectiveEmailMode}
               defaultEmail={savedEmail}
@@ -694,9 +709,9 @@ export function App({
               defaultName={savedName}
             />
           </div>
-        </FormHiddenContext.Provider>
+        </FormHiddenContext>
       )}
-      {confirmingDiscard && !parked && (
+      {confirmingDiscard && !parked && !inlineConfirm && (
         <DiscardConfirmPanel position={corner} onKeep={cancelDiscard} onDiscard={confirmDiscard} />
       )}
       {/* One slot for every result, so "Sending…" turning into "Thanks" is
@@ -719,7 +734,7 @@ export function App({
           kind="error"
           message={step.message}
           position={corner}
-          onClose={requestDismiss}
+          onClose={components.Result ? requestDismiss : confirmDiscard}
           onRetry={step.retry ? retry : undefined}
         />
       ) : null}

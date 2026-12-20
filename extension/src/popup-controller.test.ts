@@ -262,4 +262,110 @@ describe("popup controller", () => {
     });
     controller.dispose();
   });
+
+  it("keeps focus and DOM identity on Cancel across unchanged login polls", async () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const waiting: Status = {
+      ...baseStatus,
+      account: null,
+      hasPageWidget: false,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
+    };
+    let statusCalls = 0;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") {
+        statusCalls += 1;
+        return waiting;
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      pollIntervalMs: 30,
+    });
+
+    await controller.refresh();
+    const cancelBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!;
+    cancelBtn.focus();
+    expect(document.activeElement).toBe(cancelBtn);
+
+    await vi.waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(3));
+    expect([...root.querySelectorAll("button")].find((b) => b.textContent === "Cancel")).toBe(cancelBtn);
+    expect(document.activeElement).toBe(cancelBtn);
+
+    controller.dispose();
+    root.remove();
+  });
+
+  it("offers a status retry instead of stale busy controls after refreshing projects fails to reload", async () => {
+    const root = document.body.appendChild(document.createElement("main"));
+    let offline = false;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status" && offline) throw new Error("Offline");
+      return baseStatus;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(),
+      close: vi.fn(),
+    });
+    try {
+      await controller.refresh();
+      offline = true;
+      const refresh = [...root.querySelectorAll("button")].find((b) => b.textContent === "Refresh projects")!;
+      refresh.focus();
+      refresh.click();
+      await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toBe("Offline"));
+      expect(root.querySelector('[role="status"]')?.textContent).toBe("");
+      expect(root.textContent).not.toContain("ana@acme.test");
+      const retry = root.querySelector("button")!;
+      expect(retry.textContent).toBe("Try again");
+      expect(document.activeElement).toBe(retry);
+      offline = false;
+      retry.click();
+      await vi.waitFor(() => expect(root.textContent).toContain("Refresh projects"));
+      expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
+      expect(root.textContent).not.toContain("Projects updated");
+      expect(send.mock.calls.filter(([m]) => m.type === "refresh-projects")).toHaveLength(1);
+    } finally {
+      controller.dispose();
+      root.remove();
+    }
+  });
+
+  it("renders refresh failures in role=alert without removing the heading and recovers on retry", async () => {
+    const root = document.createElement("main");
+    let fail = true;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") {
+        if (fail) throw new Error("Background offline");
+        return baseStatus;
+      }
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    expect(root.querySelector("h1")?.textContent).toBe("Tellfix");
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("Background offline");
+
+    fail = false;
+    await controller.refresh();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe("");
+    expect(root.textContent).toContain("ana@acme.test");
+    controller.dispose();
+  });
 });

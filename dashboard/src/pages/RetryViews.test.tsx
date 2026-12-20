@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApiToken, FeatureDetail, McpConnectRequest, Project, TeamMember } from "@tellfix/shared";
+import type { ApiToken, FeatureDetail, Issue, McpConnectRequest, Project, TeamMember } from "@tellfix/shared";
 
 import { ProjectLayout } from "../components/ProjectLayout";
 import { api } from "../lib/api";
@@ -12,6 +12,7 @@ import { Connect } from "./Connect";
 import { FeaturePage } from "./Feature";
 import { Features } from "./Features";
 import { Home } from "./Home";
+import { LegacyIssue } from "./LegacyIssue";
 import { StandaloneTeam, Team } from "./Team";
 import { Tokens } from "./Tokens";
 import { clearBootCache } from "../lib/boot-cache";
@@ -84,7 +85,7 @@ function mount(node: React.ReactElement) {
   const root = createRoot(host);
   roots.push(root);
   act(() => {
-    root.render(<ModulesContext.Provider value={TEST_MODULES}>{node}</ModulesContext.Provider>);
+    root.render(<ModulesContext value={TEST_MODULES}>{node}</ModulesContext>);
   });
   return host;
 }
@@ -362,5 +363,36 @@ describe("inline LoadError and Try again across dashboard views", () => {
     expect(getMcpConnect).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(host.textContent).toContain("Connect Cursor to Tellfix?");
+  });
+
+  it("LegacyIssue retries getIssue on Try again and links back to projects", async () => {
+    const issue = { id: "iss_1", projectId: "p1" } as Issue;
+    const getIssue = vi
+      .spyOn(api, "getIssue")
+      .mockRejectedValueOnce(new Error("Issue lookup failed"))
+      .mockResolvedValueOnce(issue);
+
+    const host = mount(
+      <MemoryRouter initialEntries={["/issues/iss_1"]}>
+        <Routes>
+          <Route path="/issues/:id" element={<LegacyIssue />} />
+          <Route path="/projects/:projectId/issues/:issueId" element={<p>Resolved issue route</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await flush();
+
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Issue lookup failed");
+    const backLink = host.querySelector("a");
+    expect(backLink?.getAttribute("href")).toBe("/");
+    expect(backLink?.textContent).toBe("Back to projects");
+
+    await clickRetry(host);
+    await flush();
+
+    expect(getIssue).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Resolved issue route");
   });
 });

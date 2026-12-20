@@ -1115,6 +1115,10 @@ your own (the dashboard links `<VITE_LEGAL_URL>/terms` and `/privacy`), or to
 nothing (`VITE_LEGAL_URL=`) to hide the line. The Docker build hides it unless
 you set it.
 
+Set `VITE_SUPPORT_URL` to your help page to show support links in the dashboard.
+Docker hides them by default. For a build outside Docker, set `VITE_SUPPORT_URL=`
+to hide the links to Tellfix support.
+
 The dashboard sends no analytics unless it is built with `VITE_POSTHOG_KEY`
 (a PostHog project key; `VITE_POSTHOG_HOST` picks the region or your own
 PostHog, EU cloud by default). Tellfix's own key is not committed, so a copy

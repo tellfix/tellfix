@@ -347,7 +347,7 @@ describe("IssueDetailPane duplicate grouping", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={modules}>
+        <ModulesContext value={modules}>
           <TooltipProvider>
             <MemoryRouter initialEntries={[`/projects/${issue.projectId}/issues/${issue.id}`]}>
               <Routes>
@@ -360,7 +360,7 @@ describe("IssueDetailPane duplicate grouping", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await flush();
