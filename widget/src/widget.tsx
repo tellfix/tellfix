@@ -19,8 +19,22 @@ import { useTellfixWidget } from "./use-tellfix-widget.ts";
 // The screens and their stylesheet are most of the widget's weight, and most
 // page views never open it. A bundler host gets them as a split chunk loaded
 // only when the visitor opens the widget; the floating launcher renders from
-// this wrapper with minimal CSS until then.
-const WidgetUi = lazy(() => import("./widget-ui.tsx"));
+// this wrapper with minimal CSS until then, and preloads the chunk on hover or
+// keyboard focus to hide network delay on the first click.
+let uiPromise: Promise<typeof import("./widget-ui.tsx")> | null = null;
+function loadWidgetUi() {
+  if (!uiPromise) {
+    uiPromise = import("./widget-ui.tsx").catch((err) => {
+      uiPromise = null;
+      throw err;
+    });
+  }
+  return uiPromise;
+}
+function preloadWidgetUi() {
+  void loadWidgetUi().catch(() => {});
+}
+const WidgetUi = lazy(loadWidgetUi);
 
 export interface TellfixWidgetProps {
   /** `floating` renders our launcher button; `manual` waits for
@@ -181,13 +195,18 @@ export function TellfixWidget({
 
   if (!tellfix || !host || !access.show) return null;
 
-  const LauncherButton = components?.Launcher ?? Launcher;
-  const idleLauncher = launcher ? (
-    <>
-      <style>{launcherCss}</style>
-      <LauncherButton position={corner} onClick={open} onMove={movable ? moveLauncher : undefined} />
-    </>
-  ) : null;
+  const idleLauncher =
+    launcher && !ownLauncher ? (
+      <>
+        <style>{launcherCss}</style>
+        <Launcher
+          position={corner}
+          onClick={open}
+          onMove={movable ? moveLauncher : undefined}
+          onIntent={preloadWidgetUi}
+        />
+      </>
+    ) : null;
 
   if (!wanted) {
     if (!idleLauncher) return null;
