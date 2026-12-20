@@ -6,7 +6,7 @@ describe("earlyAccessReservedEmail", () => {
   const email = earlyAccessReservedEmail();
 
   it("renders a subject with html and text bodies", () => {
-    expect(email.subject).toBe("You're on the Tellfix launch list");
+    expect(email.subject).toBe("Tellfix product updates");
     expect(email.html).toContain("<html>");
     expect(email.text.trim().length).toBeGreaterThan(0);
   });
@@ -18,10 +18,11 @@ describe("earlyAccessReservedEmail", () => {
     expect(email.html).not.toContain("The Tellfix team");
   });
 
-  it("names only the shipped integrations", () => {
+  it("confirms product updates for a service already in use", () => {
     for (const body of [email.text, email.html]) {
-      expect(body).toContain("GitHub Issues or Azure DevOps");
-      expect(body).not.toMatch(/Linear|Slack|Jira/);
+      expect(body).toContain("Tellfix product updates");
+      expect(body).toContain("email you when we ship something new");
+      expect(body).not.toMatch(/launch|early access/i);
     }
   });
 
