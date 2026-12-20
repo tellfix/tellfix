@@ -60,8 +60,8 @@ type SetSide = (status: IssueStatus) => Promise<SetResult>;
 
 /** What a tool gives the sync. */
 export interface StatusSync {
-  /** A tool that syncs has to be listed in `StatusSyncProvider`, which the
-   *  dashboard's plan copy reads. */
+  /** A tool that syncs has to be listed in `StatusSyncProvider`, which
+   *  `@tellfix/pricing` reads for plan copy. */
   provider: StatusSyncProvider;
   /** Whether this deployment can reach the tool at all. */
   available(deps: Deps): boolean;

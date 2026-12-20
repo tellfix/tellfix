@@ -23,7 +23,7 @@ export type IntegrationProvider =
 /** The trackers with two-way status sync: a report and the item it was sent
  *  as move between done and not done together. The backend's syncs
  *  (backend/src/integrations/syncs.ts) can only be for these, and the
- *  dashboard's plan copy says which tools sync from this list. */
+ *  plan catalogue (@tellfix/pricing) says which tools sync from this list. */
 export type StatusSyncProvider = Extract<
   IntegrationProvider,
   | "github"
