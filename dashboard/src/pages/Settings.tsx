@@ -21,6 +21,7 @@ import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { useModules } from "../lib/modules";
 import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
+import { DestinationDataProvider } from "../lib/use-destination-data";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
 import { cn } from "../lib/utils";
 
@@ -431,12 +432,14 @@ export function Settings() {
                 : "Where every new report is filed, as soon as it arrives. Team admins change settings."
             }
           >
-            <DestinationsList
-              key={`destinations:${project.id}`}
-              project={project}
-              admin={admin}
-              initialExpanded={oauthFromUrl}
-            />
+            <DestinationDataProvider key={`destinations:${project.id}`} teamId={project.team.id} projectId={project.id}>
+              <DestinationsList
+                key={`destinations:${project.id}`}
+                project={project}
+                admin={admin}
+                initialExpanded={oauthFromUrl}
+              />
+            </DestinationDataProvider>
           </SettingsSection>
         </div>
       )}

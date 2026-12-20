@@ -98,15 +98,13 @@ function ChatDestination({
   const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   const copy = COPY[provider];
 
+  const destination = data?.destinations.find((d): d is ChatDestinationRecord => d.provider === provider) ?? null;
   const loaded: Loaded | null = data
-    ? (() => {
-        const destination = data.destinations.find((d): d is ChatDestinationRecord => d.provider === provider) ?? null;
-        return {
-          available: data.state[provider]?.available ?? false,
-          destination,
-          connection: data.state.connections.find((c) => c.id === destination?.connectionId) ?? null,
-        };
-      })()
+    ? {
+        available: data.state[provider]?.available ?? false,
+        destination,
+        connection: data.state.connections.find((c) => c.id === destination?.connectionId) ?? null,
+      }
     : null;
 
   return (

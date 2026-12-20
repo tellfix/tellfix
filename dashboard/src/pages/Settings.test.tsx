@@ -930,4 +930,29 @@ describe("Settings page", () => {
     expect(host.querySelector('input[aria-label="OpenAI API key"]')).toBeNull();
     expect(host.querySelector('input[aria-label="Sentry organization"]')).toBeNull();
   });
+
+  it("shares destination fetches between Settings DestinationsList and expanded cards without extra mount requests", async () => {
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState());
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    // OAuth callback mounts DestinationsList with GitHub immediately expanded:
+    // both DestinationsList and GithubDestination must share the single request pair.
+    const { host } = mountSettings({ initialEntry: "/projects/p1/settings?github=connected" });
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("GitHub connected. Pick a repository below.");
+
+    // Opening Teams from the Add destination picker reuses the shared provider with zero extra fetches.
+    const teamsPick = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Microsoft Teams");
+    await act(async () => {
+      teamsPick?.click();
+    });
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Add Microsoft Teams");
+  });
 });
