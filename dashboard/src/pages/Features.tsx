@@ -17,15 +17,17 @@ import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
+import { usePageTitle } from "../lib/page-title";
 import { cleanIdentity } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
 import { timeAgo } from "../lib/utils";
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
+  return <h2 className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</h2>;
 }
 
 /** How many asked, as the number a voting board would show. */
@@ -111,6 +113,7 @@ function WaitingRow({
 
 export function Features() {
   const { project } = useProject();
+  usePageTitle(project ? `Features · ${project.name}` : null);
   // Features belong to one project; there is no all-projects board.
   if (!project) return <Navigate to="/projects/all" replace />;
   return <FeaturesBoard key={project.id} projectId={project.id} />;
@@ -250,11 +253,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
 
-        {error && (
-          <p role="alert" className="mt-4 text-sm text-error">
-            {error}
-          </p>
-        )}
+        {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
         {!data && !loadError && <Loading className="mt-6 block" />}
 

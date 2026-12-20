@@ -3,6 +3,7 @@ import { Globe, Plus, X } from "lucide-react";
 
 import { FormField } from "./ui/form-field";
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { LOCALHOST_ORIGIN, normalizeOrigin } from "../lib/utils";
 import { Button } from "./ui/button";
 
@@ -151,11 +152,7 @@ export function DomainsEditor({
           </>
         )}
       </FormField>
-      {error && (
-        <p role="alert" className="mt-2.5 text-xs text-error">
-          {error}
-        </p>
-      )}
+      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

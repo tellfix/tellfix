@@ -23,12 +23,13 @@ import {
   pageLabel,
 } from "../lib/issue";
 import { useAppEvents } from "../lib/use-app-events";
+import { usePageTitle } from "../lib/page-title";
 
 function Figure({ label, aside, children }: { label: string; aside?: string; children: React.ReactNode }) {
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow>{label}</Eyebrow>
+        <Eyebrow as="h2">{label}</Eyebrow>
         {aside && <span className="text-xs text-muted">{aside}</span>}
       </div>
       {children}
@@ -101,6 +102,8 @@ export function SharedReport() {
   const issue = current?.issue ?? null;
   const unavailable = !token || (current?.unavailable ?? false);
 
+  usePageTitle(issue ? issueTitle(issue) : unavailable ? "Report unavailable" : null);
+
   const appEvents = useAppEvents(issue?.events, "omit");
 
   useEffect(() => {
@@ -121,7 +124,7 @@ export function SharedReport() {
 
   if (unavailable) {
     return (
-      <main className="min-h-screen bg-background px-4 py-12 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-12 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-lg rounded-xl bg-elevated p-6">
           <GuestBrand />
@@ -136,7 +139,7 @@ export function SharedReport() {
 
   if (!issue) {
     return (
-      <main className="min-h-screen bg-background px-4 py-6 sm:px-6">
+      <main id="main-content" tabIndex={-1} className="min-h-screen bg-background px-4 py-6 sm:px-6 focus-ring-none">
         <GuestHead />
         <div className="mx-auto max-w-6xl">
           <GuestBrand />
@@ -170,7 +173,7 @@ export function SharedReport() {
   );
 
   return (
-    <main className="min-h-screen bg-background">
+    <main id="main-content" tabIndex={-1} className="min-h-screen bg-background focus-ring-none">
       <GuestHead />
       <article className="mx-auto w-full max-w-6xl">
         <header className="px-4 pt-6 sm:px-6">
@@ -258,7 +261,7 @@ export function SharedReport() {
             {transcript && (
               <div className="mb-6">
                 <div className="flex items-center justify-between px-1 pb-2">
-                  <Eyebrow>{transcript.label}</Eyebrow>
+                  <Eyebrow as="h2">{transcript.label}</Eyebrow>
                   {transcript.text && <CopyButton text={transcript.text} />}
                 </div>
                 {transcript.text ? (
@@ -275,7 +278,9 @@ export function SharedReport() {
 
             <IssueSentry issue={issue} />
 
-            <Eyebrow className="block px-1 pb-1">Environment</Eyebrow>
+            <Eyebrow as="h2" className="block px-1 pb-1">
+              Environment
+            </Eyebrow>
             <dl>
               {issue.imported && (
                 <Meta

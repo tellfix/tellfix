@@ -6,6 +6,7 @@ import type { Project } from "@tellfix/shared";
 import { FormField } from "./ui/form-field";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { groupByTeam, newProjectTeam } from "../lib/team";
 import { cn, normalizeOrigin } from "../lib/utils";
 
@@ -289,11 +290,7 @@ export function ProjectSwitcher({
                     </div>
                   )}
                 </FormField>
-                {error && (
-                  <p role="alert" className="mt-2.5 px-0.5 text-xs text-error">
-                    {error}
-                  </p>
-                )}
+                {error && <StatusBanner className="mt-2.5 px-0.5 text-xs">{error}</StatusBanner>}
               </form>
             ) : (
               <button

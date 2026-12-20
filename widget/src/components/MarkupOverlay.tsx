@@ -22,6 +22,7 @@ import { describeMark } from "../lib/mark-label.ts";
 import { useStatus } from "../lib/use-status.ts";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { KeyboardReticle } from "./KeyboardReticle.tsx";
+import { useLiveAnnouncer } from "../lib/live-announcer-context.ts";
 import { MarkShape, MarkTextInput } from "./MarkShape.tsx";
 import { MarkupToolbar } from "./MarkupToolbar.tsx";
 
@@ -107,6 +108,7 @@ export function MarkupOverlay({
   const [selected, setSelected] = useState<string | null>(null);
   const [focusedMarkId, setFocusedMarkId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useStatus();
+  const { announce, hasProvider } = useLiveAnnouncer();
   const [typing, setTyping] = useState<{ x: number; y: number; value: string } | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -300,6 +302,16 @@ export function MarkupOverlay({
   useEffect(() => {
     if (captureFailed && anchor) cancelDrawing();
   }, [anchor, captureFailed, cancelDrawing]);
+
+  useEffect(
+    () => (capturePending ? announce("Freezing the page...", "polite") : undefined),
+    [capturePending, announce],
+  );
+
+  useEffect(
+    () => (captureFailed ? announce("Couldn't grab the screenshot", "assertive") : undefined),
+    [captureFailed, announce],
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -656,7 +668,8 @@ export function MarkupOverlay({
             <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
           ) : captureFailed ? (
             <div
-              role="alert"
+              role={hasProvider ? undefined : "alert"}
+              aria-live={hasProvider ? undefined : "assertive"}
               onPointerDown={(e) => e.stopPropagation()}
               className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
             >

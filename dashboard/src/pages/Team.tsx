@@ -11,11 +11,13 @@ import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
+import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
 import { forgetProjects } from "../lib/boot-cache";
 import { assignableRoles, canAdmin, inviteExpired, mayManage, ROLE_HINTS, ROLE_LABELS } from "../lib/team";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { timeAgo, userInitial } from "../lib/utils";
 
 const selectClass =
@@ -156,12 +158,14 @@ function InviteForm({ teamId, onInvited }: { teamId: string; onInvited: (created
       </form>
       {sent &&
         (sent.emailed ? (
-          <p className="mt-3 text-sm text-default">Invite emailed to {sent.invite.email}.</p>
+          <StatusBanner variant="status" className="mt-3 text-sm">
+            Invite emailed to {sent.invite.email}.
+          </StatusBanner>
         ) : (
           <div className="mt-3 space-y-2">
-            <p className="text-sm text-default">
+            <StatusBanner variant="status" className="text-sm">
               This deployment doesn't send email. Send {sent.invite.email} this link. Only that address can use it.
-            </p>
+            </StatusBanner>
             <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
               <code className="truncate text-xs text-default">{sent.invite.url}</code>
               <CopyButton text={sent.invite.url} label="Copy link" />
@@ -375,6 +379,7 @@ function TeamSettings({ team, onRenamed }: { team: ProjectTeam; onRenamed: (name
 /** `/projects/:projectId/team` - the Team of the project being viewed. */
 export function Team() {
   const { project, setTeamName } = useProject();
+  usePageTitle(project ? `Team · ${project.team.name}` : null);
   // The all view spans Teams, so has no one Team to show.
   if (!project) return <Navigate to="/projects/all" replace />;
   return (
@@ -387,6 +392,7 @@ export function Team() {
 export function StandaloneTeam() {
   const { teamId } = useParams<{ teamId: string }>();
   const [team, setTeam] = useState<ProjectTeam | null>();
+  usePageTitle(team ? `Team · ${team.name}` : null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 

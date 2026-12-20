@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { logout } from "../lib/logout";
+import { SkipLink } from "./SkipLink";
 import { Wordmark } from "./Wordmark";
 
 export function BillingShell({
@@ -15,6 +16,7 @@ export function BillingShell({
 }) {
   return (
     <div className="flex min-h-dvh flex-col bg-background">
+      <SkipLink />
       <header>
         <nav
           aria-label="Account"

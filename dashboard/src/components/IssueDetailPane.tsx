@@ -54,6 +54,7 @@ import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
@@ -73,6 +74,7 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
@@ -85,7 +87,7 @@ function Figure({ label, aside, children }: { label: string; aside?: string; chi
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow>{label}</Eyebrow>
+        <Eyebrow as="h2">{label}</Eyebrow>
         {aside && <span className="text-xs text-muted">{aside}</span>}
       </div>
       {children}
@@ -183,7 +185,11 @@ function TriageBar({
           <RotateCcw /> Reopen
         </Button>
       )}
-      {error && <span className="text-xs text-error">{error}</span>}
+      {error && (
+        <StatusBanner as="span" className="text-xs">
+          {error}
+        </StatusBanner>
+      )}
     </div>
   );
 }
@@ -288,7 +294,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, []);
 
   const { has } = useModules();
-  const { projects } = useProject();
+  const { project, projects } = useProject();
+  usePageTitle(issue ? (project ? `${issueTitle(issue)} · ${project.name}` : issueTitle(issue)) : null);
   const triageOn = has("triage");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
@@ -902,9 +909,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h2 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
           {issueTitle(issue)}
-        </h2>
+        </h1>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           {issue.kind === "feature" && (
             <span className="flex items-center gap-1 text-emphasis">
@@ -1140,7 +1147,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           {transcript && (
             <div className="mb-6">
               <div className="flex items-center justify-between px-1 pb-2">
-                <Eyebrow>{transcript.label}</Eyebrow>
+                <Eyebrow as="h2">{transcript.label}</Eyebrow>
                 {transcript.text && <CopyButton text={transcript.text} />}
               </div>
               {transcript.text ? (
@@ -1157,7 +1164,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <IssueSentry issue={issue} />
 
-          <Eyebrow className="block px-1 pb-1">Environment</Eyebrow>
+          <Eyebrow as="h2" className="block px-1 pb-1">
+            Environment
+          </Eyebrow>
           {issue.imported && (
             <Meta
               label="Imported from"
