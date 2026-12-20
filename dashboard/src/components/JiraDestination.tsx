@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import type {
   DestinationInputs,
-  IntegrationConnection,
   JiraIssueConfig,
   JiraIssueType,
   JiraIssueTypeInfo,
@@ -10,34 +9,31 @@ import type {
   ProjectDestination,
 } from "@tellfix/shared";
 
-import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { api } from "../lib/api";
 import {
   defaultJiraBugType,
   defaultJiraFeatureType,
-  disconnectConfirmationText,
   JIRA_INSTALL_NOTICE,
   jiraFieldValues,
   jiraInstallResult,
   jiraLabelsHaveSpaces,
   missingJiraFields,
   parseJiraLabels,
-  pickConnectionId,
   stopSendingConfirmationText,
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
+import { usePick } from "../lib/use-pick";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
   InlineConfirm,
-  OAuthConnectionHeader,
   SendTest,
   SendToggle,
   StopSending,
   TestReportLink,
 } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { JiraMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
@@ -50,37 +46,6 @@ type JiraDestinationRecord = Extract<ProjectDestination, { provider: "jira" }>;
 
 /** The project's default priority: no priority is sent. */
 const DEFAULT_PRIORITY = "";
-
-/**
- * The value `load` resolves to, fetched again whenever `load` changes (so wrap
- * it in useCallback or useMemo); null while loading or when `load` is null.
- */
-function useLoaded<T>(load: (() => Promise<T>) | null): { data: T | null; error: string | null; rejected: boolean } {
-  const [result, setResult] = useState<{
-    load: () => Promise<T>;
-    data: T | null;
-    error: string | null;
-    rejected: boolean;
-  } | null>(null);
-  useEffect(() => {
-    if (!load) return;
-    let cancelled = false;
-    load().then(
-      (data) => {
-        if (!cancelled) setResult({ load, data, error: null, rejected: false });
-      },
-      (e: Error) => {
-        if (cancelled || isAuthRedirect(e)) return;
-        const rejected = e instanceof ApiError && e.body.code === "needs_reauth";
-        setResult({ load, data: null, error: e.message, rejected });
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [load]);
-  return result && result.load === load ? result : { data: null, error: null, rejected: false };
-}
 
 /** Settings → Destinations → Jira: approve our app on an Atlassian site, then
  *  pick the project and issue types reports are filed as. */
@@ -95,166 +60,64 @@ export function JiraDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "jira",
-    projectId,
-    teamId,
-    result: jiraInstallResult,
-    start: api.startJiraInstall,
-  });
-  const said = notice && JIRA_INSTALL_NOTICE[notice];
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.jira?.available ? (
-        <p className="text-sm text-muted">Jira isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <JiraMark className="size-4 shrink-0" /> Jira: file every report as an issue.
+    <OAuthDestinationCard
+      provider="jira"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={jiraInstallResult}
+      start={api.startJiraInstall}
+      resolveNotice={(notice) => JIRA_INSTALL_NOTICE[notice]}
+      isAvailable={(state) => Boolean(state.jira?.available)}
+      unavailableText="Jira isn't set up on this deployment."
+      emptyIcon={<JiraMark className="size-4 shrink-0" />}
+      emptyText="Jira: file every report as an issue."
+      buttonIcon={<JiraMark className="size-4" />}
+      connectLabel="Connect Jira"
+      headerIcon={<JiraMark className="size-4 shrink-0" />}
+      selectLabel="Jira site"
+      addLabel="Add site"
+      showStatusBadge
+      renderReauth={({ connection, busy, connecting, onConnect }) => (
+        <div className="space-y-3">
+          <p className="text-sm text-error">
+            Jira no longer accepts Tellfix on {connection.label}: access was revoked, or it went unused for 90 days.
+            Reports aren't being filed. Connect Jira again; the settings you picked stay as they are.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <JiraMark className="size-4" /> {connecting ? "Connecting…" : "Connect Jira"}
-          </Button>
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
+              <JiraMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Jira"}
+            </Button>
+          </div>
         </div>
-      ) : (
-        <SiteForm
-          key={loaded.destination?.id ?? "new"}
+      )}
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        setPending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        onChanged,
+      }) => (
+        <IssueSettings
+          key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
+          connectionId={connectionId}
+          destination={destination}
+          pending={pending}
+          setPending={setPending}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
+          onChanged={onChanged}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function SiteForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: JiraDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const connection = connections.find((c) => c.id === connectionId);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const rejected = connection?.status === "needs_reauth";
-  const saved = destination?.connectionId === connectionId ? destination : null;
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        icon={<JiraMark className="size-4 shrink-0" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="Jira site"
-        status={
-          <DestinationStatusBadge
-            errorLabel={rejected ? "Needs reconnecting" : null}
-            active={Boolean(saved)}
-            enabled={saved?.enabled}
-          />
-        }
-        addLabel="Add site"
-        showAdd={!rejected}
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "jira",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() =>
-            void run("disconnect", async () => {
-              await api.deleteConnection(connectionId);
-              setConfirmAction(null);
-              onChanged();
-            })
-          }
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected ? (
-          <div className="space-y-3">
-            <p className="text-sm text-error">
-              Jira no longer accepts Tellfix on {connection.label}: access was revoked, or it went unused for 90 days.
-              Reports aren't being filed. Connect Jira again; the settings you picked stay as they are.
-            </p>
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-                <JiraMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Jira"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <IssueSettings
-            key={connectionId}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connectionId={connectionId}
-            destination={saved}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={onChanged}
-          />
-        )}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    />
   );
 }
 
@@ -314,26 +177,23 @@ function IssueSettings({
   const draftKey = JSON.stringify([project, bug, feature, syncStatus]);
 
   // Each picker loads from the one before: project, then its types, then each type's fields.
-  const jiraProject = project?.id;
-  const projects = useLoaded(useCallback(() => api.jiraProjects(conn), [conn]));
-  const types = useLoaded(
-    useMemo(() => (jiraProject ? () => api.jiraIssueTypes(conn, jiraProject) : null), [conn, jiraProject]),
+  const jiraProject = project?.id ?? "";
+  const projects = usePick(useCallback(() => api.jiraProjects(conn), [conn]));
+  const types = usePick(
+    useCallback(() => api.jiraIssueTypes(conn, jiraProject), [conn, jiraProject]),
+    !!jiraProject,
   );
   const bugType = bug.type ?? (types.data ? defaultJiraBugType(types.data) : undefined);
   const featureType = feature.type ?? (types.data ? defaultJiraFeatureType(types.data) : undefined);
-  const bugTypeId = bugType?.id;
-  const featureTypeId = featureType?.id;
-  const bugInfo = useLoaded(
-    useMemo(
-      () => (jiraProject && bugTypeId ? () => api.jiraIssueType(conn, jiraProject, bugTypeId) : null),
-      [conn, jiraProject, bugTypeId],
-    ),
+  const bugTypeId = bugType?.id ?? "";
+  const featureTypeId = featureType?.id ?? "";
+  const bugInfo = usePick(
+    useCallback(() => api.jiraIssueType(conn, jiraProject, bugTypeId), [conn, jiraProject, bugTypeId]),
+    !!(jiraProject && bugTypeId),
   );
-  const featureInfo = useLoaded(
-    useMemo(
-      () => (jiraProject && featureTypeId ? () => api.jiraIssueType(conn, jiraProject, featureTypeId) : null),
-      [conn, jiraProject, featureTypeId],
-    ),
+  const featureInfo = usePick(
+    useCallback(() => api.jiraIssueType(conn, jiraProject, featureTypeId), [conn, jiraProject, featureTypeId]),
+    !!(jiraProject && featureTypeId),
   );
 
   // Jira turned the token down while loading: the card has more to say about that.

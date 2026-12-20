@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { IconButton } from "./Buttons.tsx";
 import { X } from "./icons.tsx";
 
 export interface PanelHeaderProps {
@@ -24,15 +25,14 @@ export function PanelHeader({
       <h2 id={titleId} className="text-sm font-bold text-emphasis">
         {title}
       </h2>
-      <button
-        type="button"
+      <IconButton
         onClick={onClose}
         aria-label={closeLabel}
         autoFocus={closeAutoFocus}
-        className="rounded-md text-muted focus-ring hover:text-emphasis"
+        className="-mr-1 text-muted hover:text-emphasis"
       >
         <X className="h-4 w-4" />
-      </button>
+      </IconButton>
     </div>
   );
 }

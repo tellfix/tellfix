@@ -50,6 +50,12 @@ export function fromEnv(): AppDeps {
         apiKey: env.DODO_API_KEY,
         environment: env.DODO_ENVIRONMENT,
         products: {
+          "starter:monthly": env.DODO_PRODUCT_STARTER_MONTHLY,
+          "starter:annual": env.DODO_PRODUCT_STARTER_ANNUAL,
+          "team:monthly": env.DODO_PRODUCT_TEAM_MONTHLY,
+          "team:annual": env.DODO_PRODUCT_TEAM_ANNUAL,
+          "agency:monthly": env.DODO_PRODUCT_AGENCY_MONTHLY,
+          "agency:annual": env.DODO_PRODUCT_AGENCY_ANNUAL,
           "pro:monthly": env.DODO_PRODUCT_PRO_MONTHLY,
           "pro:annual": env.DODO_PRODUCT_PRO_ANNUAL,
           "business:monthly": env.DODO_PRODUCT_BUSINESS_MONTHLY,

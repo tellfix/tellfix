@@ -125,7 +125,7 @@ const OUTLET: ProjectOutletContext = {
 
 function paneTree(issueId: string) {
   return (
-    <ModulesContext.Provider value={TEST_MODULES}>
+    <ModulesContext value={TEST_MODULES}>
       <TooltipProvider>
         <MemoryRouter initialEntries={[`/projects/p1/issues/${issueId}`]}>
           <Routes>
@@ -138,7 +138,7 @@ function paneTree(issueId: string) {
           </Routes>
         </MemoryRouter>
       </TooltipProvider>
-    </ModulesContext.Provider>
+    </ModulesContext>
   );
 }
 
