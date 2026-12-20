@@ -1811,19 +1811,13 @@ export function Reports() {
             <div className="ml-auto flex flex-wrap items-center gap-1">
               {/* presence keyed to everything fetched (stable while ticking
                   projects and switching tabs); the count is what this tab holds */}
-              {visibleFilters.map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  onClick={() => setFilter(f.key)}
-                  className={cn(
-                    "rounded-md px-3 py-1 text-xs",
-                    filter === f.key ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
-                  )}
-                >
-                  {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
-                </button>
-              ))}
+              <FilterToggleGroup aria-label="Filter reports" value={filter} onValueChange={setFilter}>
+                {visibleFilters.map((f) => (
+                  <FilterToggleItem key={f.key} value={f.key}>
+                    {f.label} <span className="tabular-nums">{filterCounts[f.key]}</span>
+                  </FilterToggleItem>
+                ))}
+              </FilterToggleGroup>
               {hasActiveFilters && (
                 <button
                   type="button"

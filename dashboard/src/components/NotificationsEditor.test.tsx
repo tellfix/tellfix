@@ -190,6 +190,24 @@ describe("NotificationsEditor", () => {
     await act(async () => saveReplyTo.click());
     expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: null });
   });
+
+  it("supports roving tabIndex and Arrow-key selection in the widget reporter email radiogroup", async () => {
+    const project = makeProject({ emailCapture: "optional" });
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    const group = host.querySelector('[role="radiogroup"][aria-label="Widget reporter email"]');
+    expect(group).not.toBeNull();
+    const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios.map((r) => r.tabIndex)).toEqual([-1, 0, -1]);
+
+    act(() => radios[1]?.focus());
+    await act(async () => {
+      radios[1]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(radios[2]);
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { emailCapture: "required" });
+  });
 });
 
 describe("ReporterCard email delivery status", () => {

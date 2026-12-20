@@ -198,4 +198,28 @@ describe("InstallSnippet", () => {
     expect(document.activeElement).toBe(htmlTab);
     expect(htmlTab.getAttribute("aria-selected")).toBe("true");
   });
+
+  it("uses roving tabIndex and Arrow-key navigation for the CMS provider radiogroup", () => {
+    const host = mount({ projectId: "p-1" });
+    const cmsTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+      (b) => b.textContent === "CMS & Tag Managers",
+    );
+    selectTab(cmsTab);
+
+    const group = host.querySelector('[role="radiogroup"][aria-label="Choose a CMS or tag manager"]');
+    expect(group).not.toBeNull();
+    const radios = [...(group?.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])];
+    expect(radios.length).toBeGreaterThan(1);
+    expect(radios[0]?.tabIndex).toBe(0);
+    expect(radios.slice(1).every((r) => r.tabIndex === -1)).toBe(true);
+
+    act(() => radios[0]?.focus());
+    act(() => {
+      radios[0]?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(radios[1]);
+    expect(radios[1]?.getAttribute("aria-checked")).toBe("true");
+    expect(radios[1]?.tabIndex).toBe(0);
+    expect(radios[0]?.tabIndex).toBe(-1);
+  });
 });

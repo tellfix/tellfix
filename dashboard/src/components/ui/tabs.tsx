@@ -28,7 +28,7 @@ function TabsList({ className, ...props }: ComponentProps<typeof TabsPrimitive.L
   );
 }
 
-function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
+function TabsTrigger({ className, onClick, ...props }: ComponentProps<typeof TabsPrimitive.Trigger>) {
   return (
     <TabsPrimitive.Trigger
       data-slot="tabs-trigger"
@@ -38,6 +38,12 @@ function TabsTrigger({ className, ...props }: ComponentProps<typeof TabsPrimitiv
         "disabled:pointer-events-none disabled:opacity-50",
         className,
       )}
+      onClick={(e) => {
+        onClick?.(e);
+        if (!e.defaultPrevented && e.currentTarget.getAttribute("data-state") !== "active") {
+          e.currentTarget.dispatchEvent(new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true }));
+        }
+      }}
       {...props}
     />
   );

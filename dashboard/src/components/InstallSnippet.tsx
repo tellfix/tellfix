@@ -17,8 +17,8 @@ import {
   type WidgetThemeOption,
   type WidgetTriggerMode,
 } from "../lib/snippet";
-import { cn } from "../lib/utils";
 import { CopyButton } from "./CopyButton";
+import { RadioGroup, RadioGroupItem } from "./ui/radio-group";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs";
 import { Select } from "./ui/select";
 
@@ -79,28 +79,22 @@ export function InstallSnippet({ projectKey, projectId, allowedOrigins, manageDo
   const panel = (
     <div className="space-y-3">
       {tab.platform === "cms" && providers.length > 1 && activeCms && (
-        <div role="radiogroup" aria-label="Choose a CMS or tag manager" className="flex flex-wrap gap-1.5">
-          {providers.map((provider) => {
-            const active = provider.id === activeCms.id;
-            return (
-              <button
-                key={provider.id}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => setCmsProvider(provider.id)}
-                className={cn(
-                  "h-7 rounded-md px-2.5 text-xs focus-ring",
-                  active
-                    ? "bg-elevated font-bold text-emphasis"
-                    : "text-muted hover:bg-interactive-hover hover:text-default",
-                )}
-              >
-                {provider.label}
-              </button>
-            );
-          })}
-        </div>
+        <RadioGroup
+          aria-label="Choose a CMS or tag manager"
+          value={activeCms.id}
+          onValueChange={setCmsProvider}
+          className="flex flex-wrap gap-1.5"
+        >
+          {providers.map((provider) => (
+            <RadioGroupItem
+              key={provider.id}
+              value={provider.id}
+              className="h-7 rounded-md px-2.5 text-xs text-muted hover:bg-interactive-hover hover:text-default data-[state=checked]:bg-elevated data-[state=checked]:font-bold data-[state=checked]:text-emphasis data-[state=checked]:hover:bg-elevated data-[state=checked]:hover:text-emphasis"
+            >
+              {provider.label}
+            </RadioGroupItem>
+          ))}
+        </RadioGroup>
       )}
 
       <CodePane file={file} code={code}>

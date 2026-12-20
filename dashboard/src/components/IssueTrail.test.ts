@@ -249,4 +249,72 @@ describe("IssueTrail", () => {
   it("shows nothing for a report with no errors and no trail", () => {
     expect(render({}).textContent).toBe("");
   });
+
+  it("links both Trail filters and Request details tablists to tabpanels with roving tabIndex and Arrow-key navigation", async () => {
+    const host = render({
+      console: [{ at: T0 + 1_000, level: "error", text: "Boom" }],
+      requests: [
+        {
+          at: T0 + 2_000,
+          method: "POST",
+          url: "https://shop.test/api/pay",
+          status: 500,
+          requestHeaders: { "content-type": "application/json" },
+          requestBody: '{"ok":true}',
+          responseBody: '{"err":true}',
+        },
+      ],
+    });
+
+    const filterTablist = host.querySelector<HTMLElement>('[role="tablist"][aria-label="Trail filters"]');
+    expect(filterTablist).not.toBeNull();
+    const filterTabs = [...(filterTablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
+    expect(filterTabs).toHaveLength(3);
+    const [allTab, errorsTab] = filterTabs;
+    const activeFilterPanel = host.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(allTab?.getAttribute("aria-controls")).toBe(activeFilterPanel?.id);
+
+    await act(async () => {
+      allTab?.focus();
+      await Promise.resolve();
+    });
+    expect(allTab?.tabIndex).toBe(0);
+    expect(errorsTab?.tabIndex).toBe(-1);
+
+    await act(async () => {
+      allTab?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(errorsTab);
+    expect(errorsTab?.getAttribute("aria-selected")).toBe("true");
+
+    // Return to All and expand the request row to test Request details tablist
+    act(() => allTab?.click());
+    act(() => host.querySelector<HTMLButtonElement>("li[title] > button")?.click());
+
+    const detailsTablist = host.querySelector<HTMLElement>('[role="tablist"][aria-label="Request details"]');
+    expect(detailsTablist).not.toBeNull();
+    const detailsTabs = [...(detailsTablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [])];
+    expect(detailsTabs.map((t) => t.textContent)).toEqual(["Headers", "Request", "Response"]);
+    const [headersTab, , responseTab] = detailsTabs;
+    expect(responseTab?.getAttribute("aria-selected")).toBe("true");
+
+    await act(async () => {
+      responseTab?.focus();
+      await Promise.resolve();
+    });
+    expect(responseTab?.tabIndex).toBe(0);
+    expect(headersTab?.tabIndex).toBe(-1);
+
+    await act(async () => {
+      responseTab?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.activeElement).toBe(headersTab);
+    expect(headersTab?.getAttribute("aria-selected")).toBe("true");
+    const activeDetailsPanel = detailsTablist
+      ?.closest('[data-slot="tabs"]')
+      ?.querySelector<HTMLElement>('[role="tabpanel"][data-state="active"]');
+    expect(headersTab?.getAttribute("aria-controls")).toBe(activeDetailsPanel?.id);
+  });
 });
