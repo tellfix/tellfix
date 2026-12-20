@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Report, Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
+import { saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
@@ -141,6 +142,46 @@ async function startCommenting() {
 }
 
 describe("comment mode", () => {
+  it("drops guest contact on sign-in without losing the picked element or comment", async () => {
+    const scope = "pk_comment_contact";
+    function show(identity?: { id: string }) {
+      act(() => {
+        root.render(
+          <TellfixProvider
+            transport={transport}
+            identity={identity}
+            loader={{ recorder: offline, rasteriser: offline }}
+          >
+            <HostComment />
+            <TellfixWidget trigger="manual" optInScope={scope} emailCapture="optional" nameCapture />
+          </TellfixProvider>,
+        );
+      });
+    }
+    saveReporterEmail("guest@example.org", scope);
+    saveReporterName("Guest", scope);
+    try {
+      show();
+      await startCommenting();
+      act(() => page.querySelector<HTMLButtonElement>("#buy")?.click());
+      await settle();
+      const email = () => shadow()!.querySelector<HTMLInputElement>('input[type="email"]')!.value;
+      const name = () => shadow()!.querySelector<HTMLInputElement>('input[autocomplete="name"]')!.value;
+      expect(email()).toBe("guest@example.org");
+      expect(name()).toBe("Guest");
+      act(() => typeInto(inWidget("textarea") as HTMLTextAreaElement, "Typo"));
+      show({ id: "new-account" });
+      expect(email()).toBe("");
+      expect(name()).toBe("");
+      act(() => findButton("Send comment")?.click());
+      await settle();
+      expect(reports[0]?.metadata.identity).toEqual({ id: "new-account" });
+      expect(reports[0]?.text).toBe("Typo");
+    } finally {
+      localStorage.clear();
+    }
+  });
+
   it("keeps a saved feature draft when discarding a failed comment", async () => {
     const send = vi.spyOn(transport, "send").mockRejectedValueOnce(new Error("offline"));
     saveStoredDraft("default", { kind: "feature", text: "Export CSV" });

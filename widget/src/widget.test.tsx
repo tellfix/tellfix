@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { optInChoice, shortcutModePreference, tellfixTransport, type Report, type Transport } from "@tellfix/core";
 import { TellfixProvider } from "@tellfix/react";
 import { loadStoredDraft, saveStoredDraft } from "./lib/draft-storage.ts";
+import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import { TellfixWidget } from "./widget.tsx";
 import { useTellfixWidget } from "./use-tellfix-widget.ts";
 import { TELLFIX_HOST_ID, isTellfixEvent } from "./lib/shadow-host.ts";
@@ -52,8 +53,9 @@ const findButton = (label: string) =>
     (b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "").startsWith(label),
   );
 /** Type into a React-controlled field the way the browser would. */
-function typeInto(el: HTMLTextAreaElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+function typeInto(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   setter?.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
@@ -795,6 +797,111 @@ describe("TellfixWidget", () => {
     } finally {
       Object.assign(URL, { createObjectURL, revokeObjectURL });
     }
+  });
+});
+
+describe("reporter contact privacy", () => {
+  const email = () => shadow()!.querySelector<HTMLInputElement>('input[type="email"]')!;
+  const name = () => shadow()!.querySelector<HTMLInputElement>('input[autocomplete="name"]')!;
+  const scope = "pk_contact";
+
+  function renderContact(project: string, identity?: { id: string; name?: string }, destination = transport) {
+    act(() => {
+      root.render(
+        <TellfixProvider transport={destination} identity={identity}>
+          <HostControls />
+          <TellfixWidget trigger="manual" optInScope={project} emailCapture="optional" nameCapture />
+        </TellfixProvider>,
+      );
+    });
+  }
+
+  async function startIdea() {
+    act(() => hostClick("Report a problem"));
+    await uiReady();
+    act(() => findButton("Suggest a feature")?.click());
+  }
+
+  beforeEach(() => {
+    saveReporterEmail("guest@example.org", scope);
+    saveReporterName("Guest", scope);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it("resets an open form for each account and never saves its details as guest defaults", async () => {
+    const sent: Report[] = [];
+    const destination: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "idea" };
+      },
+    };
+    renderContact(scope, undefined, destination);
+    await startIdea();
+    expect(email().value).toBe("guest@example.org");
+    expect(name().value).toBe("Guest");
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Export invoices"));
+
+    renderContact(scope, { id: "a" }, destination);
+    expect(email().value).toBe("");
+    expect(name().value).toBe("");
+    act(() => typeInto(email(), "a@example.org"));
+    act(() => typeInto(name(), "Alice"));
+    renderContact(scope, { id: "b" }, destination);
+    expect(email().value).toBe("");
+    expect(name().value).toBe("");
+    renderContact(scope, { id: "b", name: "Bob" }, destination);
+    expect(name()).toBeNull();
+    expect(email().value).toBe("");
+    act(() => typeInto(email(), "b@example.org"));
+    await act(async () => findButton("Send idea")?.click());
+    expect(sent[0]?.metadata.identity).toEqual({ id: "b", name: "Bob", email: "b@example.org" });
+    expect(loadReporterEmail(scope)).toBe("guest@example.org");
+    expect(loadReporterName(scope)).toBe("Guest");
+  });
+
+  it("uses the current project on an open form and forgets explicitly cleared guest details", async () => {
+    renderContact(scope);
+    await startIdea();
+    act(() => typeInto(email(), "unsent@example.org"));
+    renderContact("pk_other");
+    expect(email().value).toBe("");
+    expect(name().value).toBe("");
+    renderContact(scope);
+    expect(email().value).toBe("guest@example.org");
+    expect(name().value).toBe("Guest");
+    act(() => typeInto(email(), ""));
+    act(() => typeInto(name(), ""));
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Export invoices"));
+    await act(async () => findButton("Send idea")?.click());
+    expect(loadReporterEmail(scope)).toBe("");
+    expect(loadReporterName(scope)).toBe("");
+  });
+
+  it("keeps guest details private while checking a named review link and after it resolves", async () => {
+    let finish!: () => void;
+    const destination: Transport = {
+      send: transport.send,
+      access: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ show: true, review: "valid", reviewer: { name: "Reviewer" } });
+        }),
+    };
+    renderContact(scope, undefined, destination);
+    await startIdea();
+    expect(email().value).toBe("");
+    expect(name().value).toBe("");
+    await act(async () => finish());
+    expect(email().value).toBe("");
+    expect(name()).toBeNull();
+    act(() => typeInto(shadow()!.querySelector("textarea")!, "Add CSV"));
+    act(() => typeInto(email(), "reviewer@example.org"));
+    await act(async () => findButton("Send idea")?.click());
+    expect(loadReporterEmail(scope)).toBe("guest@example.org");
+    expect(loadReporterName(scope)).toBe("Guest");
   });
 });
 
@@ -1989,8 +2096,13 @@ describe("TellfixWidget discard confirmation and local draft recovery", () => {
     // Sending clears the saved draft
     await act(async () => {
       findButton("Send")?.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    const deadline = Date.now() + 3_000;
+    while (!shadow()?.textContent?.includes("Thanks! Feedback sent.") && Date.now() < deadline) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    }
     expect(shadow()?.textContent).toContain("Thanks! Feedback sent.");
     expect(sessionStorage.getItem("tellfix:draft:default")).toBeNull();
 

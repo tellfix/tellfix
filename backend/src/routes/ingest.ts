@@ -209,7 +209,7 @@ ingest.post(
 
     const review = await checkReview(store, project, parsed.data.reviewToken, now);
     if (review.link) await touchLink(store, review.link, now);
-    return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture));
+    return c.json<WidgetAccess>(widgetAccess(review, project.emailCapture, project.nameCapture));
   },
 );
 

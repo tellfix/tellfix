@@ -5,10 +5,11 @@ import type { Feature, FeatureDetail } from "@tellfix/shared";
 
 import { sendFeatureStatusEvent } from "../integrations/webhook-events.ts";
 import { projectAccess } from "../lib/access.ts";
+import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
 import { toFeature, toIssues } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
-import type { FeatureRecord, IssueStore } from "../store/types.ts";
+import type { FeatureRecord, IssueStore, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // A project's features: the things its users want built, each collecting the
@@ -41,13 +42,16 @@ const updateSchema = z
 
 const mergeSchema = z.object({ into: z.string().min(1) });
 
-/** The feature, if the caller is a member of its project's Team. Otherwise
- *  the response to send, as `projectAccess` decides it. */
-async function featureAccess(c: Context<AppEnv>, id: string): Promise<FeatureRecord | Response> {
+/** The feature and its project, if the caller is a member of its project's
+ *  Team. Otherwise the response to send, as `projectAccess` decides it. */
+async function featureAccess(
+  c: Context<AppEnv>,
+  id: string,
+): Promise<{ feature: FeatureRecord; project: ProjectRecord } | Response> {
   const feature = await requireModule(c.get("store"), "features").get(id);
   if (!feature) return c.json({ error: "Not found" }, 404);
   const access = await projectAccess(c, feature.projectId, "member");
-  return access instanceof Response ? access : feature;
+  return access instanceof Response ? access : { feature, project: access.project };
 }
 
 /** The feature as the API shows it, with its current request count. */
@@ -98,8 +102,9 @@ export const featuresRoute = new Hono<AppEnv>()
   })
   .get("/features/:id", async (c) => {
     const store = c.get("store");
-    const feature = await featureAccess(c, c.req.param("id"));
-    if (feature instanceof Response) return feature;
+    const access = await featureAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const { feature } = access;
     const rows = await store.issues.listForProject(feature.projectId, { featureId: feature.id });
     const { storage } = c.get("deps");
     const detail: FeatureDetail = {
@@ -113,21 +118,26 @@ export const featuresRoute = new Hono<AppEnv>()
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const store = c.get("store");
     const features = requireModule(store, "features");
-    const feature = await featureAccess(c, c.req.param("id"));
-    if (feature instanceof Response) return feature;
+    const access = await featureAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    const { feature, project } = access;
     const updated = await features.update(feature.id, parsed.data);
     if (!updated) return c.json({ error: "Not found" }, 404);
     const shown = await present(store.issues, updated);
     if (updated.status !== feature.status) {
+      const deps = c.get("deps");
       const uid = c.get("authUser").token?.sub ?? null;
-      runInBackground(c, sendFeatureStatusEvent(c.get("deps"), feature.status, shown, { type: "user", id: uid }));
+      runInBackground(c, sendFeatureStatusEvent(deps, feature.status, shown, { type: "user", id: uid }));
+      if (feature.status !== "shipped" && updated.status === "shipped") {
+        runInBackground(c, sendFeatureShippedEmails(deps, project, updated));
+      }
     }
     return c.json(shown);
   })
   .delete("/features/:id", async (c) => {
-    const feature = await featureAccess(c, c.req.param("id"));
-    if (feature instanceof Response) return feature;
-    await requireModule(c.get("store"), "features").delete(feature.id);
+    const access = await featureAccess(c, c.req.param("id"));
+    if (access instanceof Response) return access;
+    await requireModule(c.get("store"), "features").delete(access.feature.id);
     return c.json({ ok: true });
   })
   .post("/features/:id/merge", async (c) => {
@@ -135,10 +145,12 @@ export const featuresRoute = new Hono<AppEnv>()
     if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
     const store = c.get("store");
     const features = requireModule(store, "features");
-    const from = await featureAccess(c, c.req.param("id"));
-    if (from instanceof Response) return from;
-    const into = await featureAccess(c, parsed.data.into);
-    if (into instanceof Response) return into;
+    const fromAccess = await featureAccess(c, c.req.param("id"));
+    if (fromAccess instanceof Response) return fromAccess;
+    const intoAccess = await featureAccess(c, parsed.data.into);
+    if (intoAccess instanceof Response) return intoAccess;
+    const from = fromAccess.feature;
+    const into = intoAccess.feature;
     if (from.id === into.id || from.projectId !== into.projectId) {
       return c.json({ error: "Can only merge two features of the same project" }, 400);
     }

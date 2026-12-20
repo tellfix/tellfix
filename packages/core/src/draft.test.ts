@@ -626,6 +626,18 @@ describe("Draft submit", () => {
     expect(sent).toHaveLength(1);
   });
 
+  it("keeps a guest submission separate from an account identified while capture is pending", async () => {
+    const shot = deferred<Blob>();
+    capture.captureViewport.mockReturnValue(shot.promise);
+    const draft = bb.draft();
+    draft.captureScreenshot();
+    const submitted = draft.submit({ text: "x", name: "Guest", email: "guest@example.com" });
+    bb.identify({ id: "next-account" });
+    shot.resolve(blob("late"));
+    await submitted;
+    expect(sent[0]?.metadata.identity).toEqual({ name: "Guest", email: "guest@example.com" });
+  });
+
   it("sends nothing, and fires no onSubmitted, when cancelled while waiting on the screenshot", async () => {
     const onSubmitted = vi.fn();
     const withHook = createTellfix({ transport, onSubmitted });

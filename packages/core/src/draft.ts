@@ -153,6 +153,9 @@ export interface SubmitInput {
   /** Reporter email captured by the widget when the host app did not identify
    *  the visitor with an email. Never overwrites a host identity email. */
   email?: string;
+  /** Reporter name captured by the widget when the host app did not identify
+   *  the visitor with a name. Never overwrites a host identity name. */
+  name?: string;
 }
 
 /** What a draft borrows from its `Tellfix` instance. */
@@ -328,9 +331,11 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
   /** Build the report and hand it to the transport, for the run `r`. */
   const send = async (
-    { text, audio, kind = "bug", importance, forAgent, email }: SubmitInput,
+    { text, audio, kind = "bug", importance, forAgent, email, name }: SubmitInput,
     r: number,
   ): Promise<SubmitResult> => {
+    // A sign-in during capture must not link the guest's contact fields to a new account.
+    const hostIdentity = ctx.identity();
     const screenshot = await pickScreenshot(pending, shot);
     stillLive(r);
     const body = text?.trim() || undefined;
@@ -344,10 +349,13 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           : "Nothing to send - record a note or add a description",
       );
     }
-    const hostIdentity = ctx.identity();
     const hostEmail = hostIdentity?.email?.trim();
+    const hostName = hostIdentity?.name?.trim();
     const capturedEmail = email?.trim();
-    const identity = !hostEmail && capturedEmail ? { ...hostIdentity, email: capturedEmail } : hostIdentity;
+    const capturedName = name?.trim();
+    const addEmail = !hostEmail && capturedEmail ? { email: capturedEmail } : undefined;
+    const addName = !hostName && capturedName ? { name: capturedName } : undefined;
+    const identity = addEmail || addName ? { ...hostIdentity, ...addEmail, ...addName } : hostIdentity;
     const report: Report = {
       ...(feature && { kind, importance }),
       text: body,

@@ -11,7 +11,8 @@ import { MessageSquarePlus, Send, X } from "./icons.tsx";
 import { DiscardStrip } from "./DiscardStrip.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
-import { EmailField } from "./EmailField.tsx";
+import { EmailField, NameField } from "./EmailField.tsx";
+import { useReporterContact } from "../lib/reporter-contact.ts";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 
 /** Comment mode: pick something on the live page, then say what is wrong
@@ -24,8 +25,8 @@ export interface CommentOverlayProps {
   /** The user went back to picking: drop what was picked. */
   onUnpick: () => void;
   /** Send the comment: what was typed, the voice note if one was recorded,
-   *  and the optional reporter email. */
-  onSubmit: (text: string, audio: Blob | null, email?: string) => void;
+   *  and the optional reporter email and name. */
+  onSubmit: (text: string, audio: Blob | null, email?: string, name?: string) => void;
   /** Leave comment mode. */
   onCancel: () => void;
   /** Comments already sent in this go: the pick bar says so, and offers
@@ -33,8 +34,12 @@ export interface CommentOverlayProps {
   sent?: number;
   /** Whether to collect the reporter's email address in the comment popover. */
   emailMode?: EmailCaptureMode;
-  /** Prefilled email remembered from an earlier report in this session. */
+  /** Prefilled email remembered from an earlier report for this project. */
   defaultEmail?: string;
+  /** Whether to collect an optional guest name in the comment popover. */
+  showName?: boolean;
+  /** Prefilled guest name remembered from an earlier report for this project. */
+  defaultName?: string;
 }
 
 /** Events the page's own handlers don't get while the user is picking, so a
@@ -64,6 +69,8 @@ export function CommentOverlay({
   sent = 0,
   emailMode = "off",
   defaultEmail = "",
+  showName = false,
+  defaultName = "",
 }: CommentOverlayProps) {
   const hidden = useContext(FormHiddenContext);
   const [picked, setPicked] = useState<{ target: CommentTarget; comment: PageComment } | null>(null);
@@ -72,7 +79,7 @@ export function CommentOverlay({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [confirmDropVoice, setConfirmDropVoice] = useState(false);
-  const [email, setEmail] = useState(defaultEmail);
+  const { email, setEmail, name, setName } = useReporterContact(defaultEmail, defaultName);
   const lastPickedRef = useRef<CommentTarget | null>(null);
   const pickBarButtonRef = useRef<HTMLButtonElement>(null);
   useViewportTick();
@@ -201,19 +208,24 @@ export function CommentOverlay({
           audio={audio}
           emailMode={emailMode}
           email={email}
+          showName={showName}
+          name={name}
           hidden={hidden}
           onText={setText}
           onAudio={setAudio}
           onVoiceBusyChange={setVoiceBusy}
           onEmail={setEmail}
+          onName={setName}
           confirmDropVoice={confirmingDropVoice}
           onKeepVoice={() => setConfirmDropVoice(false)}
           onBack={requestUnpick}
           onConfirmBack={unpick}
           onSubmit={() => {
             if ((text.trim() || audio) && isEmailReady(emailMode, email)) {
-              const trimmed = email.trim();
-              if (emailMode !== "off" && trimmed) onSubmit(text.trim(), audio, trimmed);
+              const trimmedEmail = emailMode !== "off" ? email.trim() || undefined : undefined;
+              const trimmedName = showName ? name.trim() || undefined : undefined;
+              if (trimmedName) onSubmit(text.trim(), audio, trimmedEmail, trimmedName);
+              else if (trimmedEmail) onSubmit(text.trim(), audio, trimmedEmail);
               else onSubmit(text.trim(), audio);
             }
           }}
@@ -314,11 +326,14 @@ function Popover({
   audio,
   emailMode,
   email,
+  showName,
+  name,
   hidden,
   onText,
   onAudio,
   onVoiceBusyChange,
   onEmail,
+  onName,
   confirmDropVoice,
   onKeepVoice,
   onBack,
@@ -331,11 +346,14 @@ function Popover({
   audio: Blob | null;
   emailMode: EmailCaptureMode;
   email: string;
+  showName: boolean;
+  name: string;
   hidden: boolean;
   onText: (text: string) => void;
   onAudio: (audio: Blob | null) => void;
   onVoiceBusyChange: (busy: boolean) => void;
   onEmail: (email: string) => void;
+  onName: (name: string) => void;
   confirmDropVoice: boolean;
   onKeepVoice: () => void;
   onBack: () => void;
@@ -465,6 +483,7 @@ function Popover({
         </div>
 
         {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={onEmail} />}
+        {showName && <NameField value={name} onChange={onName} />}
 
         <button
           type="button"

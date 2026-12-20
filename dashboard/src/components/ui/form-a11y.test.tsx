@@ -53,6 +53,8 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     sentryOrg: undefined,
     aiKey: false,
     emailCapture: "off",
+    nameCapture: false,
+    replyToEmail: null,
     sendReceiptEmail: false,
     sendResolutionEmail: false,
     showFixedNotice: false,

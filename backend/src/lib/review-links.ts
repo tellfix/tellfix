@@ -61,13 +61,18 @@ export async function checkReview(
 }
 
 /** The answer to the widget's access check. */
-export function widgetAccess({ required, link, sent }: ReviewCheck, emailCapture?: EmailCaptureMode): WidgetAccess {
+export function widgetAccess(
+  { required, link, sent }: ReviewCheck,
+  emailCapture?: EmailCaptureMode,
+  nameCapture?: boolean,
+): WidgetAccess {
   return {
     show: !required || link !== null,
     review: link ? "valid" : sent ? "invalid" : "none",
     ...(link && { reviewer: { name: link.name, ...(link.email && { email: link.email }) } }),
     // "off" is what a widget assumes when it isn't told
     ...(emailCapture && emailCapture !== "off" && { emailCapture }),
+    ...(nameCapture && { nameCapture: true }),
   };
 }
 

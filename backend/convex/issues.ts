@@ -347,6 +347,28 @@ export const setCropKey = serverMutation({
   },
 });
 
+export const resolutionEmailClaim = serverMutation({
+  args: { ids: v.array(v.string()), at: v.number(), release: v.boolean() },
+  handler: async (ctx, { ids, at, release }) => {
+    if (ids.length === 0) return false;
+    const rows = await Promise.all(
+      [...new Set(ids)].map((id) =>
+        ctx.db
+          .query("issues")
+          .withIndex("with_id", (q) => q.eq("id", id))
+          .unique(),
+      ),
+    );
+    if (!release && rows.some((row) => !row || row.resolutionEmailSentAt != null)) return false;
+    for (const row of rows) {
+      if (row && (!release || row.resolutionEmailSentAt === at)) {
+        await ctx.db.patch(row._id, { resolutionEmailSentAt: release ? null : at });
+      }
+    }
+    return true;
+  },
+});
+
 export const markEmailSent = serverMutation({
   args: {
     id: v.string(),

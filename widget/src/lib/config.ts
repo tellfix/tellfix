@@ -44,6 +44,9 @@ export interface WidgetConfig {
   /** Optional embed-level override for reporter email capture (`data-email="off" | "optional" | "required"`).
    *  When omitted, follows the project's setting returned by `/ingest/access`. */
   emailCapture?: EmailCaptureMode;
+  /** Optional embed-level override for optional guest name capture (`data-name="on" | "off"`).
+   *  When omitted, follows the project's setting returned by `/ingest/access`. */
+  nameCapture?: boolean;
 }
 
 export { POSITIONS } from "./position.ts";
@@ -101,6 +104,8 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
   const rawEmail = script.dataset.email;
   const emailCapture: EmailCaptureMode | undefined =
     rawEmail === "off" || rawEmail === "optional" || rawEmail === "required" ? rawEmail : undefined;
+  const rawName = script.dataset.name;
+  const nameCapture: boolean | undefined = rawName === "on" ? true : rawName === "off" ? false : undefined;
   return {
     projectKey,
     endpoint,
@@ -119,6 +124,7 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     draggable: script.dataset.draggable !== "off",
     shortcuts: script.dataset.shortcuts !== "off",
     emailCapture,
+    nameCapture,
   };
 }
 

@@ -18,20 +18,20 @@ afterEach(() => {
 });
 
 describe("widget email capture in @tellfix/core", () => {
-  it("merges submit email into metadata.identity when host has not identified an email", async () => {
+  it("merges submit email and name into metadata.identity when host has not identified them", async () => {
     const { transport, sent } = captureTransport();
     const tf = createTellfix({ transport, consoleErrors: false, trail: false });
     try {
       const draft = tf.draft();
-      await draft.submit({ text: "Checkout broken", email: "visitor@example.com" });
+      await draft.submit({ text: "Checkout broken", email: "visitor@example.com", name: "  Taylor  " });
       expect(sent).toHaveLength(1);
-      expect(sent[0]?.metadata.identity).toEqual({ email: "visitor@example.com" });
+      expect(sent[0]?.metadata.identity).toEqual({ email: "visitor@example.com", name: "Taylor" });
     } finally {
       tf.destroy();
     }
   });
 
-  it("does not overwrite an email provided by Tellfix.identify()", async () => {
+  it("does not overwrite an email or name provided by Tellfix.identify()", async () => {
     const { transport, sent } = captureTransport();
     const tf = createTellfix({
       transport,
@@ -41,7 +41,7 @@ describe("widget email capture in @tellfix/core", () => {
     });
     try {
       const draft = tf.draft();
-      await draft.submit({ text: "Checkout broken", email: "other@example.com" });
+      await draft.submit({ text: "Checkout broken", email: "other@example.com", name: "Other Name" });
       expect(sent).toHaveLength(1);
       expect(sent[0]?.metadata.identity).toEqual({
         id: "u_1",
@@ -74,9 +74,9 @@ describe("widget email capture in @tellfix/core", () => {
     }
   });
 
-  it("reads emailCapture from POST /ingest/access", async () => {
+  it("reads emailCapture and nameCapture from POST /ingest/access", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ show: true, review: "none", emailCapture: "required" }), {
+      new Response(JSON.stringify({ show: true, review: "none", emailCapture: "required", nameCapture: true }), {
         status: 200,
         headers: { "content-type": "application/json" },
       }),
@@ -87,6 +87,6 @@ describe("widget email capture in @tellfix/core", () => {
       projectKey: "pk_test" as ProjectKey,
     });
     const access = await transport.access?.();
-    expect(access).toEqual({ show: true, review: "none", emailCapture: "required" });
+    expect(access).toEqual({ show: true, review: "none", emailCapture: "required", nameCapture: true });
   });
 });

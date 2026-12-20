@@ -12,7 +12,7 @@ import {
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
 import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
-import { loadReporterEmail, saveReporterEmail } from "./lib/email.ts";
+import { loadReporterEmail, loadReporterName, saveReporterEmail, saveReporterName } from "./lib/email.ts";
 import {
   canStart,
   formMounted,
@@ -34,6 +34,7 @@ import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
+import { ReporterScope } from "./lib/reporter-contact.ts";
 import { FixedNotice } from "./components/FixedNotice.tsx";
 
 /** The longest a recording runs. Given to `startRecording` and to the
@@ -54,7 +55,10 @@ export function App({
   components = {},
   caption,
   emailCapture = "off",
+  nameCapture = false,
+  accessPending = false,
   reviewerEmail,
+  reviewerName,
   fixed = null,
   onFixedClose,
   draftScope,
@@ -82,8 +86,14 @@ export function App({
   caption?: string;
   /** Whether to ask unauthenticated visitors for an email address. */
   emailCapture?: EmailCaptureMode;
+  /** Whether to ask unauthenticated visitors for an optional name. */
+  nameCapture?: boolean;
+  /** A pending review link may still identify the reporter. */
+  accessPending?: boolean;
   /** Verified email from a review link, when present (suppresses prompt). */
   reviewerEmail?: string;
+  /** Verified name from a review link, when present (suppresses name prompt). */
+  reviewerName?: string;
   /** Reports of this browser's fixed since, for the notice; null for none. */
   fixed?: FixedReports | null;
   onFixedClose?: () => void;
@@ -418,36 +428,50 @@ export function App({
     };
   }, [ui, reset, holdsWork, park, dispatch, startMarkup, startRecord, startFeature, startComment]);
 
-  // Track whether the host app has identified the visitor with an email.
-  // When either `Tellfix.identify({ email })` or a verified review link email
-  // is present, the widget hides its own email input.
+  // Only anonymous visitors share the project's saved guest contact. An
+  // ID-only account or named reviewer may still enter a fresh email.
   const subscribeIdentity = useCallback(
     (cb: () => void) => tellfix.subscribeIdentity?.(cb) ?? noopUnsubscribe,
     [tellfix],
   );
-  const getHostEmail = useCallback(() => tellfix.getIdentity?.()?.email?.trim() || undefined, [tellfix]);
-  const hostEmail = useSyncExternalStore(subscribeIdentity, getHostEmail, getNoEmailOnServer);
-  const effectiveEmailMode: EmailCaptureMode = hostEmail || reviewerEmail?.trim() ? "off" : emailCapture;
-  const [savedEmail, setSavedEmail] = useState<string>(loadReporterEmail);
+  const getIdentity = useCallback(() => tellfix.getIdentity?.(), [tellfix]);
+  const identity = useSyncExternalStore(subscribeIdentity, getIdentity, getNoIdentityOnServer);
+  const hasEmail = !!(identity?.email?.trim() || reviewerEmail?.trim());
+  const effectiveEmailMode: EmailCaptureMode = hasEmail ? "off" : emailCapture;
+  const effectiveNameCapture = nameCapture && !hasEmail && !identity?.name?.trim() && !reviewerName?.trim();
+  const guest = !accessPending && !identity && !reviewerEmail && !reviewerName;
+  const reporterScope = JSON.stringify([
+    draftScope,
+    accessPending,
+    identity?.id,
+    identity?.name,
+    identity?.email,
+    identity?.phone,
+    reviewerName,
+    reviewerEmail,
+    guest,
+  ]);
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
+      // An identify() in the same tick can precede React's next render.
+      if (getIdentity() !== identity) return;
       const { run, comment } = flowRef.current;
       if (!dispatch({ type: "submit" })) return;
       const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
+      const trimmedName = effectiveNameCapture ? input.name?.trim() : undefined;
       try {
         const { id } = await draft.submit({
           ...input,
           ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
+          ...(trimmedName ? { name: trimmedName } : { name: undefined }),
         });
         // A comment's words were never kept: a bug or feature draft saved
         // for later stays.
         if (!comment) clearStoredDraft(draftScope);
         formDirty.current = false;
-        if (trimmedEmail) {
-          saveReporterEmail(trimmedEmail);
-          setSavedEmail(trimmedEmail);
-        }
+        if (guest && effectiveEmailMode !== "off") saveReporterEmail(trimmedEmail ?? "", draftScope);
+        if (guest && effectiveNameCapture) saveReporterName(trimmedName ?? "", draftScope);
         onSent?.(id ?? "");
         dispatch({ type: "sent", run, issueId: id ?? "" });
       } catch (e) {
@@ -455,15 +479,15 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch, effectiveEmailMode, draftScope],
+    [draft, dispatch, effectiveEmailMode, effectiveNameCapture, draftScope, guest, getIdentity, identity],
   );
 
   const sendComment = useCallback(
-    (text: string, audio: Blob | null, email?: string) => {
+    (text: string, audio: Blob | null, email?: string, name?: string) => {
       const at = pointed.current;
       const page = pageOf();
       // The site's call, not the visitor's: they may not know an agent exists.
-      void send({ text, audio, forAgent: commentsForAgent, email }, (id) => {
+      void send({ text, audio, forAgent: commentsForAgent, email, name }, (id) => {
         // Sent: a fresh draft for the next comment, which the user picks now.
         draft.cancel();
         pointed.current = null;
@@ -510,6 +534,8 @@ export function App({
   // is still there. Built-in forms stay visible and render the discard strip
   // inline inside the panel.
   const showForm = formMounted(flow);
+  const savedEmail = showForm && guest && effectiveEmailMode !== "off" ? loadReporterEmail(draftScope) : "";
+  const savedName = showForm && guest && effectiveNameCapture ? loadReporterName(draftScope) : "";
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
   const inlineConfirm =
     (step.name === "composing" && !components.Composer) || (step.name === "requesting" && !components.FeatureComposer);
@@ -616,78 +642,88 @@ export function App({
           }}
         />
       )}
-      {flow.comment && showForm && (
-        <FormHiddenContext value={formHidden}>
-          <div hidden={formHidden}>
-            <CommentOverlay
-              // Afresh for each comment: picking again, its form empty.
-              key={flow.commentsSent ?? 0}
-              sent={flow.commentsSent ?? 0}
-              onPick={pickForComment}
-              onUnpick={unpickComment}
-              onSubmit={sendComment}
-              onCancel={reset}
-              emailMode={effectiveEmailMode}
-              defaultEmail={savedEmail}
-            />
-          </div>
-        </FormHiddenContext>
-      )}
-      {kind === "bug" && !flow.comment && showForm && (
-        <FormHiddenContext value={formHidden}>
-          <div hidden={formHidden}>
-            <Composer
-              screenshotUrl={report.screenshotUrl ?? undefined}
-              sessionReady={report.hasSession}
-              voiceCaptured={report.hasVoice}
-              voiceClip={report.voice ?? undefined}
-              onDeleteVoice={clearVoice}
-              capturePending={report.screenshotPending}
-              captureFailed={report.screenshotFailed}
-              position={corner}
-              onCancel={requestDismiss}
-              onEditMarkup={!report.hasSession ? editMarkup : undefined}
-              onSubmit={(text, audio, email) => void send({ text, audio, email })}
-              onDirtyChange={setFormDirty}
-              draftScope={draftScope}
-              active={!parked}
-              confirmDiscard={confirmingDiscard && step.name === "composing"}
-              onKeepEditing={cancelDiscard}
-              onConfirmDiscard={confirmDiscard}
-              caption={caption}
-              emailMode={effectiveEmailMode}
-              defaultEmail={savedEmail}
-            />
-          </div>
-        </FormHiddenContext>
-      )}
-      {kind === "feature" && showForm && (
-        <FormHiddenContext value={formHidden}>
-          <div hidden={formHidden}>
-            <FeatureComposer
-              screenshotUrl={report.screenshotUrl ?? undefined}
-              capturePending={report.screenshotPending}
-              captureFailed={report.screenshotFailed}
-              position={corner}
-              onScreenshot={startMarkup}
-              onRemoveScreenshot={dropScreenshot}
-              onCancel={requestDismiss}
-              onSubmit={(text, audio, importance, email) =>
-                void send({ text, audio, kind: "feature", importance, email })
-              }
-              onDirtyChange={setFormDirty}
-              draftScope={draftScope}
-              active={!parked}
-              confirmDiscard={confirmingDiscard && step.name === "requesting"}
-              onKeepEditing={cancelDiscard}
-              onConfirmDiscard={confirmDiscard}
-              caption={caption}
-              emailMode={effectiveEmailMode}
-              defaultEmail={savedEmail}
-            />
-          </div>
-        </FormHiddenContext>
-      )}
+      <ReporterScope value={reporterScope}>
+        {flow.comment && showForm && (
+          <FormHiddenContext value={formHidden}>
+            <div hidden={formHidden}>
+              <CommentOverlay
+                // Afresh for each comment: picking again, its form empty.
+                key={JSON.stringify([components.CommentOverlay ? reporterScope : draftScope, flow.commentsSent ?? 0])}
+                sent={flow.commentsSent ?? 0}
+                onPick={pickForComment}
+                onUnpick={unpickComment}
+                onSubmit={sendComment}
+                onCancel={reset}
+                emailMode={effectiveEmailMode}
+                defaultEmail={savedEmail}
+                showName={effectiveNameCapture}
+                defaultName={savedName}
+              />
+            </div>
+          </FormHiddenContext>
+        )}
+        {kind === "bug" && !flow.comment && showForm && (
+          <FormHiddenContext value={formHidden}>
+            <div hidden={formHidden}>
+              <Composer
+                key={components.Composer ? reporterScope : draftScope}
+                screenshotUrl={report.screenshotUrl ?? undefined}
+                sessionReady={report.hasSession}
+                voiceCaptured={report.hasVoice}
+                voiceClip={report.voice ?? undefined}
+                onDeleteVoice={clearVoice}
+                capturePending={report.screenshotPending}
+                captureFailed={report.screenshotFailed}
+                position={corner}
+                onCancel={requestDismiss}
+                onEditMarkup={!report.hasSession ? editMarkup : undefined}
+                onSubmit={(text, audio, email, name) => void send({ text, audio, email, name })}
+                onDirtyChange={setFormDirty}
+                draftScope={draftScope}
+                active={!parked}
+                confirmDiscard={confirmingDiscard && step.name === "composing"}
+                onKeepEditing={cancelDiscard}
+                onConfirmDiscard={confirmDiscard}
+                caption={caption}
+                emailMode={effectiveEmailMode}
+                defaultEmail={savedEmail}
+                showName={effectiveNameCapture}
+                defaultName={savedName}
+              />
+            </div>
+          </FormHiddenContext>
+        )}
+        {kind === "feature" && showForm && (
+          <FormHiddenContext value={formHidden}>
+            <div hidden={formHidden}>
+              <FeatureComposer
+                key={components.FeatureComposer ? reporterScope : draftScope}
+                screenshotUrl={report.screenshotUrl ?? undefined}
+                capturePending={report.screenshotPending}
+                captureFailed={report.screenshotFailed}
+                position={corner}
+                onScreenshot={startMarkup}
+                onRemoveScreenshot={dropScreenshot}
+                onCancel={requestDismiss}
+                onSubmit={(text, audio, importance, email, name) =>
+                  void send({ text, audio, kind: "feature", importance, email, name })
+                }
+                onDirtyChange={setFormDirty}
+                draftScope={draftScope}
+                active={!parked}
+                confirmDiscard={confirmingDiscard && step.name === "requesting"}
+                onKeepEditing={cancelDiscard}
+                onConfirmDiscard={confirmDiscard}
+                caption={caption}
+                emailMode={effectiveEmailMode}
+                defaultEmail={savedEmail}
+                showName={effectiveNameCapture}
+                defaultName={savedName}
+              />
+            </div>
+          </FormHiddenContext>
+        )}
+      </ReporterScope>
       {confirmingDiscard && !parked && !inlineConfirm && (
         <DiscardConfirmPanel position={corner} onKeep={cancelDiscard} onDiscard={confirmDiscard} />
       )}
@@ -772,7 +808,7 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
 }
 
 const noopUnsubscribe = () => {};
-const getNoEmailOnServer = () => undefined;
+const getNoIdentityOnServer = () => undefined;
 
 /**
  * While a panel is up the widget is a dialog over the page, and says so on the

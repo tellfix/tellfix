@@ -388,6 +388,27 @@ function projectTests(get: () => Store) {
 }
 
 function issueTests(get: () => Store) {
+  it("reserves a reporter's resolution emails together and only releases the winning claim", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const a = await newIssue(store, project.id);
+    const b = await newIssue(store, project.id);
+    const c = await newIssue(store, project.id);
+    const first = new Date(1000);
+    const second = new Date(2000);
+    const [one, two] = await Promise.all([
+      store.issues.claimResolutionEmail([a.id, b.id], first),
+      store.issues.claimResolutionEmail([b.id, a.id], second),
+    ]);
+    expect(one).not.toBe(two);
+    const ids = [a.id, b.id];
+    await store.issues.releaseResolutionEmail(ids, one ? second : first);
+    expect(await store.issues.claimResolutionEmail([b.id, c.id], second)).toBe(false);
+    expect((await store.issues.get(c.id))?.resolutionEmailSentAt).toBeNull();
+    await store.issues.releaseResolutionEmail(ids, one ? first : second);
+    expect(await store.issues.claimResolutionEmail(ids, second)).toBe(true);
+  });
+
   it("stores an issue under the id the caller picks, exactly as given", async () => {
     const store = get();
     const project = await newProject(store);

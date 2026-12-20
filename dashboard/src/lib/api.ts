@@ -318,8 +318,10 @@ export const api = {
       sentryOrg?: string | null;
       aiKey?: string | null;
       emailCapture?: EmailCaptureMode;
+      nameCapture?: boolean;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
+      replyToEmail?: string | null;
       showFixedNotice?: boolean;
       resolutionMessage?: string | null;
       teamAlertEmails?: string[];

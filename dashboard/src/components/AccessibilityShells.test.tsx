@@ -36,6 +36,8 @@ const PROJECT: Project = {
   allowedApps: [],
   aiKey: false,
   emailCapture: "off",
+  nameCapture: false,
+  replyToEmail: null,
   sendReceiptEmail: false,
   sendResolutionEmail: false,
   showFixedNotice: false,

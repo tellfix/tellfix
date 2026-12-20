@@ -46,6 +46,8 @@ export interface MountOptions extends TellfixOptions {
   caption?: string;
   /** Override the project's reporter email capture mode (`"off" | "optional" | "required"`). */
   emailCapture?: EmailCaptureMode;
+  /** Override whether to show the optional guest name field. */
+  nameCapture?: boolean;
 }
 
 /** The mounted widget, for a host with no React tree of its own. */
@@ -97,6 +99,7 @@ export function mount(
     components,
     caption,
     emailCapture,
+    nameCapture,
     ...options
   }: MountOptions,
   handoff?: LoaderHandoff,
@@ -136,6 +139,7 @@ export function mount(
           components={components}
           caption={caption}
           emailCapture={emailCapture}
+          nameCapture={nameCapture}
         />
       </LoaderHandoffContext>
     </TellfixProvider>,

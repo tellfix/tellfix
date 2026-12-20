@@ -111,10 +111,14 @@ export interface ProjectRecord {
   aiKey: SealedCredentials | null;
   /** Whether the widget asks unauthenticated visitors for an email address. */
   emailCapture: EmailCaptureMode;
+  /** Whether the widget asks unauthenticated visitors for an optional name. */
+  nameCapture: boolean;
   /** Send an automated confirmation email to reporters who supply an email. */
   sendReceiptEmail: boolean;
   /** Send an automated update email to reporters when their issue resolves. */
   sendResolutionEmail: boolean;
+  /** Optional Reply-To email address for automated reporter emails. */
+  replyToEmail: string | null;
   /** Show "Fixed since you reported it" in the widget, on the reporter's next
    *  visit after a bug report their browser sent is resolved. */
   showFixedNotice: boolean;
@@ -153,8 +157,10 @@ export type NewProject = Omit<
   | "sentryOrg"
   | "aiKey"
   | "emailCapture"
+  | "nameCapture"
   | "sendReceiptEmail"
   | "sendResolutionEmail"
+  | "replyToEmail"
   | "showFixedNotice"
   | "resolutionMessage"
   | "teamAlertEmails"
@@ -165,8 +171,10 @@ export type NewProject = Omit<
 > & {
   allowedApps?: string[];
   emailCapture?: EmailCaptureMode;
+  nameCapture?: boolean;
   sendReceiptEmail?: boolean;
   sendResolutionEmail?: boolean;
+  replyToEmail?: string | null;
   showFixedNotice?: boolean;
   resolutionMessage?: string | null;
   teamAlertEmails?: string[];
@@ -512,8 +520,11 @@ export interface ProjectStore {
       sentryOrg?: string | null;
       aiKey?: SealedCredentials | null;
       emailCapture?: EmailCaptureMode;
+      nameCapture?: boolean;
       sendReceiptEmail?: boolean;
       sendResolutionEmail?: boolean;
+      /** null clears it. */
+      replyToEmail?: string | null;
       showFixedNotice?: boolean;
       /** null clears it. */
       resolutionMessage?: string | null;
@@ -624,6 +635,11 @@ export interface IssueStore {
   setTranscript(id: string, kind: "audio" | "video", outcome: TranscriptOutcome): Promise<void>;
   /** Returns false if the issue disappeared before the crop could be attached. */
   setCropKey(id: string, cropKey: string): Promise<boolean>;
+  /** Reserve a single notification for a recipient's reports atomically.
+   *  Fails if any id is missing or already claimed/sent. Keep the timestamp
+   *  on success, release only this attempt's marks on a mailer error. */
+  claimResolutionEmail(ids: string[], at: Date): Promise<boolean>;
+  releaseResolutionEmail(ids: string[], at: Date): Promise<void>;
   /** Records when an automated reporter email was sent for this issue. */
   markEmailSent(id: string, kind: "receipt" | "resolution", at: Date): Promise<void>;
 }

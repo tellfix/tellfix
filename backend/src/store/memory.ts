@@ -80,8 +80,10 @@ export function createMemoryStore(): Store {
           sentryOrg: null,
           aiKey: null,
           emailCapture: input.emailCapture ?? "off",
+          nameCapture: input.nameCapture ?? false,
           sendReceiptEmail: input.sendReceiptEmail ?? false,
           sendResolutionEmail: input.sendResolutionEmail ?? false,
+          replyToEmail: input.replyToEmail ?? null,
           showFixedNotice: input.showFixedNotice ?? false,
           resolutionMessage: input.resolutionMessage ?? null,
           teamAlertEmails: [...(input.teamAlertEmails ?? [])],
@@ -112,8 +114,10 @@ export function createMemoryStore(): Store {
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
         if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
+        if (patch.nameCapture !== undefined) row.nameCapture = patch.nameCapture;
         if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
         if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.replyToEmail !== undefined) row.replyToEmail = patch.replyToEmail;
         if (patch.showFixedNotice !== undefined) row.showFixedNotice = patch.showFixedNotice;
         if (patch.resolutionMessage !== undefined) row.resolutionMessage = patch.resolutionMessage;
         if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
@@ -347,6 +351,21 @@ export function createMemoryStore(): Store {
         if (!row) return false;
         row.cropKey = cropKey;
         return true;
+      },
+      async claimResolutionEmail(ids, at) {
+        const wanted = new Set(ids);
+        const rows = issues.filter((issue) => wanted.has(issue.id));
+        if (rows.length === 0 || rows.length !== wanted.size || rows.some((row) => row.resolutionEmailSentAt))
+          return false;
+        for (const row of rows) row.resolutionEmailSentAt = new Date(at);
+        return true;
+      },
+      async releaseResolutionEmail(ids, at) {
+        const wanted = new Set(ids);
+        for (const row of issues) {
+          if (wanted.has(row.id) && row.resolutionEmailSentAt?.getTime() === at.getTime())
+            row.resolutionEmailSentAt = null;
+        }
       },
       async markEmailSent(id, kind, at) {
         const row = issues.find((i) => i.id === id);

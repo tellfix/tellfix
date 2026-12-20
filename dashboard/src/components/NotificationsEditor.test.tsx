@@ -36,8 +36,10 @@ function makeProject(over: Partial<Project> = {}): Project {
     allowedApps: [],
     aiKey: false,
     emailCapture: "optional",
+    nameCapture: false,
     sendReceiptEmail: true,
     sendResolutionEmail: true,
+    replyToEmail: null,
     showFixedNotice: false,
     resolutionMessage: null,
     teamAlertEmails: ["alex@tellfix.dev", "support@tellfix.dev"],
@@ -157,6 +159,36 @@ describe("NotificationsEditor", () => {
     const host2 = mount(<NotificationsEditor project={full} admin onChange={() => {}} />);
     expect(host2.textContent).toContain("Maximum of 20 team alert emails reached.");
     expect(host2.querySelector<HTMLInputElement>('input[aria-label="Team alert email"]')?.disabled).toBe(true);
+  });
+
+  it("toggles guest name capture and saves or clears reply-to email", async () => {
+    const project = makeProject({ nameCapture: false, replyToEmail: "support@acme.test" });
+    updateProjectMock.mockImplementation(async (_id: string, patch: Partial<Project>) => ({ ...project, ...patch }));
+    const host = mount(<NotificationsEditor project={project} admin onChange={() => {}} />);
+
+    const nameSwitch = host.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Ask for visitor name (optional)"]',
+    )!;
+    expect(nameSwitch.getAttribute("aria-checked")).toBe("false");
+    await act(async () => nameSwitch.click());
+    expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { nameCapture: true });
+
+    const replyInput = host.querySelector<HTMLInputElement>("#reply-to-email-proj_1")!;
+    expect(replyInput.value).toBe("support@acme.test");
+    const saveReplyTo = replyInput.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+
+    setInputValue(replyInput, "not-valid");
+    await act(async () => saveReplyTo.click());
+    expect(host.textContent).toContain("Enter a valid reply-to email address.");
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+
+    setInputValue(replyInput, "Help@Acme.Test");
+    await act(async () => saveReplyTo.click());
+    expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: "help@acme.test" });
+
+    setInputValue(replyInput, "   ");
+    await act(async () => saveReplyTo.click());
+    expect(updateProjectMock).toHaveBeenLastCalledWith("proj_1", { replyToEmail: null });
   });
 });
 

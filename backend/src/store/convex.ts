@@ -245,6 +245,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       async setCropKey(id, cropKey) {
         return convex.mutation(api.issues.setCropKey, { id, cropKey });
       },
+      async claimResolutionEmail(ids, at) {
+        return convex.mutation(api.issues.resolutionEmailClaim, { ids, at: at.getTime(), release: false });
+      },
+      async releaseResolutionEmail(ids, at) {
+        await convex.mutation(api.issues.resolutionEmailClaim, { ids, at: at.getTime(), release: true });
+      },
       async markEmailSent(id, kind, at) {
         await convex.mutation(api.issues.markEmailSent, { id, kind, at: at.getTime() });
       },
@@ -852,8 +858,10 @@ function toProject(
       | "sentryOrg"
       | "aiKey"
       | "emailCapture"
+      | "nameCapture"
       | "sendReceiptEmail"
       | "sendResolutionEmail"
+      | "replyToEmail"
       | "showFixedNotice"
       | "resolutionMessage"
       | "teamAlertEmails"
@@ -868,8 +876,10 @@ function toProject(
     sentryOrg?: string | null;
     aiKey?: string | null;
     emailCapture?: ProjectRecord["emailCapture"];
+    nameCapture?: boolean;
     sendReceiptEmail?: boolean;
     sendResolutionEmail?: boolean;
+    replyToEmail?: string | null;
     showFixedNotice?: boolean;
     resolutionMessage?: string | null;
     teamAlertEmails?: string[];
@@ -887,8 +897,10 @@ function toProject(
     sentryOrg: row.sentryOrg ?? null,
     aiKey: row.aiKey ? asSealedCredentials(row.aiKey) : null,
     emailCapture: row.emailCapture ?? "off",
+    nameCapture: row.nameCapture ?? false,
     sendReceiptEmail: row.sendReceiptEmail ?? false,
     sendResolutionEmail: row.sendResolutionEmail ?? false,
+    replyToEmail: row.replyToEmail ?? null,
     showFixedNotice: row.showFixedNotice ?? false,
     resolutionMessage: row.resolutionMessage ?? null,
     teamAlertEmails: row.teamAlertEmails ?? [],
