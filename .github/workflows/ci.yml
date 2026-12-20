@@ -302,7 +302,8 @@ jobs:
             ${{ github.event_name != 'pull_request' && 'migrate.cache-to=type=gha,mode=max,scope=docker-migrate' || '' }}
             ${{ github.event_name != 'pull_request' && 'api.cache-to=type=gha,mode=max,scope=docker-api' || '' }}
             ${{ github.event_name != 'pull_request' && 'web.cache-to=type=gha,mode=max,scope=docker-web' || '' }}
-            migrate.output=type=cacheonly
+            migrate.tags=tellfix-ci-migrate:test
+            migrate.output=type=docker
             api.tags=tellfix-ci-api:test
             api.output=type=docker
             web.tags=tellfix-ci-web:test
@@ -325,13 +326,29 @@ jobs:
             done
           '
           docker run --rm --entrypoint caddy tellfix-ci-web:test validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      # /health needs no database, so the api starts on a throwaway secret and
-      # an unreachable DATABASE_URL; the image's own HEALTHCHECK says when it's up.
-      - name: Start api and web, and probe them
+      # Start Postgres, run the migrate image against it, boot api on the
+      # migrated database (verifying HEALTHCHECK /health), and probe /health,
+      # widget.js, and the SPA fallback through Caddy.
+      - name: Run migrate, start api and web, and probe them
         run: |
           docker network create tellfix-ci
+          docker run -d --name db --network tellfix-ci \
+            -e POSTGRES_USER=tellfix -e POSTGRES_PASSWORD=tellfix -e POSTGRES_DB=tellfix \
+            postgres:17-alpine
+          for _ in $(seq 30); do
+            if docker exec db pg_isready -h 127.0.0.1 -U tellfix -d tellfix >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec db pg_isready -h 127.0.0.1 -U tellfix -d tellfix
+          docker run --rm --network tellfix-ci \
+            -e DATABASE_URL=postgres://tellfix:tellfix@db:5432/tellfix \
+            tellfix-ci-migrate:test
+          # /health does not query Postgres. A no-op migration must still fail.
+          docker exec db psql -U tellfix -d tellfix -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM projects LIMIT 1'
           docker run -d --name api --network tellfix-ci \
-            -e AUTH_SECRET=ci-smoke -e DATABASE_URL=postgres://tellfix:tellfix@db.invalid:5432/tellfix \
+            -e AUTH_SECRET=ci-smoke -e DATABASE_URL=postgres://tellfix:tellfix@db:5432/tellfix \
             tellfix-ci-api:test
           for _ in $(seq 30); do
             status="$(docker inspect -f '{{.State.Health.Status}}' api)"
@@ -353,7 +370,12 @@ jobs:
           curl -fsS http://127.0.0.1:8080/some/dashboard/route | grep -qi '<!doctype html'
       - name: Container logs
         if: failure()
-        run: for c in api web; do docker logs "$c" || :; done
+        run: for c in db api web; do docker logs "$c" || :; done
+      - name: Clean up containers
+        if: always()
+        run: |
+          docker rm -f web api db 2>/dev/null || :
+          docker network rm tellfix-ci 2>/dev/null || :
 
   # The WordPress plugin (integrations/wordpress) is PHP, outside pnpm: its
   # unit tests run under PHPUnit with Brain Monkey standing in for WordPress,
