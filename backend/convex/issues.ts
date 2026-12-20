@@ -109,14 +109,16 @@ async function* matching(
 export const listForProject = serverQuery({
   args: {
     ...issueFilterArgs,
+    unmergedOnly: v.optional(v.boolean()),
     limit: v.optional(v.number()),
     after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
   },
-  handler: async (ctx, { limit, after, ...filter }) => {
+  handler: async (ctx, { limit, after, unmergedOnly, ...filter }) => {
     const rows = [];
     if (limit === undefined || limit > 0) {
       // stops reading at the limit
       for await (const row of matching(ctx, filter, after)) {
+        if (unmergedOnly && row.duplicateOf != null) continue;
         rows.push(strip(row));
         if (rows.length === limit) break;
       }

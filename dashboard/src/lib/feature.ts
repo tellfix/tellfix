@@ -1,4 +1,4 @@
-import type { Feature, FeatureStatus, Issue } from "@tellfix/shared";
+import type { Feature, FeatureStatus, IssueListItem } from "@tellfix/shared";
 
 import { newestFirst } from "./issue";
 
@@ -39,7 +39,7 @@ export function byDemand<T extends Pick<Feature, "requestCount" | "updatedAt">>(
 }
 
 /** Feature requests no feature has taken in yet, newest first. */
-export function waitingRequests(issues: Issue[]): Issue[] {
+export function waitingRequests<T extends IssueListItem>(issues: T[]): T[] {
   return newestFirst(issues.filter((i) => i.kind === "feature" && !i.featureId));
 }
 
@@ -47,8 +47,10 @@ const TITLE_MAX = 80;
 
 /** A first title for a feature started from a request: the first thing the
  *  end-user said, typed or transcribed. The customer edits it from there. */
-export function titleFromRequest(issue: Pick<Issue, "text" | "audio" | "video">): string {
-  const said = [issue.text, issue.audio?.transcript, issue.video?.transcript]
+export function titleFromRequest(issue: Pick<IssueListItem, "text" | "audio" | "video">): string {
+  const audioTranscript = typeof issue.audio === "object" ? issue.audio?.transcript : undefined;
+  const videoTranscript = issue.video && "transcript" in issue.video ? issue.video.transcript : undefined;
+  const said = [issue.text, audioTranscript, videoTranscript]
     .flatMap((s) => (s ?? "").split("\n"))
     .map((line) => line.trim().replace(/\s+/g, " "))
     .find((line) => line.length > 0);

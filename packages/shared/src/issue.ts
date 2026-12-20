@@ -2,7 +2,7 @@ import type { CrashSummary } from "./app-events.ts";
 import type { IssueAssignee, ProjectTag } from "./collaboration.ts";
 import type { Importance, IssueKind } from "./feedback.ts";
 import type { Delivery } from "./integrations.ts";
-import type { CapturedMetadata } from "./metadata.ts";
+import type { CapturedMetadata, IssueSummaryMetadata } from "./metadata.ts";
 import type { Region } from "./region.ts";
 import type { IssueSentry } from "./sentry.ts";
 
@@ -189,3 +189,48 @@ export interface Issue {
   /** Delivery status of automated reporter emails (receipt, resolution). */
   emails?: IssueEmailStatus;
 }
+
+/** Lean projection of an issue returned by `GET /api/projects/:id/issues?view=summary`.
+ *  Omits embeddings, media transcripts, region, and full console/network logs. */
+export interface IssueSummary {
+  id: string;
+  projectId: string;
+  createdAt: string;
+  status: IssueStatus;
+  priority: IssuePriority;
+  closeReason?: IssueCloseReason;
+  duplicateOf?: string;
+  duplicateTarget?: DuplicateTarget;
+  assigneeId?: string;
+  assignee?: IssueAssignee;
+  tags?: ProjectTag[];
+  unresolvedThreadCount?: number;
+  similarCount?: number;
+  mergedCount?: number;
+  statusChangedAt?: string;
+  kind: IssueKind;
+  importance?: Importance;
+  featureId?: string;
+  text?: string;
+  /** Presigned thumbnail when the report has a crop. */
+  crop?: StoredFile;
+  /** Presigned screenshot when the report has a screenshot (and no crop). */
+  screenshot?: StoredFile;
+  /** Present when the report has a screen recording; `url` is included when
+   *  needed for preview (no crop or screenshot). Never includes `transcript`. */
+  video?: { url?: string };
+  /** Present when the report has a session replay (flag only). */
+  session?: true;
+  /** Present when the report has a crash summary. */
+  crash?: CrashSummary;
+  /** Present when the report has a voice note (flag only). */
+  audio?: true;
+  /** Number of captured console errors / error log lines. */
+  consoleErrorCount: number;
+  metadata: IssueSummaryMetadata;
+  deliveries?: Delivery[];
+}
+
+/** An issue row held in dashboard lists: either a lean `IssueSummary` from the
+ *  list endpoint or a full `Issue` returned by triage mutations. */
+export type IssueListItem = IssueSummary | Issue;

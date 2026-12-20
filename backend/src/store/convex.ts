@@ -17,11 +17,13 @@ import type {
   IssueFilter,
   IssueRecord,
   IssueShareRecord,
+  IssueSummaryRecord,
   ProjectRecord,
   ProjectTagRecord,
   ReviewLinkRecord,
   FullStore,
   ShopifyShopRecord,
+  SimilarityCandidate,
   SubscriptionRecord,
   TeamInviteRecord,
   TeamMemberRecord,
@@ -135,6 +137,70 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
           ...(after && { after: { createdAt: after.createdAt.getTime(), id: after.id } }),
         };
         return (await convex.query(api.issues.listForProject, args)).map(toIssue);
+      },
+      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
+        const args = {
+          projectId,
+          ...issueFilterArgs(filter),
+          ...(limit !== undefined && { limit }),
+          ...(after && { after: { createdAt: after.createdAt.getTime(), id: after.id } }),
+        };
+        const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
+        return rows.map(
+          (i): IssueSummaryRecord => ({
+            id: i.id,
+            projectId: i.projectId,
+            createdAt: i.createdAt,
+            status: i.status,
+            priority: i.priority,
+            closeReason: i.closeReason,
+            duplicateOf: i.duplicateOf,
+            assigneeId: i.assigneeId,
+            kind: i.kind,
+            importance: i.importance,
+            featureId: i.featureId,
+            text: i.text,
+            screenshotKey: i.screenshotKey,
+            cropKey: i.cropKey,
+            videoKey: i.videoKey,
+            hasSession: i.sessionKey !== null,
+            hasAudio: i.audioKey !== null,
+            hasCrashFile: i.crashKey !== null,
+            crash: i.crash,
+            consoleErrorCount: i.metadata.consoleErrors.length,
+            metadata: {
+              url: i.metadata.url,
+              title: i.metadata.title,
+              ...(i.metadata.platform !== undefined && { platform: i.metadata.platform }),
+              ...(i.metadata.identity !== undefined && { identity: i.metadata.identity }),
+              ...(i.metadata.fields !== undefined && { fields: i.metadata.fields }),
+              ...(i.metadata.app !== undefined && { app: i.metadata.app }),
+              ...(i.metadata.device !== undefined && { device: i.metadata.device }),
+              ...(i.metadata.forAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
+        const args = {
+          projectId,
+          ...issueFilterArgs({ status, kind }),
+          unmergedOnly: true,
+          ...(limit !== undefined && { limit }),
+        };
+        const rows = (await convex.query(api.issues.listForProject, args)).map(toIssue);
+        return rows.map(
+          (i): SimilarityCandidate => ({
+            id: i.id,
+            kind: i.kind,
+            text: i.text,
+            audioTranscript: i.audioTranscript,
+            videoTranscript: i.videoTranscript,
+            region: i.region,
+            metadata: i.metadata,
+            embedding: i.embedding,
+          }),
+        );
       },
       async countForProject(projectId, filter) {
         return convex.query(api.issues.countForProject, { projectId, ...issueFilterArgs(filter) });

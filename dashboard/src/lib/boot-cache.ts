@@ -1,4 +1,4 @@
-import type { BackendModule, Issue, IssueStatus, Me, Project, ReceivedInvite } from "@tellfix/shared";
+import type { BackendModule, Issue, IssueListItem, IssueStatus, Me, Project, ReceivedInvite } from "@tellfix/shared";
 
 import { ApiError, api, handleAuthStatus, type IssuePage, type ListIssuesPageOptions } from "./api";
 import { modulesFrom } from "./modules";
@@ -20,9 +20,9 @@ interface CacheEntry<T> {
   settled?: boolean;
 }
 
-interface IssueListEntry extends CacheEntry<Issue[]> {
-  sofar?: Issue[];
-  listeners: Set<(sofar: Issue[]) => void>;
+interface IssueListEntry extends CacheEntry<IssueListItem[]> {
+  sofar?: IssueListItem[];
+  listeners: Set<(sofar: IssueListItem[]) => void>;
   /** One per screen that took this read over: whether it has gone away. */
   consumers: Set<() => boolean>;
 }
@@ -222,7 +222,7 @@ export function prefetchIssues(projectId: string, kind?: Issue["kind"], now = Da
   const existing = issueListEntries.get(key);
   if (existing && !existing.settled && isFresh(existing.at, now)) return;
 
-  const listeners = new Set<(sofar: Issue[]) => void>();
+  const listeners = new Set<(sofar: IssueListItem[]) => void>();
   const consumers = new Set<() => boolean>();
   // Stops paging between pages, as the screen's own read did: once every
   // screen that took this read over has gone, or, before any has, once the
@@ -271,9 +271,9 @@ export function prefetchIssues(projectId: string, kind?: Issue["kind"], now = Da
  *  fetch fresh), or calls `api.listIssues` directly. */
 export function consumeIssues(
   projectId: string,
-  opts: { kind?: Issue["kind"]; onPage?: (sofar: Issue[]) => void; stopped?: () => boolean } = {},
+  opts: { kind?: Issue["kind"]; onPage?: (sofar: IssueListItem[]) => void; stopped?: () => boolean } = {},
   now = Date.now(),
-): Promise<Issue[]> {
+): Promise<IssueListItem[]> {
   const key = issueListKey(projectId, opts.kind);
   const entry = issueListEntries.get(key);
   if (entry && isFresh(entry.at, now)) {
@@ -285,7 +285,7 @@ export function consumeIssues(
       const notify = opts.onPage;
       const stopped = opts.stopped;
       if (entry.sofar && !stopped?.()) notify(entry.sofar);
-      const listener = (sofar: Issue[]) => {
+      const listener = (sofar: IssueListItem[]) => {
         if (!stopped?.()) notify(sofar);
       };
       entry.listeners.add(listener);

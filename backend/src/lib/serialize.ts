@@ -9,6 +9,7 @@ import type {
   Issue,
   IssueEvent,
   IssueShare,
+  IssueSummary,
   Project,
   ProjectDestination,
   ProjectTeam,
@@ -36,6 +37,7 @@ import type {
   FeatureRecord as FeatureRow,
   IssueRecord as IssueRow,
   IssueShareRecord as IssueShareRow,
+  IssueSummaryRecord as IssueSummaryRow,
   ProjectRecord as ProjectRow,
   ReviewLinkRecord as ReviewLinkRow,
   TeamInviteRecord as TeamInviteRow,
@@ -183,6 +185,66 @@ export async function toIssues(
     const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
     return buildIssue(row, urls, options?.deliveries?.get(row.id), org, options?.duplicateTarget?.(row));
   });
+}
+
+/** Collect the single visual preview key (crop, screenshot, or video) to presign
+ *  for a summary row. */
+function issueSummaryPreviewKey(row: IssueSummaryRow): string | null {
+  return row.cropKey ?? row.screenshotKey ?? row.videoKey;
+}
+
+function buildIssueSummary(
+  row: IssueSummaryRow,
+  urls: ReadonlyMap<string, string>,
+  deliveryRows?: DeliveryRow[],
+): IssueSummary {
+  const file = (key: string | null) => {
+    const url = key ? urls.get(key) : undefined;
+    return key && url !== undefined ? { key, url } : undefined;
+  };
+  const crop = file(row.cropKey);
+  const screenshot = !crop ? file(row.screenshotKey) : undefined;
+  const videoUrl = !crop && !screenshot && row.videoKey ? urls.get(row.videoKey) : undefined;
+  const video = row.videoKey ? (videoUrl !== undefined ? { url: videoUrl } : {}) : undefined;
+  return {
+    id: row.id,
+    projectId: row.projectId,
+    createdAt: row.createdAt.toISOString(),
+    status: row.status,
+    priority: row.priority,
+    ...(row.closeReason !== null && { closeReason: row.closeReason }),
+    ...(row.duplicateOf !== null && { duplicateOf: row.duplicateOf }),
+    ...(row.assigneeId !== null && { assigneeId: row.assigneeId }),
+    kind: row.kind,
+    ...(row.importance !== null && { importance: row.importance }),
+    ...(row.featureId !== null && { featureId: row.featureId }),
+    ...(row.text !== null && { text: row.text }),
+    ...(crop && { crop }),
+    ...(screenshot && { screenshot }),
+    ...(video && { video }),
+    ...(row.hasSession && { session: true as const }),
+    ...(row.crash && row.hasCrashFile && { crash: row.crash }),
+    ...(row.hasAudio && { audio: true as const }),
+    consoleErrorCount: row.consoleErrorCount,
+    metadata: row.metadata,
+    ...(deliveryRows && { deliveries: deliveryRows.map(toDelivery) }),
+  };
+}
+
+/** Map many projected summary rows → lean `IssueSummary[]`, presigning only
+ *  the single preview asset per row in one batch. */
+export async function toIssueSummaries(
+  rows: readonly IssueSummaryRow[],
+  storage: Storage,
+  options?: { deliveries?: ReadonlyMap<string, DeliveryRow[]> },
+): Promise<IssueSummary[]> {
+  if (rows.length === 0) return [];
+  const keys = rows.flatMap((row) => {
+    const key = issueSummaryPreviewKey(row);
+    return key ? [key] : [];
+  });
+  const urls = await presignGetMany(storage, keys);
+  return rows.map((row) => buildIssueSummary(row, urls, options?.deliveries?.get(row.id)));
 }
 
 /** `names` maps actor ids to display names; an actor missing from it shows

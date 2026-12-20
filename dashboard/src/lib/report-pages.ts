@@ -1,11 +1,11 @@
-import type { Issue } from "@tellfix/shared";
+import type { IssueListItem } from "@tellfix/shared";
 
 /** Where a page ends: the API pages newest first by `createdAt`, then `id`. */
-export type PagePlace = Pick<Issue, "createdAt" | "id">;
+export type PagePlace = Pick<IssueListItem, "createdAt" | "id">;
 
 /** The pages of one project's reports read so far, for one list. */
-export interface ProjectPage {
-  issues: Issue[];
+export interface ProjectPage<T extends IssueListItem = IssueListItem> {
+  issues: T[];
   /** The cursor of the next page; null when none follows. */
   next: string | null;
   /** How many match in all (the first page says), or null when unknown. */
@@ -21,16 +21,20 @@ export function newerFirst(a: PagePlace, b: PagePlace): number {
 }
 
 /** A project's first page, as the API answered it. */
-export function firstPage(page: { issues: Issue[]; next: string | null; total: number | null }): ProjectPage {
+export function firstPage<T extends IssueListItem>(page: {
+  issues: T[];
+  next: string | null;
+  total: number | null;
+}): ProjectPage<T> {
   return { issues: page.issues, next: page.next, total: page.total, last: page.issues.at(-1) ?? null };
 }
 
 /** The next page after the ones read: a report already listed (put back by
  *  an undo) is not listed twice. */
-export function appendPage(
-  page: ProjectPage | undefined,
-  more: { issues: Issue[]; next: string | null; total: number | null },
-): ProjectPage {
+export function appendPage<T extends IssueListItem>(
+  page: ProjectPage<T> | undefined,
+  more: { issues: T[]; next: string | null; total: number | null },
+): ProjectPage<T> {
   if (!page) return firstPage(more);
   const listed = new Set(page.issues.map((i) => i.id));
   return {
@@ -64,7 +68,10 @@ export function withinBoundary(issue: PagePlace, boundary: PagePlace | null): bo
 }
 
 /** Every project's reports read so far, in the API's order. */
-export function mergePages(projectIds: readonly string[], pages: Readonly<Record<string, ProjectPage>>): Issue[] {
+export function mergePages(
+  projectIds: readonly string[],
+  pages: Readonly<Record<string, ProjectPage>>,
+): IssueListItem[] {
   const [only] = projectIds;
   // one project's pages are already in order
   if (projectIds.length === 1 && only !== undefined) return pages[only]?.issues ?? [];
@@ -74,17 +81,17 @@ export function mergePages(projectIds: readonly string[], pages: Readonly<Record
 /** The pages with reports changed here (a triage): each stays where it still
  *  `belongs` (to the tab, the search) and leaves, uncounted, where it doesn't.
  *  The same pages when none of them was listed. */
-export function applyChanges(
+export function applyChanges<T extends IssueListItem>(
   pages: Readonly<Record<string, ProjectPage>>,
-  changed: ReadonlyMap<string, Issue>,
-  belongs: (issue: Issue) => boolean,
+  changed: ReadonlyMap<string, T>,
+  belongs: (issue: T) => boolean,
 ): Readonly<Record<string, ProjectPage>> {
   let touched = false;
   const next: Record<string, ProjectPage> = {};
   for (const [id, page] of Object.entries(pages)) {
     let removed = 0;
     let hit = false;
-    const issues: Issue[] = [];
+    const issues: IssueListItem[] = [];
     for (const issue of page.issues) {
       const update = changed.get(issue.id);
       if (!update) {
@@ -105,11 +112,11 @@ export function applyChanges(
  *  `applyChanges`, and one that `returns` (it belongs, and the search finds
  *  it) but isn't listed comes back in its place, unless that place is past
  *  the pages read: its own page brings it. */
-export function restoreRows(
+export function restoreRows<T extends IssueListItem>(
   pages: Readonly<Record<string, ProjectPage>>,
-  restored: ReadonlyMap<string, Issue>,
-  belongs: (issue: Issue) => boolean,
-  returns: (issue: Issue) => boolean = belongs,
+  restored: ReadonlyMap<string, T>,
+  belongs: (issue: T) => boolean,
+  returns: (issue: T) => boolean = belongs,
 ): Readonly<Record<string, ProjectPage>> {
   const changed = applyChanges(pages, restored, belongs);
   const listed = new Set(Object.values(changed).flatMap((page) => page.issues.map((i) => i.id)));

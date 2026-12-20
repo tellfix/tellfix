@@ -19,6 +19,7 @@ import { toast } from "sonner";
 import type {
   Issue,
   IssueCounts,
+  IssueListItem,
   IssuePriority,
   IssueStatus,
   IssueTriagePatch,
@@ -52,6 +53,7 @@ import {
   failedDeliveries,
   type IndexedIssue,
   indexIssue,
+  issueErrorCount,
   issueTitle,
   matchesIssue,
   matchesSearch,
@@ -138,7 +140,7 @@ interface ReportsResult {
   tab: TriageTabKey;
   q: string;
   pages: Readonly<Record<string, ProjectPage>>;
-  issues: Issue[];
+  issues: IssueListItem[];
   issueIndex: Map<string, IndexedIssue>;
   loadingMore: boolean;
   /** Why the last Load more failed: said beside it, the list stays. */
@@ -154,9 +156,9 @@ function isAbortError(err: unknown): boolean {
 /** Update the issue index incrementally: reuse entries for unchanged Issue
  *  references and run `indexIssue` only on newly arrived or updated rows. */
 function updateIssueIndex(
-  prevIssues: readonly Issue[] | undefined,
+  prevIssues: readonly IssueListItem[] | undefined,
   prevIndex: ReadonlyMap<string, IndexedIssue> | undefined,
-  nextIssues: readonly Issue[],
+  nextIssues: readonly IssueListItem[],
 ): Map<string, IndexedIssue> {
   const prevById = prevIssues && prevIndex ? new Map(prevIssues.map((i) => [i.id, i])) : null;
   const next = new Map<string, IndexedIssue>();
@@ -181,15 +183,15 @@ function withPages(
 
 /** What a list holds: its tab's statuses, of the reports read at all (only
  *  bugs when Features has the requests). */
-function listHolds(tab: TriageTabKey, featuresOn: boolean): (issue: Issue) => boolean {
+function listHolds(tab: TriageTabKey, featuresOn: boolean): (issue: IssueListItem) => boolean {
   const { match } = TRIAGE_TABS.find((t) => t.key === tab) ?? TRIAGE_TABS[0];
   return (issue) => match(issue) && (!featuresOn || issue.kind === "bug");
 }
 
-function splitByToday(issues: readonly Issue[]): { today: Issue[]; earlier: Issue[] } {
+function splitByToday(issues: readonly IssueListItem[]): { today: IssueListItem[]; earlier: IssueListItem[] } {
   const now = new Date();
-  const today: Issue[] = [];
-  const earlier: Issue[] = [];
+  const today: IssueListItem[] = [];
+  const earlier: IssueListItem[] = [];
   for (const issue of issues) {
     if (isToday(issue.createdAt, now)) today.push(issue);
     else earlier.push(issue);
@@ -207,7 +209,7 @@ const ReportRow = memo(function ReportRow({
   queue,
   onOpen,
 }: {
-  issue: Issue;
+  issue: IssueListItem;
   title: string;
   path: string;
   reporter: string;
@@ -219,7 +221,7 @@ const ReportRow = memo(function ReportRow({
   onOpen: (id: string) => void;
 }) {
   const to = `/projects/${issue.projectId}/issues/${issue.id}`;
-  const errorCount = issue.metadata.consoleErrors.length;
+  const errorCount = issueErrorCount(issue);
   const failedProviders = [...new Set(failedDeliveries(issue).map((d) => d.provider))];
   // The project pins the domain, so the meta line shows only the path (or an
   // app's screen) - and not even that when issueTitle already fell back to it.
@@ -396,7 +398,7 @@ const ReportListItem = memo(function ReportListItem({
   queue,
   onOpen,
 }: {
-  issue: Issue;
+  issue: IssueListItem;
   title: string;
   path: string;
   reporter: string;
@@ -478,7 +480,7 @@ function ReportList({
   queue,
   onOpen,
 }: {
-  issues: Issue[];
+  issues: IssueListItem[];
   issueIndex: ReadonlyMap<string, IndexedIssue>;
   queue: Queue;
   onOpen: (id: string) => void;
@@ -1211,7 +1213,7 @@ export function Reports() {
   const visibleIds = useMemo(() => visible?.map((i) => i.id) ?? [], [visible]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
-      return { today: [] as Issue[], earlier: [] as Issue[] };
+      return { today: [] as IssueListItem[], earlier: [] as IssueListItem[] };
     }
     return splitByToday(visible);
   }, [visible, sort]);

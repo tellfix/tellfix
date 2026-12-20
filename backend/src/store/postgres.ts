@@ -1,3 +1,4 @@
+import type { AppInfo, DeviceInfo, Identity, ReportField, ReportPlatform } from "@tellfix/shared";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { and, asc, count, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql, type SQL } from "drizzle-orm";
 
@@ -54,6 +55,7 @@ import type {
   FullStore,
   InviteAcceptance,
   IssueFilter,
+  IssueSummaryRecord,
   MembershipChange,
   ShopifyCustomerRef,
 } from "./types.ts";
@@ -431,6 +433,101 @@ export function createPostgresStore(db: DB): FullStore {
           // the id settles a tie, so a page is the same on every read
           .orderBy(desc(issues.createdAt), desc(issues.id));
         return limit === undefined ? rows : rows.limit(limit);
+      },
+      async listSummariesForProject(projectId, { limit, after, ...filter } = {}) {
+        const start =
+          after &&
+          sql`(${issues.createdAt}, ${issues.id}) < (coalesce((select i.created_at from ${issues} as i
+            where i.id = ${after.id} and i.project_id = ${projectId}), ${after.createdAt.toISOString()}::timestamptz),
+            ${after.id})`;
+        const query = db
+          .select({
+            id: issues.id,
+            projectId: issues.projectId,
+            createdAt: issues.createdAt,
+            status: issues.status,
+            priority: issues.priority,
+            closeReason: issues.closeReason,
+            duplicateOf: issues.duplicateOf,
+            assigneeId: issues.assigneeId,
+            kind: issues.kind,
+            importance: issues.importance,
+            featureId: issues.featureId,
+            text: issues.text,
+            screenshotKey: issues.screenshotKey,
+            cropKey: issues.cropKey,
+            videoKey: issues.videoKey,
+            hasSession: sql<boolean>`${issues.sessionKey} is not null`,
+            hasAudio: sql<boolean>`${issues.audioKey} is not null`,
+            hasCrashFile: sql<boolean>`${issues.crashKey} is not null`,
+            crash: issues.crash,
+            consoleErrorCount: sql<number>`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then jsonb_array_length(${issues.metadata}->'consoleErrors') else 0 end::int`,
+            metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+            metaTitle: sql<string>`coalesce(${issues.metadata}->>'title', '')`,
+            metaPlatform: sql<ReportPlatform | null>`${issues.metadata}->>'platform'`,
+            metaIdentity: sql<Identity | null>`${issues.metadata}->'identity'`,
+            metaFields: sql<ReportField[] | null>`${issues.metadata}->'fields'`,
+            metaApp: sql<AppInfo | null>`${issues.metadata}->'app'`,
+            metaDevice: sql<DeviceInfo | null>`${issues.metadata}->'device'`,
+            metaForAgent: sql<
+              boolean | null
+            >`case when ${issues.metadata}->>'forAgent' = 'true' then true else null end`,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, filter), start))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): IssueSummaryRecord => ({
+            id: r.id,
+            projectId: r.projectId,
+            createdAt: r.createdAt,
+            status: r.status,
+            priority: r.priority,
+            closeReason: r.closeReason,
+            duplicateOf: r.duplicateOf,
+            assigneeId: r.assigneeId,
+            kind: r.kind,
+            importance: r.importance,
+            featureId: r.featureId,
+            text: r.text,
+            screenshotKey: r.screenshotKey,
+            cropKey: r.cropKey,
+            videoKey: r.videoKey,
+            hasSession: r.hasSession,
+            hasAudio: r.hasAudio,
+            hasCrashFile: r.hasCrashFile,
+            crash: r.crash,
+            consoleErrorCount: r.consoleErrorCount,
+            metadata: {
+              url: r.metaUrl,
+              title: r.metaTitle,
+              ...(r.metaPlatform !== null && { platform: r.metaPlatform }),
+              ...(r.metaIdentity !== null && { identity: r.metaIdentity }),
+              ...(r.metaFields !== null && { fields: r.metaFields }),
+              ...(r.metaApp !== null && { app: r.metaApp }),
+              ...(r.metaDevice !== null && { device: r.metaDevice }),
+              ...(r.metaForAgent === true && { forAgent: true }),
+            },
+          }),
+        );
+      },
+      async listSimilarityCandidates(projectId, { status, kind, limit } = {}) {
+        const query = db
+          .select({
+            id: issues.id,
+            kind: issues.kind,
+            text: issues.text,
+            audioTranscript: issues.audioTranscript,
+            videoTranscript: issues.videoTranscript,
+            region: issues.region,
+            metadata: issues.metadata,
+            embedding: issues.embedding,
+          })
+          .from(issues)
+          .where(and(issuesWhere(projectId, { status, kind }), isNull(issues.duplicateOf)))
+          .orderBy(desc(issues.createdAt), desc(issues.id));
+        return limit === undefined ? query : query.limit(limit);
       },
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));

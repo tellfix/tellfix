@@ -43,18 +43,18 @@ export const closeReasonLabel = (r: IssueCloseReason): string => CLOSE_REASONS.f
 /** The Reports page's triage views. Inbox is what nobody has looked at yet;
  *  Done holds both outcomes, fixed and not acted on. */
 export const TRIAGE_TABS = [
-  { key: "inbox", label: "Inbox", statuses: ["new"] as const, match: (i: Issue) => i.status === "new" },
+  { key: "inbox", label: "Inbox", statuses: ["new"] as const, match: (i: Pick<Issue, "status">) => i.status === "new" },
   {
     key: "open",
     label: "Open",
     statuses: ["open", "in_progress"] as const,
-    match: (i: Issue) => i.status === "open" || i.status === "in_progress",
+    match: (i: Pick<Issue, "status">) => i.status === "open" || i.status === "in_progress",
   },
   {
     key: "done",
     label: "Done",
     statuses: ["resolved", "closed"] as const,
-    match: (i: Issue) => i.status === "resolved" || i.status === "closed",
+    match: (i: Pick<Issue, "status">) => i.status === "resolved" || i.status === "closed",
   },
   { key: "all", label: "All", statuses: undefined, match: () => true },
 ] as const;
@@ -63,7 +63,7 @@ export type TriageTabKey = (typeof TRIAGE_TABS)[number]["key"];
 
 /** Where the Reports page opens: the inbox when there's something in it,
  *  otherwise the open work. */
-export function defaultTab(issues: readonly Issue[]): TriageTabKey {
+export function defaultTab(issues: readonly Pick<Issue, "status">[]): TriageTabKey {
   return issues.some((i) => i.status === "new") ? "inbox" : "open";
 }
 
