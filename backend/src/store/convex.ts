@@ -197,8 +197,12 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
             text: i.text,
             audioTranscript: i.audioTranscript,
             videoTranscript: i.videoTranscript,
-            region: i.region,
-            metadata: i.metadata,
+            region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+            metadata: {
+              url: i.metadata.url,
+              ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+              consoleErrors: i.metadata.consoleErrors,
+            },
             embedding: i.embedding,
           }),
         );

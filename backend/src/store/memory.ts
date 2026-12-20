@@ -246,8 +246,12 @@ export function createMemoryStore(): Store {
               text: i.text,
               audioTranscript: i.audioTranscript,
               videoTranscript: i.videoTranscript,
-              region: i.region ? structuredClone(i.region) : null,
-              metadata: structuredClone(i.metadata),
+              region: i.region?.selector !== undefined ? { selector: i.region.selector } : null,
+              metadata: {
+                url: i.metadata.url,
+                ...(i.metadata.selector !== undefined && { selector: i.metadata.selector }),
+                consoleErrors: [...i.metadata.consoleErrors],
+              },
               embedding: i.embedding ? [...i.embedding] : null,
             }),
           );

@@ -58,6 +58,7 @@ import type {
   IssueSummaryRecord,
   MembershipChange,
   ShopifyCustomerRef,
+  SimilarityCandidate,
 } from "./types.ts";
 
 // What a search reads of an issue, as `issueMatches` reads it
@@ -527,14 +528,34 @@ export function createPostgresStore(db: DB): FullStore {
             text: issues.text,
             audioTranscript: issues.audioTranscript,
             videoTranscript: issues.videoTranscript,
-            region: issues.region,
-            metadata: issues.metadata,
             embedding: issues.embedding,
+            regionSelector: sql<string | null>`${issues.region}->>'selector'`,
+            metaUrl: sql<string>`coalesce(${issues.metadata}->>'url', '')`,
+            metaSelector: sql<string | null>`${issues.metadata}->>'selector'`,
+            metaConsoleErrors: sql<
+              string[]
+            >`case when jsonb_typeof(${issues.metadata}->'consoleErrors') = 'array' then ${issues.metadata}->'consoleErrors' else '[]'::jsonb end`,
           })
           .from(issues)
           .where(and(issuesWhere(projectId, { status, kind }), isNull(issues.duplicateOf)))
           .orderBy(desc(issues.createdAt), desc(issues.id));
-        return limit === undefined ? query : query.limit(limit);
+        const rows = await (limit === undefined ? query : query.limit(limit));
+        return rows.map(
+          (r): SimilarityCandidate => ({
+            id: r.id,
+            kind: r.kind,
+            text: r.text,
+            audioTranscript: r.audioTranscript,
+            videoTranscript: r.videoTranscript,
+            region: r.regionSelector !== null ? { selector: r.regionSelector } : null,
+            metadata: {
+              url: r.metaUrl,
+              ...(r.metaSelector !== null && { selector: r.metaSelector }),
+              consoleErrors: r.metaConsoleErrors,
+            },
+            embedding: r.embedding,
+          }),
+        );
       },
       async countForProject(projectId, filter) {
         const [row] = await db.select({ n: count() }).from(issues).where(issuesWhere(projectId, filter));
