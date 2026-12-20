@@ -80,8 +80,9 @@ export function MarkupToolbar({
   onCancel,
   onDone,
 }: MarkupToolbarProps) {
-  const [storedMode, setStoredMode] = useShortcutMode();
-  const shortcutMode = controlledShortcutMode ?? storedMode;
+  const [storedMode, setStoredMode, hostOff] = useShortcutMode();
+  // The host's off wins over a mode handed in, and leaves no choice to show.
+  const shortcutMode = hostOff ? "off" : (controlledShortcutMode ?? storedMode);
   const onShortcutMode = controlledOnShortcutMode ?? setStoredMode;
 
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -276,65 +277,67 @@ export function MarkupToolbar({
           <Trash2 className="h-4 w-4" />
         </IconButton>
 
-        <div ref={shortcutsRef} className="relative">
-          <button
-            ref={shortcutsToggleRef}
-            type="button"
-            title={shortcutsLabel}
-            aria-label={shortcutsLabel}
-            aria-expanded={shortcutsOpen}
-            aria-haspopup="menu"
-            onClick={() => {
-              setPickerOpen(false);
-              setShortcutsOpen((o) => !o);
-            }}
-            className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
-              shortcutsOpen
-                ? "bg-interactive-hover text-emphasis"
-                : shortcutMode === "off"
-                  ? "text-muted"
-                  : "text-default"
-            }`}
-          >
-            {shortcutMode === "off" ? (
-              <KeyboardOff className="h-4 w-4" />
-            ) : (
-              <Keyboard className="h-4 w-4" />
-            )}
-          </button>
-
-          {shortcutsOpen && (
-            <div
-              ref={shortcutsMenuRef}
-              role="menu"
-              tabIndex={-1}
-              aria-label="Keyboard shortcuts"
-              onKeyDown={moveInShortcutsMenu}
-              className="absolute bottom-11 right-0 flex min-w-36 flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
+        {!hostOff && (
+          <div ref={shortcutsRef} className="relative">
+            <button
+              ref={shortcutsToggleRef}
+              type="button"
+              title={shortcutsLabel}
+              aria-label={shortcutsLabel}
+              aria-expanded={shortcutsOpen}
+              aria-haspopup="menu"
+              onClick={() => {
+                setPickerOpen(false);
+                setShortcutsOpen((o) => !o);
+              }}
+              className={`flex h-9 w-9 items-center justify-center rounded-xl focus-ring hover:bg-interactive-hover hover:text-emphasis ${
+                shortcutsOpen
+                  ? "bg-interactive-hover text-emphasis"
+                  : shortcutMode === "off"
+                    ? "text-muted"
+                    : "text-default"
+              }`}
             >
-              {SHORTCUT_MODES.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={m === shortcutMode}
-                  tabIndex={m === shortcutMode ? 0 : -1}
-                  onClick={() => {
-                    onShortcutMode(m);
-                    setShortcutsOpen(false);
-                    shortcutsToggleRef.current?.focus();
-                  }}
-                  className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
-                    m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
-                  }`}
-                >
-                  <span>{SHORTCUT_MODE_LABELS[m]}</span>
-                  {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+              {shortcutMode === "off" ? (
+                <KeyboardOff className="h-4 w-4" />
+              ) : (
+                <Keyboard className="h-4 w-4" />
+              )}
+            </button>
+
+            {shortcutsOpen && (
+              <div
+                ref={shortcutsMenuRef}
+                role="menu"
+                tabIndex={-1}
+                aria-label="Keyboard shortcuts"
+                onKeyDown={moveInShortcutsMenu}
+                className="absolute bottom-11 right-0 flex min-w-36 flex-col gap-0.5 rounded-xl bg-elevated p-1.5 shadow-3xl"
+              >
+                {SHORTCUT_MODES.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={m === shortcutMode}
+                    tabIndex={m === shortcutMode ? 0 : -1}
+                    onClick={() => {
+                      onShortcutMode(m);
+                      setShortcutsOpen(false);
+                      shortcutsToggleRef.current?.focus();
+                    }}
+                    className={`flex items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-left text-xs focus-ring hover:bg-interactive-hover ${
+                      m === shortcutMode ? "bg-interactive-hover text-emphasis" : "text-default"
+                    }`}
+                  >
+                    <span>{SHORTCUT_MODE_LABELS[m]}</span>
+                    {m === shortcutMode && <Check className="h-3.5 w-3.5 shrink-0" />}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <Gap />
 

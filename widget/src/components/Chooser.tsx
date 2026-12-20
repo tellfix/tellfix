@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
 import { PanelHeader } from "./PanelHeader.tsx";
 import { panelClass, POSITION_LABELS, type Position } from "../lib/position.ts";
+import { shortcutHint } from "../lib/shortcuts.ts";
 
 const CORNER_ORDER: readonly Position[] = [
   "top-left",
@@ -31,6 +32,8 @@ export interface ChooserProps {
   onMove?: (corner: Position) => void;
   /** Close the widget. */
   onCancel: () => void;
+  /** Whether global capture shortcuts are enabled, to show hints in tooltips. */
+  shortcuts?: boolean;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -45,6 +48,7 @@ export function Chooser({
   onComment,
   onMove,
   onCancel,
+  shortcuts = false,
   caption,
 }: ChooserProps) {
   const [announcement, setAnnouncement] = useState("");
@@ -58,6 +62,7 @@ export function Chooser({
 
       <button
         onClick={onScreenshot}
+        title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
         className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
       >
         <Camera className="h-5 w-5 shrink-0 text-emphasis" />
@@ -70,6 +75,7 @@ export function Chooser({
       {canRecord && (
         <button
           onClick={onRecord}
+          title={shortcuts ? `Record (${shortcutHint("record")})` : undefined}
           className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />

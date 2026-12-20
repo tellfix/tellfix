@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { CapturedMetadata } from "@tellfix/shared";
 
 import {
+  importanceLabel,
+  kindLabel,
   renderTicket,
   renderTicketAdaptiveCard,
   renderTicketAdf,
@@ -9,6 +11,7 @@ import {
   renderTicketBlocks,
   renderTicketDiscordEmbed,
   renderTicketHtml,
+  renderTicketNotion,
   type AdfNode,
   type SlackBlock,
   type Ticket,
@@ -1063,6 +1066,29 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("gives a Notion page the crash's stack and the last steps", () => {
+    const { blocks } = renderTicketNotion(ticket({ crash, steps }));
+    const texts = blocks.map((b) => {
+      const inner = (b as unknown as Record<string, { rich_text?: { text: { content: string; link?: { url: string } } }[] }>)[b.type];
+      return (inner?.rich_text ?? []).map((r) => r.text.content).join("");
+    });
+    const stack = texts.indexOf("Stack (first 10 of 120 lines)");
+    expect(blocks[stack]?.type).toBe("heading_3");
+    expect(blocks[stack + 1]?.type).toBe("code");
+    expect(texts[stack + 1]).toBe(crash.stackHead.split("\n").slice(0, 10).join("\n"));
+    const last = texts.indexOf("Last 10 of 14 steps");
+    expect(blocks[last]?.type).toBe("heading_3");
+    expect(blocks[last + 1]?.type).toBe("code");
+    expect(texts[last + 1]).not.toContain('Step 3"');
+    expect(blocks[last + 2]).toMatchObject({
+      type: "paragraph",
+      paragraph: { rich_text: [{ text: { content: "All 14 steps in Tellfix", link: { url: "https://app.tellfix.app/projects/p1/issues/iss_1" } } }] },
+    });
+    const none = renderTicketNotion(ticket({ text: "x" })).blocks.map((b) => JSON.stringify(b)).join("");
+    expect(none).not.toContain("Stack");
+    expect(none).not.toContain("steps");
+  });
+
   it("says nothing of either on a report without them", () => {
     const { body } = renderTicket(ticket({ text: "x" }));
     expect(body).not.toContain("Crashed");
@@ -1198,5 +1224,88 @@ describe("renderTicketAsana", () => {
     const { body } = renderTicketAsana(ticket({ text: `${"a".repeat(19_998)}\u{1F600}${"b".repeat(5_000)}` }));
     expect(renderTicketAsana(ticket({ text: "ok \u{1F44D}" })).body).toContain("ok \u{1F44D}");
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(body)).toBe(false);
+  });
+});
+
+describe("renderTicketNotion", () => {
+  const text = (blocks: unknown) => JSON.stringify(blocks);
+
+  it("writes the report as Notion blocks: the image, the words, the details as a list, and the links", () => {
+    const { title, blocks } = renderTicketNotion(
+      ticket({
+        text: "Total is wrong\n\nIt shows <b>NaN</b>",
+        transcript: "Line one\nline two",
+        kind: "feature",
+        importance: "critical",
+        links: { dashboard: "https://app.tellfix.app/i/1", crop: "https://api.tellfix.app/f/crop", screenshot: "https://api.tellfix.app/f/shot" },
+        metadata: { ...metadata, consoleErrors: ["TypeError: x is undefined"] },
+      }),
+    );
+    expect(title).toBe("Total is wrong");
+    expect(blocks[0]).toEqual({ object: "block", type: "image", image: { type: "external", external: { url: "https://api.tellfix.app/f/crop" } } });
+    expect(blocks[1]).toEqual({ object: "block", type: "paragraph", paragraph: { rich_text: [{ type: "text", text: { content: "Total is wrong" } }] } });
+    // Nothing is escaped: Notion takes text, not markup.
+    expect(blocks[2]).toMatchObject({ paragraph: { rich_text: [{ text: { content: "It shows <b>NaN</b>" } }] } });
+    expect(blocks).toContainEqual({ object: "block", type: "quote", quote: { rich_text: [{ type: "text", text: { content: "Line one\nline two" } }] } });
+    expect(blocks).toContainEqual({
+      object: "block",
+      type: "bulleted_list_item",
+      bulleted_list_item: {
+        rich_text: [
+          { type: "text", text: { content: "Importance: " }, annotations: { bold: true } },
+          { type: "text", text: { content: "Blocking them" } },
+        ],
+      },
+    });
+    expect(text(blocks)).toContain('{"content":"Billing · Example","link":{"url":"https://app.example.com/billing"}}');
+    expect(blocks).toContainEqual({ object: "block", type: "code", code: { rich_text: [{ type: "text", text: { content: "TypeError: x is undefined" } }], language: "plain text" } });
+    const footer = blocks.at(-1);
+    expect(text(footer)).toContain('"Open in Tellfix","link":{"url":"https://app.tellfix.app/i/1"}');
+    expect(text(footer)).toContain('"Full screenshot","link":{"url":"https://api.tellfix.app/f/shot"}');
+  });
+
+  it("shows an uploaded image by its file upload's id", () => {
+    const { blocks } = renderTicketNotion(
+      ticket({ links: { dashboard: "https://app.tellfix.app/i/1", screenshot: "https://api.tellfix.app/f/shot" } }),
+      { imageUpload: "fu_1" },
+    );
+    expect(blocks[0]).toEqual({ object: "block", type: "image", image: { type: "file_upload", file_upload: { id: "fu_1" } } });
+    expect(text(blocks)).not.toContain("api.tellfix.app/f/shot");
+  });
+
+  it("cuts long text into items Notion takes, without splitting a character, and links only web addresses", () => {
+    const long = `${"a".repeat(1999)}😀${"b".repeat(3000)}`;
+    const { blocks } = renderTicketNotion(
+      ticket({ text: `${long}\u0007`, metadata: { ...metadata, url: "javascript:alert(1)", title: "" } }),
+    );
+    const words = blocks[0] as { paragraph: { rich_text: Array<{ text: { content: string } }> } };
+    const items = words.paragraph.rich_text.map((r) => r.text.content);
+    expect(items.every((c) => c.length <= 2000)).toBe(true);
+    expect(items.join("")).toBe(long);
+    expect(items[0]).toBe("a".repeat(1999));
+    expect(text(blocks)).not.toContain("\\u0007");
+    expect(text(blocks)).toContain('{"content":"javascript:alert(1)"}');
+    expect(text(blocks)).not.toContain('"url":"javascript:');
+  });
+
+  it("leaves no half of an emoji where a title, the words or a link's text is cut", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // An emoji across the title's cut, and across the 20,000-character cut of the words.
+    const words = `${"a".repeat(70)}😀${"b".repeat(19_927)}😀${"c".repeat(100)}`;
+    const { title, blocks } = renderTicketNotion(
+      ticket({ text: words, metadata: { ...metadata, title: `${"t".repeat(1999)}😀 page` } }),
+    );
+    expect(lone.test(title)).toBe(false);
+    expect(lone.test(text(blocks))).toBe(false);
+    for (const item of blocks.flatMap((b) => Object.values(b).flatMap((v) => (v as { rich_text?: { text: { content: string } }[] })?.rich_text ?? []))) {
+      expect(item.text.content.length).toBeLessThanOrEqual(2000);
+      expect(lone.test(item.text.content)).toBe(false);
+    }
+  });
+
+  it("names a report's kind and importance as a tracker's field shows them", () => {
+    expect(kindLabel(undefined)).toBe("Bug");
+    expect(kindLabel("feature")).toBe("Feature request");
+    expect(importanceLabel("nice")).toBe("Nice to have");
   });
 });

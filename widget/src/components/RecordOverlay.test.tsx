@@ -95,6 +95,44 @@ describe("RecordOverlay", () => {
     expect(container.textContent).toContain("1:00 / 1:00");
   });
 
+  it("keeps the part-second before each pause, so the clock stays with the recording's cap", () => {
+    const render = (paused: boolean) =>
+      root.render(
+        <RecordOverlay
+          annotations={makeAnnotations()}
+          onStop={() => {}}
+          maxMs={60_000}
+          micActive={() => true}
+          onMuteChange={() => {}}
+          paused={paused}
+          onPauseToggle={() => {}}
+        />,
+      );
+    act(() => render(false));
+    // Ten stretches of 0.9 s, each followed by a pause: 9 s recorded in all,
+    // though no stretch alone reaches a whole second.
+    for (let i = 0; i < 10; i += 1) {
+      act(() => {
+        vi.advanceTimersByTime(900);
+      });
+      act(() => render(true));
+      act(() => {
+        vi.advanceTimersByTime(5_000);
+      });
+      act(() => render(false));
+    }
+    act(() => {
+      vi.advanceTimersByTime(250);
+    });
+    expect(container.textContent).toContain("0:09 / 1:00");
+    // and stands still while paused
+    act(() => render(true));
+    act(() => {
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(container.textContent).toContain("0:09 / 1:00");
+  });
+
   it("only counts up when it isn't told the recording's cap", () => {
     act(() => {
       root.render(
