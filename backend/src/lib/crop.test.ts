@@ -1,8 +1,8 @@
 import { createDeflate, deflateSync } from "node:zlib";
 import { decode, encode } from "fast-png";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { CROP_LIMITS, cropRegion } from "./crop.ts";
+import { CROP_LIMITS, createCropPool, cropRegion } from "./crop.ts";
 
 /** An RGBA PNG whose every pixel encodes its own position: R = x, G = y. */
 function png(width: number, height: number): Uint8Array {
@@ -305,5 +305,98 @@ describe("cropRegion", () => {
       height: 50,
     });
     await expect(cropRegion(image, region, 400, { ...tight, maxRowBytes: 1599 })).rejects.toThrow("too wide");
+  });
+
+  it("does not stall concurrent timers while Node worker cropping runs", async () => {
+    // 2880x1800 RGBA (2x Retina desktop) takes hundreds of ms synchronously;
+    // offloaded to a worker thread, the main-thread event loop stays responsive.
+    const W = 2880;
+    const H = 1800;
+    const raw = new Uint8Array(W * H * 4);
+    for (let i = 0; i < raw.length; i += 4) {
+      raw[i] = (i >> 2) & 0xff;
+      raw[i + 1] = (i >> 10) & 0xff;
+      raw[i + 2] = 128;
+      raw[i + 3] = 255;
+    }
+    const image = encode({ width: W, height: H, data: raw, channels: 4, depth: 8 });
+    // Warm up the worker thread so spawn time isn't conflated with crop execution.
+    await cropRegion(png(32, 32), { x: 0, y: 0, width: 8, height: 8 }, 32);
+
+    let maxLagMs = 0;
+    let ticks = 0;
+    let expected = performance.now() + 10;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      maxLagMs = Math.max(maxLagMs, now - expected);
+      expected = now + 10;
+      ticks += 1;
+    }, 10);
+
+    try {
+      const crop = await cropRegion(image, { x: 100, y: 100, width: 600, height: 400 }, 1440);
+      expect(size(crop)).toEqual({ width: 1200, height: 800 });
+    } finally {
+      clearInterval(timer);
+    }
+
+    expect(ticks).toBeGreaterThan(0);
+    expect(maxLagMs).toBeLessThan(100);
+  }, 15_000);
+
+  it("stops jobs waiting on runtime discovery and rejects later submissions after close", async () => {
+    const pool = createCropPool();
+    const image = png(16, 16);
+    const submit = () => pool.run(image, { x: 0, y: 0, width: 8, height: 8 }, 16);
+    const started = submit();
+    const closing = pool.close();
+    await expect(started).rejects.toThrow("crop worker pool closed");
+    await closing;
+    await expect(submit()).rejects.toThrow("crop worker pool closed");
+  });
+
+  it("defers in-process cropping past the response microtasks on Workers", async () => {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { userAgent: "Cloudflare-Workers" });
+    try {
+      const fallback = await import("./crop.ts");
+      const core = await import("./crop-core.ts");
+      const cropSync = vi.spyOn(core, "cropRegionSync");
+      const pool = fallback.createCropPool();
+      const image = png(16, 16);
+      const submit = () => pool.run(image, { x: 0, y: 0, width: 8, height: 8 }, 16);
+      for (const count of [0, 1]) {
+        const nextTask = new Promise<void>((resolve) => setTimeout(resolve, 0));
+        const result = submit();
+        await nextTask;
+        expect(cropSync).toHaveBeenCalledTimes(count);
+        expect(size(await result)).toEqual({ width: 8, height: 8 });
+        expect(cropSync).toHaveBeenCalledTimes(count + 1);
+      }
+      const pending = submit();
+      await pool.close();
+      await expect(pending).rejects.toThrow("crop worker pool closed");
+      expect(cropSync).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
+  it("bounds the worker pool queue depth and rejects excess concurrent crops", async () => {
+    const pool = createCropPool({ maxWorkers: 1, maxQueue: 1 });
+    const image = png(200, 150);
+    try {
+      const p1 = pool.run(image, { x: 0, y: 0, width: 50, height: 50 }, 200);
+      const p2 = pool.run(image, { x: 10, y: 10, width: 50, height: 50 }, 200);
+      const p3 = pool.run(image, { x: 20, y: 20, width: 50, height: 50 }, 200);
+      await expect(p3).rejects.toThrow("crop worker queue is full");
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(size(r1)).toEqual({ width: 50, height: 50 });
+      expect(size(r2)).toEqual({ width: 50, height: 50 });
+    } finally {
+      await pool.close();
+    }
   });
 });

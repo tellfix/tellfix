@@ -1,8 +1,16 @@
 import { encode } from "fast-png";
+import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { resolveDeps } from "../deps.ts";
+import * as dispatchModule from "../integrations/dispatch.ts";
+import { EVERYONE_TEAM } from "../lib/access.ts";
+import * as cropModule from "../lib/crop.ts";
 import { generateProjectKey } from "../lib/projectKey.ts";
+import { toTicket } from "../lib/serialize.ts";
 import { createApp, createMemoryStore, type Storage } from "../parts.ts";
+import type { AppEnv } from "../types.ts";
+import { createExtensionRoute } from "./extension.ts";
 
 const VALID_PNG = encode({
   width: 16,
@@ -152,7 +160,23 @@ async function makeHarness(storageOpts: StubStorageOptions = {}) {
     key: generateProjectKey(),
     allowedOrigins: [],
   });
-  return { app, store, project, stub };
+  const pending: Promise<unknown>[] = [];
+  const executionCtx = {
+    waitUntil(task: Promise<unknown>) {
+      pending.push(task);
+    },
+    passThroughOnException() {},
+    props: undefined,
+  };
+  const request = (path: string, init?: RequestInit) =>
+    app.fetch(new Request(`http://localhost${path}`, init), undefined, executionCtx);
+  const drainBackground = async () => {
+    while (pending.length > 0) {
+      const batch = pending.splice(0);
+      await Promise.allSettled(batch);
+    }
+  };
+  return { app, store, project, stub, executionCtx, request, drainBackground };
 }
 
 afterEach(() => {
@@ -160,10 +184,10 @@ afterEach(() => {
 });
 
 describe("POST /ingest parallel uploads and region crop", () => {
-  it("overlaps attachment uploads and region crop in parallel", async () => {
-    const { app, store, project, stub } = await makeHarness({ barrier: 7 });
+  it("overlaps required attachment uploads in parallel and defers region crop to background", async () => {
+    const { store, project, stub, request, drainBackground } = await makeHarness({ barrier: 6 });
 
-    const res = await app.request("/ingest", {
+    const res = await request("/ingest", {
       method: "POST",
       body: makeFullForm(project.key),
     });
@@ -171,16 +195,15 @@ describe("POST /ingest parallel uploads and region crop", () => {
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
 
-    // All 6 required uploads + 1 crop upload are stored.
-    expect(stub.stored.size).toBe(7);
-    // The crop is cut from the screenshot, before the larger parts are read.
-    expect(stub.startedKeys.slice(0, 2)).toEqual([
-      `${project.id}/${id}/screenshot.png`,
-      `${project.id}/${id}/crop.png`,
-    ]);
-    // Every upload is in flight at once rather than one at a time.
-    expect(stub.maxInFlight).toBe(7);
+    // All 6 required uploads were in flight together before HTTP 201.
+    expect(stub.maxInFlight).toBe(6);
     expect(stub.deletedKeys).toEqual([]);
+
+    await drainBackground();
+
+    // All 6 required uploads + 1 background crop upload are stored.
+    expect(stub.stored.size).toBe(7);
+    expect(stub.stored.has(`${project.id}/${id}/crop.png`)).toBe(true);
 
     const [issue] = await store.issues.listForProject(project.id);
     expect(issue).toMatchObject({
@@ -199,18 +222,19 @@ describe("POST /ingest parallel uploads and region crop", () => {
 
   it("isolates crop upload failure and stores cropKey as null", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    const { app, store, project, stub } = await makeHarness({
+    const { store, project, stub, request, drainBackground } = await makeHarness({
       delayMs: 15,
       failOn: (key) => (key.endsWith("/crop.png") ? new Error("crop put failed") : null),
     });
 
-    const res = await app.request("/ingest", {
+    const res = await request("/ingest", {
       method: "POST",
       body: makeFullForm(project.key),
     });
 
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
+    await drainBackground();
     expect(errSpy).toHaveBeenCalledWith("[ingest] region crop failed:", expect.any(Error));
 
     const [issue] = await store.issues.listForProject(project.id);
@@ -229,15 +253,16 @@ describe("POST /ingest parallel uploads and region crop", () => {
   it("isolates cropRegion decode failure without blocking other uploads", async () => {
     const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const invalidPng = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
-    const { app, store, project, stub } = await makeHarness({ delayMs: 15 });
+    const { store, project, stub, request, drainBackground } = await makeHarness({ delayMs: 15 });
 
-    const res = await app.request("/ingest", {
+    const res = await request("/ingest", {
       method: "POST",
       body: makeFullForm(project.key, invalidPng),
     });
 
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
+    await drainBackground();
     expect(errSpy).toHaveBeenCalledWith("[ingest] region crop failed:", expect.any(Error));
 
     const [issue] = await store.issues.listForProject(project.id);
@@ -260,12 +285,13 @@ describe("POST /ingest parallel uploads and region crop", () => {
     new DataView(header.buffer).setUint32(16, 300_000);
     new DataView(header.buffer).setUint32(20, 300_000);
     header.set([8, 6, 0, 0, 0], 24);
-    const { app, store, project } = await makeHarness();
+    const { store, project, request, drainBackground } = await makeHarness();
 
-    const res = await app.request("/ingest", { method: "POST", body: makeFullForm(project.key, header) });
+    const res = await request("/ingest", { method: "POST", body: makeFullForm(project.key, header) });
 
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
+    await drainBackground();
     expect(errSpy).toHaveBeenCalledWith("[ingest] region crop failed:", expect.any(Error));
     const [issue] = await store.issues.listForProject(project.id);
     expect(issue).toMatchObject({ id, screenshotKey: `${project.id}/${id}/screenshot.png`, cropKey: null });
@@ -279,13 +305,13 @@ describe("POST /ingest parallel uploads and region crop", () => {
     process.on("unhandledRejection", onUnhandled);
 
     try {
-      const { app, store, project, stub } = await makeHarness({
+      const { store, project, stub, request } = await makeHarness({
         delayMs: (key) => (key.endsWith("/recording.mp4") ? 1 : 30),
         failOn: (key) => (key.endsWith("/recording.mp4") ? new Error("video upload failed") : null),
       });
       const createSpy = vi.spyOn(store.issues, "create");
 
-      const res = await app.request("/ingest", {
+      const res = await request("/ingest", {
         method: "POST",
         headers: { "Idempotency-Key": "retry-me" },
         body: makeFullForm(project.key),
@@ -294,32 +320,35 @@ describe("POST /ingest parallel uploads and region crop", () => {
       expect(res.status).toBe(500);
       expect(createSpy).not.toHaveBeenCalled();
       expect(await store.issues.listForProject(project.id)).toHaveLength(0);
-      // The slower siblings finished writing, then all of them (and the crop) went.
-      expect(stub.deletedKeys).toHaveLength(7);
+      // The slower siblings finished writing, then all 6 required uploads went (crop never started).
+      expect(stub.deletedKeys).toHaveLength(6);
       expect(new Set(stub.deletedKeys)).toEqual(new Set(stub.startedKeys));
       expect(stub.stored.size).toBe(0);
       expect(unhandled).toEqual([]);
 
       // A retry with the same key is a new upload, kept once it succeeds.
       const ok = await makeHarness({ delayMs: 1 });
-      const retry = await ok.app.request("/ingest", {
+      const retry = await ok.request("/ingest", {
         method: "POST",
         headers: { "Idempotency-Key": "retry-me" },
         body: makeFullForm(ok.project.key),
       });
       expect(retry.status).toBe(201);
+      await ok.drainBackground();
       expect(ok.stub.stored.size).toBe(7);
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
   });
 
-  it("an upload that loses the Idempotency-Key race removes its files", async () => {
-    // Both requests' puts are in flight together, so both passed the early
-    // check before either was stored.
-    const { app, store, project, stub } = await makeHarness({ barrier: 14 });
+  it("an upload that loses the Idempotency-Key race removes its files and skips background crop", async () => {
+    // Both requests' 6 required puts are in flight together, so both passed
+    // the early check before either was stored.
+    const { store, project, stub, request, drainBackground } = await makeHarness({ barrier: 12 });
+    const cropSpy = vi.spyOn(cropModule, "cropRegion");
+    const setCropSpy = vi.spyOn(store.issues, "setCropKey");
     const send = () =>
-      app.request("/ingest", {
+      request("/ingest", {
         method: "POST",
         headers: { "Idempotency-Key": "same-report" },
         body: makeFullForm(project.key),
@@ -330,12 +359,185 @@ describe("POST /ingest parallel uploads and region crop", () => {
     const { id } = (await a.json()) as { id: string };
     expect(((await b.json()) as { id: string }).id).toBe(id);
 
+    await drainBackground();
+
     const issues = await store.issues.listForProject(project.id);
     expect(issues.map((i) => i.id)).toEqual([id]);
-    // Only the kept report's files are left.
+    // Only the winning upload scheduled cropping and updated cropKey.
+    expect(cropSpy).toHaveBeenCalledTimes(1);
+    expect(setCropSpy).toHaveBeenCalledTimes(1);
+    expect(setCropSpy).toHaveBeenCalledWith(id, `${project.id}/${id}/crop.png`);
+    // Only the kept report's 7 files (6 required + crop.png) are left.
     expect([...stub.stored.keys()].every((key) => key.startsWith(`${project.id}/${id}/`))).toBe(true);
     expect(stub.stored.size).toBe(7);
-    expect(stub.deletedKeys).toHaveLength(7);
+    expect(stub.deletedKeys).toHaveLength(6);
+  });
+
+  it("returns HTTP 201 without awaiting cropRegion, then populates cropKey and crop.png in background", async () => {
+    let resolveCrop!: (value: Uint8Array | null) => void;
+    const cropPromise = new Promise<Uint8Array | null>((resolve) => {
+      resolveCrop = resolve;
+    });
+    vi.spyOn(cropModule, "cropRegion").mockReturnValueOnce(cropPromise);
+
+    const { store, project, stub, request, drainBackground } = await makeHarness();
+
+    const res = await request("/ingest", {
+      method: "POST",
+      body: makeFullForm(project.key),
+    });
+
+    // HTTP 201 returned before cropRegion resolved.
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect((await store.issues.get(id))?.cropKey).toBeNull();
+    expect(stub.stored.has(`${project.id}/${id}/crop.png`)).toBe(false);
+
+    // Once cropRegion finishes in the background, crop.png is uploaded and cropKey is set.
+    resolveCrop(VALID_PNG);
+    await drainBackground();
+
+    expect((await store.issues.get(id))?.cropKey).toBe(`${project.id}/${id}/crop.png`);
+    expect(stub.stored.get(`${project.id}/${id}/crop.png`)?.contentType).toBe("image/png");
+  });
+
+  it("removes a late crop when the report was deleted while the worker ran", async () => {
+    let finish!: (value: Uint8Array) => void;
+    vi.spyOn(cropModule, "cropRegion").mockReturnValueOnce(
+      new Promise<Uint8Array>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    const { store, project, stub, request, drainBackground } = await makeHarness();
+    const res = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await store.projects.delete(project.id);
+    expect(await store.issues.get(id)).toBeNull();
+    finish(VALID_PNG);
+    await drainBackground();
+    const key = `${project.id}/${id}/crop.png`;
+    expect(stub.deletedKeys).toEqual([key]);
+    expect(stub.stored.has(key)).toBe(false);
+  });
+
+  it.each([false, true])("keeps an upload only when the failed crop write committed (%s)", async (committed) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { store, project, stub, request, drainBackground } = await makeHarness();
+    const attach = store.issues.setCropKey.bind(store.issues);
+    vi.spyOn(store.issues, "setCropKey").mockImplementationOnce(async (id, key) => {
+      if (committed) await attach(id, key);
+      throw new Error("lost acknowledgement");
+    });
+    const res = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    await drainBackground();
+    const key = `${project.id}/${id}/crop.png`;
+    expect((await store.issues.get(id))?.cropKey).toBe(committed ? key : null);
+    expect(stub.deletedKeys).toEqual(committed ? [] : [key]);
+    expect(stub.stored.has(key)).toBe(committed);
+  });
+
+  it("POST /api/extension/reports returns HTTP 201 before cropRegion completes, then populates cropKey", async () => {
+    let resolveCrop!: (value: Uint8Array | null) => void;
+    const cropPromise = new Promise<Uint8Array | null>((resolve) => {
+      resolveCrop = resolve;
+    });
+    vi.spyOn(cropModule, "cropRegion").mockReturnValueOnce(cropPromise);
+
+    const { store, stub, executionCtx, drainBackground } = await makeHarness();
+    const project = await store.projects.create({
+      teamId: EVERYONE_TEAM.id,
+      name: "Ext",
+      key: generateProjectKey(),
+      allowedOrigins: [],
+    });
+    const extApp = new Hono<AppEnv>();
+    const extDeps = resolveDeps({
+      store,
+      storage: stub.storage,
+      options: { secret: "s", publicUrl: "http://localhost:8787", dashboardOrigin: "http://localhost:5173" },
+    });
+    extApp.use("*", async (c, next) => {
+      c.set("store", store);
+      c.set("deps", extDeps);
+      c.set("authVia", "token");
+      c.set("authUser", {
+        session: { expires: "2099-01-01T00:00:00.000Z" },
+        token: { sub: "user-1", email: "ada@example.com", name: "Ada" },
+      });
+      await next();
+    });
+    extApp.route("/api/extension", createExtensionRoute());
+
+    const res = await extApp.fetch(
+      new Request("http://localhost/api/extension/reports", {
+        method: "POST",
+        body: makeFullForm(project.key),
+      }),
+      undefined,
+      executionCtx,
+    );
+
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect((await store.issues.get(id))?.cropKey).toBeNull();
+    expect(stub.stored.has(`${project.id}/${id}/crop.png`)).toBe(false);
+
+    resolveCrop(VALID_PNG);
+    await drainBackground();
+
+    expect((await store.issues.get(id))?.cropKey).toBe(`${project.id}/${id}/crop.png`);
+    expect(stub.stored.has(`${project.id}/${id}/crop.png`)).toBe(true);
+  });
+
+  it("waits for background crop before deliverIssue so tickets include crop.png, and still delivers on crop error or null", async () => {
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { project, stub, request, drainBackground } = await makeHarness();
+    const deliveredCropFiles: Array<string | undefined> = [];
+
+    vi.spyOn(dispatchModule, "deliverIssue").mockImplementation(async (deps, issueId) => {
+      const issue = await deps.store.issues.get(issueId);
+      const ticket = issue
+        ? toTicket(issue, {
+            dashboardOrigin: deps.options.dashboardOrigin,
+            fileUrl: (key) => `http://localhost:8787/files/${key}`,
+            loadFile: async (key) => stub.stored.get(key)?.body ?? new Uint8Array(),
+          })
+        : null;
+      deliveredCropFiles.push(ticket?.files?.crop?.name);
+      return [];
+    });
+
+    // 1. Crop succeeds: deliverIssue sees cropKey and toTicket includes crop.png.
+    let resolveCrop!: (value: Uint8Array | null) => void;
+    vi.spyOn(cropModule, "cropRegion").mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveCrop = resolve;
+      }),
+    );
+    const okRes = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(okRes.status).toBe(201);
+    expect(deliveredCropFiles).toEqual([]);
+    resolveCrop(VALID_PNG);
+    await drainBackground();
+    expect(deliveredCropFiles).toEqual(["crop.png"]);
+
+    // 2. Crop throws: deliverIssue still runs without crop.png.
+    vi.spyOn(cropModule, "cropRegion").mockRejectedValueOnce(new Error("boom"));
+    const failRes = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(failRes.status).toBe(201);
+    await drainBackground();
+    expect(errSpy).toHaveBeenCalledWith("[ingest] region crop failed:", expect.any(Error));
+    expect(deliveredCropFiles).toEqual(["crop.png", undefined]);
+
+    // 3. Crop returns null (degenerate region): deliverIssue still runs without crop.png.
+    vi.spyOn(cropModule, "cropRegion").mockResolvedValueOnce(null);
+    const nullRes = await request("/ingest", { method: "POST", body: makeFullForm(project.key) });
+    expect(nullRes.status).toBe(201);
+    await drainBackground();
+    expect(deliveredCropFiles).toEqual(["crop.png", undefined, undefined]);
   });
 
   it("a screenshot that isn't PNG, JPEG or WebP is a 400 before any part is uploaded", async () => {

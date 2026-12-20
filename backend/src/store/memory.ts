@@ -342,6 +342,12 @@ export function createMemoryStore(): Store {
           if (text !== undefined) row.videoTranscript = text;
         }
       },
+      async setCropKey(id, cropKey) {
+        const row = issues.find((i) => i.id === id);
+        if (!row) return false;
+        row.cropKey = cropKey;
+        return true;
+      },
       async markEmailSent(id, kind, at) {
         const row = issues.find((i) => i.id === id);
         if (!row) return;
