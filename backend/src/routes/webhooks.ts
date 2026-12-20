@@ -10,6 +10,9 @@ import {
   mondayStatusEvent,
   verifyMondayJwt,
   basecampTodoEvent,
+  verifyWrikeSignature,
+  wrikeHandshakeAnswer,
+  wrikeStatusEvents,
   clickupTaskEvent,
   clickupTaskUrl,
   shortcutStoriesMoved,
@@ -47,6 +50,8 @@ import { mondayWebhookUrl } from "../integrations/monday.ts";
 import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
 import { webhookKeyMatches } from "../integrations/basecamp.ts";
 import { pullStatusFromBasecamp } from "../integrations/basecamp-sync.ts";
+import { staleWebhookKey as staleWrikeWebhookKey, webhookKeyMatches as wrikeWebhookKeyMatches, wrikeWebhookSecret } from "../integrations/wrike.ts";
+import { pullStatusFromWrike } from "../integrations/wrike-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -1013,6 +1018,86 @@ export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/
   } catch (err) {
     console.error(`[webhooks] failed to sync Basecamp to-do ${event.todoId}'s status:`, err);
     return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});
+
+// A Wrike destination's webhooks, one on each folder it files into: the
+// path names the connection, the project, and a key made for the
+// destination's webhooks, and their secret is made from those
+// (integrations/wrike.ts). Every request is signed with it
+// (`X-Hook-Signature`, HMAC-SHA256 of the raw body, checked in constant
+// time); one that isn't is refused. Making a webhook starts with Wrike's
+// handshake, before the destination that names it is saved: a challenge in
+// `X-Hook-Secret`, answered with HMAC-SHA256(secret, challenge) in ours, for
+// a new key of a Wrike connection. After that, a key the project's Wrike
+// destination doesn't keep is answered 410 once it is past being saved,
+// which has Wrike suspend that webhook; one still being saved is answered
+// 200. Events are an array; each TaskStatusChanged names a task, found by its
+// id among this destination's deliveries and read back from Wrike before its
+// report moves (integrations/wrike-sync.ts): the payload itself is never
+// trusted. Wrike suspends a webhook after three failed deliveries or any 4xx
+// but 408 and 429, so anything Tellfix can't use is answered 200; saving the
+// destination again (or connecting again) turns a suspended one back on. A
+// paused destination still syncs.
+export const wrikeWebhook = new Hono<AppEnv>().post("/wrike/:connectionId/:projectId/:key", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.wrike;
+  if (!settings) {
+    console.error("[webhooks] Wrike isn't set up (WRIKE_CLIENT_ID, WRIKE_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const { connectionId, projectId, key } = c.req.param();
+  if (key.length > 200) return c.json({ error: "Unknown webhook" }, 404);
+  const raw = await c.req.text();
+  const secret = wrikeWebhookSecret(settings, connectionId, projectId, key);
+  const signature = c.req.header("x-hook-signature");
+  const challenge = c.req.header("x-hook-secret");
+  // Wrike signs its events; whether it signs the handshake isn't documented,
+  // so a handshake may come unsigned. Answering one only proves we hold the
+  // secret: the challenge can't be JSON, so the answer can't sign an event.
+  if ((challenge === undefined || signature !== undefined) && !(await verifyWrikeSignature(raw, signature, secret))) {
+    return c.json({ error: "Invalid signature" }, 401);
+  }
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find((t) => t.destination.provider === "wrike");
+  const config = target?.destination.provider === "wrike" ? target.destination.config : null;
+  const kept = !!target && !!config?.webhook && target.connection.id === connectionId && wrikeWebhookKeyMatches(key, config.webhook.keyHash);
+  if (challenge !== undefined) {
+    // Only for a webhook one of our connections is making now, or one a
+    // destination keeps (Wrike may check again when it is turned back on).
+    const conn = await integrations.getConnection(connectionId);
+    if (!conn || conn.provider !== "wrike" || (staleWrikeWebhookKey(key) && !kept)) return c.json({ error: "Unknown webhook" }, 404);
+    const answer = await wrikeHandshakeAnswer(challenge, secret);
+    if (!answer) return c.json({ error: "Invalid challenge" }, 400);
+    c.header("X-Hook-Secret", answer);
+    return c.body(null, 200);
+  }
+  if (!kept || !target || !config?.webhook) {
+    // One whose destination is still being saved is kept; any other
+    // (replaced, or its destination changed or went) Wrike suspends.
+    return staleWrikeWebhookKey(key) ? c.json({ error: "Unknown webhook" }, 410) : c.json({ received: true });
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ received: true });
+  }
+  const hooks = new Set(config.webhook.hooks.map((h) => h.id));
+  const events = wrikeStatusEvents(payload).filter((e) => !e.webhookId || hooks.has(e.webhookId));
+  for (const event of events) {
+    try {
+      const moved = await pullStatusFromWrike(deps, { connectionId, destinationId: target.destination.id, taskId: event.taskId });
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "wrike"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "wrike" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+      }
+    } catch (err) {
+      console.error(`[webhooks] failed to sync Wrike task ${event.taskId}'s status:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
   }
   return c.json({ received: true });
 });

@@ -15,6 +15,7 @@ export {
   renderTicketNotion,
   renderTicketMonday,
   renderTicketBasecamp,
+  renderTicketWrike,
   kindLabel,
   importanceLabel,
   renderTicketHtml,
@@ -359,6 +360,40 @@ export {
 } from "./basecamp/oauth.ts";
 export { BASECAMP_WEBHOOK_TYPES, basecampTodoEvent } from "./basecamp/webhook.ts";
 export { BasecampApiError, BASECAMP_API_URL, BASECAMP_APP_URL, BASECAMP_USER_AGENT } from "./basecamp/client.ts";
+
+export {
+  getWrikeTask,
+  getWrikeTaskByPermalink,
+  setWrikeTaskDone,
+  wrikeDone,
+  wrikeStatusFor,
+  wrikeTasks,
+  type WrikeResult,
+  type WrikeTaskRef,
+  type WrikeTaskState,
+  type WrikeTasksOptions,
+} from "./wrike/tasks.ts";
+export {
+  folderTree as wrikeFolderTree,
+  wrike,
+  WRIKE_WEBHOOK_EVENTS,
+  type WrikeCatalog,
+  type WrikeCatalogOptions,
+  type WrikeCustomStatus,
+  type WrikeWebhookInfo,
+  type WrikeWorkflow,
+} from "./wrike/catalog.ts";
+export { wrikeApp, wrikeIdentity, WRIKE_LOGIN_URL, WRIKE_SCOPE, type WrikeApp, type WrikeAppOptions, type WrikeIdentity, type WrikeTokens } from "./wrike/oauth.ts";
+export {
+  isWrikeHandshake,
+  verifyWrikeSignature,
+  wrikeHandshakeAnswer,
+  wrikeSign,
+  wrikeStatusEvents,
+  WRIKE_HANDSHAKE_TYPE,
+  type WrikeStatusEvent,
+} from "./wrike/webhook.ts";
+export { isWrikeHost, WrikeApiError, WRIKE_DEFAULT_HOST, wrikeApiBase } from "./wrike/client.ts";
 
 export {
   oauth2Client,

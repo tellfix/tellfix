@@ -34,6 +34,8 @@ export const FAKE_NOTION_PORT = 8803;
 export const FAKE_MONDAY_PORT = 8804;
 /** The fake Basecamp (backend/scripts/fake-basecamp.ts). */
 export const FAKE_BASECAMP_PORT = 8807;
+/** The fake Wrike (backend/scripts/fake-wrike.ts). */
+export const FAKE_WRIKE_PORT = 8808;
 /** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
  *  and a dashboard in front of it: tests/parts.spec.ts. */
 export const PARTS_API_PORT = 8796;
@@ -72,6 +74,7 @@ export const FAKE_INTERCOM_URL = `http://localhost:${FAKE_INTERCOM_PORT}`;
 export const FAKE_NOTION_URL = `http://localhost:${FAKE_NOTION_PORT}`;
 export const FAKE_MONDAY_URL = `http://localhost:${FAKE_MONDAY_PORT}`;
 export const FAKE_BASECAMP_URL = `http://localhost:${FAKE_BASECAMP_PORT}`;
+export const FAKE_WRIKE_URL = `http://localhost:${FAKE_WRIKE_PORT}`;
 /** The API token the fake Shortcut accepts. */
 export const FAKE_SHORTCUT_TOKEN = "fake-shortcut-token";
 export const FAKE_GITLAB_URL = `http://localhost:${FAKE_GITLAB_PORT}`;
@@ -112,6 +115,9 @@ export const FAKE_MONDAY_APP = {
 
 /** The Launchpad integration the fake Basecamp knows: the backend signs in as it. */
 export const FAKE_BASECAMP_APP = { clientId: "fake-basecamp-client", clientSecret: "fake-basecamp-secret" };
+
+/** The App Console app the fake Wrike knows: the backend signs in as it. */
+export const FAKE_WRIKE_APP = { clientId: "fake-wrike-client", clientSecret: "fake-wrike-secret" };
 
 /** The Slack app the fake Slack knows: the backend signs in as it, and the
  *  fake signs its events with the same secret. */
@@ -209,6 +215,11 @@ export const backendEnv: Record<string, string> = {
   BASECAMP_URL: FAKE_BASECAMP_URL,
   BASECAMP_CLIENT_ID: FAKE_BASECAMP_APP.clientId,
   BASECAMP_CLIENT_SECRET: FAKE_BASECAMP_APP.clientSecret,
+  // Wrike goes to the fake: the sign-in page and token endpoint, the API
+  // (the token names the fake as its host), task pages and folder webhooks.
+  WRIKE_URL: FAKE_WRIKE_URL,
+  WRIKE_CLIENT_ID: FAKE_WRIKE_APP.clientId,
+  WRIKE_CLIENT_SECRET: FAKE_WRIKE_APP.clientSecret,
   // Webhooks go to a receiver on localhost, which a shared deployment refuses.
   WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
 };

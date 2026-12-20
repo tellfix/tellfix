@@ -455,6 +455,22 @@ export const env = {
   // to-do pages from one address.
   BASECAMP_URL: process.env.BASECAMP_URL ? trimTrailingSlashes(process.env.BASECAMP_URL) : "",
 
+  // Wrike app, made in the Wrike App Console
+  // (https://developers.wrike.com/oauth-20-authorization/).
+  // Optional: without the client id and client secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's tokens and
+  // makes its webhooks' secrets) the Wrike section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/wrike/callback; status sync needs Wrike
+  // to reach <PUBLIC_API_URL>/webhooks/wrike/... on port 443.
+  WRIKE_CLIENT_ID: process.env.WRIKE_CLIENT_ID ?? "",
+  WRIKE_CLIENT_SECRET: process.env.WRIKE_CLIENT_SECRET ?? "",
+  // Wrike itself unless set, e.g. to the local fake (`pnpm fake:wrike`,
+  // http://localhost:8808), which serves the sign-in page, the token
+  // endpoint, the API (under /api/v4, as the token's host) and task pages
+  // from one address.
+  WRIKE_URL: process.env.WRIKE_URL ? trimTrailingSlashes(process.env.WRIKE_URL) : "",
+
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a
   // deploy, and so no personal address is committed.

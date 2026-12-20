@@ -324,6 +324,10 @@ export function toDestination(row: DestinationRow): ProjectDestination {
   if (out.provider === "basecamp" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
   }
+  // And a Wrike webhook's.
+  if (out.provider === "wrike" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { hooks: out.config.webhook.hooks } } };
+  }
   return out;
 }
 

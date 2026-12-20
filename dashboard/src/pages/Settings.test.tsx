@@ -367,6 +367,30 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&basecamp=connected")).toString()).toBe("tab=destinations");
   });
 
+  it("summarizes a Wrike destination, and reads its OAuth return", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      { id: "c-wr", provider: "wrike", externalId: "IEAAAFAB:KUAAAADA", label: "Ada (Fabrikam)", auth: "oauth", status: "active", createdAt: at },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dw",
+        projectId: "p1",
+        connectionId: "c-wr",
+        provider: "wrike",
+        config: {
+          space: { id: "IEAAAFABI4SP0001", name: "Engineering" },
+          folder: { id: "IEAAAFABI4FB0001", name: "Web / Bugs" },
+        },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("wrike", destinations, connections)).toEqual({ target: "Engineering / Web / Bugs", status: "Paused" });
+    expect(oauthCallbackProvider(new URLSearchParams("wrike=cancelled"))).toBe("wrike");
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&wrike=connected")).toString()).toBe("tab=destinations");
+  });
+
   it("detects OAuth callback providers from URL search params", () => {
     expect(oauthCallbackProvider(new URLSearchParams("github=connected"))).toBe("github");
     expect(oauthCallbackProvider(new URLSearchParams("slack=denied"))).toBe("slack");

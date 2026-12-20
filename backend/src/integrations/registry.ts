@@ -16,6 +16,7 @@ import {
   slackMessages,
   teamsMessages,
   trelloCards,
+  wrikeTasks,
   notionPages,
   webhook as webhookDestination,
   type Destination,
@@ -27,6 +28,7 @@ import type { IntegrationProvider } from "@tellfix/shared";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore } from "../store/types.ts";
 import { asanaAccess, tasksOptions as asanaTasksOptions, type AsanaSettings } from "./asana.ts";
 import { basecampAccess, todosOptions, type BasecampSettings } from "./basecamp.ts";
+import { tasksOptions as wrikeTasksOptions, wrikeGrant, type WrikeSettings } from "./wrike.ts";
 import { openChatEndpoint } from "./chat.ts";
 import { conversationsOptions, type IntercomSettings, type ReporterEmails } from "./intercom.ts";
 import { ticketsOptions as zendeskTicketsOptions, type ZendeskSettings } from "./zendesk.ts";
@@ -77,6 +79,7 @@ export interface IntegrationsOptions {
   notion?: NotionSettings;
   monday?: MondaySettings;
   basecamp?: BasecampSettings;
+  wrike?: WrikeSettings;
 }
 
 /** What sending needs from the deployment besides each tool's settings:
@@ -105,13 +108,14 @@ export interface Integrations {
   readonly notion: NotionSettings | null;
   readonly monday: MondaySettings | null;
   readonly basecamp: BasecampSettings | null;
+  readonly wrike: WrikeSettings | null;
   /** Whether this deployment can use the provider. Routes answer 503 when not. */
   configured(provider: IntegrationProvider): boolean;
   /** Throws when GitHub isn't configured. */
   githubApp(): GithubApp;
   /** The `Destination` that sends to a stored destination, as its connection.
    *  Throws when the connection's credentials can't be read. `store` keeps
-   *  the tokens a Linear, gitlab.com, Jira, Trello, Asana, Notion, Monday.com or Basecamp connection refreshes on the way
+   *  the tokens a Linear, gitlab.com, Jira, Trello, Asana, Notion, Monday.com, Basecamp or Wrike connection refreshes on the way
    *  (and Jira hands a refresh to the Team's other sites signed in with it).
    *  `project`: the destination's project, whose reporter-email opt-in says
    *  whether Intercom may email the reporter. */
@@ -150,6 +154,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
   const notion = options.notion ?? null;
   const monday = options.monday ?? null;
   const basecamp = options.basecamp ?? null;
+  const wrike = options.wrike ?? null;
   let app: GithubApp | null = null;
 
   const integrations: Integrations = {
@@ -169,6 +174,7 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
     notion,
     monday,
     basecamp,
+    wrike,
     configured(provider) {
       switch (provider) {
         case "github":
@@ -209,6 +215,8 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           return monday !== null;
         case "basecamp":
           return basecamp !== null;
+        case "wrike":
+          return wrike !== null;
       }
     },
     githubApp() {
@@ -328,6 +336,13 @@ export function createIntegrations(options: IntegrationsOptions = {}, context?: 
           // Opened (and refreshed) at send time, as Trello's are.
           const access = await basecampAccess(basecamp, store, context.publicUrl, conn);
           return basecampTodos(todosOptions(basecamp, dest.config, access.token));
+        }
+        case "wrike": {
+          if (!wrike) throw new Error("Wrike is not configured");
+          if (!context) throw new Error("Wrike needs the deployment's public URL");
+          // Opened (and refreshed) at send time, as Trello's are.
+          const grant = await wrikeGrant(wrike, store, context.publicUrl, conn);
+          return wrikeTasks(wrikeTasksOptions(dest.config, grant));
         }
       }
     },

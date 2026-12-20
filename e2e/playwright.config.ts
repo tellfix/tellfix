@@ -12,6 +12,9 @@ import {
   FAKE_BASECAMP_APP,
   FAKE_BASECAMP_PORT,
   FAKE_BASECAMP_URL,
+  FAKE_WRIKE_APP,
+  FAKE_WRIKE_PORT,
+  FAKE_WRIKE_URL,
   FAKE_ASANA_PORT,
   FAKE_ASANA_URL,
   FAKE_ZENDESK_APP,
@@ -189,6 +192,21 @@ export default defineConfig({
         FAKE_BASECAMP_CLIENT_SECRET: FAKE_BASECAMP_APP.clientSecret,
         // Under a minute: every call the backend makes refreshes the token first.
         FAKE_BASECAMP_TOKEN_TTL: "30",
+      },
+      reuseExistingServer: false,
+      timeout: 60_000,
+    },
+    {
+      command: "pnpm exec tsx scripts/fake-wrike.ts",
+      cwd: "../backend",
+      url: `${FAKE_WRIKE_URL}/apps`,
+      env: {
+        FAKE_WRIKE_PORT: String(FAKE_WRIKE_PORT),
+        FAKE_WRIKE_CLIENT_ID: FAKE_WRIKE_APP.clientId,
+        FAKE_WRIKE_CLIENT_SECRET: FAKE_WRIKE_APP.clientSecret,
+        // Under a minute: every call the backend makes refreshes the token
+        // first, so each one rotates the refresh token.
+        FAKE_WRIKE_TOKEN_TTL: "30",
       },
       reuseExistingServer: false,
       timeout: 60_000,

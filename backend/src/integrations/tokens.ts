@@ -33,6 +33,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   notion: "Notion",
   monday: "Monday.com",
   basecamp: "Basecamp",
+  wrike: "Wrike",
 };
 
 type ConnectionIdentity = Pick<ConnectionRecord, "teamId" | "provider" | "externalId">;

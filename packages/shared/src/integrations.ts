@@ -16,13 +16,14 @@ export type IntegrationProvider =
   | "zendesk"
   | "intercom"
   | "monday"
-  | "basecamp";
+  | "basecamp"
+  | "wrike";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
  *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Zendesk,
- *  Intercom, Monday.com, Basecamp), or, for a webhook,
+ *  Intercom, Monday.com, Basecamp, Wrike), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -562,6 +563,46 @@ export interface BasecampDestinationConfig {
   webhook?: BasecampWebhookRef;
 }
 
+/** Something in Wrike a destination names (a space, a folder or a
+ *  project): Wrike is called with the id; the name is what it was called
+ *  when picked, for showing. */
+export interface WrikeRef {
+  id: string;
+  name: string;
+}
+
+/** A folder or project in a space, named by its path below the space. */
+export interface WrikeFolderRef extends WrikeRef {
+  /** A Wrike project rather than a plain folder. */
+  project: boolean;
+  /** The folder or project it is in; absent at the top of the space. */
+  parentId?: string;
+}
+
+/** The webhooks Wrike tells Tellfix about status changes through: one on
+ *  each folder the destination files into. They share one address, which
+ *  ends in a key the webhooks' signing secret is made from; the backend
+ *  keeps only the key's SHA-256 (`keyHash`), and the dashboard is only ever
+ *  sent the ids. */
+export interface WrikeWebhookRef {
+  hooks: { id: string; folderId: string }[];
+  keyHash?: string;
+}
+
+export interface WrikeDestinationConfig {
+  space: WrikeRef;
+  /** The folder or project new tasks go in. */
+  folder: WrikeRef;
+  /** The folder or project feature requests go in instead. Absent: `folder`. */
+  featureFolder?: WrikeRef;
+  /** Whether a task moving into or out of a Completed or Cancelled status
+   *  does the same to the report (resolved, or open again), and the other
+   *  way round. Absent means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Wrike wouldn't add one. */
+  webhook?: WrikeWebhookRef;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -582,6 +623,7 @@ export interface DestinationConfigs {
   notion: NotionDestinationConfig;
   monday: MondayDestinationConfig;
   basecamp: BasecampDestinationConfig;
+  wrike: WrikeDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -694,6 +736,14 @@ export interface DestinationInputs {
     featureTodolistId?: string;
     syncStatus?: boolean;
   };
+  /** Ids only: the backend reads each one's name from Wrike, and checks the
+   *  folders are the space's. */
+  wrike: {
+    spaceId: string;
+    folderId: string;
+    featureFolderId?: string;
+    syncStatus?: boolean;
+  };
 }
 
 /** Where one project's reports go. One per provider per project, except
@@ -779,6 +829,9 @@ export interface IntegrationsState {
   /** False without our Basecamp (Launchpad) app (BASECAMP_CLIENT_ID and
    *  BASECAMP_CLIENT_SECRET). Absent from a backend older than Basecamp. */
   basecamp?: { available: boolean };
+  /** False without our Wrike app (WRIKE_CLIENT_ID and WRIKE_CLIENT_SECRET).
+   *  Absent from a backend older than Wrike. */
+  wrike?: { available: boolean };
   connections: IntegrationConnection[];
 }
 

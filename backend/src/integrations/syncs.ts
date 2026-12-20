@@ -14,6 +14,7 @@ import { linearSync } from "./linear-sync.ts";
 import { notionSync } from "./notion-sync.ts";
 import { mondaySync } from "./monday-sync.ts";
 import { basecampSync } from "./basecamp-sync.ts";
+import { wrikeSync } from "./wrike-sync.ts";
 import { shortcutSync } from "./shortcut-sync.ts";
 import { trelloSync } from "./trello-sync.ts";
 import { pushStatus, type StatusSync } from "./status-sync.ts";
@@ -34,13 +35,14 @@ const SYNCS: readonly StatusSync[] = [
   notionSync,
   mondaySync,
   basecampSync,
+  wrikeSync,
 ];
 
 /**
  * After a triage change: move what `issue` was sent as in every tracker
  * that syncs, except `except`, the one a pulled change came from (it is
  * already there). A report sent to GitHub, Linear, Shortcut, GitLab, Jira, ClickUp, Trello, Asana,
- * Notion, Zendesk, Intercom, Monday.com and Basecamp stays in step with all of them, whichever side moves. Never throws.
+ * Notion, Zendesk, Intercom, Monday.com, Basecamp and Wrike stays in step with all of them, whichever side moves. Never throws.
  */
 export function pushStatusEverywhere(
   deps: Deps,

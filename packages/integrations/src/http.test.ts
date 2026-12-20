@@ -20,6 +20,13 @@ describe("http helpers", () => {
     expect(await readJson(new Response("invalid token"))).toBe("invalid token");
   });
 
+  it("jsonRequest sends URLSearchParams as a urlencoded form", async () => {
+    const fetch = fakeFetch({ status: 200, body: { ok: 1 } });
+    await jsonRequest({ method: "POST", url: "https://example.test/form", body: new URLSearchParams({ title: "A & B" }), fetch });
+    expect(fetch.calls[0]?.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(fetch.calls[0]?.body).toBe("title=A+%26+B");
+  });
+
   it("jsonRequest encodes JSON bodies with content-type and omits it for FormData or no body", async () => {
     const fetch = fakeFetch(
       { status: 200, body: { ok: 1 } },

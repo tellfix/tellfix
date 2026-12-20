@@ -43,7 +43,8 @@
     "fake:zendesk": "tsx scripts/fake-zendesk.ts",
     "fake:intercom": "tsx scripts/fake-intercom.ts",
     "fake:monday": "tsx scripts/fake-monday.ts",
-    "fake:basecamp": "tsx scripts/fake-basecamp.ts"
+    "fake:basecamp": "tsx scripts/fake-basecamp.ts",
+    "fake:wrike": "tsx scripts/fake-wrike.ts"
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.5",

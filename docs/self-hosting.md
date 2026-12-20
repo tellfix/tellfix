@@ -68,6 +68,7 @@ accounts let past the paywall without a subscription).
 | Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
 | Monday.com destinations | `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET`, `MONDAY_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Basecamp destinations | `BASECAMP_CLIENT_ID`, `BASECAMP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Wrike destinations | `WRIKE_CLIENT_ID`, `WRIKE_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
 | GitLab destinations | `INTEGRATIONS_ENCRYPTION_KEY` (below) for a GitLab server of a Team's own, connected with a token; `GITLAB_CLIENT_ID` and `GITLAB_CLIENT_SECRET` to sign in to gitlab.com; see [`gitlab.md`](gitlab.md) |
@@ -631,6 +632,83 @@ and `BASECAMP_CLIENT_SECRET=fake-basecamp-secret`. Its to-do pages complete
 and uncomplete a to-do (and send the event), its "Revoke access" page is at
 `http://localhost:8807/apps`, and `FAKE_BASECAMP_TOKEN_TTL=30` makes every call
 refresh the token first.
+
+## Wrike
+
+A Team connects Wrike by approving your App Console app (Settings →
+Destinations → Connect Wrike), choosing the Wrike account on Wrike's screen,
+and each project then files every new report as a task in the space's folder
+or project it picks, with feature requests in another if you like. The task's
+title is the report's, and its description is the report in the HTML Wrike
+keeps in descriptions (line breaks, headings, bold, italic, links with
+`rel="nofollow"` and lists; Wrike has no paragraphs, `pre` or `blockquote`).
+The screenshot (or the highlighted crop) is attached to the task once it
+exists (`POST /tasks/<id>/attachments`, the file as the body, its name in
+`X-File-Name`); if Wrike won't take the file, it is asked to fetch the public
+copy (`url`), and the description links the screenshot either way. Wrike
+shows only a task's own attachments as images, so the screenshot is not put
+inline in the description. The report links the task's permalink.
+
+Wrike's OAuth 2.0 asks for the `Default` scope; there is no PKCE. The token
+response names the `host` of the account's data centre (`www.wrike.com`,
+`app-eu.wrike.com`, …): Tellfix keeps it with the access and refresh tokens,
+sealed together with `INTEGRATIONS_ENCRYPTION_KEY`, calls the API at
+`https://<host>/api/v4`, and refreshes there. Only Wrike's data-centre hosts
+are taken (`www.wrike.com` and `app-<region>.wrike.com`), so a token, a
+refresh token or the client secret never goes anywhere else. Access tokens last an hour; every refresh hands back a new refresh
+token and voids the old one, so a connection's refreshes are made one at a
+time in each process, and a refresh is stored only while the connection
+still holds the tokens it started from (a process that loses the race uses
+the winner's). When Wrike refuses a refresh, or answers 401, deliveries stop
+and the dashboard asks to connect again; reconnecting keeps what was picked.
+A 429 (Wrike allows 400 requests a minute) is waited out and retried twice.
+Without both `WRIKE_CLIENT_ID` and `WRIKE_CLIENT_SECRET` the dashboard says
+Wrike isn't set up.
+
+To set it up:
+
+1. Create an app in the Wrike App Console with the redirect URI
+   `<PUBLIC_API_URL>/api/integrations/wrike/callback`.
+2. Copy its client id and client secret into `WRIKE_CLIENT_ID` and
+   `WRIKE_CLIENT_SECRET` on the backend, and deploy.
+
+Status syncs both ways while "Mark tasks and reports done, and not done, on
+both sides" is on. A task is done when its status is in Wrike's Completed or
+Cancelled group, whatever its workflow calls it. Resolving or closing a
+report moves its task to its own workflow's standard Completed status (the
+legacy `status=Completed` when the workflow can't be found), and reopening it
+moves the task to the workflow's standard Active status. For the way back,
+saving the destination adds a webhook (`events=[TaskStatusChanged]`,
+`recursive`) to each folder it files into (only the outer one when one is
+inside the other, as a recursive webhook covers both), all at one address,
+`<PUBLIC_API_URL>/webhooks/wrike/<connection id>/<project id>/<key>`, with a
+secret: HMAC-SHA256 of the address's parts keyed with
+`INTEGRATIONS_ENCRYPTION_KEY`. Wrike checks the secret with a handshake while
+the webhook is made (a challenge in `X-Hook-Secret`, answered with its
+HMAC-SHA256 as hex), and signs every delivery (`X-Hook-Signature`,
+HMAC-SHA256 of the body, checked in constant time); an unsigned or wrongly
+signed one is refused. An event's task is found by its id among the
+destination's reports, and read back from Wrike before it changes a report,
+so a late or repeated event changes nothing, and a change Tellfix made isn't
+bounced back. A paused destination still syncs, and a task completed in
+Wrike sends the reporter the resolution email, once, as a dashboard Resolve
+does. Wrike only delivers to ports 80 and 443, so `PUBLIC_API_URL` must be
+reachable from Wrike there; without that the destination still saves, without
+webhooks (they are all made or none are), and the card says sync back from Wrike isn't working yet. Wrike
+suspends a webhook after three failed deliveries (or one 4xx answer other
+than 408 and 429); saving the destination again, or connecting Wrike again,
+turns it back on, or makes a new one if Wrike deleted it. Changing folders, turning sync
+off, removing the destination, deleting the project or disconnecting Wrike
+deletes the webhooks.
+
+`WRIKE_URL` points the backend at another Wrike (default: sign-in at
+`https://login.wrike.com`, the API at the host each token names). Development
+uses it for the local fake: `pnpm -F @tellfix/backend fake:wrike`, then
+`WRIKE_URL=http://localhost:8808`, `WRIKE_CLIENT_ID=fake-wrike-client` and
+`WRIKE_CLIENT_SECRET=fake-wrike-secret`. Its task pages move a task between
+its workflow's statuses (and send the signed event), its "Revoke access" and
+"Suspend webhooks" page is at `http://localhost:8808/apps`, and `FAKE_WRIKE_TOKEN_TTL=30` makes every
+call refresh (and rotate) the token first.
 
 ## Slack
 

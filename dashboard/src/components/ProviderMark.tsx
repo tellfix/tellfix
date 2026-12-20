@@ -156,6 +156,15 @@ export function MondayMark({ className }: { className?: string }) {
   );
 }
 
+/** Wrike's mark, a check mark drawn as a bold tick, in one colour like the others here. */
+export function WrikeMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <path fill="currentColor" d="M2.5 11.2 6 7.8l4.4 4.4L18 4.6l3.5 3.5-11.1 11.1z" />
+    </svg>
+  );
+}
+
 /** Basecamp's mark, a circle with a hill rising across its lower half, in one colour like the others here. */
 export function BasecampMark({ className }: { className?: string }) {
   return (
@@ -208,5 +217,7 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <MondayMark className={className} />;
     case "basecamp":
       return <BasecampMark className={className} />;
+    case "wrike":
+      return <WrikeMark className={className} />;
   }
 }

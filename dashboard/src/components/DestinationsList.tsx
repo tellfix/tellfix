@@ -21,6 +21,7 @@ import { ShortcutDestination } from "./ShortcutDestination";
 import { SlackDestination } from "./SlackDestination";
 import { TrelloDestination } from "./TrelloDestination";
 import { WebhookDestination } from "./WebhookDestination";
+import { WrikeDestination } from "./WrikeDestination";
 import { Button } from "./ui/button";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
@@ -161,6 +162,16 @@ function DestinationFormPanel({ provider, project }: { provider: IntegrationProv
       return (
         <BasecampDestination
           key={`basecamp:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "wrike":
+      return (
+        <WrikeDestination
+          key={`wrike:${project.id}`}
           projectId={project.id}
           projectName={project.name}
           teamId={project.team.id}

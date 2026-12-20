@@ -57,6 +57,8 @@ import type {
   TrelloLabel,
   AsanaRef,
   BasecampRef,
+  WrikeFolderRef,
+  WrikeRef,
   MondayBoardDetail,
   MondayRef,
   SupportRef,
@@ -499,6 +501,16 @@ export const api = {
   basecampAccounts: (connectionId: string) => req<BasecampRef[]>(`/api/integrations/connections/${connectionId}/basecamp-accounts`),
   basecampProjects: (connectionId: string, accountId: string) =>
     req<BasecampRef[]>(`/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects`),
+  /** Returns Wrike's authorize url to send the browser to. */
+  startWrikeInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/wrike/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Wrike connection offers the destination pickers.
+  wrikeSpaces: (connectionId: string) => req<WrikeRef[]>(`/api/integrations/connections/${connectionId}/wrike-spaces`),
+  wrikeFolders: (connectionId: string, spaceId: string) =>
+    req<WrikeFolderRef[]>(`/api/integrations/connections/${connectionId}/wrike-spaces/${encodeURIComponent(spaceId)}/folders`),
   basecampTodolists: (connectionId: string, accountId: string, projectId: string) =>
     req<BasecampRef[]>(
       `/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects/${encodeURIComponent(projectId)}/todolists`,
