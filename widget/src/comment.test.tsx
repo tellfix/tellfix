@@ -753,6 +753,57 @@ describe("idle comment pin tracking", () => {
     expect(timers()).toBe(1);
   });
 
+  it("keeps Tab in a pin card opened over a panel, and puts focus on the launcher when the last pin goes", async () => {
+    act(() => root.unmount());
+    root = createRoot(container);
+    act(() => {
+      root.render(
+        <TellfixProvider transport={transport} loader={{ recorder: offline, rasteriser: offline }}>
+          <HostComment />
+          <TellfixWidget />
+        </TellfixProvider>,
+      );
+    });
+    await uiReady();
+    await commentOnBuy("Fix label");
+    await settle();
+
+    // The chooser is open (the widget is modal) when the pin's card opens.
+    act(() => inWidget("[data-tellfix-launcher]")?.click());
+    await settle();
+    expect(findButton("Screenshot")).toBeDefined();
+    act(() => findButton("Comment 1: Fix label")?.click());
+    const close = findButton("Close comment")!;
+    const remove = findButton("Remove pin")!;
+    expect(shadow()?.activeElement).toBe(close);
+
+    // The card's trap has Tab, not the widget's: from its first control Tab
+    // is left to the browser, and from its last it wraps to the first.
+    const tab = (from: HTMLElement) => {
+      const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, composed: true, cancelable: true });
+      act(() => {
+        from.dispatchEvent(event);
+      });
+      return event;
+    };
+    expect(tab(close).defaultPrevented).toBe(false);
+    expect(shadow()?.activeElement).toBe(close);
+    act(() => remove.focus());
+    expect(tab(remove).defaultPrevented).toBe(true);
+    expect(shadow()?.activeElement).toBe(close);
+
+    // Back to idle, then remove the only pin: CommentPins goes with it, and
+    // focus lands on the launcher, not the page's body.
+    await press(document.body, "Escape");
+    await press(document.body, "Escape");
+    await settle();
+    expect(findButton("Screenshot")).toBeUndefined();
+    act(() => findButton("Comment 1: Fix label")?.click());
+    act(() => findButton("Remove pin")?.click());
+    expect(inWidget("[data-tellfix-pins]")).toBeNull();
+    expect(shadow()?.activeElement).toBe(inWidget("[data-tellfix-launcher]"));
+  });
+
   it("keeps tracking across a host SPA navigation, and shows each page's pins there", async () => {
     const start = location.pathname;
     try {

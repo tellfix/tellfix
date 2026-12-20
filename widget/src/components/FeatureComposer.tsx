@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
-import { Camera, ImageOff, Send, X } from "./icons.tsx";
+import { Camera, ImageOff, Send } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
@@ -126,16 +127,7 @@ export function FeatureComposer({
         }
       }}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted focus-ring hover:text-emphasis"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Suggest a feature" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">

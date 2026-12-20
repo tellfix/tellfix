@@ -8,6 +8,7 @@ import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { deepActiveElement } from "../lib/modal-focus.ts";
 import { FormHiddenContext, useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { MessageSquarePlus, Send, X } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { visibleName } from "../lib/comment-pins.ts";
 import { EmailField } from "./EmailField.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
@@ -381,19 +382,13 @@ function Popover({
           }
         }}
       >
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span id={title} className="text-sm font-bold text-emphasis">
-            Comment
-          </span>
-          <button
-            type="button"
-            onClick={onBack}
-            aria-label="Pick something else"
-            className="rounded-md text-muted focus-ring hover:text-emphasis"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
+        <PanelHeader
+          title="Comment"
+          titleId={title}
+          onClose={onBack}
+          closeLabel="Pick something else"
+          className="mb-2"
+        />
 
         {comment.quote ? (
           <blockquote className="mb-2 max-h-20 overflow-y-auto rounded-lg bg-background p-2 text-xs text-default [overflow-wrap:anywhere]">

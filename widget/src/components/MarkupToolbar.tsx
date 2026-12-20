@@ -15,6 +15,7 @@ import {
   X,
 } from "./icons.tsx";
 import {
+  colorName,
   MARK_COLORS,
   SHORTCUT_MODES,
   SHORTCUT_MODE_LABELS,
@@ -207,8 +208,12 @@ export function MarkupToolbar({
           <button
             ref={toggleRef}
             type="button"
-            title={colorHint ? `Colour (${colorHint})` : "Colour"}
-            aria-label="Colour"
+            title={
+              colorHint
+                ? `Colour: ${colorName(color)} (${colorHint})`
+                : `Colour: ${colorName(color)}`
+            }
+            aria-label={`Colour: ${colorName(color)}`}
             aria-keyshortcuts={formatAriaKeyShortcuts("c", shortcutMode)}
             aria-expanded={showPicker}
             disabled={disabled}
@@ -227,27 +232,30 @@ export function MarkupToolbar({
           {showPicker && (
             // Above the swatch that opened it, right-aligned.
             <div className="absolute bottom-11 right-0 flex items-center gap-1 rounded-xl bg-elevated p-1.5 shadow-3xl">
-              {MARK_COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  title={c}
-                  aria-label={`Colour ${c}`}
-                  aria-pressed={c === color}
-                  onClick={() => {
-                    onColor(c);
-                    setPickerOpen(false);
-                  }}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
-                    c === color ? "bg-interactive-hover" : ""
-                  }`}
-                >
-                  <span
-                    className="h-5 w-5 rounded-full border border-default"
-                    style={{ background: c }}
-                  />
-                </button>
-              ))}
+              {MARK_COLORS.map((c) => {
+                const name = colorName(c);
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    title={name}
+                    aria-label={name}
+                    aria-pressed={c === color}
+                    onClick={() => {
+                      onColor(c);
+                      setPickerOpen(false);
+                    }}
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg focus-ring hover:bg-interactive-hover ${
+                      c === color ? "bg-interactive-hover" : ""
+                    }`}
+                  >
+                    <span
+                      className="h-5 w-5 rounded-full border border-default"
+                      style={{ background: c }}
+                    />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

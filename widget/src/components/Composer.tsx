@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
-import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
+import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
@@ -139,16 +140,7 @@ export function Composer({
         }
       }}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Send feedback</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted focus-ring hover:text-emphasis"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       {capturePending ? (
@@ -227,6 +219,7 @@ export function Composer({
               maxLength={10000}
               autoFocus={focusTyping}
               data-autofocus={focusTyping ? "" : undefined}
+              aria-label={voiceDone ? "Additional details" : "Describe what went wrong"}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
               className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"

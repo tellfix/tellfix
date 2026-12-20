@@ -1,4 +1,5 @@
-import { Camera, Lightbulb, MessageSquarePlus, Video, X } from "./icons.tsx";
+import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
 import { shortcutHint } from "../lib/shortcuts.ts";
 
@@ -43,16 +44,7 @@ export function Chooser({
     <div
       className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Send feedback</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted focus-ring hover:text-emphasis"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       <button
