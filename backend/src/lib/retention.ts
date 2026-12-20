@@ -43,9 +43,15 @@ type RetentionOutcome =
 
 /** The stored files a report points at. */
 export function issueFileKeys(issue: IssueRecord): string[] {
-  return [issue.screenshotKey, issue.cropKey, issue.videoKey, issue.sessionKey, issue.audioKey].filter(
-    (key): key is string => key !== null,
-  );
+  return [
+    issue.screenshotKey,
+    issue.cropKey,
+    issue.videoKey,
+    issue.sessionKey,
+    issue.audioKey,
+    issue.eventsKey,
+    issue.crashKey,
+  ].filter((key): key is string => key !== null);
 }
 
 /** Deletes (or with `dryRun`, counts) the reports past the retention period. */

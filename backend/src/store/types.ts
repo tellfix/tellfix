@@ -19,6 +19,7 @@ import type {
   IssueEvent,
   IssuePriority,
   IssueStatus,
+  IssueSummaryMetadata,
   IssueTriagePatch,
   IssueKind,
   PlanId,
@@ -229,6 +230,39 @@ export interface IssueRecord {
   /** When the automated reporter resolution email was sent, if ever. */
   resolutionEmailSentAt: Date | null;
 }
+
+/** Projected row returned by `IssueStore.listSummariesForProject`. Omits
+ *  embeddings, transcripts, region, and full console/network log arrays. */
+export interface IssueSummaryRecord {
+  id: string;
+  projectId: string;
+  createdAt: Date;
+  status: IssueStatus;
+  priority: IssuePriority;
+  closeReason: IssueCloseReason | null;
+  duplicateOf: string | null;
+  assigneeId: string | null;
+  kind: IssueKind;
+  importance: Importance | null;
+  featureId: string | null;
+  text: string | null;
+  screenshotKey: string | null;
+  cropKey: string | null;
+  videoKey: string | null;
+  hasSession: boolean;
+  hasAudio: boolean;
+  hasCrashFile: boolean;
+  crash: CrashSummary | null;
+  consoleErrorCount: number;
+  metadata: IssueSummaryMetadata;
+}
+
+/** Projected row returned by `IssueStore.listSimilarityCandidates`: only the
+ *  8 columns `Comparable` reads in `lib/similarity.ts`. */
+export type SimilarityCandidate = Pick<
+  IssueRecord,
+  "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "region" | "metadata" | "embedding"
+>;
 
 /** A new issue. Transcripts arrive later through `issues.setTranscript`, and
  *  every new issue starts in triage as `new` with no priority. What an
@@ -563,6 +597,15 @@ export interface IssueStore {
    *  starts where the last one ended. The store does all three, so a page of
    *  a long history never reads the whole of it into the caller's memory. */
   listForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueRecord[]>;
+  /** Same ordering, filtering, and keyset paging as `listForProject`, but
+   *  projects only the lean summary fields needed by the dashboard list. */
+  listSummariesForProject(projectId: string, filter?: IssueFilter & IssuePage): Promise<IssueSummaryRecord[]>;
+  /** Newest unmerged issues matching `status`/`kind` up to `limit`, projecting
+   *  only the 8 `Comparable` columns used for duplicate detection. */
+  listSimilarityCandidates(
+    projectId: string,
+    filter?: Pick<IssueFilter, "status" | "kind"> & Pick<IssuePage, "limit">,
+  ): Promise<SimilarityCandidate[]>;
   /** How many of the project's issues match the filter. */
   countForProject(projectId: string, filter?: IssueFilter): Promise<number>;
   /** How many of the project's issues that match the filter are in each
@@ -590,6 +633,8 @@ export interface IssueStore {
    *  read before the files are stored, so a retry stores nothing again. */
   findByIdempotencyKey(projectId: string, once: IdempotencyKey): Promise<string | null>;
   setTranscript(id: string, kind: "audio" | "video", outcome: TranscriptOutcome): Promise<void>;
+  /** Returns false if the issue disappeared before the crop could be attached. */
+  setCropKey(id: string, cropKey: string): Promise<boolean>;
   /** Records when an automated reporter email was sent for this issue. */
   markEmailSent(id: string, kind: "receipt" | "resolution", at: Date): Promise<void>;
 }
@@ -655,6 +700,8 @@ export interface TriageStore {
   /** Applies one triage patch to every listed issue as `planTriageWrite`
    *  decides, atomically: the issues and their activity events are all
    *  written, or (when the patch is rejected for any of them) none are.
+   *  When assigning, check membership in the same transaction and throw
+   *  InvalidAssigneeError if any target team no longer includes the user.
    *  Returns the issues that exist, after the change. */
   apply(ids: readonly string[], patch: IssueTriagePatch, actorId: string | null): Promise<IssueRecord[]>;
   /** Oldest first. */
@@ -662,6 +709,10 @@ export interface TriageStore {
   /** Stores what the issue says as a vector, for duplicate detection. No
    *  event: nobody triaged anything. Nothing happens when it is gone. */
   setEmbedding(issueId: string, embedding: readonly number[]): Promise<void>;
+  /** Permanently deletes these issues and cascades their events, comments,
+   *  tags, shares, deliveries, and ingest keys while clearing duplicate links
+   *  on other issues. Callers delete stored media files first. */
+  deleteIssues(ids: readonly string[]): Promise<number>;
 }
 
 /** Features and the feature requests attached to them. */

@@ -109,14 +109,16 @@ async function* matching(
 export const listForProject = serverQuery({
   args: {
     ...issueFilterArgs,
+    unmergedOnly: v.optional(v.boolean()),
     limit: v.optional(v.number()),
     after: v.optional(v.object({ createdAt: v.number(), id: v.string() })),
   },
-  handler: async (ctx, { limit, after, ...filter }) => {
+  handler: async (ctx, { limit, after, unmergedOnly, ...filter }) => {
     const rows = [];
     if (limit === undefined || limit > 0) {
       // stops reading at the limit
       for await (const row of matching(ctx, filter, after)) {
+        if (unmergedOnly && row.duplicateOf != null) continue;
         rows.push(strip(row));
         if (rows.length === limit) break;
       }
@@ -329,6 +331,22 @@ export const setTranscript = serverMutation({
   },
 });
 
+export const setCropKey = serverMutation({
+  args: {
+    id: v.string(),
+    cropKey: v.string(),
+  },
+  handler: async (ctx, { id, cropKey }) => {
+    const row = await ctx.db
+      .query("issues")
+      .withIndex("with_id", (q) => q.eq("id", id))
+      .unique();
+    if (!row) return false;
+    await ctx.db.patch(row._id, { cropKey });
+    return true;
+  },
+});
+
 export const markEmailSent = serverMutation({
   args: {
     id: v.string(),
@@ -371,6 +389,27 @@ export const triage = serverMutation({
           .unique(),
       ),
     );
+    // Reading the membership in this mutation makes a concurrent removal
+    // conflict with the assignment, so Convex retries against current data.
+    const assignee = patch.assigneeId;
+    if (typeof assignee === "string") {
+      const projects = new Set(fetched.flatMap((row) => (row ? [row.projectId] : [])));
+      const members = await Promise.all(
+        [...projects].map(async (id) => {
+          const project = await ctx.db
+            .query("projects")
+            .withIndex("with_id", (q) => q.eq("id", id))
+            .unique();
+          const teamId = project?.teamId;
+          if (!teamId) return null;
+          return ctx.db
+            .query("teamMembers")
+            .withIndex("by_team_user", (q) => q.eq("teamId", teamId).eq("userId", assignee))
+            .unique();
+        }),
+      );
+      if (members.some((member) => !member)) return null;
+    }
     const planned = [];
     const out = [];
     for (const row of fetched) {
@@ -571,6 +610,11 @@ export const removeMany = serverMutation({
         for (const m of mentions) await ctx.db.delete(m._id);
         await ctx.db.delete(comment._id);
       }
+      const ingestKeyRows = await ctx.db
+        .query("ingestKeys")
+        .withIndex("by_issue", (q) => q.eq("issueId", id))
+        .collect();
+      for (const keyRow of ingestKeyRows) await ctx.db.delete(keyRow._id);
       await clearDuplicatesOf(ctx.db, id);
       await ctx.db.delete(issue._id);
       removed++;

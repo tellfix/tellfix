@@ -1,4 +1,12 @@
-import type { CommentUser, DuplicateTarget, Issue, IssueAssignee, IssueComment, ProjectTag } from "@tellfix/shared";
+import type {
+  CommentUser,
+  DuplicateTarget,
+  Issue,
+  IssueAssignee,
+  IssueComment,
+  IssueSummary,
+  ProjectTag,
+} from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { commentMentionEmail } from "../email/templates/mention.ts";
@@ -6,11 +14,12 @@ import type {
   DeliveryRecord,
   IssueCommentRecord,
   IssueRecord,
+  IssueSummaryRecord,
   ProjectRecord,
   ProjectTagRecord,
   TeamMemberProfile,
 } from "../store/types.ts";
-import { toDuplicateTarget, toIssues } from "./serialize.ts";
+import { toDuplicateTarget, toIssues, toIssueSummaries } from "./serialize.ts";
 
 /** Normalizes a tag name into a URL-safe project-unique slug. */
 export function slugifyTag(name: string): string {
@@ -115,6 +124,59 @@ export async function deliveriesForIssues(
   return byIssue;
 }
 
+async function loadRowMeta(
+  store: Deps["store"],
+  rows: readonly { id: string; assigneeId: string | null }[],
+  teamIds?: readonly string[],
+) {
+  const issueIds = rows.map((r) => r.id);
+  const assigneeIds = [...new Set(rows.map((r) => r.assigneeId).filter((id): id is string => id !== null))];
+
+  const [tagsMap, unresolvedMap, assignees] = await Promise.all([
+    store.collaboration ? store.collaboration.tagsForIssues(issueIds) : new Map<string, ProjectTagRecord[]>(),
+    store.collaboration ? store.collaboration.unresolvedThreadCounts(issueIds) : new Map<string, number>(),
+    (async () => {
+      const map = new Map<string, IssueAssignee>();
+      if (assigneeIds.length === 0) return map;
+      const assigneeSet = new Set(assigneeIds);
+      const teams = store.teams;
+      if (teams && teamIds && teamIds.length > 0) {
+        const uniqueTeams = [...new Set(teamIds)];
+        const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
+        for (const m of memberLists.flat()) {
+          if (!assigneeSet.has(m.userId)) continue;
+          map.set(m.userId, {
+            id: m.userId,
+            email: m.email,
+            ...(m.name && { name: m.name }),
+            ...(m.image && { image: m.image }),
+          });
+        }
+      }
+      const missing = assigneeIds.filter((id) => !map.has(id));
+      if (missing.length > 0 && store.auth) {
+        const adapter = store.auth.adapter();
+        await Promise.all(
+          missing.map(async (id) => {
+            const user = await adapter.getUser?.(id);
+            if (user) {
+              map.set(id, {
+                id: user.id,
+                email: user.email,
+                ...(user.name && { name: user.name }),
+                ...(user.image && { image: user.image }),
+              });
+            }
+          }),
+        );
+      }
+      return map;
+    })(),
+  ]);
+
+  return { tagsMap, unresolvedMap, assignees };
+}
+
 /** Batch-serializes issues with their normalized tags, unresolved thread counts,
  *  and assignee profiles in O(1) store queries (zero N+1). `duplicateTargets`
  *  also names the report each merged one was merged into (`duplicateTarget`);
@@ -133,63 +195,24 @@ export async function enrichIssues(
 ): Promise<Issue[]> {
   if (rows.length === 0) return [];
   const { store, storage } = deps;
-  const issueIds = rows.map((r) => r.id);
 
-  const [tagsMap, unresolvedMap] = store.collaboration
-    ? await Promise.all([
-        store.collaboration.tagsForIssues(issueIds),
-        store.collaboration.unresolvedThreadCounts(issueIds),
-      ])
-    : [new Map<string, ProjectTagRecord[]>(), new Map<string, number>()];
-
-  const assigneeIds = [...new Set(rows.map((r) => r.assigneeId).filter((id): id is string => id !== null))];
-  const assignees = new Map<string, IssueAssignee>();
-  if (assigneeIds.length > 0) {
-    const assigneeSet = new Set(assigneeIds);
-    const teams = store.teams;
-    if (teams && opts.teamIds && opts.teamIds.length > 0) {
-      const uniqueTeams = [...new Set(opts.teamIds)];
-      const memberLists = await Promise.all(uniqueTeams.map((tid) => teams.members(tid)));
-      for (const m of memberLists.flat()) {
-        if (!assigneeSet.has(m.userId)) continue;
-        assignees.set(m.userId, {
-          id: m.userId,
-          email: m.email,
-          ...(m.name && { name: m.name }),
-          ...(m.image && { image: m.image }),
-        });
-      }
-    }
-    const missing = assigneeIds.filter((id) => !assignees.has(id));
-    if (missing.length > 0 && store.auth) {
-      const adapter = store.auth.adapter();
-      await Promise.all(
-        missing.map(async (id) => {
-          const user = await adapter.getUser?.(id);
-          if (user) {
-            assignees.set(id, {
-              id: user.id,
-              email: user.email,
-              ...(user.name && { name: user.name }),
-              ...(user.image && { image: user.image }),
-            });
-          }
-        }),
-      );
-    }
-  }
-
-  const targets = new Map<string, DuplicateTarget>();
   const targetIds = opts.duplicateTargets
     ? [...new Set(rows.map((r) => r.duplicateOf).filter((id): id is string => id !== null))]
     : [];
-  if (targetIds.length > 0) {
-    const projectOf = new Map(rows.map((r) => [r.duplicateOf, r.projectId]));
-    for (const t of await store.issues.getMany(targetIds)) {
-      // A target in another project is never named (it should not exist).
-      if (projectOf.get(t.id) === t.projectId) targets.set(t.id, toDuplicateTarget(t));
-    }
-  }
+
+  const [{ tagsMap, unresolvedMap, assignees }, targets] = await Promise.all([
+    loadRowMeta(store, rows, opts.teamIds),
+    (async () => {
+      const map = new Map<string, DuplicateTarget>();
+      if (targetIds.length === 0) return map;
+      const projectOf = new Map(rows.map((r) => [r.duplicateOf, r.projectId]));
+      for (const t of await store.issues.getMany(targetIds)) {
+        // A target in another project is never named (it should not exist).
+        if (projectOf.get(t.id) === t.projectId) map.set(t.id, toDuplicateTarget(t));
+      }
+      return map;
+    })(),
+  ]);
 
   const issues = await toIssues(rows, storage, {
     deliveries: opts.deliveriesByIssue,
@@ -197,6 +220,41 @@ export async function enrichIssues(
     duplicateTarget: (row) => (row.duplicateOf ? targets.get(row.duplicateOf) : undefined),
   });
   return issues.map((issue) => {
+    const similarCount = opts.similarByIssue?.get(issue.id);
+    const mergedCount = opts.mergedByIssue?.get(issue.id);
+    const tags = store.collaboration ? (tagsMap.get(issue.id) ?? []).map(toProjectTag) : undefined;
+    const unresolvedThreadCount = store.collaboration ? (unresolvedMap.get(issue.id) ?? 0) : undefined;
+    const assignee = issue.assigneeId ? assignees.get(issue.assigneeId) : undefined;
+    return {
+      ...issue,
+      ...(similarCount !== undefined && { similarCount }),
+      ...(mergedCount !== undefined && mergedCount > 0 && { mergedCount }),
+      ...(assignee && { assignee }),
+      ...(tags !== undefined && { tags }),
+      ...(unresolvedThreadCount !== undefined && { unresolvedThreadCount }),
+    };
+  });
+}
+
+/** Batch-serializes projected issue summaries with their normalized tags,
+ *  unresolved thread counts, assignee profiles, and list counts. */
+export async function enrichIssueSummaries(
+  deps: Deps,
+  rows: readonly IssueSummaryRecord[],
+  opts: {
+    deliveriesByIssue?: ReadonlyMap<string, DeliveryRecord[]>;
+    similarByIssue?: ReadonlyMap<string, number>;
+    mergedByIssue?: ReadonlyMap<string, number>;
+    teamIds?: readonly string[];
+  } = {},
+): Promise<IssueSummary[]> {
+  if (rows.length === 0) return [];
+  const { store, storage } = deps;
+  const [{ tagsMap, unresolvedMap, assignees }, summaries] = await Promise.all([
+    loadRowMeta(store, rows, opts.teamIds),
+    toIssueSummaries(rows, storage, { deliveries: opts.deliveriesByIssue }),
+  ]);
+  return summaries.map((issue) => {
     const similarCount = opts.similarByIssue?.get(issue.id);
     const mergedCount = opts.mergedByIssue?.get(issue.id);
     const tags = store.collaboration ? (tagsMap.get(issue.id) ?? []).map(toProjectTag) : undefined;

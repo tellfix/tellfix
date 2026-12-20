@@ -164,7 +164,9 @@ export default defineSchema({
     key: v.string(),
     issueId: v.string(),
     createdAt: v.number(),
-  }).index("by_project_key", ["projectId", "key"]),
+  })
+    .index("by_project_key", ["projectId", "key"])
+    .index("by_issue", ["issueId"]),
 
   features: defineTable(featureFields).index("with_id", ["id"]).index("by_project", ["projectId"]),
 

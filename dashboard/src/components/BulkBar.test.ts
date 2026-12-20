@@ -155,4 +155,51 @@ describe("bulk bar", () => {
     act(() => deselectAllBtn?.click());
     expect(onClear).toHaveBeenCalledTimes(1);
   });
+
+  it("shows Delete button only when onDelete is provided and wires Assignee shortcut", () => {
+    const onDelete = vi.fn();
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(host);
+    roots.push(root);
+    const members = [
+      {
+        userId: "u1",
+        name: "Alex Rivera",
+        email: "alex@acme.io",
+        image: null,
+        role: "owner" as const,
+        joinedAt: "2026-07-01T00:00:00.000Z",
+      },
+    ];
+    const draw = (withDelete: boolean) =>
+      act(() =>
+        root.render(
+          createElement(
+            TooltipProvider,
+            null,
+            createElement(BulkBar, {
+              count: 2,
+              busy: false,
+              error: null,
+              members,
+              onApply: vi.fn(),
+              onDelete: withDelete ? onDelete : undefined,
+              onClear: vi.fn(),
+              returnFocus: () => null,
+            }),
+          ),
+        ),
+      );
+
+    draw(false);
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent === "Delete")).toBeUndefined();
+    const assignBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Assign"));
+    expect(assignBtn?.getAttribute("aria-keyshortcuts")).toBe("U");
+
+    draw(true);
+    const deleteBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "Delete");
+    expect(deleteBtn).toBeDefined();
+    act(() => deleteBtn?.click());
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
 });

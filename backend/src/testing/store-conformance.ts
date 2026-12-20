@@ -713,6 +713,87 @@ function issueTests(get: () => Store) {
     expect([...seen].sort()).toEqual([...created].sort());
   });
 
+  it("projects lean summaries with consoleErrorCount and attachment flags", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const full = await newIssue(store, project.id, {
+      text: "Checkout fails",
+      screenshotKey: "p/i/screenshot.png",
+      cropKey: "p/i/crop.png",
+      videoKey: "p/i/video.webm",
+      videoMime: "video/webm",
+      sessionKey: "p/i/session.json.gz",
+      audioKey: "p/i/audio.webm",
+      audioMime: "audio/webm",
+      region: { x: 1, y: 2, width: 30, height: 40, selector: "button.pay" },
+      metadata: {
+        url: "https://app.example.com/checkout",
+        title: "Checkout",
+        viewport: { width: 1280, height: 720 },
+        devicePixelRatio: 2,
+        userAgent: "TestAgent",
+        language: "en-US",
+        timezone: "UTC",
+        consoleErrors: ["TypeError: boom", "ReferenceError: nope"],
+        console: [{ at: 1, level: "error", text: "huge log" }],
+        requests: [{ at: 1, method: "POST", url: "https://api.example.com/pay", status: 500 }],
+        identity: { name: "Ada", email: "ada@example.com" },
+        fields: [{ label: "Clinic", value: "North" }],
+        forAgent: true,
+      },
+    });
+    await store.issues.setTranscript(full.id, "audio", { status: "done", text: "voice transcript" });
+    await store.issues.setTranscript(full.id, "video", { status: "done", text: "video transcript" });
+
+    const [summary] = await store.issues.listSummariesForProject(project.id, { limit: 10 });
+    expect(summary).toBeDefined();
+    expect(summary?.id).toBe(full.id);
+    expect(summary?.consoleErrorCount).toBe(2);
+    expect(summary?.hasSession).toBe(true);
+    expect(summary?.hasAudio).toBe(true);
+    expect(summary?.hasCrashFile).toBe(false);
+    expect(summary?.cropKey).toBe("p/i/crop.png");
+    expect(summary?.metadata).toEqual({
+      url: "https://app.example.com/checkout",
+      title: "Checkout",
+      identity: { name: "Ada", email: "ada@example.com" },
+      fields: [{ label: "Clinic", value: "North" }],
+      forAgent: true,
+    });
+    expect("embedding" in (summary as object)).toBe(false);
+    expect("audioTranscript" in (summary as object)).toBe(false);
+    expect("videoTranscript" in (summary as object)).toBe(false);
+    expect("region" in (summary as object)).toBe(false);
+  });
+
+  it("projects only the 8 Comparable columns for similarity candidates and excludes merged duplicates", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const open = await newIssue(store, project.id, {
+      text: "Save button broken",
+      region: { x: 0, y: 0, width: 10, height: 10, selector: "button.save" },
+    });
+    await store.issues.setTranscript(open.id, "audio", { status: "done", text: "spoken note" });
+
+    const candidates = await store.issues.listSimilarityCandidates(project.id, {
+      status: ["new", "open", "in_progress"],
+      limit: 10,
+    });
+    expect(candidates).toHaveLength(1);
+    expect(Object.keys(candidates[0] ?? {}).sort()).toEqual([
+      "audioTranscript",
+      "embedding",
+      "id",
+      "kind",
+      "metadata",
+      "region",
+      "text",
+      "videoTranscript",
+    ]);
+    expect(candidates[0]?.id).toBe(open.id);
+    expect(candidates[0]?.audioTranscript).toBe("spoken note");
+  });
+
   it("has nothing for an unknown id", async () => {
     expect(await get().issues.get(crypto.randomUUID())).toBeNull();
   });
@@ -875,6 +956,20 @@ function issueTests(get: () => Store) {
       videoTranscriptStatus: "failed",
       videoTranscript: null,
     });
+  });
+
+  it("records a cropKey after the issue is created, and ignores an unknown id", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id, { cropKey: null });
+    expect(issue.cropKey).toBeNull();
+
+    const cropKey = `${project.id}/${issue.id}/crop.png`;
+    await expect(store.issues.setCropKey(issue.id, cropKey)).resolves.toBe(true);
+    expect((await store.issues.get(issue.id))?.cropKey).toBe(cropKey);
+
+    // Unknown issue id is a no-op.
+    await expect(store.issues.setCropKey(crypto.randomUUID(), cropKey)).resolves.toBe(false);
   });
 }
 
@@ -1112,6 +1207,40 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     expect(await store.teams.membership(team.id, member.id)).toMatchObject({ role: "member" });
     expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ role: "owner" });
   });
+
+  it("clears a removed member's issue assignments in that team without deleting issues", async () => {
+    const store = get();
+    if (!store.triage) return;
+    const owner = await newUser(store);
+    const member = await newUser(store);
+    const team = await store.teams.create({ name: "Triage Team", ownerId: owner.id });
+    const otherTeam = await store.teams.create({ name: "Other Team", ownerId: owner.id });
+    for (const target of [team, otherTeam]) {
+      const invite = await store.teams.createInvite({
+        teamId: target.id,
+        email: member.email,
+        role: "member",
+        invitedBy: owner.id,
+        expiresAt: new Date(Date.now() + 60_000),
+      });
+      await store.teams.acceptInvite(invite.id, member.id, new Date());
+    }
+    const teamProject = await newProject(store, team.id);
+    const otherProject = await newProject(store, otherTeam.id);
+    const teamIssue = await newIssue(store, teamProject.id);
+    const otherIssue = await newIssue(store, otherProject.id);
+    await store.triage.apply([teamIssue.id, otherIssue.id], { assigneeId: member.id }, owner.id);
+
+    expect(await store.teams.removeMember(team.id, member.id, owner.id)).toBe("done");
+    expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
+    expect((await store.issues.get(otherIssue.id))?.assigneeId).toBe(member.id);
+    // A bulk write validated before removal must fail atomically after it.
+    await expect(
+      store.triage.apply([otherIssue.id, teamIssue.id], { assigneeId: member.id, priority: "high" }, owner.id),
+    ).rejects.toThrow("Assignee must be a member");
+    expect((await store.issues.get(teamIssue.id))?.assigneeId).toBeNull();
+    expect((await store.issues.get(otherIssue.id))?.priority).toBe("none");
+  });
 }
 
 function triageTests(get: () => StoreWith<"triage">) {
@@ -1238,6 +1367,16 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect(await get().triage.apply([], { status: "open" }, null)).toEqual([]);
   });
 
+  it("excludes merged reports before limiting similarity candidates", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const parent = await newIssue(store, project.id, { createdAt: new Date("2026-01-01T00:00:00Z") });
+    const child = await newIssue(store, project.id, { createdAt: new Date("2026-01-02T00:00:00Z") });
+    await store.triage.apply([child.id], { duplicateOf: parent.id }, null);
+    const candidates = await store.issues.listSimilarityCandidates(project.id, { limit: 1 });
+    expect(candidates.map((row) => row.id)).toEqual([parent.id]);
+  });
+
   it("merges issues into another as duplicates, lists them, and forgets the merge on reopening", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1283,6 +1422,40 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect((await store.issues.listForProject(project.id))[0]?.embedding).toEqual([0.25, -0.5, 1]);
     expect(await store.triage.listEvents(issue.id)).toEqual([]);
     await store.triage.setEmbedding(crypto.randomUUID(), [1]);
+  });
+
+  it("permanently deletes issues and cascades events, ingest keys, comments, and duplicate links", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const doomedId = await store.issues.create(issueInput(project.id), {
+      key: "triage-del-idem",
+      since: new Date(0),
+    });
+    const doomed = must(await store.issues.get(doomedId));
+    const dup = await newIssue(store, project.id);
+    await store.triage.apply([doomed.id], { status: "open" }, null);
+    await store.triage.apply([dup.id], { duplicateOf: doomed.id }, null);
+    if (store.collaboration) {
+      await store.collaboration.createComment({
+        issueId: doomed.id,
+        authorId: null,
+        parentCommentId: null,
+        body: "Internal note",
+        mentionedUserIds: [],
+      });
+    }
+
+    expect(await store.triage.deleteIssues([])).toBe(0);
+    expect(await store.triage.deleteIssues([doomed.id, crypto.randomUUID()])).toBe(1);
+    expect(await store.issues.get(doomed.id)).toBeNull();
+    expect(await store.triage.listEvents(doomed.id)).toEqual([]);
+    expect(
+      await store.issues.findByIdempotencyKey(project.id, { key: "triage-del-idem", since: new Date(0) }),
+    ).toBeNull();
+    if (store.collaboration) {
+      expect(await store.collaboration.listComments(doomed.id)).toEqual([]);
+    }
+    expect((await store.issues.get(dup.id))?.duplicateOf).toBeNull();
   });
 }
 

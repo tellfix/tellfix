@@ -23,7 +23,7 @@ const SIMILAR_THRESHOLD = 0.5;
 // are not yet the same problem.
 const WEIGHT = { page: 0.25, element: 0.15, error: 0.3, text: 0.45 } as const;
 
-type Comparable = Pick<
+export type Comparable = Pick<
   IssueRecord,
   "id" | "kind" | "text" | "audioTranscript" | "videoTranscript" | "region" | "metadata" | "embedding"
 >;
@@ -270,7 +270,7 @@ interface SimilarMatch<R> extends Similarity {
 
 /** The candidates that look like `target`, most alike first, at most
  *  `limit`. Candidates already merged into another report are left out. */
-export function findSimilar<R extends Comparable & Pick<IssueRecord, "duplicateOf">>(
+export function findSimilar<R extends Comparable & { duplicateOf?: string | null }>(
   target: Comparable,
   candidates: readonly R[],
   limit = 10,
@@ -278,7 +278,7 @@ export function findSimilar<R extends Comparable & Pick<IssueRecord, "duplicateO
   const mark = fingerprint(target);
   const matches: Array<SimilarMatch<R>> = [];
   for (const row of candidates) {
-    if (row.id === target.id || row.duplicateOf !== null) continue;
+    if (row.id === target.id || row.duplicateOf != null) continue;
     const similarity = compare(mark, fingerprint(row));
     if (similarity.score >= SIMILAR_THRESHOLD) matches.push({ row, ...similarity });
   }
@@ -345,7 +345,7 @@ function countInPoolPairs(
  *  Rows with none are left out. */
 export function similarCounts(
   rows: readonly (Comparable & Pick<IssueRecord, "status">)[],
-  candidates: readonly (Comparable & Pick<IssueRecord, "duplicateOf">)[],
+  candidates: readonly (Comparable & { duplicateOf?: string | null })[],
 ): Map<string, number> {
   const counts = new Map<string, number>();
   const openRows = rows.filter((row) => OPEN_STATUSES.includes(row.status));
@@ -354,7 +354,7 @@ export function similarCounts(
   const pool: Fingerprint[] = [];
   const poolById = new Map<string, { index: number; row: Comparable }>();
   for (const row of candidates) {
-    if (row.duplicateOf !== null) continue;
+    if (row.duplicateOf != null) continue;
     poolById.set(row.id, { index: pool.length, row });
     pool.push(fingerprint(row));
   }

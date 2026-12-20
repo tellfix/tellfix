@@ -193,6 +193,22 @@ export const removeMember = serverMutation({
     if (!(await actorMay(ctx.db, teamId, { actorId, target: member.role }))) return "forbidden" as const;
     if (leavesNoOwner(await ownerCount(ctx.db, teamId), member.role, null)) return "last_owner" as const;
     await ctx.db.delete(member._id);
+    const teamProjects = await ctx.db
+      .query("projects")
+      .withIndex("by_team", (q) => q.eq("teamId", teamId))
+      .collect();
+    if (teamProjects.length > 0) {
+      const projectIds = new Set(teamProjects.map((p) => p.id));
+      const assigned = await ctx.db
+        .query("issues")
+        .withIndex("by_assignee", (q) => q.eq("assigneeId", userId))
+        .collect();
+      for (const issue of assigned) {
+        if (projectIds.has(issue.projectId)) {
+          await ctx.db.patch(issue._id, { assigneeId: null });
+        }
+      }
+    }
     return "done" as const;
   },
 });

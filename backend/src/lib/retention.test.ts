@@ -107,6 +107,8 @@ describe("purgeExpiredReports", () => {
         videoKey: "p/old/recording.webm",
         sessionKey: "p/old/session.json.gz",
         audioKey: "p/old/audio.webm",
+        eventsKey: "p/old/events.json",
+        crashKey: "p/old/crash.json",
       }),
       issue("recording", 366, { screenshotKey: null, videoKey: "p/recording/recording.webm" }),
       issue("young", 364),
@@ -116,16 +118,16 @@ describe("purgeExpiredReports", () => {
       status: "purged",
       before: new Date(NOW.getTime() - 365 * DAY),
       reports: 2,
-      files: 6,
+      files: 8,
       more: false,
     });
     expect(f.issues.map((i) => i.id)).toEqual(["young"]);
     expect(f.steps).toEqual([
-      "files p/old/screenshot.png,p/old/crop.png,p/old/recording.webm,p/old/session.json.gz,p/old/audio.webm,p/recording/recording.webm",
+      "files p/old/screenshot.png,p/old/crop.png,p/old/recording.webm,p/old/session.json.gz,p/old/audio.webm,p/old/events.json,p/old/crash.json,p/recording/recording.webm",
       "rows old,recording",
     ]);
     expect(f.lines).toEqual([
-      "[retention] deleted 2 reports created before 2025-12-15T12:00:00.000Z (RETENTION_DAYS=365) and 6 of their files",
+      "[retention] deleted 2 reports created before 2025-12-15T12:00:00.000Z (RETENTION_DAYS=365) and 8 of their files",
     ]);
   });
 
