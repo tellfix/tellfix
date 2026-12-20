@@ -414,6 +414,16 @@ describe("steps that can't be taken back", () => {
         "vars.CLOUDFLARE_ACCOUNT_ID != ''",
       ]);
     }
+    const publishNpm = jobs.find((j) => j.id === "publish-npm");
+    expect(publishNpm?.needs).toEqual(["deploy-gate", "npm-pending"]);
+    const publishCondition = publishNpm?.if?.match(/\$\{\{(.+)\}\}/s)?.[1]?.trim();
+    expect(publishCondition?.split(/\s*&&\s*/)).toEqual([
+      "!cancelled()",
+      "needs.deploy-gate.result == 'success'",
+      "needs.npm-pending.result == 'success'",
+      "needs.npm-pending.outputs.pending == 'true'",
+      "github.repository == 'tellfix/tellfix'",
+    ]);
   });
 
   it("deploys the app only after its migrations have run", () => {

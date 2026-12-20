@@ -715,13 +715,10 @@ jobs:
   # so there is no npm token. It takes only GitHub-hosted runners. Only this
   # repository publishes: a fork's main skips the job.
   publish-npm:
-    # After the install test of the web package, when it ran.
-    needs: [checks, test, build, e2e, frameworks, npm-pending]
+    needs: [deploy-gate, npm-pending]
     if: >-
-      ${{ !cancelled() && github.repository == 'tellfix/tellfix' && needs.npm-pending.outputs.pending == 'true'
-      && needs.checks.result == 'success' && needs.test.result == 'success'
-      && needs.build.result == 'success' && needs.e2e.result == 'success'
-      && needs.frameworks.result != 'failure' }}
+      ${{ !cancelled() && needs.deploy-gate.result == 'success' && needs.npm-pending.result == 'success'
+      && needs.npm-pending.outputs.pending == 'true' && github.repository == 'tellfix/tellfix' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
