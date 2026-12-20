@@ -49,6 +49,8 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
   asana: "Asana",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
   notion: "Notion",
 };
 
@@ -120,6 +122,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
       // So is an Asana task's.
       if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
+      // An Intercom conversation's id is a long number nobody cites.
+      if (d.provider === "intercom") return { text: "Sent to Intercom", tone: "ok", href: d.url };
       // So is a Notion page's.
       if (d.provider === "notion") return { text: "Sent to Notion", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
@@ -247,6 +251,55 @@ export const ASANA_INSTALL_NOTICE: Record<AsanaInstallResult, { text: string; er
  *  says so, if the project has one. */
 export function asanaFeatureSection<T extends { id: string; name: string }>(sections: readonly T[]): T | undefined {
   return sections.find((s) => /\b(feature|idea|wish)/i.test(s.name));
+}
+
+export type ZendeskInstallResult = "connected" | "cancelled" | "error";
+export type IntercomInstallResult = ZendeskInstallResult;
+
+const SUPPORT_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Zendesk sign-in round-trip, from the `?zendesk=` the backend redirects with. */
+export function zendeskInstallResult(search: URLSearchParams): ZendeskInstallResult | null {
+  const v = search.get("zendesk");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as ZendeskInstallResult) : null;
+}
+
+/** What to tell someone who came back from Zendesk. */
+export const ZENDESK_INSTALL_NOTICE: Record<ZendeskInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Zendesk connected. Pick where tickets go below.", error: false },
+  cancelled: { text: "Zendesk wasn't connected: the request was cancelled in Zendesk.", error: false },
+  error: { text: "Zendesk didn't connect. Check the subdomain and try again.", error: true },
+};
+
+/** Outcome of the Intercom install round-trip, from the `?intercom=` the backend redirects with. */
+export function intercomInstallResult(search: URLSearchParams): IntercomInstallResult | null {
+  const v = search.get("intercom");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as IntercomInstallResult) : null;
+}
+
+/** What to tell someone who came back from Intercom. */
+export const INTERCOM_INSTALL_NOTICE: Record<IntercomInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Intercom connected. Pick a team inbox below, or leave conversations unassigned.", error: false },
+  cancelled: { text: "Intercom wasn't connected: the install was cancelled in Intercom.", error: false },
+  error: { text: "Intercom didn't connect. Try again.", error: true },
+};
+
+/** What someone typed for their Zendesk account, as its subdomain: `acme`,
+ *  `acme.zendesk.com` and `https://acme.zendesk.com/agent` are all `acme`.
+ *  Null for anything that can't be one; the backend checks it the same way. */
+export function zendeskSubdomain(input: string): string | null {
+  const host = input
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/[/?#].*$/, "");
+  const s = host.endsWith(".zendesk.com") ? host.slice(0, -".zendesk.com".length) : host;
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : null;
+}
+
+/** Zendesk tags as typed: split on spaces and commas (a tag is one word), lower-cased, once each. */
+export function zendeskTags(input: string): string[] {
+  return [...new Set(input.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
 }
 
 export type NotionInstallResult = "connected" | "cancelled" | "error";

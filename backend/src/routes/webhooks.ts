@@ -20,6 +20,10 @@ import {
   verifyShortcutSignature,
   verifySlackSignature,
   verifyTrelloSignature,
+  intercomConversationEvent,
+  verifyIntercomSignature,
+  verifyZendeskSignature,
+  zendeskTicketEvent,
 } from "@tellfix/integrations";
 import { Hono } from "hono";
 import { Webhook } from "standardwebhooks";
@@ -49,6 +53,9 @@ import { reportUnreadableToken } from "../integrations/tokens.ts";
 import { trelloWebhookUrl } from "../integrations/trello.ts";
 import { cardSync, pullStatusFromTrello, staleCard } from "../integrations/trello-sync.ts";
 import { sendIssueStatusEvents } from "../integrations/webhook-events.ts";
+import { pullStatusFromIntercom } from "../integrations/intercom-sync.ts";
+import { openWebhookSecret as openZendeskSecret } from "../integrations/zendesk.ts";
+import { pullStatusFromZendesk } from "../integrations/zendesk-sync.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import { planForProductId, type DodoSettings } from "../lib/dodo.ts";
 import { requireBilling } from "../lib/billing.ts";
@@ -832,6 +839,123 @@ export const asanaWebhook = new Hono<AppEnv>().post("/asana/:connectionId/:proje
   }
   return c.json({ received: true });
 });
+
+// A Zendesk destination's webhook, called by the trigger Tellfix made with it
+// whenever a ticket tagged for the project changes status. The path names
+// the connection and the project, whose Zendesk destination keeps the
+// webhook's id and its sealed signing secret, which signs the timestamp and
+// the body (`X-Zendesk-Webhook-Signature`); a timestamp more than ten
+// minutes off is refused, so a captured call can't be replayed later. A
+// ticket Tellfix filed for this project moves its report to the side the
+// ticket is on now (integrations/zendesk-sync.ts): solved or closed resolves
+// it. Nothing is recorded: a move is applied as the ticket is when it is
+// read, so one handled twice changes nothing.
+export const zendeskWebhook = new Hono<AppEnv>().post("/zendesk/:connectionId/:projectId", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.zendesk;
+  if (!settings) {
+    console.error("[webhooks] Zendesk isn't set up (ZENDESK_CLIENT_ID, ZENDESK_CLIENT_SECRET) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 500);
+  }
+  const raw = await c.req.text();
+  const { connectionId, projectId } = c.req.param();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "zendesk" && t.connection.id === connectionId,
+  );
+  const config = target?.destination.provider === "zendesk" ? target.destination.config : null;
+  // Removed or moved: its webhook was removed with it, or will be.
+  if (!target || !config?.webhook) return c.json({ error: "Unknown webhook" }, 404);
+  // Another webhook's call (Zendesk names the webhook in a header): an older
+  // one for this project, not yet gone, signs with its own secret. Taken and
+  // dropped, so Zendesk doesn't count it as a failed delivery; nothing in it
+  // is acted on.
+  const webhookId = c.req.header("x-zendesk-webhook-id");
+  if (webhookId !== undefined && webhookId !== config.webhook.id) return c.json({ received: true });
+  let secret: string;
+  try {
+    secret = await openZendeskSecret(settings, target.connection, projectId, config.webhook);
+  } catch (err) {
+    if (!(err instanceof UnreadableCredentialsError)) throw err;
+    // 500 so Zendesk sends it again once the key is put back.
+    reportUnreadableToken(target.connection, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  const signature = c.req.header("x-zendesk-webhook-signature");
+  const timestamp = c.req.header("x-zendesk-webhook-signature-timestamp");
+  if (!(await verifyZendeskSignature(raw, signature, timestamp, secret))) {
+    return c.json({ error: "Invalid signature" }, 400);
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const event = zendeskTicketEvent(payload);
+  if (!event) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromZendesk(deps, { connection: target.connection, projectId, ticketId: event.ticketId });
+    // After the answer: Zendesk gives up on a webhook slower than 12 seconds.
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "zendesk"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "zendesk" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync zendesk ticket ${event.ticketId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});
+
+// Our Intercom app's webhook: one address for every workspace the app is
+// installed in, set on the app in the Developer Hub, and signed with the
+// app's client secret (`X-Hub-Signature`, hex HMAC-SHA1). Intercom sends no
+// signed timestamp, so a notification whose own `created_at` is over an hour
+// old is dropped; one replayed sooner only moves the report to where the
+// conversation already is. A conversation Tellfix filed being closed or
+// reopened (or the customer replying, which reopens it) moves its report to
+// the side the conversation is on now (integrations/intercom-sync.ts). The
+// `ping` Intercom sends when the address is saved, and any other topic, is
+// taken and dropped. Nothing is recorded: a move is applied as the
+// conversation is when it is read, so one handled twice changes nothing.
+export const intercomWebhook = new Hono<AppEnv>()
+  // Intercom may check the address before it saves it.
+  .get("/intercom", (c) => c.body(null, 200))
+  .post("/intercom", async (c) => {
+    const deps = c.get("deps");
+    const settings = deps.integrations.intercom;
+    if (!settings) {
+      console.error("[webhooks] Intercom isn't set up (INTERCOM_CLIENT_ID, INTERCOM_CLIENT_SECRET) - rejecting");
+      return c.json({ error: "Webhooks not configured" }, 500);
+    }
+    const raw = await c.req.text();
+    if (!(await verifyIntercomSignature(raw, c.req.header("x-hub-signature"), settings.clientSecret))) {
+      return c.json({ error: "Invalid signature" }, 400);
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(raw);
+    } catch {
+      return c.json({ error: "Invalid JSON" }, 400);
+    }
+    const event = intercomConversationEvent(payload);
+    if (!event) return c.json({ received: true });
+    try {
+      const moved = await pullStatusFromIntercom(deps, event);
+      // After the answer: Intercom gives up on a webhook slower than 5 seconds.
+      if (moved) {
+        runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "intercom"));
+        runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "intercom" }));
+        runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+      }
+    } catch (err) {
+      console.error(`[webhooks] failed to sync intercom conversation ${event.conversationId}'s status:`, err);
+      return c.json({ error: "Processing failed" }, 500);
+    }
+    return c.json({ received: true });
+  });
 
 /**
  * What a Dodo event asks the store to change. Null for events that are only

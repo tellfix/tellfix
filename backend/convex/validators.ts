@@ -177,6 +177,8 @@ export const provider = v.union(
   v.literal("clickup"),
   v.literal("trello"),
   v.literal("asana"),
+  v.literal("zendesk"),
+  v.literal("intercom"),
   v.literal("notion"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
@@ -305,6 +307,19 @@ export const asanaConfig = v.object({
   syncStatus: v.optional(v.boolean()),
   webhook: v.optional(v.object({ id: v.string(), secret: v.optional(v.string()), key: v.optional(v.string()) })),
 });
+export const zendeskConfig = v.object({
+  subdomain: v.string(),
+  group: v.optional(named),
+  tags: v.array(v.string()),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), triggerId: v.optional(v.string()), secret: v.optional(v.string()) })),
+});
+export const intercomConfig = v.object({
+  workspace: named,
+  admin: named,
+  team: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+});
 const notionProperty = <T extends Validator<string>>(type: T) =>
   v.object({ id: v.string(), name: v.string(), type });
 // As loose as NotionPropertyRef: the backend checks which type each mapping
@@ -346,6 +361,8 @@ export const destinationConfig = v.union(
   clickupConfig,
   trelloConfig,
   asanaConfig,
+  zendeskConfig,
+  intercomConfig,
   notionConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */

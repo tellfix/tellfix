@@ -4,7 +4,7 @@ import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type Nav
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BackendModule, IntegrationConnection, IntegrationsState, Project, ProjectDestination } from "@tellfix/shared";
 
-import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { DESTINATION_PROVIDERS, destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
 import { api } from "../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
@@ -296,6 +296,38 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
   });
 
+  it("summarizes Zendesk and Intercom destinations, and reads their OAuth returns", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      { id: "c-zd", provider: "zendesk", externalId: "acme", label: "acme.zendesk.com", auth: "oauth", status: "active", createdAt: at },
+      { id: "c-ic", provider: "intercom", externalId: "ws1", label: "Acme", auth: "oauth", status: "active", createdAt: at },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dz",
+        projectId: "p1",
+        connectionId: "c-zd",
+        provider: "zendesk",
+        config: { subdomain: "acme", group: { id: "1", name: "Support" }, tags: [] },
+        enabled: true,
+        createdAt: at,
+      },
+      {
+        id: "di",
+        projectId: "p1",
+        connectionId: "c-ic",
+        provider: "intercom",
+        config: { workspace: { id: "ws1", name: "Acme" }, admin: { id: "991", name: "Grace" } },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("zendesk", destinations, connections)).toEqual({ target: "acme.zendesk.com / Support", status: "Sending" });
+    expect(destinationSummary("intercom", destinations, connections)).toEqual({ target: "Acme", status: "Paused" });
+    expect(oauthCallbackProvider(new URLSearchParams("zendesk=connected"))).toBe("zendesk");
+    expect(oauthCallbackProvider(new URLSearchParams("intercom=cancelled"))).toBe("intercom");
+  });
+
   it("detects OAuth callback providers from URL search params", () => {
     expect(oauthCallbackProvider(new URLSearchParams("github=connected"))).toBe("github");
     expect(oauthCallbackProvider(new URLSearchParams("slack=denied"))).toBe("slack");
@@ -431,7 +463,7 @@ describe("Settings page", () => {
 
     // Expand GitHub
     const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(14);
+    expect(configureButtons.length).toBe(DESTINATION_PROVIDERS.length);
     await act(async () => {
       configureButtons[0]?.click();
     });
@@ -504,7 +536,7 @@ describe("Settings page", () => {
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(14);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(DESTINATION_PROVIDERS.length);
 
     // Open Webhook, then Hide: the reload after it fails.
     const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
@@ -521,7 +553,7 @@ describe("Settings page", () => {
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(14);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(DESTINATION_PROVIDERS.length);
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {

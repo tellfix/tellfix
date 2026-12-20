@@ -155,6 +155,13 @@ export const testEnv: Record<string, string> = {
   ASANA_CLIENT_ID: "asana-test-client",
   ASANA_CLIENT_SECRET: "asana-client-secret-test",
 
+  // A Zendesk global OAuth client, against a stubbed fetch (test/zendesk-fake.ts).
+  ZENDESK_CLIENT_ID: "zdg-tellfix-test",
+  ZENDESK_CLIENT_SECRET: "zendesk-client-secret-test",
+  // An Intercom app, against a stubbed fetch (test/intercom-fake.ts).
+  INTERCOM_CLIENT_ID: "intercom-client-test",
+  INTERCOM_CLIENT_SECRET: "intercom-client-secret-test",
+
   // A Notion public integration and its webhook subscription's verification
   // token, against a stubbed fetch (test/notion-fake.ts).
   NOTION_CLIENT_ID: "notion-test-client",

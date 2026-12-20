@@ -63,6 +63,8 @@ accounts let past the paywall without a subscription).
 | ClickUp destinations | `CLICKUP_CLIENT_ID`, `CLICKUP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Zendesk destinations | `ZENDESK_CLIENT_ID`, `ZENDESK_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Intercom destinations | `INTERCOM_CLIENT_ID`, `INTERCOM_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
 | Slack destinations | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Linear destinations | `LINEAR_CLIENT_ID`, `LINEAR_CLIENT_SECRET`, `LINEAR_WEBHOOK_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); see [`linear.md`](linear.md) |
@@ -298,6 +300,134 @@ one Tellfix could not delete is answered `410 Gone`, and Asana deletes it.
 `ASANA_CLIENT_SECRET=fake-asana-secret`. Its "Revoke access" page is at
 `http://localhost:8802/apps`, and `FAKE_ASANA_TOKEN_TTL=30` makes every call
 refresh the token first.
+
+## Zendesk
+
+A Team connects a Zendesk account by typing its address and allowing your
+Zendesk OAuth client on that account's own sign-in (Settings → Destinations →
+Connect Zendesk), and each project then files every new report as a ticket,
+assigned to the group it picks (or Zendesk's default) and tagged `tellfix`
+plus any tags it adds. The report goes in as an internal note in HTML, with
+the screenshot, the highlighted region and any recording uploaded and
+attached. The person who connected Zendesk is the requester, never the
+person the site says sent the report: nothing proves who that is (a visitor
+can call `Tellfix.identify()` with anyone's email), and Zendesk would add
+them as an end user and email them. Who the site said sent it is in the
+note. Tellfix asks for the `read` and `write` scopes and signs in with
+PKCE. Zendesk's tokens don't expire: Tellfix keeps the token sealed with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). Without `ZENDESK_CLIENT_ID` and
+`ZENDESK_CLIENT_SECRET` the dashboard says Zendesk isn't set up. When Zendesk
+rejects the token (the client was revoked in the account), deliveries stop
+and the dashboard asks to connect again.
+
+An OAuth client that other companies' Zendesk accounts sign in to has to be a
+**global** OAuth client, which Zendesk grants to Marketplace developers:
+
+1. Get a Zendesk developer account (a sponsored `d3v-` subdomain) through
+   the Zendesk Marketplace developer programme.
+2. In that account, open Admin Center → Apps and integrations → APIs → OAuth
+   Clients and add a client. Its **Identifier** must start with `zdg-` (for
+   example `zdg-tellfix`), its kind **Confidential**, and its redirect URL
+   `<PUBLIC_API_URL>/api/integrations/zendesk/callback`.
+3. Request global OAuth for it in the Zendesk Marketplace portal
+   (apps.zendesk.com). Until Zendesk approves it, only the developer account
+   itself can connect.
+4. Set `ZENDESK_CLIENT_ID` to the identifier and `ZENDESK_CLIENT_SECRET` to
+   the client's secret on the backend, and deploy.
+
+Status syncs both ways while "Solve tickets and resolve reports together" is
+on: resolving or closing a report solves its ticket (assigning it to the
+person who connected Zendesk when nobody is, since Zendesk won't solve an
+unassigned ticket), and reopening the report opens the ticket again. A ticket
+being solved or closed resolves the report; one reopened (new, open, pending
+or on hold) reopens it. A closed ticket can't change in Zendesk any more, so
+it stays closed. Saving the destination with sync on makes a webhook and a
+trigger in the account, which takes a Zendesk admin's sign-in (an agent's
+saves the destination without sync): the trigger fires when the status of a
+ticket tagged `tellfix` changes, and calls
+`<publicUrl>/webhooks/zendesk/<connection id>/<project id>` with the ticket's
+id. Zendesk signs each call (`X-Zendesk-Webhook-Signature`, over the
+timestamp and the body) with the webhook's own secret, which Tellfix keeps
+sealed in the destination; a call more than ten minutes old is refused, and
+one from an older webhook of the project (`X-Zendesk-Webhook-Id`) is taken
+and dropped. Tellfix reads the ticket from Zendesk before it changes the
+report. The webhook and trigger are removed when sync is turned off, the
+destination is removed, its project is deleted, or Zendesk is disconnected,
+each on its own, so one Zendesk refuses doesn't keep the rest. Connecting
+Zendesk again checks each syncing destination's webhook and trigger, and
+makes them again if an admin removed or turned them off meanwhile.
+
+`ZENDESK_URL` points the backend at another Zendesk for every account
+(default `https://<subdomain>.zendesk.com`). Development uses it for the
+local fake: `pnpm -F @tellfix/backend fake:zendesk`, then
+`ZENDESK_URL=http://localhost:8784`, `ZENDESK_CLIENT_ID=zdg-fake-client` and
+`ZENDESK_CLIENT_SECRET=fake-zendesk-secret`. Its "Revoke access" page is at
+`http://localhost:8784/admin/oauth`.
+
+## Intercom
+
+A Team connects an Intercom workspace by installing your Intercom app
+(Settings → Destinations → Connect Intercom), and each project then files
+every new report as a conversation, as though its sender had written in:
+the first message is what they typed (or said), from a new lead with the
+name the site passed `Tellfix.identify()`. It is never matched to a contact
+the workspace already has: nothing proves who a report is from (a visitor
+can call `identify()` with anyone's email), and a report mustn't read as a
+known customer's message. For the same reason the lead gets the reporter's
+email, so Intercom's auto-replies and a teammate's answer reach them, only
+while the project sends reporter emails (a receipt or a resolution email,
+Settings → General → Notifications), where a project already accepts
+emailing that address. Otherwise teammates still see the email in the note
+below, and nothing is sent to it.
+The whole report (the page, the browser,
+console errors, failed requests and links) follows as an internal note from
+the teammate who connected Intercom, with the screenshot and the highlighted
+region attached from their public links, so only teammates see it. The
+conversation is then assigned to the team inbox the project picks, if any.
+Intercom's tokens don't expire: Tellfix keeps the token sealed with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). Without `INTERCOM_CLIENT_ID` and
+`INTERCOM_CLIENT_SECRET` the dashboard says Intercom isn't set up. When
+Intercom rejects the token (the app was uninstalled), deliveries stop and the
+dashboard asks to connect again. Only workspaces hosted in Intercom's US
+region are supported: EU and Australian workspaces have their own API
+address.
+
+To set it up:
+
+1. In the Intercom Developer Hub (<https://app.intercom.com/a/apps/_/developer-hub>),
+   create an app in your developer workspace.
+2. Under **Authentication**, turn on OAuth and add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/intercom/callback`. Under its
+   permissions, tick **Read and list users and companies**, **Write users and
+   companies**, **Read conversations**, **Write conversations** and **Read
+   admins** (Tellfix reads the teammate who connected, and the teams).
+3. Under **Webhooks**, set the endpoint URL to `<PUBLIC_API_URL>/webhooks/intercom`
+   and subscribe to `conversation.admin.closed`, `conversation.admin.opened`
+   and `conversation.user.replied`.
+4. Copy the **Client ID** and **Client secret** from Basic information into
+   `INTERCOM_CLIENT_ID` and `INTERCOM_CLIENT_SECRET` on the backend, and
+   deploy. Other workspaces can install the app once it is listed (or
+   shared) in the Intercom App Store.
+
+Status syncs both ways while "Close conversations and resolve reports
+together" is on: resolving or closing a report closes its conversation, as the
+teammate who connected Intercom, and reopening the report opens it again. A
+teammate closing the conversation resolves the report, and reopening it, or
+the customer replying (which reopens it), opens the report again; snoozed
+counts as still to do. Intercom sends every workspace's events to the one
+webhook address, signed with your client secret (`X-Hub-Signature`), and
+Tellfix reads the conversation from Intercom before it changes the report, so
+there is nothing to make or remove per destination. Intercom signs no
+timestamp, so a notification whose own `created_at` is over an hour old is
+dropped as a replay.
+
+`INTERCOM_URL` points the backend at another Intercom (default
+`https://app.intercom.com` for the install and `https://api.intercom.io` for
+the API). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:intercom`, then
+`INTERCOM_URL=http://localhost:8785`, `INTERCOM_CLIENT_ID=fake-intercom-client`
+and `INTERCOM_CLIENT_SECRET=fake-intercom-secret`. Its "Uninstall" page is at
+`http://localhost:8785/apps`.
 
 ## Notion
 

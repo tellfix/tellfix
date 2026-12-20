@@ -224,6 +224,28 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.ASANA_URL && { url: env.ASANA_URL }),
         },
       }),
+    // A token and webhook secrets are stored, so Zendesk needs the key as well as its client.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ZENDESK_CLIENT_ID &&
+      env.ZENDESK_CLIENT_SECRET && {
+        zendesk: {
+          clientId: env.ZENDESK_CLIENT_ID,
+          clientSecret: env.ZENDESK_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ZENDESK_URL && { url: env.ZENDESK_URL }),
+        },
+      }),
+    // A token is stored, so Intercom needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.INTERCOM_CLIENT_ID &&
+      env.INTERCOM_CLIENT_SECRET && {
+        intercom: {
+          clientId: env.INTERCOM_CLIENT_ID,
+          clientSecret: env.INTERCOM_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.INTERCOM_URL && { url: env.INTERCOM_URL }),
+        },
+      }),
     // Tokens are stored (and refreshed), so Notion needs the key as well as its integration.
     ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
       env.NOTION_CLIENT_ID &&

@@ -18,6 +18,11 @@ import {
   type JiraCatalog,
   TrelloApiError,
   type TrelloCatalog,
+  IntercomApiError,
+  type IntercomCatalog,
+  isZendeskSubdomain,
+  ZendeskApiError,
+  type ZendeskCatalog,
 } from "@tellfix/integrations";
 import type { IntegrationProvider, IntegrationRepo } from "@tellfix/shared";
 import { Hono, type Context } from "hono";
@@ -89,6 +94,16 @@ import {
   trelloPkce,
 } from "../integrations/trello.ts";
 import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "../integrations/tokens.ts";
+import { intercomAppFor, intercomCatalogFor } from "../integrations/intercom.ts";
+import {
+  baseUrlOf as zendeskBaseUrlOf,
+  removeConnectionZendeskWebhooks,
+  resyncConnectionZendeskWebhooks,
+  zendeskAppFor,
+  zendeskCatalogFor,
+  zendeskPkce,
+  zendeskSubdomainOf,
+} from "../integrations/zendesk.ts";
 import { newChatConnection, type ChatProvider } from "../integrations/chat.ts";
 import { newEndpoint, openEndpoint, rolledEndpoint } from "../integrations/webhook.ts";
 import { projectAccess, teamAccess } from "../lib/access.ts";
@@ -443,6 +458,68 @@ async function asanaLookup<T>(c: Context<AppEnv>, run: (catalog: AsanaCatalog) =
   }
 }
 
+/** How a Zendesk sign-in ended, as the dashboard is told in `?zendesk=`. */
+type ZendeskInstallResult = "connected" | "cancelled" | "error";
+
+/** How an Intercom install ended, as the dashboard is told in `?intercom=`. */
+type IntercomInstallResult = "connected" | "cancelled" | "error";
+
+const ZENDESK_UNAVAILABLE = "Zendesk is not configured on this deployment";
+const ZENDESK_REJECTED = "Zendesk rejected the token. Connect Zendesk again.";
+const INTERCOM_UNAVAILABLE = "Intercom is not configured on this deployment";
+const INTERCOM_REJECTED = "Intercom rejected the token. Connect Intercom again.";
+
+/** A Zendesk sign-in: the project it starts from, and the account's
+ *  subdomain (or its address, pasted), which is where it signs in. */
+const zendeskInstallSchema = installSchema.extend({
+  subdomain: z
+    .string()
+    .max(300)
+    .transform((s) => zendeskSubdomainOf(s) ?? "")
+    .refine((s) => s !== "", "Not a Zendesk subdomain"),
+});
+
+/** One lookup a Zendesk connection the caller administers makes, as a
+ *  response: Zendesk's own message on failure, and a rejected token marks
+ *  the connection. Never a 401, which the dashboard reads as its own
+ *  session ending. */
+function zendeskLookup<T>(c: Context<AppEnv>, run: (catalog: ZendeskCatalog) => Promise<T>): Promise<Response> {
+  return catalogLookup(
+    c,
+    {
+      provider: "zendesk",
+      settings: (d) => d.integrations.zendesk,
+      unavailable: ZENDESK_UNAVAILABLE,
+      rejected: ZENDESK_REJECTED,
+      apiError: ZendeskApiError,
+      passNotFound: true,
+      open: async (settings, _integrations, conn) => ({
+        client: zendeskCatalogFor(settings, conn.externalId, await openToken(settings.encryptionKey, conn)),
+      }),
+    },
+    run,
+  );
+}
+
+/** The same for an Intercom connection. */
+function intercomLookup<T>(c: Context<AppEnv>, run: (catalog: IntercomCatalog) => Promise<T>): Promise<Response> {
+  return catalogLookup(
+    c,
+    {
+      provider: "intercom",
+      settings: (d) => d.integrations.intercom,
+      unavailable: INTERCOM_UNAVAILABLE,
+      rejected: INTERCOM_REJECTED,
+      apiError: IntercomApiError,
+      passNotFound: true,
+      open: async (settings, _integrations, conn) => ({
+        client: intercomCatalogFor(settings, await openToken(settings.encryptionKey, conn)),
+      }),
+    },
+    run,
+  );
+}
+
 /** How a Notion sign-in ended, as the dashboard is told in `?notion=`. */
 type NotionInstallResult = "connected" | "cancelled" | "error";
 
@@ -503,12 +580,14 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom"]).optional(),
+  /** A Zendesk sign-in's account: where its code is exchanged. */
+  subdomain: z.string().optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion"
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -516,7 +595,7 @@ type InstallProvider = Extract<
 function signState(
   secret: string,
   provider: InstallProvider,
-  from: { uid: string; teamId: string; projectId: string },
+  from: { uid: string; teamId: string; projectId: string; subdomain?: string },
 ): string {
   return sign(
     JSON.stringify({
@@ -525,6 +604,7 @@ function signState(
       projectId: from.projectId,
       exp: Date.now() + STATE_TTL_MS,
       ...(provider !== "github" && { provider }),
+      ...(from.subdomain && { subdomain: from.subdomain }),
     }),
     secret,
   );
@@ -619,7 +699,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -631,7 +711,11 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
         ? AsanaInstallResult
         : P extends "notion"
           ? NotionInstallResult
-          : GitlabInstallResult;
+          : P extends "zendesk"
+          ? ZendeskInstallResult
+          : P extends "intercom"
+            ? IntercomInstallResult
+            : GitlabInstallResult;
 
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
@@ -783,6 +867,8 @@ export const integrationsRoute = new Hono<AppEnv>()
       clickup: { available: integrations.configured("clickup") },
       trello: { available: integrations.configured("trello") },
       asana: { available: integrations.configured("asana") },
+      zendesk: { available: integrations.configured("zendesk") },
+      intercom: { available: integrations.configured("intercom") },
       notion: { available: integrations.configured("notion"), webhooks: !!integrations.notion?.webhookToken },
       connections: rows.map(toConnection),
     });
@@ -1191,6 +1277,128 @@ export const integrationsRoute = new Hono<AppEnv>()
   .get("/connections/:id/asana-projects/:projectId/sections", (c) =>
     asanaLookup(c, (catalog) => catalog.sections(c.req.param("projectId"))),
   )
+  // Where to send the browser to approve our Zendesk client, on the account's
+  // own sign-in, so the subdomain comes first. The state carries it, and ties
+  // what comes back to the person, Team and project that started it; the
+  // PKCE challenge is worked out from it (zendeskPkce).
+  .post("/zendesk/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.zendesk) return c.json({ error: ZENDESK_UNAVAILABLE }, 503);
+    const parsed = zendeskInstallSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid body", issues: parsed.error.issues }, 400);
+    const access = await projectAccess(c, parsed.data.projectId, "admin");
+    if (access instanceof Response) return access;
+    const state = signState(options.secret, "zendesk", {
+      uid: access.uid,
+      teamId: access.project.teamId,
+      projectId: access.project.id,
+      subdomain: parsed.data.subdomain,
+    });
+    const { challenge } = await zendeskPkce(options.secret, state);
+    const baseUrl = zendeskBaseUrlOf(integrations.zendesk, parsed.data.subdomain);
+    return c.json({ url: zendeskAppFor(integrations.zendesk, options.publicUrl).authorizeUrl({ baseUrl, state, codeChallenge: challenge }) });
+  })
+  // Zendesk redirects the browser here once someone allows the client, or
+  // declines (`?error=access_denied`). The code is only worth anything with
+  // our client secret and the PKCE verifier, at the account the state names.
+  // The connection is the Zendesk account: allowing again (a revoked token)
+  // replaces its token and makes it active.
+  .get("/zendesk/callback", async (c) => {
+    const cb = await oauthCallback(c, "zendesk", {
+      settings: (d) => d.integrations.zendesk,
+      onRefusedLog: "[integrations] Zendesk sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, stateToken, code, settings, back } = cb;
+    // Signed by us, so it was checked when the sign-in started; checked again all the same.
+    const subdomain = state.subdomain;
+    if (!subdomain || !isZendeskSubdomain(subdomain)) return back("error");
+
+    const store = requireModule(deps.store, "integrations");
+    let row;
+    try {
+      const { verifier } = await zendeskPkce(deps.options.secret, stateToken);
+      const baseUrl = zendeskBaseUrlOf(settings, subdomain);
+      const token = await zendeskAppFor(settings, deps.options.publicUrl).exchangeCode({ baseUrl, code, codeVerifier: verifier });
+      // Proves the token works on that account.
+      await zendeskCatalogFor(settings, subdomain, token).me();
+      const identity = { teamId: state.teamId, provider: "zendesk" as const, externalId: subdomain };
+      row = await store.saveConnection({
+        ...identity,
+        label: `${subdomain}.zendesk.com`,
+        auth: "oauth",
+        credentials: await sealToken(settings.encryptionKey, identity, token),
+      });
+    } catch (err) {
+      // Zendesk's message only: never the token or the client secret.
+      const reason = err instanceof ZendeskApiError ? err.message : err;
+      console.error("[integrations] Zendesk sign-in callback failed:", reason);
+      return back("error");
+    }
+    // Connected again: a webhook or trigger removed or turned off meanwhile is made again.
+    runInBackground(c, resyncConnectionZendeskWebhooks(settings, store, deps.options.publicUrl, row));
+    return back("connected");
+  })
+  // What a Zendesk connection offers the destination picker: the groups
+  // tickets can be assigned to.
+  .get("/connections/:id/zendesk-groups", (c) => zendeskLookup(c, (catalog) => catalog.groups()))
+  // Where to send the browser to install our Intercom app. The state ties
+  // what comes back to the person, Team and project that started it.
+  .post("/intercom/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.intercom) return c.json({ error: INTERCOM_UNAVAILABLE }, 503);
+    const state = await installState(c, "intercom");
+    if (state instanceof Response) return state;
+    return c.json({ url: intercomAppFor(integrations.intercom, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Intercom redirects the browser here once someone installs the app in a
+  // workspace. The code is only worth anything with our client secret; the
+  // state proves the redirect is the answer to an install this person
+  // started. The connection is the workspace: installing again (after the
+  // app was removed) replaces its token and makes it active. Intercom's app
+  // webhook is the app's own, so there is nothing to make again.
+  .get("/intercom/callback", async (c) => {
+    const cb = await oauthCallback(c, "intercom", {
+      settings: (d) => d.integrations.intercom,
+      onRefusedLog: "[integrations] Intercom sent the install back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
+
+    try {
+      const token = await intercomAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const me = await intercomCatalogFor(settings, token).me();
+      const identity = { teamId: state.teamId, provider: "intercom" as const, externalId: me.workspace.id };
+      const integrations = requireModule(deps.store, "integrations");
+      const conn = await integrations.saveConnection({
+        ...identity,
+        label: me.workspace.name,
+        auth: "oauth",
+        credentials: await sealToken(settings.encryptionKey, identity, token),
+      });
+      // Notes, assignments and status changes go as whoever installed it now:
+      // the teammate who did before may have left the workspace.
+      for (const d of await integrations.listDestinationsByConnection(conn.id)) {
+        if (d.provider !== "intercom" || d.config.admin.id === me.admin.id) continue;
+        await integrations.saveDestination({
+          projectId: d.projectId,
+          connectionId: d.connectionId,
+          enabled: d.enabled,
+          provider: "intercom",
+          config: { ...d.config, admin: me.admin },
+        });
+      }
+    } catch (err) {
+      // Intercom's message only: never the token or the client secret.
+      const reason = err instanceof IntercomApiError ? err.message : err;
+      console.error("[integrations] Intercom install callback failed:", reason);
+      return back("error");
+    }
+    return back("connected");
+  })
+  // What an Intercom connection offers the destination picker: the
+  // workspace's teams, to assign new conversations to.
+  .get("/connections/:id/intercom-teams", (c) => intercomLookup(c, (catalog) => catalog.teams()))
   // Where to send the browser to approve our Notion integration. Notion has
   // no PKCE: the code is only worth anything with our client secret. The
   // state ties what comes back to the person, Team and project that started it.
@@ -1644,6 +1852,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     // So do Asana's.
     if (conn.provider === "asana" && deps.integrations.asana && conn.status === "active") {
       await removeAsanaWebhooks(deps.integrations.asana, integrations, deps.options.publicUrl, conn);
+    }
+    // And Zendesk's webhooks and triggers. Intercom's webhook is the app's own.
+    if (conn.provider === "zendesk" && deps.integrations.zendesk && conn.status === "active") {
+      await removeConnectionZendeskWebhooks(deps.store, deps.integrations.zendesk, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });
