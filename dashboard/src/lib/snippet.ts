@@ -55,11 +55,7 @@ function trailOptionEntries(options: WidgetSnippetOptions): string[] {
 
 /** The install script tag a customer pastes before `</body>`, with any
  *  non-default `data-*` attributes matching `widget/src/lib/config.ts`. */
-export function snippetFor(
-  projectKey: string,
-  endpoint: string,
-  options?: Partial<WidgetSnippetOptions>,
-): string {
+export function snippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
   const resolved = resolveOptions(options);
   const extra = htmlOptionAttributes(resolved);
   const attrs = [`src="${WIDGET_SRC}"`, `data-project="${projectKey}"`, `data-endpoint="${endpoint}"`, ...extra];
@@ -67,11 +63,7 @@ export function snippetFor(
 }
 
 /** React & Next.js snippet using `@tellfix/web/react`'s `<Tellfix />` component. */
-export function reactSnippetFor(
-  projectKey: string,
-  endpoint: string,
-  options?: Partial<WidgetSnippetOptions>,
-): string {
+export function reactSnippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
   const resolved = resolveOptions(options);
   const props: string[] = [`projectKey="${projectKey}"`];
   if (endpoint !== CLOUD_ENDPOINT) props.push(`endpoint="${endpoint}"`);
@@ -163,12 +155,7 @@ export interface InstallTab {
   supportsOptions?: boolean;
   /** The code or steps to paste, with the project's key and endpoint filled
    *  in (and its id, for the CLI), and any widget configuration options. */
-  code(
-    projectKey: string,
-    endpoint: string,
-    projectId?: string,
-    options?: Partial<WidgetSnippetOptions>,
-  ): string;
+  code(projectKey: string, endpoint: string, projectId?: string, options?: Partial<WidgetSnippetOptions>): string;
 }
 
 /** The CLI's login and `init`, by project id (ids never need shell quoting,
@@ -190,11 +177,7 @@ function wordpressSteps(projectKey: string): string {
 /** A Custom HTML tag for Google Tag Manager: the template isn't in the
  *  Community Template Gallery yet. widget.js reads its settings from its own
  *  query string when a loader can't set data-* attributes. */
-export function gtmSnippetFor(
-  projectKey: string,
-  endpoint: string,
-  options?: Partial<WidgetSnippetOptions>,
-): string {
+export function gtmSnippetFor(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
   const resolved = resolveOptions(options);
   const queryParts: string[] = [`project=${encodeURIComponent(projectKey)}`];
   if (resolved.position !== DEFAULT_WIDGET_OPTIONS.position) {
@@ -226,11 +209,7 @@ export function gtmSnippetFor(
   ].join("\n");
 }
 
-function segmentSteps(
-  projectKey: string,
-  endpoint: string,
-  options?: Partial<WidgetSnippetOptions>,
-): string {
+function segmentSteps(projectKey: string, endpoint: string, options?: Partial<WidgetSnippetOptions>): string {
   const resolved = resolveOptions(options);
   const lines = [
     "1. In Segment, add the Tellfix Web (Actions) destination or load the tag alongside Analytics.js.",
@@ -243,11 +222,7 @@ function segmentSteps(
   if (extraAttrs.length > 0) {
     lines.push(`Widget attributes: ${extraAttrs.join(" ")}`);
   }
-  lines.push(
-    "",
-    "Browser fallback with Analytics.js:",
-    snippetFor(projectKey, endpoint, resolved),
-  );
+  lines.push("", "Browser fallback with Analytics.js:", snippetFor(projectKey, endpoint, resolved));
   return lines.join("\n");
 }
 
