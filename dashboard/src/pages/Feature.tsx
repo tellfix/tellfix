@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
-import { ArrowLeft } from "lucide-react";
-import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
+import { ArrowLeft, Globe, Lock } from "lucide-react";
+import type { Feature, FeatureDetail, Issue, Project } from "@tellfix/shared";
 
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
@@ -11,7 +11,7 @@ import { Select } from "../components/ui/select";
 import { StatusBanner } from "../components/ui/status-banner";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
-import { byDemand, FEATURE_STATUSES, syncDraft } from "../lib/feature";
+import { byDemand, FEATURE_STATUSES, syncDraft, totalDemand } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { cleanIdentity, highlightLine } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
@@ -73,18 +73,12 @@ export function FeaturePage() {
   const { featureId } = useParams<{ featureId: string }>();
   if (!featureId) return null;
   if (!project) return <Navigate to="/projects/all" replace />;
-  return <FeatureView key={featureId} featureId={featureId} projectId={project.id} projectName={project.name} />;
+  return <FeatureView key={featureId} featureId={featureId} project={project} />;
 }
 
-function FeatureView({
-  featureId,
-  projectId,
-  projectName,
-}: {
-  featureId: string;
-  projectId: string;
-  projectName: string;
-}) {
+function FeatureView({ featureId, project }: { featureId: string; project: Project }) {
+  const projectId = project.id;
+  const projectName = project.name;
   const navigate = useNavigate();
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
   usePageTitle(feature ? `${feature.title} · ${projectName}` : `Feature · ${projectName}`);
@@ -181,8 +175,10 @@ function FeatureView({
         {back}
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex w-16 shrink-0 flex-col items-center py-2">
-            <span className="text-lg font-bold leading-tight text-emphasis">{feature.requestCount}</span>
-            <span className="text-xs text-muted">{feature.requestCount === 1 ? "request" : "requests"}</span>
+            <span className="text-lg font-bold leading-tight text-emphasis">{totalDemand(feature)}</span>
+            <span className="text-xs text-muted">
+              {feature.voteCount > 0 ? "demand" : feature.requestCount === 1 ? "request" : "requests"}
+            </span>
           </div>
           <div className="min-w-0 flex-1">
             <h1 className="sr-only">{title || feature.title}</h1>
@@ -199,24 +195,48 @@ function FeatureView({
             />
             <p className="mt-1 text-xs text-muted">
               Started {timeAgo(feature.createdAt)} · updated {timeAgo(feature.updatedAt)}
+              {feature.voteCount > 0 &&
+                ` · ${feature.requestCount} ${feature.requestCount === 1 ? "request" : "requests"} · ${feature.voteCount} ${feature.voteCount === 1 ? "vote" : "votes"}`}
             </p>
           </div>
-          <label className="flex items-center gap-2 text-xs text-muted">
-            Status
-            <Select
-              aria-label="Status"
-              value={feature.status}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              size="sm"
+              variant={feature.isPublic ? "secondary" : "outline"}
               disabled={busy}
-              align="end"
-              onValueChange={(v) => {
-                const status = FEATURE_STATUSES.find((s) => s.value === v)?.value;
-                if (status) void act(() => api.updateFeature(feature.id, { status }));
-              }}
-              className={selectClass}
-              options={FEATURE_STATUSES}
-            />
-          </label>
+              aria-pressed={feature.isPublic}
+              onClick={() => void act(() => api.updateFeature(feature.id, { isPublic: !feature.isPublic }))}
+            >
+              {feature.isPublic ? <Globe className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+              <span>{feature.isPublic ? "Public on portal" : "Private"}</span>
+            </Button>
+            <label className="flex items-center gap-2 text-xs text-muted">
+              Status
+              <Select
+                aria-label="Status"
+                value={feature.status}
+                disabled={busy}
+                align="end"
+                onValueChange={(v) => {
+                  const status = FEATURE_STATUSES.find((s) => s.value === v)?.value;
+                  if (status) void act(() => api.updateFeature(feature.id, { status }));
+                }}
+                className={selectClass}
+                options={FEATURE_STATUSES}
+              />
+            </label>
+          </div>
         </div>
+        {feature.isPublic && !project.portalEnabled && (
+          <p className="mt-3 text-xs text-muted">
+            Marked public, but the project's public portal is currently off. Enable it in{" "}
+            <Link to={`/projects/${projectId}/settings`} className="text-emphasis underline underline-offset-4">
+              Settings
+            </Link>
+            .
+          </p>
+        )}
 
         {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
@@ -301,7 +321,7 @@ function FeatureView({
                 aria-label="Merge into"
                 className={`${selectClass} min-w-48 flex-1`}
                 placeholder="Merge into…"
-                options={others.map((f) => ({ value: f.id, label: `${f.title} (${f.requestCount})` }))}
+                options={others.map((f) => ({ value: f.id, label: `${f.title} (${totalDemand(f)})` }))}
               />
               <Button type="submit" size="sm" variant="outline" disabled={busy || !mergeInto}>
                 Merge

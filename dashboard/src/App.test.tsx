@@ -36,6 +36,9 @@ const PROJECT_1: Project = {
   showFixedNotice: false,
   resolutionMessage: null,
   teamAlertEmails: [],
+  portalEnabled: false,
+  portalSlug: null,
+  portalShowDeclined: false,
   issueCount: 1,
   featureRequestCount: 0,
   team: { id: "t1", name: "Acme", role: "owner" },
@@ -147,6 +150,7 @@ describe("lazy page routes", () => {
     expect(lazy.map((l) => l.path)).toEqual([
       "/login (index)",
       "/share/:token",
+      "/p/:slug/features",
       "/billing",
       "/billing/return",
       "/invite/:inviteId",

@@ -574,6 +574,81 @@ describe("email capture & lifecycle emails integration", () => {
     await sendFeatureShippedEmails(deps, project, feature);
     expect(sent).toHaveLength(1);
   });
+
+  it("notifies opted-in portal voters once, deduplicates against widget reporters, respects unsubscribes, and retries after failure", async () => {
+    const store = createMemoryStore();
+    if (!store.features) throw new Error("Expected memory store to include features");
+    const project = await store.projects.create({
+      teamId: "t1",
+      name: "Acme Web",
+      key: "pk_portal_ship",
+      allowedOrigins: [],
+      sendResolutionEmail: true,
+      portalEnabled: true,
+      portalSlug: "acme-ship",
+    });
+    const feature = await store.features.create({
+      projectId: project.id,
+      title: "Dark mode",
+      description: "Night theme",
+      isPublic: true,
+    });
+    const reqId = await store.issues.create({
+      ...issueInput("iss_both", project.id, "Alice@Example.com"),
+      kind: "feature",
+    });
+    await store.features.attach(reqId, feature.id);
+
+    // Same person also upvoted on the portal -> must only get 1 email total
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: feature.id,
+      voterHash: "voter-alice",
+      voterEmail: "alice@example.com",
+      action: "vote",
+    });
+    // Portal-only voter who opted in with email
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: feature.id,
+      voterHash: "voter-bob",
+      voterEmail: "bob@example.com",
+      action: "vote",
+    });
+    // Portal-only voter who unsubscribed
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: feature.id,
+      voterHash: "voter-unsub",
+      voterEmail: "unsub@example.com",
+      action: "vote",
+    });
+    await store.projects.unsubscribeEmail(project.id, "unsub@example.com");
+    // Anonymous voter with no email
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: feature.id,
+      voterHash: "voter-anon",
+      voterEmail: null,
+      action: "vote",
+    });
+
+    // First attempt fails -> claims are released so retry sends
+    const failed = fakeEmailer({ fail: true });
+    const failDeps = resolveDeps({ store, storage, emailer: failed.emailer, options: baseOptions });
+    await sendFeatureShippedEmails(failDeps, project, { id: feature.id });
+
+    // Second attempt succeeds -> sends exactly 2 emails (alice once, bob once; unsub skipped)
+    const { emailer, sent } = fakeEmailer();
+    const deps = resolveDeps({ store, storage, emailer, options: baseOptions });
+    await sendFeatureShippedEmails(deps, project, { id: feature.id });
+    expect(sent.map((m) => m.to).sort()).toEqual(["alice@example.com", "bob@example.com"]);
+    expect(sent.every((m) => m.html.includes("/unsubscribe/"))).toBe(true);
+
+    // Third attempt is a no-op (idempotent)
+    await sendFeatureShippedEmails(deps, project, { id: feature.id });
+    expect(sent).toHaveLength(2);
+  });
 });
 
 function issueInput(id: string, projectId: string, email: string) {

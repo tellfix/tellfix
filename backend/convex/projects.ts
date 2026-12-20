@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 
 import { clearDuplicatesOf, newestFirst, removeDestination, serverMutation, serverQuery, strip } from "./lib/server.ts";
 import { emailCaptureMode, nullable } from "./validators.ts";
@@ -36,6 +36,9 @@ export const create = serverMutation({
     showFixedNotice: v.optional(v.boolean()),
     resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),
+    portalEnabled: v.optional(v.boolean()),
+    portalSlug: v.optional(nullable(v.string())),
+    portalShowDeclined: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
@@ -49,6 +52,9 @@ export const create = serverMutation({
       showFixedNotice,
       resolutionMessage,
       teamAlertEmails,
+      portalEnabled,
+      portalSlug,
+      portalShowDeclined,
       ...input
     },
   ) => {
@@ -57,6 +63,14 @@ export const create = serverMutation({
       .withIndex("by_key", (q) => q.eq("key", input.key))
       .unique();
     if (taken) throw new Error("project key already in use");
+    const normalizedSlug = portalSlug ? portalSlug.trim().toLowerCase() : null;
+    if (normalizedSlug) {
+      const slugTaken = await ctx.db
+        .query("projects")
+        .withIndex("by_portal_slug", (q) => q.eq("portalSlug", normalizedSlug))
+        .unique();
+      if (slugTaken) throw new ConvexError({ code: "portal_slug_taken", slug: normalizedSlug });
+    }
     const record = {
       ...input,
       allowedApps: allowedApps ?? [],
@@ -68,6 +82,9 @@ export const create = serverMutation({
       showFixedNotice: showFixedNotice ?? false,
       resolutionMessage: resolutionMessage ?? null,
       teamAlertEmails: teamAlertEmails ?? [],
+      portalEnabled: portalEnabled ?? false,
+      portalSlug: normalizedSlug,
+      portalShowDeclined: portalShowDeclined ?? false,
       id: crypto.randomUUID(),
       createdAt: Date.now(),
       issueCount: 0,
@@ -99,6 +116,19 @@ export const getByKey = serverQuery({
   },
 });
 
+export const getByPortalSlug = serverQuery({
+  args: { slug: v.string() },
+  handler: async (ctx, { slug }) => {
+    const normalized = slug.trim().toLowerCase();
+    if (!normalized) return null;
+    const row = await ctx.db
+      .query("projects")
+      .withIndex("by_portal_slug", (q) => q.eq("portalSlug", normalized))
+      .unique();
+    return row && strip(row);
+  },
+});
+
 export const update = serverMutation({
   args: {
     id: v.string(),
@@ -115,6 +145,9 @@ export const update = serverMutation({
     showFixedNotice: v.optional(v.boolean()),
     resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),
+    portalEnabled: v.optional(v.boolean()),
+    portalSlug: v.optional(nullable(v.string())),
+    portalShowDeclined: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
@@ -133,6 +166,9 @@ export const update = serverMutation({
       showFixedNotice,
       resolutionMessage,
       teamAlertEmails,
+      portalEnabled,
+      portalSlug,
+      portalShowDeclined,
     },
   ) => {
     const row = await ctx.db
@@ -140,6 +176,16 @@ export const update = serverMutation({
       .withIndex("with_id", (q) => q.eq("id", id))
       .unique();
     if (!row) return null;
+    const normalizedSlug = portalSlug === undefined ? undefined : portalSlug ? portalSlug.trim().toLowerCase() : null;
+    if (normalizedSlug) {
+      const taken = await ctx.db
+        .query("projects")
+        .withIndex("by_portal_slug", (q) => q.eq("portalSlug", normalizedSlug))
+        .unique();
+      if (taken && taken.id !== id) {
+        throw new ConvexError({ code: "portal_slug_taken", slug: normalizedSlug });
+      }
+    }
     await ctx.db.patch(row._id, {
       ...(name !== undefined && { name }),
       ...(allowedOrigins !== undefined && { allowedOrigins }),
@@ -154,6 +200,9 @@ export const update = serverMutation({
       ...(showFixedNotice !== undefined && { showFixedNotice }),
       ...(resolutionMessage !== undefined && { resolutionMessage }),
       ...(teamAlertEmails !== undefined && { teamAlertEmails }),
+      ...(portalEnabled !== undefined && { portalEnabled }),
+      ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
+      ...(portalShowDeclined !== undefined && { portalShowDeclined }),
     });
     const updated = await ctx.db.get(row._id);
     return updated && strip(updated);
@@ -271,6 +320,12 @@ export const remove = serverMutation({
       for (const link of links) await ctx.db.delete(link._id);
       await ctx.db.delete(tag._id);
     }
+
+    const featureVotes = await ctx.db
+      .query("featureVotes")
+      .withIndex("by_project", (q) => q.eq("projectId", id))
+      .collect();
+    for (const vote of featureVotes) await ctx.db.delete(vote._id);
 
     const features = await ctx.db
       .query("features")

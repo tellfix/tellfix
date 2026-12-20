@@ -124,6 +124,9 @@ export default defineSchema({
     showFixedNotice: v.optional(v.boolean()),
     resolutionMessage: v.optional(nullable(v.string())),
     teamAlertEmails: v.optional(v.array(v.string())),
+    portalEnabled: v.optional(v.boolean()),
+    portalSlug: v.optional(nullable(v.string())),
+    portalShowDeclined: v.optional(v.boolean()),
     // The latest widget access pings (POST /ingest/access) let in and turned
     // away by allowedOrigins (lib/install-status.ts). Absent before the first.
     installOkOrigin: v.optional(nullable(v.string())),
@@ -143,7 +146,8 @@ export default defineSchema({
   })
     .index("with_id", ["id"])
     .index("by_key", ["key"])
-    .index("by_team", ["teamId"]),
+    .index("by_team", ["teamId"])
+    .index("by_portal_slug", ["portalSlug"]),
 
   issues: defineTable(issueFields)
     .index("with_id", ["id"])
@@ -169,6 +173,21 @@ export default defineSchema({
     .index("by_issue", ["issueId"]),
 
   features: defineTable(featureFields).index("with_id", ["id"]).index("by_project", ["projectId"]),
+
+  featureVotes: defineTable({
+    id: v.string(),
+    featureId: v.string(),
+    projectId: v.string(),
+    voterHash: v.string(),
+    voterEmail: nullable(v.string()),
+    shippedEmailSentAt: v.optional(nullable(v.number())),
+    createdAt: v.number(),
+  })
+    .index("with_id", ["id"])
+    .index("by_feature", ["featureId"])
+    .index("by_feature_voter", ["featureId", "voterHash"])
+    .index("by_feature_email", ["featureId", "voterEmail"])
+    .index("by_project", ["projectId"]),
 
   // Append-only triage log; removed with its issue (projects.remove).
   issueEvents: defineTable({

@@ -25,8 +25,12 @@ export interface Feature {
   title: string;
   description?: string;
   status: FeatureStatus;
-  /** How many requests are attached: the demand for it. */
+  /** Whether this feature is published on the project's public voting portal. */
+  isPublic: boolean;
+  /** How many widget requests are attached. */
   requestCount: number;
+  /** How many public portal upvotes this feature has. */
+  voteCount: number;
   createdAt: string; // ISO 8601
   updatedAt: string; // ISO 8601
 }
@@ -34,4 +38,43 @@ export interface Feature {
 /** A feature with its requests, newest first. */
 export interface FeatureDetail extends Feature {
   requests: Issue[];
+}
+
+/**
+ * Customer-authored feature fields safe to show on the unauthenticated public
+ * voting portal and roadmap. Never carries `projectId`, attached widget
+ * requests, reporter identities, emails, screenshots, or app metadata.
+ */
+export interface PublicFeature {
+  id: string;
+  title: string;
+  description?: string;
+  status: FeatureStatus;
+  /** Attached widget request count. */
+  requestCount: number;
+  /** Public portal upvote count. */
+  voteCount: number;
+  /** Combined demand (`requestCount + voteCount`). */
+  demandCount: number;
+  /** Whether the requesting visitor currently has an active vote on this item. */
+  voted: boolean;
+  createdAt: string; // ISO 8601
+  updatedAt: string; // ISO 8601
+}
+
+/** Public portal payload returned by `GET /api/portal/:slug/features`. */
+export interface PublicPortal {
+  projectName: string;
+  slug: string;
+  showDeclined: boolean;
+  features: PublicFeature[];
+}
+
+/** Response returned by `POST /api/portal/:slug/features/:id/vote`. */
+export interface PublicVoteResult {
+  featureId: string;
+  voted: boolean;
+  voteCount: number;
+  requestCount: number;
+  demandCount: number;
 }

@@ -9,7 +9,7 @@ import { sendFeatureShippedEmails } from "../lib/lifecycle-emails.ts";
 import { toFeature, toIssues } from "../lib/serialize.ts";
 import { runInBackground } from "../runtime/background.ts";
 import { requireModule } from "../store/modules.ts";
-import type { FeatureRecord, IssueStore, ProjectRecord } from "../store/types.ts";
+import type { FeatureRecord, FeatureStore, IssueStore, ProjectRecord } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
 // A project's features: the things its users want built, each collecting the
@@ -30,15 +30,22 @@ const createSchema = z.object({
   title,
   description: description.optional(),
   status: status.optional(),
+  isPublic: z.boolean().optional(),
   /** Feature requests to attach straight away, e.g. the one it was made from. */
   requestIds: z.array(z.string().min(1)).max(100).optional(),
 });
 
 const updateSchema = z
-  .object({ title: title.optional(), description: description.nullable().optional(), status: status.optional() })
-  .refine((b) => b.title !== undefined || b.description !== undefined || b.status !== undefined, {
-    message: "nothing to update",
-  });
+  .object({
+    title: title.optional(),
+    description: description.nullable().optional(),
+    status: status.optional(),
+    isPublic: z.boolean().optional(),
+  })
+  .refine(
+    (b) => b.title !== undefined || b.description !== undefined || b.status !== undefined || b.isPublic !== undefined,
+    { message: "nothing to update" },
+  );
 
 const mergeSchema = z.object({ into: z.string().min(1) });
 
@@ -54,10 +61,13 @@ async function featureAccess(
   return access instanceof Response ? access : { feature, project: access.project };
 }
 
-/** The feature as the API shows it, with its current request count. */
-async function present(issues: IssueStore, feature: FeatureRecord): Promise<Feature> {
-  const requestCount = await issues.countForProject(feature.projectId, { featureId: feature.id });
-  return toFeature(feature, requestCount);
+/** The feature as the API shows it, with its current request and vote counts. */
+async function present(issues: IssueStore, features: FeatureStore, feature: FeatureRecord): Promise<Feature> {
+  const [requestCount, voteCount] = await Promise.all([
+    issues.countForProject(feature.projectId, { featureId: feature.id }),
+    features.countVotes(feature.id),
+  ]);
+  return toFeature(feature, requestCount, voteCount);
 }
 
 export const featuresRoute = new Hono<AppEnv>()
@@ -65,7 +75,7 @@ export const featuresRoute = new Hono<AppEnv>()
     const access = await projectAccess(c, c.req.param("projectId"), "member");
     if (access instanceof Response) return access;
     const rows = await requireModule(c.get("store"), "features").listForProject(access.project.id);
-    return c.json(rows.map((r) => toFeature(r, r.requestCount)));
+    return c.json(rows.map((r) => toFeature(r, r.requestCount, r.voteCount)));
   })
   .post("/projects/:projectId/features", async (c) => {
     const parsed = createSchema.safeParse(await c.req.json().catch(() => null));
@@ -94,21 +104,26 @@ export const featuresRoute = new Hono<AppEnv>()
       title: parsed.data.title,
       description: parsed.data.description ?? null,
       status: parsed.data.status,
+      isPublic: parsed.data.isPublic,
     });
-    if (requestIds.length === 0) return c.json(toFeature(feature, 0), 201);
+    if (requestIds.length === 0) return c.json(toFeature(feature, 0, 0), 201);
     await features.attachMany(requestIds, feature.id);
     // Counted, not assumed: a request deleted since the check isn't attached.
-    return c.json(await present(store.issues, feature), 201);
+    return c.json(await present(store.issues, features, feature), 201);
   })
   .get("/features/:id", async (c) => {
     const store = c.get("store");
+    const features = requireModule(store, "features");
     const access = await featureAccess(c, c.req.param("id"));
     if (access instanceof Response) return access;
     const { feature } = access;
-    const rows = await store.issues.listForProject(feature.projectId, { featureId: feature.id });
+    const [rows, voteCount] = await Promise.all([
+      store.issues.listForProject(feature.projectId, { featureId: feature.id }),
+      features.countVotes(feature.id),
+    ]);
     const { storage } = c.get("deps");
     const detail: FeatureDetail = {
-      ...toFeature(feature, rows.length),
+      ...toFeature(feature, rows.length, voteCount),
       requests: await toIssues(rows, storage),
     };
     return c.json(detail);
@@ -123,7 +138,7 @@ export const featuresRoute = new Hono<AppEnv>()
     const { feature, project } = access;
     const updated = await features.update(feature.id, parsed.data);
     if (!updated) return c.json({ error: "Not found" }, 404);
-    const shown = await present(store.issues, updated);
+    const shown = await present(store.issues, features, updated);
     if (updated.status !== feature.status) {
       const deps = c.get("deps");
       const uid = c.get("authUser").token?.sub ?? null;
@@ -157,5 +172,5 @@ export const featuresRoute = new Hono<AppEnv>()
     await features.merge(from.id, into.id);
     const merged = await features.get(into.id);
     if (!merged) return c.json({ error: "Not found" }, 404);
-    return c.json(await present(store.issues, merged));
+    return c.json(await present(store.issues, features, merged));
   });

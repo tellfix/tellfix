@@ -50,6 +50,12 @@ export interface Project {
   /** Team email addresses that receive an alert when a new report arrives
    *  (capped at 20 addresses per project). */
   teamAlertEmails: string[];
+  /** Whether the opt-in public feature-voting portal and roadmap is live. */
+  portalEnabled: boolean;
+  /** Unique URL slug for `/p/:slug/features`; null when unset. */
+  portalSlug: string | null;
+  /** Whether declined features appear on the public roadmap. Default `false`. */
+  portalShowDeclined: boolean;
   /** The Team that owns it, and what the caller may do there. */
   team: ProjectTeam;
   createdAt: string; // ISO 8601

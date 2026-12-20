@@ -1613,6 +1613,127 @@ function featureTests(get: () => StoreWith<"features">) {
     await store.features.attachMany([], null);
   });
 
+  it("manages project portal settings and enforces unique portal slugs", async () => {
+    const store = get();
+    const first = await newProject(store);
+    const second = await newProject(store);
+    const slug = `acme-${unique()}`;
+
+    expect(first).toMatchObject({ portalEnabled: false, portalSlug: null, portalShowDeclined: false });
+    expect(await store.projects.getByPortalSlug(slug)).toBeNull();
+
+    const updated = await store.projects.update(first.id, {
+      portalEnabled: true,
+      portalSlug: slug,
+      portalShowDeclined: true,
+    });
+    expect(updated).toMatchObject({ portalEnabled: true, portalSlug: slug, portalShowDeclined: true });
+    expect((await store.projects.getByPortalSlug(slug))?.id).toBe(first.id);
+
+    // Updating the same project with its own slug succeeds
+    expect((await store.projects.update(first.id, { portalSlug: slug }))?.portalSlug).toBe(slug);
+
+    // Claiming the same slug on another project throws PortalSlugConflictError
+    await expect(store.projects.update(second.id, { portalSlug: slug })).rejects.toMatchObject({
+      name: "PortalSlugConflictError",
+    });
+  });
+
+  it("publishes features explicitly, deduplicates votes by fingerprint and normalized email, and migrates votes on merge", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const pub = await store.features.create({
+      projectId: project.id,
+      title: "Dark mode",
+      description: "Night theme",
+      isPublic: true,
+    });
+    const priv = await store.features.create({
+      projectId: project.id,
+      title: "Internal migration",
+      description: null,
+    });
+    const declined = await store.features.create({
+      projectId: project.id,
+      title: "Flash player",
+      description: null,
+      status: "declined",
+      isPublic: true,
+    });
+    expect(pub.isPublic).toBe(true);
+    expect(priv.isPublic).toBe(false);
+
+    // listPublicForProject returns only public features (never private ones)
+    const publicOnly = await store.features.listPublicForProject(project.id, null);
+    expect(publicOnly.map((f) => f.id).sort()).toEqual([declined.id, pub.id].sort());
+
+    // First vote adds a row and increments voteCount
+    const v1 = await store.features.toggleVote({
+      projectId: project.id,
+      featureId: pub.id,
+      voterHash: "hash-a",
+      voterEmail: "alice@example.com",
+      action: "toggle",
+    });
+    expect(v1).toEqual({ voted: true, voteCount: 1 });
+    expect(await store.features.countVotes(pub.id)).toBe(1);
+
+    // Different device/hash with the same normalized email does not double-count on action="vote"
+    const v2 = await store.features.toggleVote({
+      projectId: project.id,
+      featureId: pub.id,
+      voterHash: "hash-b",
+      voterEmail: "alice@example.com",
+      action: "vote",
+    });
+    expect(v2).toEqual({ voted: true, voteCount: 1 });
+
+    // Toggling off by the original voter removes the vote
+    const v3 = await store.features.toggleVote({
+      projectId: project.id,
+      featureId: pub.id,
+      voterHash: "hash-a",
+      voterEmail: "alice@example.com",
+      action: "toggle",
+    });
+    expect(v3).toEqual({ voted: false, voteCount: 0 });
+
+    // Vote on source and target features, then merge: duplicate voter deduplicates, distinct voter moves
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: pub.id,
+      voterHash: "hash-shared",
+      voterEmail: "shared@example.com",
+      action: "vote",
+    });
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: priv.id,
+      voterHash: "hash-shared",
+      voterEmail: "shared@example.com",
+      action: "vote",
+    });
+    await store.features.toggleVote({
+      projectId: project.id,
+      featureId: priv.id,
+      voterHash: "hash-unique",
+      voterEmail: "bob@example.com",
+      action: "vote",
+    });
+    await store.features.merge(priv.id, pub.id);
+    expect(await store.features.countVotes(pub.id)).toBe(2);
+
+    // Atomic shipped email claim & release
+    const votes = await store.features.listVotesForFeature(pub.id);
+    const bobVote = votes.find((v) => v.voterEmail === "bob@example.com");
+    if (!bobVote) throw new Error("Expected bobVote to exist");
+    const sentAt = new Date();
+    expect(await store.features.claimVoteShippedEmail([bobVote.id], sentAt)).toBe(true);
+    expect(await store.features.claimVoteShippedEmail([bobVote.id], sentAt)).toBe(false);
+    await store.features.releaseVoteShippedEmail([bobVote.id], sentAt);
+    expect(await store.features.claimVoteShippedEmail([bobVote.id], sentAt)).toBe(true);
+  });
+
   it("counts a feature's requests by featureId as its listing does", async () => {
     const store = get();
     const project = await newProject(store);

@@ -37,6 +37,7 @@ const pages = {
   Invite: () => import("./pages/Invite"),
   LegacyIssue: () => import("./pages/LegacyIssue"),
   Login: () => import("./pages/Login"),
+  PublicPortal: () => import("./pages/PublicPortal"),
   Report: () => import("./pages/Report"),
   Reports: () => import("./pages/Reports"),
   Settings: () => import("./pages/Settings"),
@@ -87,6 +88,14 @@ export const appRoutes: RouteObject[] = [
         errorElement: <RouteErrorFallback />,
         HydrateFallback: PageLoading,
         lazy: () => pages.SharedReport().then((m) => ({ Component: m.SharedReport })),
+      },
+      // Public voting portal and roadmap for a project: no session, so outside ProtectedRoute.
+      {
+        path: "/p/:slug/features",
+        handle: title("Roadmap"),
+        errorElement: <RouteErrorFallback />,
+        HydrateFallback: PageLoading,
+        lazy: () => pages.PublicPortal().then((m) => ({ Component: m.PublicPortal })),
       },
       {
         element: <ProtectedRoute />,

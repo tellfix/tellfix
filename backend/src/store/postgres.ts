@@ -11,6 +11,7 @@ import {
   deviceGrants,
   emailUnsubscribes,
   features,
+  featureVotes,
   ingestKeys,
   integrationConnections,
   issueComments,
@@ -41,6 +42,7 @@ import {
 import { noStatusCounts, searchTerms } from "../lib/issue-search.ts";
 import { leaseCutoff, SCHEDULED_RETRIES } from "./delivery-rules.ts";
 import { InvalidAssigneeError, planTriageWrite } from "./issue-triage.ts";
+import { PortalSlugConflictError } from "./portal-slug.ts";
 import { planSubscriptionWrite } from "./subscription-write.ts";
 import { isUniqueViolation, TagConflictError } from "./tag-conflict.ts";
 import { leavesNoOwner, mayManage } from "./team-rules.ts";
@@ -359,9 +361,23 @@ export function createPostgresStore(db: DB): FullStore {
         }));
       },
       async create(input) {
-        const [row] = await db.insert(projects).values(input).returning();
-        if (!row) throw new Error("project insert returned no row");
-        return row;
+        const normalizedSlug = input.portalSlug ? input.portalSlug.trim().toLowerCase() : null;
+        try {
+          const [row] = await db
+            .insert(projects)
+            .values({
+              ...input,
+              ...(input.portalSlug !== undefined && { portalSlug: normalizedSlug }),
+            })
+            .returning();
+          if (!row) throw new Error("project insert returned no row");
+          return row;
+        } catch (err) {
+          if (normalizedSlug && isUniqueViolation(err)) {
+            throw new PortalSlugConflictError(normalizedSlug, { cause: err });
+          }
+          throw err;
+        }
       },
       async get(id) {
         const [row] = await db.select().from(projects).where(eq(projects.id, id)).limit(1);
@@ -371,27 +387,45 @@ export function createPostgresStore(db: DB): FullStore {
         const [row] = await db.select().from(projects).where(eq(projects.key, key)).limit(1);
         return row ?? null;
       },
-      async update(id, patch) {
-        const [row] = await db
-          .update(projects)
-          .set({
-            ...(patch.name !== undefined && { name: patch.name }),
-            ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
-            ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
-            ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
-            ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
-            ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
-            ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
-            ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
-            ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
-            ...(patch.replyToEmail !== undefined && { replyToEmail: patch.replyToEmail }),
-            ...(patch.showFixedNotice !== undefined && { showFixedNotice: patch.showFixedNotice }),
-            ...(patch.resolutionMessage !== undefined && { resolutionMessage: patch.resolutionMessage }),
-            ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
-          })
-          .where(eq(projects.id, id))
-          .returning();
+      async getByPortalSlug(slug) {
+        const normalized = slug.trim().toLowerCase();
+        if (!normalized) return null;
+        const [row] = await db.select().from(projects).where(eq(projects.portalSlug, normalized)).limit(1);
         return row ?? null;
+      },
+      async update(id, patch) {
+        const normalizedSlug =
+          patch.portalSlug === undefined ? undefined : patch.portalSlug ? patch.portalSlug.trim().toLowerCase() : null;
+        try {
+          const [row] = await db
+            .update(projects)
+            .set({
+              ...(patch.name !== undefined && { name: patch.name }),
+              ...(patch.allowedOrigins !== undefined && { allowedOrigins: patch.allowedOrigins }),
+              ...(patch.allowedApps !== undefined && { allowedApps: patch.allowedApps }),
+              ...(patch.sentryOrg !== undefined && { sentryOrg: patch.sentryOrg }),
+              ...(patch.aiKey !== undefined && { aiKey: patch.aiKey }),
+              ...(patch.emailCapture !== undefined && { emailCapture: patch.emailCapture }),
+              ...(patch.nameCapture !== undefined && { nameCapture: patch.nameCapture }),
+              ...(patch.sendReceiptEmail !== undefined && { sendReceiptEmail: patch.sendReceiptEmail }),
+              ...(patch.sendResolutionEmail !== undefined && { sendResolutionEmail: patch.sendResolutionEmail }),
+              ...(patch.replyToEmail !== undefined && { replyToEmail: patch.replyToEmail }),
+              ...(patch.showFixedNotice !== undefined && { showFixedNotice: patch.showFixedNotice }),
+              ...(patch.resolutionMessage !== undefined && { resolutionMessage: patch.resolutionMessage }),
+              ...(patch.teamAlertEmails !== undefined && { teamAlertEmails: patch.teamAlertEmails }),
+              ...(patch.portalEnabled !== undefined && { portalEnabled: patch.portalEnabled }),
+              ...(normalizedSlug !== undefined && { portalSlug: normalizedSlug }),
+              ...(patch.portalShowDeclined !== undefined && { portalShowDeclined: patch.portalShowDeclined }),
+            })
+            .where(eq(projects.id, id))
+            .returning();
+          return row ?? null;
+        } catch (err) {
+          if (normalizedSlug && isUniqueViolation(err)) {
+            throw new PortalSlugConflictError(normalizedSlug, { cause: err });
+          }
+          throw err;
+        }
       },
       async isEmailUnsubscribed(projectId, email) {
         const [row] = await db
@@ -1122,17 +1156,136 @@ export function createPostgresStore(db: DB): FullStore {
     features: {
       async listForProject(projectId) {
         const rows = await db
-          .select({ feature: features, requestCount: count(issues.id) })
+          .select({
+            feature: features,
+            requestCount: sql<number>`count(distinct ${issues.id})`.mapWith(Number),
+            voteCount: sql<number>`count(distinct ${featureVotes.id})`.mapWith(Number),
+          })
           .from(features)
           .leftJoin(issues, eq(issues.featureId, features.id))
+          .leftJoin(featureVotes, eq(featureVotes.featureId, features.id))
           .where(eq(features.projectId, projectId))
           .groupBy(features.id)
           .orderBy(desc(features.createdAt));
-        return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount }));
+        return rows.map((r) => ({ ...r.feature, requestCount: r.requestCount, voteCount: r.voteCount }));
+      },
+      async listPublicForProject(projectId, voterHash) {
+        const rows = await db
+          .select({
+            feature: features,
+            requestCount: sql<number>`count(distinct ${issues.id})`.mapWith(Number),
+            voteCount: sql<number>`count(distinct ${featureVotes.id})`.mapWith(Number),
+            voted: voterHash
+              ? sql<boolean>`coalesce(bool_or(${featureVotes.voterHash} = ${voterHash}), false)`.mapWith(Boolean)
+              : sql<boolean>`false`.mapWith(Boolean),
+          })
+          .from(features)
+          .leftJoin(issues, eq(issues.featureId, features.id))
+          .leftJoin(featureVotes, eq(featureVotes.featureId, features.id))
+          .where(and(eq(features.projectId, projectId), eq(features.isPublic, true)))
+          .groupBy(features.id)
+          .orderBy(desc(features.createdAt));
+        return rows.map((r) => ({
+          ...r.feature,
+          requestCount: r.requestCount,
+          voteCount: r.voteCount,
+          voted: r.voted,
+        }));
       },
       async get(id) {
         const [row] = await db.select().from(features).where(eq(features.id, id)).limit(1);
         return row ?? null;
+      },
+      async countVotes(featureId) {
+        const [row] = await db
+          .select({ count: count(featureVotes.id) })
+          .from(featureVotes)
+          .where(eq(featureVotes.featureId, featureId));
+        return row?.count ?? 0;
+      },
+      async toggleVote({ featureId, projectId, voterHash, voterEmail, action = "toggle" }) {
+        const normalizedEmail = voterEmail ? voterEmail.trim().toLowerCase() : null;
+        return db.transaction(async (tx) => {
+          const [byHash] = await tx
+            .select()
+            .from(featureVotes)
+            .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterHash, voterHash)))
+            .limit(1);
+          const [byEmail] = normalizedEmail
+            ? await tx
+                .select()
+                .from(featureVotes)
+                .where(and(eq(featureVotes.featureId, featureId), eq(featureVotes.voterEmail, normalizedEmail)))
+                .limit(1)
+            : [undefined];
+
+          let voted: boolean;
+          if (byHash) {
+            if (action === "vote") {
+              if (normalizedEmail && !byHash.voterEmail && !byEmail) {
+                await tx
+                  .update(featureVotes)
+                  .set({ voterEmail: normalizedEmail })
+                  .where(eq(featureVotes.id, byHash.id));
+              }
+              voted = true;
+            } else {
+              await tx.delete(featureVotes).where(eq(featureVotes.id, byHash.id));
+              voted = false;
+            }
+          } else if (action === "unvote") {
+            voted = false;
+          } else if (byEmail) {
+            voted = true;
+          } else {
+            await tx
+              .insert(featureVotes)
+              .values({
+                featureId,
+                projectId,
+                voterHash,
+                voterEmail: normalizedEmail,
+              })
+              .onConflictDoNothing();
+            voted = true;
+          }
+
+          const [counted] = await tx
+            .select({ count: count(featureVotes.id) })
+            .from(featureVotes)
+            .where(eq(featureVotes.featureId, featureId));
+          return { voted, voteCount: counted?.count ?? 0 };
+        });
+      },
+      async listVotesForFeature(featureId) {
+        return db.select().from(featureVotes).where(eq(featureVotes.featureId, featureId));
+      },
+      async claimVoteShippedEmail(ids, at) {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length === 0) return false;
+        return db.transaction(async (tx) => {
+          const updated = await tx
+            .update(featureVotes)
+            .set({ shippedEmailSentAt: at })
+            .where(and(inArray(featureVotes.id, uniqueIds), isNull(featureVotes.shippedEmailSentAt)))
+            .returning({ id: featureVotes.id });
+          if (updated.length !== uniqueIds.length) {
+            await tx
+              .update(featureVotes)
+              .set({ shippedEmailSentAt: null })
+              .where(and(inArray(featureVotes.id, uniqueIds), eq(featureVotes.shippedEmailSentAt, at)));
+            return false;
+          }
+          return true;
+        });
+      },
+      async releaseVoteShippedEmail(ids, at) {
+        const uniqueIds = [...new Set(ids)];
+        if (uniqueIds.length === 0) return;
+        await db
+          .update(featureVotes)
+          .set({ shippedEmailSentAt: null })
+          .where(and(inArray(featureVotes.id, uniqueIds), eq(featureVotes.shippedEmailSentAt, at)));
       },
       async create(input) {
         const [row] = await db.insert(features).values(input).returning();
@@ -1148,12 +1301,30 @@ export function createPostgresStore(db: DB): FullStore {
         return row ?? null;
       },
       async delete(id) {
-        // The foreign key sends its requests back to waiting.
+        // The foreign key sends its requests back to waiting and cascades votes.
         await db.delete(features).where(eq(features.id, id));
       },
       async merge(fromId, intoId) {
         await db.transaction(async (tx) => {
           await tx.update(issues).set({ featureId: intoId }).where(eq(issues.featureId, fromId));
+          const [fromVotes, intoVotes] = await Promise.all([
+            tx.select().from(featureVotes).where(eq(featureVotes.featureId, fromId)),
+            tx.select().from(featureVotes).where(eq(featureVotes.featureId, intoId)),
+          ]);
+          const existingHashes = new Set(intoVotes.map((v) => v.voterHash));
+          const existingEmails = new Set(intoVotes.map((v) => v.voterEmail).filter((e): e is string => e !== null));
+          for (const vote of fromVotes) {
+            if (
+              existingHashes.has(vote.voterHash) ||
+              (vote.voterEmail !== null && existingEmails.has(vote.voterEmail))
+            ) {
+              await tx.delete(featureVotes).where(eq(featureVotes.id, vote.id));
+            } else {
+              await tx.update(featureVotes).set({ featureId: intoId }).where(eq(featureVotes.id, vote.id));
+              existingHashes.add(vote.voterHash);
+              if (vote.voterEmail !== null) existingEmails.add(vote.voterEmail);
+            }
+          }
           await tx.delete(features).where(eq(features.id, fromId));
           await tx.update(features).set({ updatedAt: new Date() }).where(eq(features.id, intoId));
         });

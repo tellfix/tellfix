@@ -28,6 +28,7 @@ import { SENTRY_ORG_SLUG } from "@tellfix/cli/src/sentry.ts";
 import { toIssue, toProject } from "../lib/serialize.ts";
 import { CANDIDATE_LIMIT, OPEN_STATUSES, similarCounts } from "../lib/similarity.ts";
 import { defaultTeamName } from "../lib/teams.ts";
+import { PORTAL_SLUG_PATTERN, PortalSlugConflictError } from "../store/portal-slug.ts";
 import type { IssueCursor } from "../store/types.ts";
 import type { AppEnv } from "../types.ts";
 
@@ -107,6 +108,27 @@ const updateSchema = z
       .max(MAX_TEAM_ALERT_EMAILS)
       .transform((list) => [...new Set(list)])
       .optional(),
+    portalEnabled: z.boolean().optional(),
+    /** Unique URL slug for `/p/:slug/features`; blank or null clears it. */
+    portalSlug: z
+      .union([
+        z
+          .string()
+          .trim()
+          .toLowerCase()
+          .regex(
+            PORTAL_SLUG_PATTERN,
+            "must be 2-50 lowercase letters, numbers, or hyphens, starting and ending with a letter or number",
+          ),
+        z
+          .string()
+          .trim()
+          .length(0)
+          .transform(() => null),
+        z.null(),
+      ])
+      .optional(),
+    portalShowDeclined: z.boolean().optional(),
   })
   .refine(
     (b) =>
@@ -122,7 +144,10 @@ const updateSchema = z
       b.replyToEmail !== undefined ||
       b.showFixedNotice !== undefined ||
       b.resolutionMessage !== undefined ||
-      b.teamAlertEmails !== undefined,
+      b.teamAlertEmails !== undefined ||
+      b.portalEnabled !== undefined ||
+      b.portalSlug !== undefined ||
+      b.portalShowDeclined !== undefined,
     { message: "nothing to update" },
   );
 
@@ -288,13 +313,29 @@ export const projectsRoute = new Hono<AppEnv>()
         409,
       );
     }
+    const nextPortalEnabled = rest.portalEnabled ?? access.project.portalEnabled;
+    const nextPortalSlug = rest.portalSlug !== undefined ? rest.portalSlug : access.project.portalSlug;
+    if (nextPortalEnabled && !nextPortalSlug) {
+      return c.json(
+        { error: "Set a portal slug before enabling the public portal", code: "portal_slug_required" },
+        400,
+      );
+    }
     const patch = {
       ...rest,
       ...(aiKey !== undefined && {
         aiKey: aiKey && ai ? await sealAiKey(ai.encryptionKey, access.project.id, aiKey) : null,
       }),
     };
-    const row = await c.get("store").projects.update(access.project.id, patch);
+    let row;
+    try {
+      row = await c.get("store").projects.update(access.project.id, patch);
+    } catch (err) {
+      if (err instanceof PortalSlugConflictError) {
+        return c.json({ error: "That portal slug is already taken", code: "portal_slug_taken" }, 409);
+      }
+      throw err;
+    }
     if (!row) return c.json({ error: "Not found" }, 404);
     return c.json(toProject(row, teamOf(access)));
   })

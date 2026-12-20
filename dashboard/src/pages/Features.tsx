@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
-import { Lightbulb, Plus } from "lucide-react";
-import type { Feature, IssueListItem } from "@tellfix/shared";
+import { ExternalLink, Globe, Lightbulb, Lock, Plus } from "lucide-react";
+import type { Feature, IssueListItem, Project } from "@tellfix/shared";
 
 import { EmptyState } from "../components/EmptyState";
 import { FeatureStatusBadge } from "../components/FeatureStatusBadge";
@@ -19,7 +19,14 @@ import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
-import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
+import {
+  byDemand,
+  FEATURE_FILTERS,
+  type FeatureFilterKey,
+  titleFromRequest,
+  totalDemand,
+  waitingRequests,
+} from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
 import { usePageTitle } from "../lib/page-title";
 import { cleanIdentity } from "../lib/reporter";
@@ -31,29 +38,58 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 /** How many asked, as the number a voting board would show. */
-function Demand({ count }: { count: number }) {
+function Demand({ requestCount, voteCount }: { requestCount: number; voteCount: number }) {
+  const count = requestCount + voteCount;
+  const label = voteCount > 0 ? "demand" : count === 1 ? "request" : "requests";
   return (
     <span className="flex w-14 shrink-0 flex-col items-center py-1">
       <span className="text-sm font-bold leading-tight text-emphasis">{count}</span>
-      <span className="text-xs text-muted">{count === 1 ? "request" : "requests"}</span>
+      <span className="text-xs text-muted">{label}</span>
     </span>
   );
 }
 
-function FeatureRow({ feature, projectId }: { feature: Feature; projectId: string }) {
+function FeatureRow({
+  feature,
+  projectId,
+  busy,
+  onTogglePublic,
+}: {
+  feature: Feature;
+  projectId: string;
+  busy: boolean;
+  onTogglePublic: (feature: Feature) => void;
+}) {
   return (
-    <Link
-      to={`/projects/${projectId}/features/${feature.id}`}
-      className="flex items-center gap-4 px-4 py-3 hover:bg-interactive-hover"
-    >
-      <Demand count={feature.requestCount} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm text-emphasis">{feature.title}</span>
-        {feature.description && <span className="block truncate text-xs text-muted">{feature.description}</span>}
-      </span>
-      <FeatureStatusBadge status={feature.status} />
-      <span className="hidden w-14 shrink-0 text-right text-xs text-muted sm:block">{timeAgo(feature.updatedAt)}</span>
-    </Link>
+    <div className="flex items-center gap-2 pr-3 hover:bg-interactive-hover">
+      <Link
+        to={`/projects/${projectId}/features/${feature.id}`}
+        className="flex min-w-0 flex-1 items-center gap-4 px-4 py-3 focus-ring"
+      >
+        <Demand requestCount={feature.requestCount} voteCount={feature.voteCount} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm text-emphasis">{feature.title}</span>
+          {feature.description && <span className="block truncate text-xs text-muted">{feature.description}</span>}
+        </span>
+        <FeatureStatusBadge status={feature.status} />
+        <span className="hidden w-14 shrink-0 text-right text-xs text-muted sm:block">
+          {timeAgo(feature.updatedAt)}
+        </span>
+      </Link>
+      <Button
+        type="button"
+        size="sm"
+        variant={feature.isPublic ? "secondary" : "ghost"}
+        disabled={busy}
+        aria-pressed={feature.isPublic}
+        aria-label={feature.isPublic ? `Hide ${feature.title} from portal` : `Publish ${feature.title} on portal`}
+        onClick={() => onTogglePublic(feature)}
+        className="shrink-0"
+      >
+        {feature.isPublic ? <Globe className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+        <span>{feature.isPublic ? "Public" : "Private"}</span>
+      </Button>
+    </div>
   );
 }
 
@@ -97,7 +133,7 @@ function WaitingRow({
               {features.map((feature) => (
                 <DropdownMenuItem key={feature.id} onSelect={() => onAdd(request, feature)}>
                   <span className="truncate">{feature.title}</span>
-                  <span className="ml-auto pl-3 text-xs text-muted">{feature.requestCount}</span>
+                  <span className="ml-auto pl-3 text-xs text-muted">{totalDemand(feature)}</span>
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -116,10 +152,11 @@ export function Features() {
   usePageTitle(project ? `Features · ${project.name}` : null);
   // Features belong to one project; there is no all-projects board.
   if (!project) return <Navigate to="/projects/all" replace />;
-  return <FeaturesBoard key={project.id} projectId={project.id} />;
+  return <FeaturesBoard key={project.id} project={project} />;
 }
 
-function FeaturesBoard({ projectId }: { projectId: string }) {
+function FeaturesBoard({ project }: { project: Project }) {
+  const projectId = project.id;
   const navigate = useNavigate();
   const [data, setData] = useState<{ features: Feature[]; waiting: IssueListItem[] } | null>(null);
   // A failed read of the board, which Try again repeats; a failed change
@@ -201,19 +238,32 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Features</h1>
             <span className="text-xs text-muted">{data ? data.features.length : "…"}</span>
           </div>
-          <Button
-            className="ml-auto"
-            size="sm"
-            variant="secondary"
-            // closing mid-create would hide the form the error belongs to
-            disabled={busy}
-            onClick={() => {
-              setTitleError(null);
-              setNewTitle((t) => (t === null ? "" : null));
-            }}
-          >
-            <Plus /> New feature
-          </Button>
+          <div className="ml-auto flex items-center gap-2">
+            {project.portalEnabled && project.portalSlug && (
+              <a
+                href={`/p/${encodeURIComponent(project.portalSlug)}/features`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-interactive px-3 text-xs text-emphasis hover:bg-interactive-hover focus-ring"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                <span>Public portal</span>
+                <ExternalLink className="h-3 w-3 text-muted" />
+              </a>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              // closing mid-create would hide the form the error belongs to
+              disabled={busy}
+              onClick={() => {
+                setTitleError(null);
+                setNewTitle((t) => (t === null ? "" : null));
+              }}
+            >
+              <Plus /> New feature
+            </Button>
+          </div>
         </div>
         <p className="mt-1 text-sm text-muted">
           What your users want built. Sort each new request into a feature; the most asked for rise to the top.
@@ -313,7 +363,12 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
               <ul className="overflow-hidden rounded-xl bg-elevated">
                 {shown.map((feature) => (
                   <li key={feature.id}>
-                    <FeatureRow feature={feature} projectId={projectId} />
+                    <FeatureRow
+                      feature={feature}
+                      projectId={projectId}
+                      busy={busy}
+                      onTogglePublic={(f) => void act(() => api.updateFeature(f.id, { isPublic: !f.isPublic }))}
+                    />
                   </li>
                 ))}
               </ul>

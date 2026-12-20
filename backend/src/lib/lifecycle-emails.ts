@@ -220,10 +220,11 @@ export async function sendResolutionEmail(
   }
 }
 
-/** Sends a shipped email to attached feature-request reporters when a feature
- *  moves to `shipped` and resolution emails are enabled. Deduplicates by
- *  recipient email per feature and marks each attached issue so rapid status
- *  toggles never spam reporters. Runs in the background and never throws. */
+/** Sends a shipped email to attached feature-request reporters and opted-in
+ *  public portal voters when a feature moves to `shipped` and resolution emails
+ *  are enabled. Deduplicates by recipient email per feature and marks each
+ *  attached issue and vote so rapid status toggles never spam recipients. Runs
+ *  in the background and never throws. */
 export async function sendFeatureShippedEmails(
   deps: Deps,
   project: ProjectRecord,
@@ -231,21 +232,34 @@ export async function sendFeatureShippedEmails(
 ): Promise<void> {
   if (!project.sendResolutionEmail) return;
   try {
-    const attached = await deps.store.issues.listForProject(project.id, { featureId: feature.id });
-    const byEmail = new Map<string, string[]>();
+    const [attached, votes] = await Promise.all([
+      deps.store.issues.listForProject(project.id, { featureId: feature.id }),
+      deps.store.features ? deps.store.features.listVotesForFeature(feature.id) : Promise.resolve([]),
+    ]);
+    const byEmail = new Map<string, { issueIds: string[]; voteIds: string[] }>();
+    const entryFor = (email: string) => {
+      let entry = byEmail.get(email);
+      if (!entry) {
+        entry = { issueIds: [], voteIds: [] };
+        byEmail.set(email, entry);
+      }
+      return entry;
+    };
     for (const issue of attached) {
       const raw = issue.metadata.identity?.email?.trim();
       if (!raw || !isValidEmail(raw)) continue;
-      const normalized = normalizeEmail(raw);
-      const list = byEmail.get(normalized);
-      if (list) list.push(issue.id);
-      else byEmail.set(normalized, [issue.id]);
+      entryFor(normalizeEmail(raw)).issueIds.push(issue.id);
+    }
+    for (const vote of votes) {
+      const raw = vote.voterEmail?.trim();
+      if (!raw || !isValidEmail(raw)) continue;
+      entryFor(normalizeEmail(raw)).voteIds.push(vote.id);
     }
     if (byEmail.size === 0) return;
 
     const replyTo = replyToFor(deps, project);
     await Promise.allSettled(
-      [...byEmail.entries()].map(async ([email, issueIds]) => {
+      [...byEmail.entries()].map(async ([email, { issueIds, voteIds }]) => {
         try {
           if (await deps.store.projects.isEmailUnsubscribed(project.id, email)) return;
           const rendered = reporterShippedEmail({
@@ -253,7 +267,7 @@ export async function sendFeatureShippedEmails(
             message: project.resolutionMessage,
             unsubscribeUrl: unsubscribeUrl(deps.options, project.id, email),
           });
-          await sendResolutionOnce(deps, issueIds, {
+          await sendShippedOnce(deps, issueIds, voteIds, {
             to: email,
             ...rendered,
             ...(replyTo && { replyTo }),
@@ -265,6 +279,27 @@ export async function sendFeatureShippedEmails(
     );
   } catch (err) {
     console.error(`[email] shipped emails failed for feature ${feature.id}:`, err);
+  }
+}
+
+async function sendShippedOnce(
+  deps: Deps,
+  issueIds: string[],
+  voteIds: string[],
+  message: EmailMessage,
+): Promise<void> {
+  const at = new Date();
+  if (issueIds.length > 0 && !(await deps.store.issues.claimResolutionEmail(issueIds, at))) return;
+  if (voteIds.length > 0 && deps.store.features && !(await deps.store.features.claimVoteShippedEmail(voteIds, at))) {
+    if (issueIds.length > 0) await deps.store.issues.releaseResolutionEmail(issueIds, at);
+    return;
+  }
+  try {
+    await deps.emailer.send(message);
+  } catch (err) {
+    if (issueIds.length > 0) await deps.store.issues.releaseResolutionEmail(issueIds, at);
+    if (voteIds.length > 0 && deps.store.features) await deps.store.features.releaseVoteShippedEmail(voteIds, at);
+    throw err;
   }
 }
 
