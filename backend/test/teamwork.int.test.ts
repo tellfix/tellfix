@@ -1,18 +1,30 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueStatus } from "@tellfix/shared";
 
+import type { EmailMessage } from "../src/email/types.ts";
+
 import { app } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { pushStatus } from "../src/integrations/status-sync.ts";
-import { newWebhookKey, openWebhookToken, teamworkGrant } from "../src/integrations/teamwork.ts";
+import { newWebhookKey, teamworkGrant, teamworkWebhookToken, webhookKeyHash } from "../src/integrations/teamwork.ts";
 import { teamworkSync } from "../src/integrations/teamwork-sync.ts";
 import { verify } from "../src/lib/signed.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
 import { stored, testDeps } from "./harness.ts";
-import { addMember, authCookie, makeIssue, makeProject, makeTeamworkConnection, makeTeamworkDestination, makeUser, settled } from "./helpers.ts";
+import {
+  addMember,
+  authCookie,
+  makeIssue,
+  makeProject,
+  makeTeamworkConnection,
+  makeTeamworkDestination,
+  makeUser,
+  REPORT_METADATA,
+  settled,
+} from "./helpers.ts";
 import { TW_LISTS, TW_PROJECT, TW_TOKEN, fakeTeamwork, sendTeamworkEvent, sign, type FakeHook } from "./teamwork-fake.ts";
 
 vi.mock("../src/lib/transcription.ts", () => ({
@@ -132,6 +144,51 @@ describe("connecting Teamwork", () => {
     expect(await stored.destinations()).toHaveLength(1);
   });
 
+  it("makes a syncing destination's webhooks again on reconnect when Teamwork has lost one, resumes one it turned off, and keeps ones it still delivers to", async () => {
+    const tw = fakeTeamwork();
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeTeamworkConnection(me.id);
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(200);
+    const first = [...tw.hooks.keys()];
+    expect(first).toHaveLength(2);
+
+    // Still delivering: reconnecting keeps them.
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    // The check runs in the background: give it time to (not) act.
+    await vi.waitFor(() => expect(tw.calls.some((c) => c.method === "GET" && c.path === `/webhooks/${first[1]}.json`)).toBe(true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect([...tw.hooks.keys()]).toEqual(first);
+
+    // Turned off while the token was refused: resumed.
+    tw.hooks.get(first[0]!)!.status = "INACTIVE";
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect(tw.hooks.get(first[0]!)?.status).toBe("ACTIVE"));
+    expect([...tw.hooks.keys()]).toEqual(first);
+
+    // The app was removed, and a webhook went with it: new ones, the old one removed.
+    tw.hooks.delete(first[0]!);
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect([...tw.hooks.keys()].some((k) => first.includes(k))).toBe(false));
+    expect([...tw.hooks.values()].map((h) => h.event)).toEqual(["TASK.COMPLETED", "TASK.REOPENED"]);
+    await vi.waitFor(async () => {
+      const [dest] = await stored.destinations();
+      expect(dest?.provider === "teamwork" && dest.config.webhook?.ids).toEqual([...tw.hooks.keys()]);
+    });
+  });
+
+  it("makes webhooks on reconnect for a syncing destination saved while Teamwork wouldn't add them", async () => {
+    const tw = fakeTeamwork({ failWebhooks: true });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeTeamworkConnection(me.id);
+    expect(((await (await put(headers, project.id, conn.id, input)).json()) as { config: object }).config).not.toHaveProperty("webhook");
+    vi.unstubAllGlobals();
+    const paid = fakeTeamwork();
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect(paid.hooks.size).toBe(2));
+    expect(tw.hooks.size).toBe(0);
+  });
+
   it("goes back to Settings saying how it ended", async () => {
     const { project, cookie } = await setup();
     const back = async (params: Record<string, string>) => {
@@ -139,18 +196,25 @@ describe("connecting Teamwork", () => {
       return new URL(res.headers.get("location")!).searchParams.get("teamwork");
     };
     fakeTeamwork();
-    expect(await back({})).toBe("cancelled");
     expect(await back({ error: "access_denied" })).toBe("cancelled");
     vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await back({ code: "bad-code" })).toBe("error");
     expect(await back({ error: "server_error" })).toBe("error");
+    expect(await back({})).toBe("error");
     expect(await stored.connections(project.teamId)).toEqual([]);
   });
 
-  it("refuses a site a token shouldn't be sent to", async () => {
+  it("refuses a site a token shouldn't be sent to: only teamwork.com and eu.teamwork.com sites, over HTTPS", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { project, cookie } = await setup();
-    for (const site of ["http://acme.teamwork.com/", "https://169.254.169.254/", "https://localhost/"]) {
+    for (const site of [
+      "http://acme.teamwork.com/",
+      "https://169.254.169.254/",
+      "https://localhost/",
+      "https://acme.teamwork.com.evil.example/",
+      "https://projects.fabrikam.example/",
+      "https://acme.teamwork.com:8443/",
+    ]) {
       fakeTeamwork({ site });
       const res = await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
       expect(new URL(res.headers.get("location")!).searchParams.get("teamwork")).toBe("error");
@@ -248,14 +312,17 @@ describe("saving a Teamwork destination", () => {
       expect(hook.url).toMatch(new RegExp(`^${testEnv.PUBLIC_API_URL}/webhooks/teamwork/${conn.id}/${project.id}/[0-9a-z]+-[0-9a-f]{32}$`));
       expect(hook.token).toMatch(/^[0-9a-f]{64}$/);
     }
-    // One address and one token for both; the token is kept sealed, and never shown.
+    // One address and one token for both, made from the address; only the key's hash is kept, and never shown.
     expect(new Set(hooks.map((h) => `${h.url} ${h.token}`)).size).toBe(1);
+    const key = hooks[0]!.url.split("/").pop()!;
+    expect(hooks[0]!.token).toBe(teamworkWebhookToken(settings(), conn.id, project.id, key));
     expect(saved.config.webhook).toEqual({ ids: hooks.map((h) => h.id) });
     expect(raw).not.toContain(hooks[0]!.token);
+    expect(raw).not.toContain(key);
     const [dest] = await stored.destinations();
     expect(JSON.stringify(dest?.config)).not.toContain(hooks[0]!.token);
-    const webhook = dest?.provider === "teamwork" ? dest.config.webhook : undefined;
-    expect(await openWebhookToken(settings(), conn, project.id, webhook!)).toBe(hooks[0]!.token);
+    expect(JSON.stringify(dest?.config)).not.toContain(key);
+    expect(dest?.provider === "teamwork" && dest.config.webhook).toEqual({ ids: hooks.map((h) => h.id), keyHash: webhookKeyHash(key) });
   });
 
   it("keeps the webhooks on a save of the same project, resumes one Teamwork turned off, and remakes a deleted one", async () => {
@@ -302,29 +369,59 @@ describe("saving a Teamwork destination", () => {
     expect(tw.hooks.size).toBe(0);
   });
 
-  it("saves with sync off, and says why, when Teamwork won't add webhooks (a plan without them)", async () => {
+  it("still saves, sync left on and without webhooks, when Teamwork won't add them (a plan without them)", async () => {
     fakeTeamwork({ failWebhooks: true });
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { me, project, headers } = await setup();
     const conn = await makeTeamworkConnection(me.id);
     const res = await put(headers, project.id, conn.id, input);
     expect(res.status).toBe(200);
     const { config } = (await res.json()) as { config: Record<string, unknown> };
     expect(config).not.toHaveProperty("webhook");
-    expect(config.syncStatus).toBe(false);
-    expect(config.syncRefused).toContain("Webhooks are not enabled for this site");
-    expect(config.syncRefused).toContain("paid plan");
+    expect(config.syncStatus).toBeUndefined();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("would not add the webhooks"), expect.stringContaining("Webhooks are not enabled for this site"));
   });
 
-  it("doesn't blame the plan when Teamwork is only busy or down", async () => {
-    fakeTeamwork({ failWebhooks: 503 });
+  it("makes both webhooks or neither: one Teamwork won't add removes the one just made", async () => {
+    const tw = fakeTeamwork();
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { me, project, headers } = await setup();
     const conn = await makeTeamworkConnection(me.id);
-    const { config } = (await (await put(headers, project.id, conn.id, input)).json()) as { config: Record<string, unknown> };
-    expect(config.syncStatus).toBe(false);
-    expect(config.syncRefused).toContain("save again to retry");
-    expect(config.syncRefused).not.toContain("paid plan");
+    tw.failHookEvents.add("TASK.REOPENED");
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { config: object }).config).not.toHaveProperty("webhook");
+    expect(tw.calls.filter((c) => c.method === "POST" && c.path === `/projects/${TW_PROJECT}/webhooks`)).toHaveLength(2);
+    expect(tw.hooks.size).toBe(0);
+  });
+
+  it("422s when the token now speaks for another Teamwork user than the connection's", async () => {
+    const tw = fakeTeamwork();
+    const { me, project, headers } = await setup();
+    const conn = await makeTeamworkConnection(me.id);
+    tw.who.user = { id: 78, firstName: "Grace", lastName: "Hopper" };
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { error: string }).error).toContain("another Teamwork user than Grace Hopper");
+    expect(await stored.destinations()).toEqual([]);
+    expect(tw.hooks.size).toBe(0);
+    expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("active");
+  });
+
+  it("still removes the other webhooks on disconnect when Teamwork won't remove one", async () => {
+    const tw = fakeTeamwork();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, headers } = await setup();
+    const conn = await makeTeamworkConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    const other = await makeProject(me.id);
+    await put(headers, other.id, conn.id, input);
+    expect(tw.hooks.size).toBe(4);
+    const [stuck] = [...tw.hooks.keys()];
+    tw.failDeletes.add(stuck!);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect([...tw.hooks.keys()]).toEqual([stuck]);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove Teamwork webhook ${stuck}`), expect.any(String));
   });
 
   it("422s a project out of reach, an inactive one, and task lists not in it or completed; 400s ids that aren't Teamwork's", async () => {
@@ -571,20 +668,118 @@ describe("Teamwork to Tellfix", () => {
     expect(tw.statusChanges()).toHaveLength(1);
   });
 
+  it("finds the report by the task's id within the destination, not by the address it links", async () => {
+    const { tw, project, completed } = await filed();
+    // A report whose task's page was linked on an address the site no longer
+    // has (a renamed site): the task is still found, and read, by its id.
+    const [dest] = await stored.destinations();
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    const task = { id: "777", tasklist: TW_LISTS.bugs, name: "Renamed", description: "", status: "completed" as const };
+    tw.tasks.set(task.id, task);
+    const claim = await getStore().integrations.claimDelivery({ issueId: issue.id, destinationId: dest!.id, provider: "teamwork", retry: false, now: new Date() });
+    await getStore().integrations.finishDelivery(claim!, { ok: true, externalId: task.id, url: `https://renamed.teamwork.com/app/tasks/${task.id}` });
+    expect((await sendTeamworkEvent(completed!, task)).status).toBe(200);
+    expect(await statusOf(issue.id)).toBe("resolved");
+    expect(tw.calls.some((c) => c.method === "GET" && c.path === `/projects/api/v3/tasks/${task.id}.json`)).toBe(true);
+  });
+
+  it("doesn't move a report of another destination's task with the same id", async () => {
+    const first = await filed();
+    // Another Team's destination knows a task by the same id.
+    const me = await makeUser();
+    const project = await makeProject(me.id);
+    const conn = await makeTeamworkConnection(me.id, {}, "4242:78");
+    const dest = await makeTeamworkDestination(project.id, conn);
+    const issue = await makeIssue(project.id, { screenshotKey: null });
+    const claim = await getStore().integrations.claimDelivery({ issueId: issue.id, destinationId: dest.id, provider: "teamwork", retry: false, now: new Date() });
+    await getStore().integrations.finishDelivery(claim!, { ok: true, externalId: first.task.id, url: `${SITE}/app/tasks/${first.task.id}` });
+    first.task.status = "completed";
+    expect((await sendTeamworkEvent(first.completed!, first.task)).status).toBe(200);
+    expect(await statusOf(first.issue.id)).toBe("resolved");
+    expect(await statusOf(issue.id)).toBe("new");
+  });
+
+  it("keeps syncing both ways while the destination is paused", async () => {
+    const { tw, issue, task, completed, project, conn, cookie } = await filed();
+    const [dest] = await stored.destinations();
+    const paused = await getStore().integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "teamwork",
+      config: dest!.config as never,
+      enabled: false,
+    });
+    expect(paused.id).toBe(dest!.id);
+    task.status = "completed";
+    expect((await sendTeamworkEvent(completed!, task)).status).toBe(200);
+    expect(await statusOf(issue.id)).toBe("resolved");
+    expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
+    await vi.waitFor(() => expect(tw.statusChanges().at(-1)).toBe(`uncomplete ${task.id}`));
+    expect(task.status).toBe("reopened");
+  });
+
+  it("emails the reporter once when a task completed in Teamwork resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const tw = fakeTeamwork();
+    const { me, project, headers } = await setup();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const conn = await makeTeamworkConnection(me.id);
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(200);
+    const completed = [...tw.hooks.values()].find((h) => h.event === "TASK.COMPLETED")!;
+    const reopened = [...tw.hooks.values()].find((h) => h.event === "TASK.REOPENED")!;
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const task = tw.tasks.get(delivery!.externalId!)!;
+
+    task.status = "completed";
+    expect((await sendTeamworkEvent(completed, task, undefined, withMail)).status).toBe(200);
+    expect(await statusOf(issue.id)).toBe("resolved");
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Reopened and completed again in Teamwork: no second email.
+    task.status = "reopened";
+    await sendTeamworkEvent(reopened, task, undefined, withMail);
+    expect(await statusOf(issue.id)).toBe("open");
+    task.status = "completed";
+    await sendTeamworkEvent(completed, task, undefined, withMail);
+    expect(await statusOf(issue.id)).toBe("resolved");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
+  });
+
   it("401s a delivery whose signature isn't the webhook's token's", async () => {
     const { issue, task, completed } = await filed();
     task.status = "completed";
     expect((await sendTeamworkEvent(completed!, task, sign("not-the-token", "{}"))).status).toBe(401);
     expect((await sendTeamworkEvent(completed!, task, "")).status).toBe(401);
+    // Signed for another address's key: refused too.
+    const other = teamworkWebhookToken(settings(), "c", "p", newWebhookKey());
+    expect((await sendTeamworkEvent({ ...completed!, token: other }, task)).status).toBe(401);
     expect(await statusOf(issue.id)).toBe("new");
   });
 
   it("410s an address whose key isn't the destination's once it is old; one being saved gets a 200", async () => {
     const { conn, project, task, completed } = await filed();
-    const stale = { ...completed!, url: completed!.url.replace(/[^/]+$/, `${(Date.now() - 3_600_000).toString(36)}-${"0".repeat(32)}`) };
-    expect((await sendTeamworkEvent(stale, task)).status).toBe(410);
-    const fresh = { ...completed!, url: `${testEnv.PUBLIC_API_URL}/webhooks/teamwork/${conn.id}/${project.id}/${newWebhookKey()}` };
-    expect((await sendTeamworkEvent(fresh, task)).status).toBe(200);
+    const at = (key: string) => ({
+      ...completed!,
+      url: `${testEnv.PUBLIC_API_URL}/webhooks/teamwork/${conn.id}/${project.id}/${key}`,
+      token: teamworkWebhookToken(settings(), conn.id, project.id, key),
+    });
+    expect((await sendTeamworkEvent(at(`${(Date.now() - 3_600_000).toString(36)}-${"0".repeat(32)}`), task)).status).toBe(410);
+    expect((await sendTeamworkEvent(at(newWebhookKey()), task)).status).toBe(200);
   });
 
   it("ignores other events and tasks Tellfix didn't file", async () => {

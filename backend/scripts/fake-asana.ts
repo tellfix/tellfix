@@ -101,9 +101,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && p === "/-/oauth_token") return token(req, res);
   if (method === "GET" && p === "/apps") return page(res, appsPage());
   if (method === "POST" && p === "/apps/revoke") {
-    // Revoking the grant ends its tokens. Its webhooks stay, as they are the user's.
+    // Revoking the grant ends its tokens, and Asana removes the webhooks
+    // made with a token that is deactivated or deleted.
     access.clear();
     refreshes.clear();
+    hooks.clear();
     return redirect(res, "/apps");
   }
   const projectPage = /^\/0\/(\d+)$/.exec(p);

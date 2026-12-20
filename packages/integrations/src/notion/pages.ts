@@ -1,7 +1,7 @@
 import type { NotionDestinationConfig, NotionPropertyRef, NotionStatusMapping } from "@tellfix/shared";
 
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { importanceLabel, kindLabel, renderTicketNotion, type NotionBlock, type Ticket } from "../ticket.ts";
 import { propertyOf } from "./catalog.ts";
 import {
@@ -85,7 +85,8 @@ export function notionPages(options: NotionPagesOptions): Destination {
         const id = isRecord(res.body) ? str(res.body.id) : undefined;
         if (!id) return { ok: false, status: res.status, error: "Notion returned an unexpected page body" };
         await appendRest(options, id, blocks.slice(BLOCKS_PER_REQUEST));
-        return { ok: true, externalId: id, url: notionPageUrl(id, options.appUrl) };
+        // In Notion's dashed form, as its events name the page.
+        return { ok: true, externalId: notionId(id) ?? id, url: notionPageUrl(id, options.appUrl) };
       } catch (err) {
         return { ok: false, error: errorMessage(err) };
       }
@@ -228,19 +229,17 @@ export function driftIn(mapping: NotionMapping, raw: Record<string, unknown>): s
     return prop ? [[prop.id, prop] as const] : [];
   }));
   const fix = "Map it again in Settings.";
-  const check = (ref: NotionPropertyRef | undefined, types: readonly string[]): string | null => {
+  // Each still the type it was mapped as: a value is sent in that type's
+  // shape, so even a select turned multi-select is refused.
+  const check = (ref: NotionPropertyRef | undefined): string | null => {
     if (!ref) return null;
     const now = byId.get(ref.id);
     if (!now) return `The Notion property "${ref.name}" was deleted. ${fix}`;
-    if (!types.includes(now.type)) return `The Notion property "${now.name}" is no longer a ${ref.type.replace("_", "-")} property. ${fix}`;
+    if (now.type !== ref.type) return `The Notion property "${now.name}" is no longer a ${ref.type.replace("_", "-")} property. ${fix}`;
     return null;
   };
   const status = mapping.status;
-  const problem =
-    check(mapping.title, ["title"]) ??
-    check(status?.property, [status?.property.type ?? ""]) ??
-    check(mapping.kind, ["select", "multi_select"]) ??
-    check(mapping.importance, ["select", "multi_select"]);
+  const problem = check(mapping.title) ?? check(status?.property) ?? check(mapping.kind) ?? check(mapping.importance);
   if (problem) return problem;
   if (status && "done" in status) {
     const options = byId.get(status.property.id)?.options ?? [];

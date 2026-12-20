@@ -131,6 +131,7 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
     <input
       ref={ref}
       autoFocus
+      aria-label="Annotation note"
       value={at.value}
       onChange={(e) => onChange(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}
@@ -141,7 +142,7 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
         }
       }}
       placeholder="Type a note"
-      className="absolute bg-transparent font-bold outline-none placeholder:font-normal placeholder:opacity-60"
+      className="absolute bg-transparent font-bold focus-ring-none placeholder:font-normal placeholder:opacity-60"
       style={{
         left: at.x,
         top: at.y - TEXT_SIZE,

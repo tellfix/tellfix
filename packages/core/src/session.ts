@@ -57,9 +57,19 @@ export interface SessionRecordingOptions extends RecordingOptions {
 
 /** A recording in progress. */
 export interface SessionRecording {
+  /** Maximum duration of this recording in milliseconds. */
+  maxMs: number;
   /** Finish: the gzipped rrweb event log and the narration, if any. Safe to
    *  call more than once: every call gets the same result. */
   stop: () => Promise<SessionCapture>;
+  /** Pause the recording: freezes the duration cap, drops rrweb events, and
+   *  pauses the mic until `resume()`, which snapshots the page afresh. */
+  pause: () => void;
+  /** Resume a paused recording, shifting subsequent replay timestamps so the
+   *  paused interval is omitted from playback. */
+  resume: () => void;
+  /** Whether the recording is currently paused. */
+  isPaused: () => boolean;
   /** Settles once rrweb is recording (or Stop beat it there), and rejects if
    *  rrweb could not be loaded, so a UI can say so at once rather than at
    *  Stop. Never left unhandled: ignoring it is fine. */
@@ -113,22 +123,43 @@ export function startSessionRecording({
     onAutoStop();
   };
   let stopped = false;
+  let paused = false;
+  let pausedAt: number | null = null;
+  let totalPausedMs = 0;
+  let remainingMs = maxMs;
+  let timerStartedAt = Date.now();
   // The duration cap runs from the call, the moment the UI starts its clock,
   // so the user never watches the clock pass the cap. Loading rrweb comes out
   // of the recording's budget.
-  const timer = setTimeout(fire, maxMs);
+  let timer: ReturnType<typeof setTimeout> | undefined = setTimeout(fire, remainingMs);
   // rrweb loads on first use (loader.ts). The session's clock and the mic
   // start with the recorder, not before it: the replay's timeline begins at
   // rrweb's first event, and `audioOffsetMs` is measured against it. A Stop
   // that beats the load never starts the recorder at all.
+  /** rrweb's `record`, once it is recording: a resume takes a fresh full
+   *  snapshot through it. */
+  let rrwebRecord: { takeFullSnapshot?: (isCheckout?: boolean) => void } | null = null;
+  /** An event was dropped while paused: the log no longer describes the page
+   *  as it is, so the resume has to snapshot it again. */
+  let missed = false;
   const recorder = loader.recorder().then(({ record }) => {
     if (stopped) return undefined;
-    startedAt = Date.now();
+    // On the replay's timeline, which leaves paused time out: loaded during
+    // a pause, the replay starts where the pause did.
+    startedAt = (paused && pausedAt !== null ? pausedAt : Date.now()) - totalPausedMs;
+    rrwebRecord = record;
     return record({
       recordCanvas: false,
       collectFonts: false,
       ...rrweb,
       emit(event) {
+        if (paused) {
+          missed = true;
+          return;
+        }
+        if (totalPausedMs > 0 && typeof event.timestamp === "number") {
+          event.timestamp -= totalPausedMs;
+        }
         // A Meta event carries the page address; it gets the same scrub as the
         // report's own URL, or the replay would hand the secret over anyway.
         if ((event.type as number) === META_EVENT) {
@@ -165,14 +196,53 @@ export function startSessionRecording({
       if (stopped) void r.stop();
       else {
         mic = r;
-        micStartedAt = Date.now();
-        // the user may have muted while the permission prompt was still up
+        // Adjust for any paused time so voice stays aligned with shifted rrweb timestamps.
+        const effectiveNow = paused && pausedAt !== null ? pausedAt : Date.now();
+        micStartedAt = effectiveNow - totalPausedMs;
+        // the user may have muted or paused while the permission prompt was still up
         applyMute();
+        if (paused) mic.pause?.();
       }
     })
     .catch(() => {
       /* denied or no mic - session recording continues without voice */
     });
+
+  const pause = () => {
+    if (paused || stopped || settling) return;
+    paused = true;
+    const now = Date.now();
+    pausedAt = now;
+    clearTimeout(timer);
+    timer = undefined;
+    remainingMs = Math.max(0, remainingMs - (now - timerStartedAt));
+    mic?.pause?.();
+  };
+
+  const resume = () => {
+    if (!paused || stopped || settling) return;
+    paused = false;
+    const now = Date.now();
+    if (pausedAt !== null) {
+      totalPausedMs += Math.max(0, now - pausedAt);
+      pausedAt = null;
+    }
+    timerStartedAt = now;
+    timer = setTimeout(fire, remainingMs);
+    mic?.resume?.();
+    // What changed on the page while paused never reached the log, and the
+    // events after this would point at nodes the replay hasn't seen (or, if
+    // paused before rrweb loaded, there is no first snapshot at all): start
+    // again from the page as it is now.
+    if (missed && rrwebRecord) {
+      missed = false;
+      try {
+        rrwebRecord.takeFullSnapshot?.(true);
+      } catch {
+        /* rrweb not recording after all: nothing to bring up to date */
+      }
+    }
+  };
 
   const ready = recorder.then(() => {});
   ready.catch(() => {
@@ -181,19 +251,22 @@ export function startSessionRecording({
 
   const finish = async (): Promise<SessionCapture> => {
     clearTimeout(timer);
+    timer = undefined;
     settling = true;
     stopped = true;
+    paused = false;
     (await recorder)?.();
     // don't block the upload on a permission dialog the user never answered
     await Promise.race([micReady, new Promise((r) => setTimeout(r, 150))]);
     // Bounded too: a voice track that never hands over must not leave the UI
     // stuck finishing the recording. The session goes out without it.
-    const audio = mic
+    const rawAudio = mic
       ? await Promise.race([
           mic.stop().catch(() => null),
           new Promise<null>((r) => setTimeout(() => r(null), MIC_STOP_TIMEOUT_MS)),
         ])
       : null;
+    const audio = rawAudio && rawAudio.size > 0 ? rawAudio : null;
     const offset = audio ? micOffsetMs(startedAt, micStartedAt) : null;
     const payload =
       offset === null ? { v: 1, events } : { v: 1, events, audioOffsetMs: offset };
@@ -205,12 +278,16 @@ export function startSessionRecording({
   let stopping: Promise<SessionCapture> | null = null;
 
   return {
+    maxMs,
     ready,
     micActive: () => mic !== null,
     setMicMuted: (next: boolean) => {
       muted = next;
       applyMute();
     },
+    pause,
+    resume,
+    isPaused: () => paused,
     stop: () => {
       stopping ??= finish();
       return stopping;

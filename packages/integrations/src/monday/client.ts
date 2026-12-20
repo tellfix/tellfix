@@ -1,5 +1,6 @@
 import { errorMessage, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // monday.com's GraphQL API (https://developer.monday.com/api-reference).
 // Every call is a POST to /v2 with `{ query, variables }`, the OAuth access
@@ -16,9 +17,6 @@ export const MONDAY_API_URL = "https://api.monday.com/v2";
  * current stable one (https://developer.monday.com/api-reference/docs/api-versioning).
  */
 export const MONDAY_API_VERSION = "2026-10";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface MondayRequest {
   /** A GraphQL document. Values from elsewhere go in `variables`, never in it. */
@@ -46,8 +44,9 @@ export interface MondayError {
   statusCode?: number;
 }
 
-/** monday refused, or answered with errors. `status` is HTTP's, or the
- *  first error's own status code when monday answered 200. */
+/** monday refused, or answered with errors. `status` is HTTP's, or, when
+ *  monday answered 200, the first error's own status code when that is a
+ *  failing one, else one worked out from its code. */
 export class MondayApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -61,7 +60,7 @@ export class MondayApiError extends Error {
 
 /** Resolves on any answer; throws only when fetch itself fails. */
 export async function mondayRequest(req: MondayRequest): Promise<MondayResponse> {
-  return send(req.apiUrl ?? MONDAY_API_URL, req, JSON.stringify({ query: req.query, variables: req.variables ?? {} }));
+  return send(req.apiUrl ?? MONDAY_API_URL, req, { query: req.query, variables: req.variables ?? {} });
 }
 
 /**
@@ -78,30 +77,16 @@ export async function mondayUpload(
   return send(`${req.apiUrl ?? MONDAY_API_URL}/file`, { ...req, timeoutMs: req.timeoutMs ?? UPLOAD_TIMEOUT_MS }, form);
 }
 
-async function send(url: string, req: Omit<MondayRequest, "query">, body: string | FormData): Promise<MondayResponse> {
-  const doFetch = req.fetch ?? fetch;
-  const res = await doFetch(url, {
+async function send(url: string, req: Omit<MondayRequest, "query">, body: { query: string; variables: Record<string, unknown> } | FormData): Promise<MondayResponse> {
+  const res = await jsonRequest({
     method: "POST",
-    headers: {
-      accept: "application/json",
-      authorization: `Bearer ${req.token}`,
-      "api-version": MONDAY_API_VERSION,
-      // A form sets its own, with the boundary.
-      ...(typeof body === "string" && { "content-type": "application/json" }),
-    },
+    url,
+    headers: { accept: "application/json", authorization: `Bearer ${req.token}`, "api-version": MONDAY_API_VERSION },
     body,
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let parsed: unknown = null;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = text;
-    }
-  }
-  return { status: res.status, data: isRecord(parsed) && isRecord(parsed.data) ? parsed.data : null, errors: errorsOf(parsed) };
+  return { status: res.status, data: isRecord(res.body) && isRecord(res.body.data) ? res.body.data : null, errors: errorsOf(res.body) };
 }
 
 /** The errors monday sent, in GraphQL's shape or its older `error_message`. */
@@ -114,7 +99,7 @@ function errorsOf(body: unknown): MondayError[] {
       if (!isRecord(e)) continue;
       const ext = isRecord(e.extensions) ? e.extensions : {};
       out.push({
-        message: str(e.message) ?? "monday.com answered with an error",
+        message: str(e.message) ?? "Monday.com answered with an error",
         ...(str(ext.code) && { code: str(ext.code) }),
         ...(typeof ext.status_code === "number" && { statusCode: ext.status_code }),
       });
@@ -141,7 +126,9 @@ export function dataOrThrow(res: MondayResponse): Record<string, unknown> {
 export function failure(res: MondayResponse): { status: number; error: string; code?: string } | null {
   const first = res.errors[0];
   if (res.status >= 200 && res.status < 300 && !first && res.data) return null;
-  const status = res.status >= 200 && res.status < 300 ? (first?.statusCode ?? statusOfCode(first?.code)) : res.status;
+  // monday gives many errors a `status_code` of 200 too: only a failing one counts.
+  const own = first?.statusCode !== undefined && first.statusCode >= 400 ? first.statusCode : undefined;
+  const status = res.status >= 200 && res.status < 300 ? (own ?? statusOfCode(first?.code)) : res.status;
   return { status, error: mondayErrorMessage(status, first), ...(first?.code && { code: first.code }) };
 }
 
@@ -158,21 +145,17 @@ function statusOfCode(code: string | undefined): number {
 /** monday's own message when it gives one. A revoked or expired token is a 401. */
 export function mondayErrorMessage(status: number, error?: MondayError): string {
   const own = error?.message.trim();
-  if (status === 401) return own && own.length <= 300 ? `monday.com rejected the token (${own})` : "monday.com rejected the token";
+  if (status === 401) return own && own.length <= 300 ? `Monday.com rejected the token (${own})` : "Monday.com rejected the token";
   if (own && own.length <= 300) return own;
   if (status === 403) return "The connected monday.com user can't do this";
   if (status === 404) return "Not found on monday.com";
-  if (status === 429) return "monday.com is rate limiting requests; try again in a minute";
-  return `monday.com answered HTTP ${status}`;
+  if (status === 429) return "Monday.com is rate limiting requests; try again in a minute";
+  return `Monday.com answered HTTP ${status}`;
 }
 
 /** The `{ ok: false }` of a call that threw before monday answered. */
 export function unreachable(err: unknown): { ok: false; error: string } {
   return { ok: false, error: errorMessage(err) };
-}
-
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
 }
 
 /** An id monday sends as a string or (in webhook payloads) a number. */
@@ -182,6 +165,4 @@ export function idOf(v: unknown): string | undefined {
   return undefined;
 }
 
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, isRecord, str };

@@ -4,6 +4,7 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
 import { createApp } from "../src/create-app.ts";
+import type { EmailMessage } from "../src/email/types.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { asanaPkce, newWebhookKey } from "../src/integrations/asana.ts";
 import { asanaSync } from "../src/integrations/asana-sync.ts";
@@ -23,6 +24,7 @@ import {
   makeIssue,
   makeProject,
   makeUser,
+  REPORT_METADATA,
   settled,
 } from "./helpers.ts";
 
@@ -164,6 +166,31 @@ describe("connecting Asana", () => {
     expect(rows[0]).toMatchObject({ id: old.id, status: "active" });
     expect((await openStoredTokens<OAuthTokenSet>(KEY, rows[0]!)).accessToken).toBe("as-access-2");
     expect(await stored.destinations()).toHaveLength(1);
+  });
+
+  it("makes a reconnected destination's webhook again when the old grant's went with it, and keeps one that still delivers", async () => {
+    const as = fakeAsana();
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeAsanaConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    const [first] = [...as.hooks.keys()];
+    await getStore().integrations.setConnectionStatus(conn.id, "needs_reauth");
+
+    // Still delivering: kept as it is.
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await new Promise((r) => setTimeout(r, 100));
+    expect([...as.hooks.keys()]).toEqual([first]);
+
+    // Revoking the grant removed it in Asana: connecting again makes a new one, and the destination names it.
+    as.hooks.delete(first!);
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect(as.hooks.size).toBe(1));
+    const [second] = [...as.hooks.keys()];
+    expect(second).not.toBe(first);
+    await vi.waitFor(async () => {
+      const [dest] = await getStore().integrations.listDestinations(project.id);
+      expect(dest?.provider === "asana" && dest.config.webhook?.id).toBe(second);
+    });
   });
 
   it("goes back to Settings saying how it ended", async () => {
@@ -373,6 +400,24 @@ describe("saving an Asana destination", () => {
     expect(as.hooks.size).toBe(3);
     expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
     expect([...as.hooks.keys()]).toEqual(["5999"]);
+  });
+
+  it("still removes the rest of a disconnected connection's webhooks when one won't go", async () => {
+    const probe = fakeAsana();
+    const { me, project, headers } = await setup();
+    const conn = await makeAsanaConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    const other = await makeProject(me.id);
+    await put(headers, other.id, conn.id, input);
+    const [stuck, rest] = [...probe.hooks.values()];
+    vi.unstubAllGlobals();
+    const as = fakeAsana({ failDeleteOf: stuck!.gid });
+    as.hooks.set(stuck!.gid, stuck!);
+    as.hooks.set(rest!.gid, rest!);
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect([...as.hooks.keys()]).toEqual([stuck!.gid]);
+    error.mockRestore();
   });
 
   it("still saves when Asana won't add the webhook, without one", async () => {
@@ -648,6 +693,42 @@ describe("Asana to Tellfix", () => {
     task.completed = false;
     await sendAsanaEvent(hook!, taskCompleted(task.gid));
     expect(await statusOf(issue.id)).toEqual({ status: "open", closeReason: null });
+  });
+
+  it("emails the reporter once when a task marked complete resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const { as, project, hook } = await filed();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const task = as.tasks.get(delivery!.externalId!)!;
+
+    task.completed = true;
+    expect((await sendAsanaEvent(hook!, taskCompleted(task.gid), hook!.secret, withMail)).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Reopened and completed again in Asana: no second email.
+    task.completed = false;
+    await sendAsanaEvent(hook!, taskCompleted(task.gid), hook!.secret, withMail);
+    task.completed = true;
+    await sendAsanaEvent(hook!, taskCompleted(task.gid), hook!.secret, withMail);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
   });
 
   it("goes by whether the task is complete now, so a late or repeated event changes nothing", async () => {

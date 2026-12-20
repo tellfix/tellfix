@@ -41,11 +41,11 @@ describe("teamworkApp", () => {
     expect(err.message).toBe("provided redirect_uri does not match the one in token");
   });
   it("against a local fake, signs in there and takes its own origin as the site", async () => {
-    const fetch = fakeFetch({ status: 200, body: { ...tokenBody, installation: { ...tokenBody.installation, apiEndPoint: "http://localhost:8807/" } } });
-    const app = teamworkApp({ ...options, baseUrl: "http://localhost:8807", fetch });
-    expect(app.authorizeUrl({ state: "s" })).toMatch(/^http:\/\/localhost:8807\/launchpad\/login\?/);
-    expect((await app.exchangeCode("c")).apiBase).toBe("http://localhost:8807");
-    expect(fetch.calls[0]!.url).toBe("http://localhost:8807/launchpad/v1/token.json");
+    const fetch = fakeFetch({ status: 200, body: { ...tokenBody, installation: { ...tokenBody.installation, apiEndPoint: "http://localhost:8809/" } } });
+    const app = teamworkApp({ ...options, baseUrl: "http://localhost:8809", fetch });
+    expect(app.authorizeUrl({ state: "s" })).toMatch(/^http:\/\/localhost:8809\/launchpad\/login\?/);
+    expect((await app.exchangeCode("c")).apiBase).toBe("http://localhost:8809");
+    expect(fetch.calls[0]!.url).toBe("http://localhost:8809/launchpad/v1/token.json");
   });
 });
 

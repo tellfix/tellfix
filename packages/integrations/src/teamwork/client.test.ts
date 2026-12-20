@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
-import { TeamworkApiError, idOf, retryWait, teamworkApiBase, teamworkErrorMessage, teamworkJson, teamworkRequest } from "./client.ts";
+import { TeamworkApiError, idOf, isTeamworkSiteHost, retryWait, teamworkApiBase, teamworkErrorMessage, teamworkJson, teamworkRequest } from "./client.ts";
 
 const apiBase = "https://acme.teamwork.com";
 
 describe("teamworkApiBase", () => {
-  it("takes the installation's origin over HTTPS: Teamwork's own hosts, EU, and custom domains", () => {
+  it("takes the installation's origin over HTTPS, on Teamwork's own domains (US and EU)", () => {
     expect(teamworkApiBase("https://acme.teamwork.com/")).toBe("https://acme.teamwork.com");
     expect(teamworkApiBase("https://acme.eu.teamwork.com/")).toBe("https://acme.eu.teamwork.com");
-    expect(teamworkApiBase("https://projects.acme.example")).toBe("https://projects.acme.example");
+    expect(teamworkApiBase("https://ACME-2.teamwork.com")).toBe("https://acme-2.teamwork.com");
   });
   it("refuses anything a token shouldn't go to", () => {
     for (const bad of [
@@ -22,14 +22,33 @@ describe("teamworkApiBase", () => {
       "https://user:pw@acme.teamwork.com/",
       "https://acme.teamwork.com/x/",
       "https://acme.teamwork.com/?a=1",
+      "https://acme.teamwork.com:8443/",
+      "https://projects.acme.example/",
+      "https://acme.teamwork.com.evil.example/",
+      "https://teamwork.com.evil.example/",
+      "https://evilteamwork.com/",
+      "https://acme.evilteamwork.com/",
+      "https://a.b.teamwork.com/",
+      "https://acme.us.teamwork.com/",
+      "https://-acme.teamwork.com/",
       "not a url",
     ]) {
       expect(() => teamworkApiBase(bad), bad).toThrow();
     }
   });
   it("with a local fake, takes only the fake's own origin", () => {
-    expect(teamworkApiBase("http://localhost:8807/", "http://localhost:8807")).toBe("http://localhost:8807");
-    expect(() => teamworkApiBase("https://acme.teamwork.com/", "http://localhost:8807")).toThrow();
+    expect(teamworkApiBase("http://localhost:8809/", "http://localhost:8809")).toBe("http://localhost:8809");
+    expect(() => teamworkApiBase("https://acme.teamwork.com/", "http://localhost:8809")).toThrow();
+  });
+});
+
+describe("isTeamworkSiteHost", () => {
+  it("takes a site on teamwork.com or eu.teamwork.com, nothing else", () => {
+    expect(isTeamworkSiteHost("acme.teamwork.com")).toBe(true);
+    expect(isTeamworkSiteHost("acme.eu.teamwork.com")).toBe(true);
+    for (const bad of ["teamwork.com", "acme.teamwork.com.evil.example", "acme.teamwork.com:443", "acme.teamworkpm.net", "x.y.teamwork.com", "acme.teamwork.co"]) {
+      expect(isTeamworkSiteHost(bad), bad).toBe(false);
+    }
   });
 });
 
@@ -69,6 +88,13 @@ describe("teamworkRequest", () => {
     expect(err.message).toBe("name is required");
     expect(teamworkErrorMessage(401, { MESSAGE: "Invalid token" })).toBe("Teamwork rejected the token (Invalid token)");
     expect(teamworkErrorMessage(404, null)).toBe("Not found in Teamwork");
+  });
+  it("turns a fetch that fails or times out into a 502 TeamworkApiError", async () => {
+    const fetch = (() => Promise.reject(new Error("The operation timed out."))) as unknown as typeof globalThis.fetch;
+    const err = (await teamworkRequest({ method: "GET", path: "/x.json", token: "t", apiBase, fetch }).catch((e: unknown) => e)) as TeamworkApiError;
+    expect(err).toBeInstanceOf(TeamworkApiError);
+    expect(err.status).toBe(502);
+    expect(err.message).toBe("Teamwork could not be reached: The operation timed out.");
   });
   it("refuses a path that doesn't start at the site", async () => {
     await expect(teamworkRequest({ method: "GET", path: "@evil.example/x", token: "t", apiBase, fetch: fakeFetch() })).rejects.toThrow();

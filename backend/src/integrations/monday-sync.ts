@@ -10,7 +10,7 @@ import type { IssueStatus, MondayStatusMapping } from "@tellfix/shared";
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError, type SealedCredentials } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { apiUrlOf, mondayAccess } from "./monday.ts";
+import { apiUrlOf, isMondayId, mondayAccess } from "./monday.ts";
 import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
@@ -33,14 +33,18 @@ interface Opened {
  *  it must be), or null (logged) when it can't be: no status column, a token
  *  that won't open, or one monday refused, which marks the connection. A
  *  token endpoint that can't be reached throws. */
-async function opened(deps: Deps, target: SyncTarget, { externalUrl }: SentItem): Promise<Opened | null> {
+async function opened(deps: Deps, target: SyncTarget, { externalId, externalUrl }: SentItem): Promise<Opened | null> {
   const settings = deps.integrations.monday;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
   if (!settings || !integrations || destination.provider !== "monday" || connection.status === "needs_reauth") return null;
   const status = destination.config.status;
-  const item = externalUrl === null ? null : parseMondayItemUrl(externalUrl);
-  if (!status || item === null) return null;
+  // By the item's id, whatever subdomain the account had when its link was
+  // made; the board from the link, or the destination's.
+  const linked = externalUrl === null ? null : parseMondayItemUrl(externalUrl);
+  const itemId = externalId && isMondayId(externalId) ? externalId : linked?.itemId;
+  if (!status || !itemId) return null;
+  const item = { itemId, boardId: linked?.boardId ?? destination.config.board.id };
   try {
     const access = await mondayAccess(settings, integrations, deps.options.publicUrl, connection);
     return { ref: { ...item, token: access.token, apiUrl: apiUrlOf(settings) }, status, credentials: access.credentials };
@@ -113,15 +117,18 @@ export const mondaySync: StatusSync = {
 };
 
 /** An item Tellfix filed had its status changed, as the webhook of
- *  `connectionId` says: move its report to the side the item is on now
- *  (`pullStatus`). Returns the report it moved, or null. Throws when the
- *  store or monday fails, so the route answers 500. */
+ *  `connectionId` on `destinationId` says: move its report to the side the
+ *  item is on now (`pullStatus`). Returns the report it moved, or null.
+ *  Throws when the store or monday fails, so the route answers 500. */
 export function pullStatusFromMonday(
   deps: Deps,
-  event: { connectionId: string; itemUrl: string },
+  event: { connectionId: string; destinationId: string; itemId: string },
 ): Promise<IssueStatusMove | null> {
+  // By the item's id, which deliver() keeps: a link made before the
+  // account's subdomain changed still finds it.
   return pullStatus(deps, mondaySync, {
-    externalUrls: [event.itemUrl],
+    externalId: event.itemId,
+    destinationId: event.destinationId,
     from: (conn) => conn.id === event.connectionId,
   });
 }

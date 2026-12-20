@@ -58,6 +58,9 @@ export interface FakeHook {
  * `holdReads`, on what it returns: a promise each task read waits for.
  * `failUploads`: the presigned PUT is refused.
  * `site`: the apiEndPoint the token response names (default https://<host>/).
+ * On what it returns: `who.user`, the person the token speaks for (change it
+ * to sign in as someone else); `failDeletes`, webhook ids it won't delete;
+ * `failHookEvents`, events it won't make a webhook for.
  */
 export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: boolean; failWebhooks?: boolean | number; failUploads?: boolean } = {}) {
   const host = opts.host ?? "acme.teamwork.com";
@@ -71,6 +74,9 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
   let nextHook = 900;
   let nextRef = 1;
   const control: { holdReads: Promise<void> | null } = { holdReads: null };
+  const who = { user: { ...TW_USER } };
+  const failDeletes = new Set<string>();
+  const failHookEvents = new Set<string>();
 
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -138,7 +144,7 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
     const auth = headers.get("authorization") ?? "";
     if (opts.rejectAll || !auth.startsWith("Bearer ") || !state.tokens.has(auth.slice(7))) return { status: 401, body: { MESSAGE: "Invalid token" } };
     const p = url.pathname;
-    if (method === "GET" && p === "/projects/api/v3/me.json") return { status: 200, body: { person: { ...TW_USER, email: "ada@fabrikam.example" } } };
+    if (method === "GET" && p === "/projects/api/v3/me.json") return { status: 200, body: { person: { ...who.user, email: "ada@fabrikam.example" } } };
     if (method === "GET" && p === "/projects/api/v3/projects.json") {
       return {
         status: 200,
@@ -205,6 +211,7 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
       if (opts.failWebhooks) return { status: 403, body: { MESSAGE: "Webhooks are not enabled for this site" } };
       const w = (body?.webhook ?? {}) as Record<string, string>;
       if (!w.event || !w.url) return { status: 400, body: { MESSAGE: "event and url are required" } };
+      if (failHookEvents.has(w.event)) return { status: 400, body: { MESSAGE: `Can't add a webhook for ${w.event}` } };
       const hook: FakeHook = { id: String(nextHook++), project: projectHooks[1]!, event: w.event, url: w.url, token: w.token ?? "", version: w.version ?? "1", status: "ACTIVE" };
       hooks.set(hook.id, hook);
       return { status: 200, body: { id: hook.id, STATUS: "OK" } };
@@ -219,6 +226,7 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
         return { status: 200, body: { STATUS: "OK" } };
       }
       if (method === "DELETE" && !hook[2]) {
+        if (failDeletes.has(found.id)) return { status: 500, body: { MESSAGE: "Internal error" } };
         hooks.delete(found.id);
         return { status: 200, body: { STATUS: "OK" } };
       }
@@ -234,6 +242,9 @@ export function fakeTeamwork(opts: { host?: string; site?: string; rejectAll?: b
     attachments,
     state,
     control,
+    who,
+    failDeletes,
+    failHookEvents,
     /** Each complete or uncomplete asked for, as "complete <id>". */
     statusChanges: () =>
       calls.flatMap((c) => {

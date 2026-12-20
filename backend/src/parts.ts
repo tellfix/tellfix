@@ -3,7 +3,7 @@
 // Nothing here reads the environment; `fromEnv()` is the one way in that does.
 
 export { createApp, createRetryJob } from "./create-app.ts";
-export type { AiOptions, AppDeps, AppOptions, AuthOptions, BillingOptions } from "./deps.ts";
+export type { AiOptions, AppDeps, AppOptions, AuthOptions, BillingOptions, ProxyTrust } from "./deps.ts";
 export type { Embedder } from "./lib/embeddings.ts";
 export type { AppEnv } from "./types.ts";
 
@@ -19,10 +19,24 @@ export { createConvexCaller, type ConvexCaller } from "./convex-caller.ts";
 export { createMemoryStore } from "./store/memory.ts";
 
 // Files.
-export { readStored, type Storage } from "./storage/types.ts";
+export {
+  presignGetMany,
+  RangeNotSatisfiableError,
+  readStored,
+  type ByteRange,
+  type ResolvedByteRange,
+  type Storage,
+  type StorageStream,
+} from "./storage/types.ts";
 export { LocalStorage, type LocalStorageOptions } from "./storage/local.ts";
 export { S3Storage, type S3Options } from "./storage/s3.ts";
-export { R2BucketStorage, type R2BucketLike, type R2BucketStorageOptions } from "./storage/r2-bucket.ts";
+export {
+  R2BucketStorage,
+  type R2BucketLike,
+  type R2BucketStorageOptions,
+  type R2ObjectLike,
+  type R2Range,
+} from "./storage/r2-bucket.ts";
 export { ConvexStorage } from "./storage/convex.ts";
 
 // Email.

@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicketTeamwork, type Ticket, type TicketFile } from "../ticket.ts";
 import { UPLOAD_TIMEOUT_MS, idOf, seg, str, teamworkErrorMessage, teamworkRequest, via } from "./client.ts";
 

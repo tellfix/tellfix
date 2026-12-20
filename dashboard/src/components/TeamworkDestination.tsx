@@ -239,7 +239,6 @@ function TaskSettings({
   const [tasklistId, setTasklistId] = useState(saved?.tasklist.id ?? "");
   // Null until someone picks: then the saved one, else a list for feature requests.
   const [featureTasklistId, setFeatureTasklistId] = useState<string | null>(saved ? (saved.featureTasklist?.id ?? SAME_LIST) : null);
-  // Sync Teamwork refused (a plan without webhooks) shows as off until someone turns it on again.
   const [syncStatus, setSyncStatus] = useState(syncsStatus(saved));
   const { busy, error, run } = useDestinationAction({ pending, setPending });
   // The test report, with the form as it stood when sent: once the form is
@@ -275,6 +274,8 @@ function TaskSettings({
   const ready = !!(project && tasklist);
   const draftKey = JSON.stringify([project, tasklist, featureTasklist, syncStatus]);
   const loadError = projects.error ?? tasklists.error;
+  // Saved to sync, but Teamwork wouldn't add the webhooks that say when a task changes.
+  const webhookMissing = !!destination && syncsStatus(saved) && !saved?.webhook;
 
   function save() {
     if (!ready) return;
@@ -297,8 +298,6 @@ function TaskSettings({
   if (projects.data.length === 0) return <p className="text-sm text-muted">This Teamwork user can't reach any active project. Join one in Teamwork first.</p>;
 
   const listOptions = options.map((l) => ({ value: l.id, label: l.name }));
-  // Saved with sync asked for, and Teamwork refused the webhooks.
-  const refused = saved?.syncRefused;
   return (
     <form
       onSubmit={(e) => {
@@ -353,12 +352,18 @@ function TaskSettings({
         <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
           Mark tasks and reports done, and not done, on both sides
         </Checkbox>
-        <p className="mt-2 text-xs text-muted">
-          {syncStatus
-            ? "Tellfix adds webhooks to the project, so Teamwork tells it when a task is completed or reopened. Teamwork webhooks need a paid plan."
-            : "Tasks and reports stay as they are on each side."}
-        </p>
-        {refused && !syncStatus && <p className="mt-2 text-xs text-error">Status sync is off: {refused}</p>}
+        {syncStatus && webhookMissing ? (
+          <p className="mt-2 text-xs text-error">
+            Teamwork didn't let Tellfix add the webhooks that tell it when a task is completed or reopened, so that side
+            doesn't sync yet (Teamwork webhooks need a paid plan). Save again to retry.
+          </p>
+        ) : (
+          <p className="mt-2 text-xs text-muted">
+            {syncStatus
+              ? "Tellfix adds webhooks to the project, so Teamwork tells it when a task is completed or reopened. Teamwork webhooks need a paid plan."
+              : "Tasks and reports stay as they are on each side."}
+          </p>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center justify-end gap-2 pt-3">

@@ -12,8 +12,9 @@ import { seed } from "./seed.ts";
 // report sent the way a host app sends it lands as a task in Bugs, its
 // screenshot uploaded through a presigned URL and attached; completing the
 // task in Teamwork resolves the report, and reopening the report in Tellfix
-// reopens the task. Revoking the app marks the connection, and connecting
-// again brings it back.
+// reopens the task. Revoking the app marks the connection; Teamwork turning
+// the webhooks off (as it does after dropped events) leaves sync one-way;
+// connecting again brings both back.
 
 const TASK_URL = new RegExp(`^${FAKE_TEAMWORK_URL}/app/tasks/\\d+$`);
 
@@ -29,12 +30,13 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
   });
 
   await test.step("cancel on Teamwork's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await grace.say("starts connecting Teamwork, then cancels on its screen");
     await card.getByRole("button", { name: "Connect Teamwork" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix would like to access your Teamwork.com account" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Teamwork wasn't connected")).toBeVisible();
   });
 
@@ -65,7 +67,8 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await expect(page.getByText("Webhooks: 2 active, 0 inactive")).toBeVisible();
     await expect(page.getByText("TASK.COMPLETED (signed)")).toBeVisible();
     await expect(page.getByText("TASK.REOPENED (signed)")).toBeVisible();
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -111,6 +114,10 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
       await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      // The fake tells the webhook a moment after the change, so a load can
+      // read the report before it moves and its history after: wait for
+      // the report itself to be Resolved, not only its history.
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
@@ -118,6 +125,7 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await grace.say("reopens the report in Tellfix");
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.locator("ol", { hasText: "Reported" })).toContainText("changed status from Resolved to");
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
 
     await grace.say("the task is open again in Teamwork");
     await expect(async () => {
@@ -131,11 +139,15 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await grace.say("revokes Tellfix's access to Teamwork");
     await page.getByRole("button", { name: "Revoke access" }).click();
     await expect(page.getByText("Not connected.")).toBeVisible();
+    await grace.say("Teamwork turns the project's webhooks off too, as after dropped events");
+    await page.getByRole("button", { name: "Turn off webhooks" }).click();
+    await expect(page.getByText("Webhooks: 0 active, 2 inactive")).toBeVisible();
 
     await grace.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 
@@ -145,6 +157,12 @@ test("a report becomes a Teamwork task, and its status syncs both ways", async (
     await expect(card.getByText("Teamwork connected. Pick a project below.")).toBeVisible();
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
     await expect(card.getByRole("combobox", { name: "Bugs go to" })).toHaveText("Bugs");
+
+    await grace.say("Teamwork's webhooks are on again");
+    await expect(async () => {
+      await page.goto(`${FAKE_TEAMWORK_URL}/apps`);
+      await expect(page.getByText("Webhooks: 2 active, 0 inactive")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
   });
 
   await grace.context.close();

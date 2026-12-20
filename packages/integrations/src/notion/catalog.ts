@@ -1,7 +1,7 @@
 import type { NotionDataSource, NotionProperty, NotionPropertyType, NotionSchema } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { NotionApiError, arrayOf, notionData, plainText, seg, str } from "./client.ts";
 
 export interface NotionCatalogOptions {

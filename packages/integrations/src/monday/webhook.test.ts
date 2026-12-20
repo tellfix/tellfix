@@ -18,20 +18,35 @@ const claims = { accountId: 9001, userId: 77, aud: "https://api.tellfix.app/webh
 describe("verifyMondayJwt", () => {
   it("accepts a token signed with the Signing Secret, with or without Bearer, and gives its claims", async () => {
     const token = jwt(claims);
-    expect(await verifyMondayJwt(token, secret, NOW)).toMatchObject({ accountId: "9001", userId: "77" });
-    expect(await verifyMondayJwt(`Bearer ${token}`, secret, NOW)).toMatchObject({ accountId: "9001" });
+    expect(await verifyMondayJwt(token, secret, { now: NOW })).toMatchObject({ accountId: "9001", userId: "77" });
+    expect(await verifyMondayJwt(`Bearer ${token}`, secret, { now: NOW })).toMatchObject({ accountId: "9001" });
   });
 
   it("rejects another secret, a changed claim, an expired token, alg none, and junk", async () => {
-    expect(await verifyMondayJwt(jwt(claims, "other"), secret, NOW)).toBeNull();
+    expect(await verifyMondayJwt(jwt(claims, "other"), secret, { now: NOW })).toBeNull();
     const [h, , s] = jwt(claims).split(".");
-    expect(await verifyMondayJwt(`${h}.${b64({ ...claims, accountId: 1 })}.${s}`, secret, NOW)).toBeNull();
-    expect(await verifyMondayJwt(jwt({ ...claims, exp: NOW / 1000 - 600 }), secret, NOW)).toBeNull();
-    expect(await verifyMondayJwt(`${b64({ alg: "none" })}.${b64(claims)}.`, secret, NOW)).toBeNull();
-    expect(await verifyMondayJwt(jwt(claims, secret, { alg: "HS512" }), secret, NOW)).toBeNull();
-    expect(await verifyMondayJwt("a.b", secret, NOW)).toBeNull();
-    expect(await verifyMondayJwt(undefined, secret, NOW)).toBeNull();
-    expect(await verifyMondayJwt(jwt(claims), "", NOW)).toBeNull();
+    expect(await verifyMondayJwt(`${h}.${b64({ ...claims, accountId: 1 })}.${s}`, secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt(jwt({ ...claims, exp: NOW / 1000 - 600 }), secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt(`${b64({ alg: "none" })}.${b64(claims)}.`, secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt(jwt(claims, secret, { alg: "HS512" }), secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt("a.b", secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt(undefined, secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt(jwt(claims), "", { now: NOW })).toBeNull();
+  });
+
+  it("rejects a token with no exp, or issued in the future", async () => {
+    const { exp: _exp, ...forever } = claims;
+    expect(await verifyMondayJwt(jwt(forever), secret, { now: NOW })).toBeNull();
+    expect(await verifyMondayJwt(jwt({ ...claims, iat: NOW / 1000 + 3600, exp: NOW / 1000 + 4000 }), secret, { now: NOW })).toBeNull();
+  });
+
+  it("checks aud against the address the event came to", async () => {
+    const token = jwt(claims);
+    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: claims.aud })).toMatchObject({ accountId: "9001" });
+    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: `${claims.aud}/` })).toMatchObject({ accountId: "9001" });
+    expect(await verifyMondayJwt(token, secret, { now: NOW, audience: "https://api.tellfix.app/webhooks/monday/c/other" })).toBeNull();
+    const { aud: _aud, ...noAud } = claims;
+    expect(await verifyMondayJwt(jwt(noAud), secret, { now: NOW, audience: claims.aud })).toBeNull();
   });
 });
 

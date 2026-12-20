@@ -1,40 +1,78 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Camera, Copy, Mic, Play, Search, Video } from "lucide-react";
-import type { Issue, IssueTriagePatch } from "@tellfix/shared";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Camera, ChevronDown, CircleAlert, Copy, GitMerge, MessageSquare, Mic, Play, Search, Tag, User, Video } from "lucide-react";
+import { toast } from "sonner";
+import type { Issue, IssueCounts, IssuePriority, IssueStatus, IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { BulkBar } from "../components/BulkBar";
 import { EmptyState } from "../components/EmptyState";
 import { InstallSnippet } from "../components/InstallSnippet";
+import { PreviewCapturePanel } from "../components/PreviewCapturePanel";
+import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { PriorityIcon, StatusDot } from "../components/TriageControls";
+import { Button } from "../components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Select } from "../components/ui/select";
+import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
 import { Kbd, Tip } from "../components/ui/tooltip";
-import { api, isAuthRedirect } from "../lib/api";
+import { api, isAuthRedirect, type IssuePage } from "../lib/api";
+import { consumeIssuesPage } from "../lib/boot-cache";
+import { providerList } from "../lib/integrations";
 import {
+  failedDeliveries,
   type IndexedIssue,
   indexIssue,
   issueTitle,
   matchesIssue,
-  newestFirst,
+  matchesSearch,
+  narrowsSearch,
   REPORT_FILTERS,
   type ReportFilterKey,
+  searchWords,
   shownFilters,
 } from "../lib/issue";
-import { priorityLabel, statusLabel, TRIAGE_TABS, byPriority, defaultTab, type TriageTabKey } from "../lib/triage";
+import {
+  parseHide,
+  parsePriorities,
+  parseReportsParams,
+  priorityFilterLabel,
+  updateReportsParams,
+} from "../lib/reports-params";
+import {
+  byPriority,
+  chunkIds,
+  describeBulkPatch,
+  groupUndoPatches,
+  PRIORITIES,
+  priorityLabel,
+  statusLabel,
+  TRIAGE_TABS,
+  type TriageTabKey,
+} from "../lib/triage";
 import { ALL_PROJECTS, useProject } from "../lib/useProject";
 import { cn, isToday, timeAgo } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { hoverIntent } from "../lib/intent";
 import { forgetIssue, prefetchIssue } from "../lib/issue-cache";
-import { notForShortcuts, shortcutKey, useShortcut } from "../lib/keys";
+import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcut, useShortcutMode } from "../lib/keys";
 import { readFrom, readTab, stepIndex, type Queue } from "../lib/queue";
+import {
+  appendPage,
+  applyChanges,
+  firstPage,
+  mergePages,
+  type ProjectPage,
+  readBoundary,
+  restoreRows,
+  withinBoundary,
+} from "../lib/report-pages";
 
 /** Evidence readout: what the report captured, as a quiet label. Red only for errors. */
 function Chip({ error, children }: { error?: boolean; children: React.ReactNode }) {
@@ -59,6 +97,67 @@ function GroupLabel({ children }: { children: React.ReactNode }) {
 }
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
+const EMPTY_INDEX: ReadonlyMap<string, IndexedIssue> = new Map();
+const EMPTY_PRIORITIES: ReadonlySet<IssuePriority> = new Set();
+
+/** How many more pages Back from a report reads to find its row. */
+const RETURN_SEEK_PAGES = 10;
+
+/** Wait briefly before sending a search query so rapid typing fires one request. */
+export const SEARCH_DEBOUNCE_MS = 200;
+
+interface ReportsResult {
+  scope: string;
+  tab: TriageTabKey;
+  q: string;
+  pages: Readonly<Record<string, ProjectPage>>;
+  issues: Issue[];
+  issueIndex: Map<string, IndexedIssue>;
+  loadingMore: boolean;
+  /** Why the last Load more failed: said beside it, the list stays. */
+  moreError?: string;
+  error?: string;
+  failedProjects?: FailedProject[];
+}
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === "AbortError";
+}
+
+/** Update the issue index incrementally: reuse entries for unchanged Issue
+ *  references and run `indexIssue` only on newly arrived or updated rows. */
+function updateIssueIndex(
+  prevIssues: readonly Issue[] | undefined,
+  prevIndex: ReadonlyMap<string, IndexedIssue> | undefined,
+  nextIssues: readonly Issue[],
+): Map<string, IndexedIssue> {
+  const prevById = prevIssues && prevIndex ? new Map(prevIssues.map((i) => [i.id, i])) : null;
+  const next = new Map<string, IndexedIssue>();
+  for (const issue of nextIssues) {
+    const cached = prevById?.get(issue.id) === issue ? prevIndex?.get(issue.id) : undefined;
+    next.set(issue.id, cached ?? indexIssue(issue));
+  }
+  return next;
+}
+
+/** The result with these pages: the list merged again, and indexed only
+ *  where it changed. */
+function withPages(
+  prev: ReportsResult,
+  projectIds: readonly string[],
+  pages: Readonly<Record<string, ProjectPage>>,
+): ReportsResult {
+  if (pages === prev.pages) return prev;
+  const issues = mergePages(projectIds, pages);
+  return { ...prev, pages, issues, issueIndex: updateIssueIndex(prev.issues, prev.issueIndex, issues) };
+}
+
+/** What a list holds: its tab's statuses, of the reports read at all (only
+ *  bugs when Features has the requests). */
+function listHolds(tab: TriageTabKey, featuresOn: boolean): (issue: Issue) => boolean {
+  const { match } = TRIAGE_TABS.find((t) => t.key === tab) ?? TRIAGE_TABS[0];
+  return (issue) => match(issue) && (!featuresOn || issue.kind === "bug");
+}
 
 function splitByToday(issues: readonly Issue[]): { today: Issue[]; earlier: Issue[] } {
   const now = new Date();
@@ -94,6 +193,7 @@ const ReportRow = memo(function ReportRow({
 }) {
   const to = `/projects/${issue.projectId}/issues/${issue.id}`;
   const errorCount = issue.metadata.consoleErrors.length;
+  const failedProviders = [...new Set(failedDeliveries(issue).map((d) => d.provider))];
   // The project pins the domain, so the meta line shows only the path (or an
   // app's screen) - and not even that when issueTitle already fell back to it.
   // In the all view the project name leads the meta line instead.
@@ -117,7 +217,7 @@ const ReportRow = memo(function ReportRow({
       onFocus={() => prefetchIssue(issue.id)}
       data-row
       // its row draws the focus (below), so it takes the whole row, tick box and all
-      className="group flex items-center gap-3.5 px-4 py-2.5 focus-visible:outline-none"
+      className="group flex items-center gap-3.5 px-4 py-2.5 focus-ring-none"
     >
       <span className="relative h-14 w-24 shrink-0 overflow-hidden rounded-lg bg-background">
         {thumb ? (
@@ -169,6 +269,36 @@ const ReportRow = memo(function ReportRow({
         )}
       </span>
       <span className="hidden shrink-0 items-center gap-1.5 sm:flex">
+        {issue.tags && issue.tags.slice(0, 2).map((tag) => (
+          <span
+            key={tag.id}
+            className="inline-flex max-w-28 items-center gap-1 truncate rounded-md bg-background px-1.5 py-0.5 text-xs text-default"
+          >
+            <Tag className="size-2.5 shrink-0 text-muted" aria-hidden />
+            <span className="truncate">{tag.name}</span>
+          </span>
+        ))}
+        {issue.tags && issue.tags.length > 2 && (
+          <span className="text-xs text-muted tabular-nums">+{issue.tags.length - 2}</span>
+        )}
+        {issue.assignee && (
+          <Tip label={`Assigned to ${issue.assignee.name ?? issue.assignee.email}`}>
+            <span className="inline-flex max-w-24 items-center gap-1 truncate text-xs text-muted">
+              <User className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">{issue.assignee.name ?? issue.assignee.email}</span>
+            </span>
+          </Tip>
+        )}
+        {issue.unresolvedThreadCount !== undefined && issue.unresolvedThreadCount > 0 && (
+          <Tip label={`${issue.unresolvedThreadCount} unresolved ${issue.unresolvedThreadCount === 1 ? "thread" : "threads"}`}>
+            <span className="flex">
+              <Chip>
+                <MessageSquare className="h-2.5 w-2.5" aria-hidden />
+                <span className="tabular-nums">{issue.unresolvedThreadCount}</span>
+              </Chip>
+            </span>
+          </Tip>
+        )}
         {issue.session && (
           <Chip>
             <Play className="h-2.5 w-2.5" aria-hidden />
@@ -188,6 +318,16 @@ const ReportRow = memo(function ReportRow({
           </Chip>
         )}
       </span>
+      {issue.mergedCount !== undefined && issue.mergedCount > 0 && (
+        <Tip label="Duplicate reports merged into this one">
+          <span className="flex">
+            <Chip>
+              <GitMerge className="h-2.5 w-2.5" aria-hidden />
+              {issue.mergedCount} <span className="sr-only sm:not-sr-only">merged</span>
+            </Chip>
+          </span>
+        </Tip>
+      )}
       {issue.similarCount !== undefined && issue.similarCount > 0 && (
         <Tip label="Open reports that look like the same problem">
           <span className="flex">
@@ -204,6 +344,16 @@ const ReportRow = memo(function ReportRow({
           {errorCount}{" "}
           <span className="sr-only sm:not-sr-only">{errorCount === 1 ? "error" : "errors"}</span>
         </Chip>
+      )}
+      {failedProviders.length > 0 && (
+        <Tip label={`Delivery failed: ${providerList(failedProviders)}`}>
+          <span className="flex">
+            <Chip error>
+              <CircleAlert className="h-3 w-3" aria-hidden />
+              <span className="sr-only sm:not-sr-only">Delivery failed</span>
+            </Chip>
+          </span>
+        </Tip>
       )}
       <span className="w-14 shrink-0 text-right text-xs text-muted">
         {timeAgo(issue.createdAt)}
@@ -232,17 +382,18 @@ const ReportListItem = memo(function ReportListItem({
   projectLabel?: string;
   isSelected: boolean;
   anySelected: boolean;
-  onToggle?: (id: string) => void;
+  onToggle?: (id: string, shiftKey?: boolean) => void;
   locked: boolean;
   queue: Queue;
   onOpen: (id: string) => void;
 }) {
+  const shiftRef = useRef(false);
   return (
     <li
       data-issue={issue.id}
       className={cn(
         // a row moved to with J stops clear of the floating bulk bar and the phone's sticky header
-        "group/row flex scroll-mt-16 scroll-mb-24 items-center",
+        "group/row flex scroll-mt-16 scroll-mb-[calc(9rem+env(safe-area-inset-bottom))] items-center sm:scroll-mb-24",
         // the whole row lights on hover, tick box and all, not just the link beside it
         "hover:bg-interactive-hover",
         // J and K land on its link: the browser's own focus outline, drawn inside,
@@ -262,13 +413,20 @@ const ReportListItem = memo(function ReportListItem({
             type="checkbox"
             checked={isSelected}
             disabled={locked}
-            onChange={() => onToggle(issue.id)}
+            onClick={(e) => {
+              if (e.shiftKey) shiftRef.current = true;
+            }}
+            onChange={() => {
+              const shift = shiftRef.current;
+              shiftRef.current = false;
+              onToggle(issue.id, shift);
+            }}
             aria-label={`Select "${title}"`}
             className={cn(
               "size-3.5 accent-current",
-              // shown on the row J/K is on too, for X to tick
+              // shown on the row J/K is on too, for X to tick; touch devices keep boxes visible
               !anySelected &&
-                "opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
+                "[@media(hover:hover)]:opacity-0 group-hover/row:opacity-100 group-has-[a[data-row]:focus-visible]/row:opacity-100 focus-visible:opacity-100",
             )}
           />
         </label>
@@ -307,7 +465,7 @@ function ReportList({
   projectNames?: Map<string, string>;
   selected: ReadonlySet<string>;
   /** Absent when the backend has no triage: nothing to select rows for. */
-  onToggle?: (id: string) => void;
+  onToggle?: (id: string, shiftKey?: boolean) => void;
   /** A bulk change is out: the ticks it applies to stay as they are. */
   locked?: boolean;
 }) {
@@ -337,77 +495,250 @@ function ReportList({
   );
 }
 
+type FailedProject = { id: string; name: string; error: string };
+
+function partialErrorMessage(failed: FailedProject[], total: number): string {
+  const names = failed.map((p) => p.name).join(", ");
+  const ok = total - failed.length;
+  return `Couldn't load reports for ${names}. Showing reports from ${ok} of ${total} projects.`;
+}
+
+/** How long typing rests before the search lands in `?q=`. */
+const QUERY_WRITE_MS = 300;
+
+/**
+ * The search box's text. Typing goes to local state, so the input never waits
+ * on the router (whose updates are transitions, which can't control an input),
+ * and reaches `?q=` once typing rests (Safari throttles replaceState). A `?q=`
+ * that changes from elsewhere - Back, a link - replaces the text.
+ */
+function useSearchText(urlQuery: string, write: (q: string) => void): [string, (q: string) => void, () => void] {
+  const [text, setText] = useState(urlQuery);
+  const written = useRef(urlQuery);
+  const pending = useRef<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    if (urlQuery === written.current) return;
+    written.current = urlQuery;
+    pending.current = null;
+    clearTimeout(timer.current);
+    setText(urlQuery);
+  }, [urlQuery]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const flush = useCallback(() => {
+    clearTimeout(timer.current);
+    const next = pending.current;
+    pending.current = null;
+    if (next === null || next === written.current) return;
+    written.current = next;
+    write(next);
+  }, [write]);
+  const change = useCallback(
+    (next: string) => {
+      setText(next);
+      pending.current = next;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, QUERY_WRITE_MS);
+    },
+    [flush],
+  );
+  return [text, change, flush];
+}
+
+/**
+ * Reports a bulk Undo put back, for every list on screen: the Undo toast
+ * outlives the list it came from, and the list may have been read again since.
+ */
+const restoredListeners = new Set<
+  (restored: ReadonlyMap<string, Issue>, before: ReadonlyMap<string, IssueStatus>) => void
+>();
+
+/** `before`: each report's status just before the undo, which the tab counts
+ *  move it out of. */
+function announceRestored(restored: ReadonlyMap<string, Issue>, before: ReadonlyMap<string, IssueStatus>) {
+  if (restored.size === 0) return;
+  for (const id of restored.keys()) forgetIssue(id);
+  for (const listener of restoredListeners) listener(restored, before);
+}
+
+type StatusCounts = Record<IssueStatus, number>;
+
+/** The counts with each report moved from one status to another. */
+function moveCounts(
+  byProject: Readonly<Record<string, StatusCounts>>,
+  moves: Iterable<{ projectId: string; from: IssueStatus; to: IssueStatus }>,
+): Record<string, StatusCounts> {
+  const next = { ...byProject };
+  for (const { projectId, from, to } of moves) {
+    const counts = next[projectId];
+    if (!counts || from === to) continue;
+    next[projectId] = { ...counts, [from]: Math.max(0, counts[from] - 1), [to]: counts[to] + 1 };
+  }
+  return next;
+}
+
 export function Reports() {
-  const { project, projects } = useProject();
+  const { project, projects, setProject } = useProject();
   const { has } = useModules();
   // Without triage every report stays as it arrived: one list, no tabs.
   const triageOn = has("triage");
   // Feature requests are tracked under Features, when there is one.
   const featuresOn = has("features");
-  const [pickedFilter, setFilter] = useState<ReportFilterKey>("all");
-  // Both keyed by scope, so another project starts on its default tab with
-  // nothing ticked. No tab picked yet means it follows the data (defaultTab).
+  const collaborationOn = has("collaboration");
+  const teamsOn = has("teams");
+  const [collabFilter, setCollabFilter] = useState<{
+    scope: string;
+    assignee: string;
+    tag: string;
+    unresolved: boolean;
+  } | null>(null);
+  const [collabData, setCollabData] = useState<{
+    scope: string;
+    members: TeamMember[];
+    tags: ProjectTag[];
+  } | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const params = useMemo(() => parseReportsParams(searchParams), [searchParams]);
+  const pickedFilter = params.filter;
+  // the sort control sits in the triage row: without it, a shared ?sort= can't be undone
+  const sort = triageOn ? params.sort : "newest";
+  // Sets keyed on their raw text, so a change to ?q= doesn't refilter by project and priority
+  const rawHide = searchParams.get("hide");
+  const rawPriority = searchParams.get("priority");
+  const hiddenProjects = useMemo(() => parseHide(rawHide), [rawHide]);
+  const urlPriorities = useMemo(() => parsePriorities(rawPriority), [rawPriority]);
+  const activePriorities = triageOn ? urlPriorities : EMPTY_PRIORITIES;
   const location = useLocation();
-  // a report sent back here names the tab it was opened from
-  const [picked, setPicked] = useState<{ scope: string; tab: TriageTabKey } | null>(() => {
-    const tab = readTab(location.state);
-    return tab ? { scope: project?.id ?? ALL_PROJECTS, tab } : null;
-  });
+  const stateTab = readTab(location.state);
+  // A filter change keeps the history entry's state: the tab a report was
+  // opened from stays picked when there is no ?tab= to say so.
+  const stateRef = useRef<unknown>(location.state);
+  useEffect(() => {
+    stateRef.current = location.state;
+  }, [location.state]);
   const [ticks, setTicks] = useState<{ scope: string; ids: ReadonlySet<string> } | null>(null);
-  const [sort, setSort] = useState<"newest" | "priority">("newest");
   // keyed by scope too: another project doesn't inherit this one's error
   const [bulkState, setBulk] = useState<{ scope: string; busy: boolean; error: string | null } | null>(
     null,
   );
-  const [query, setQuery] = useState("");
-  // all-projects view: ids unticked in the Projects dropdown
-  const [hiddenProjects, setHiddenProjects] = useState<ReadonlySet<string>>(new Set());
-  // keyed by scope so switching projects reads as loading, not stale data
-  // `reading` while older pages are still on their way; `read` names the read
-  // the list came from
-  const [result, setResult] = useState<{
+  const [debouncedQuery, setDebouncedQuery] = useState(() => params.q.trim());
+  // keyed by (scope, tab, q) so switching projects, tabs, or searches reads as
+  // loading rather than stale data
+  const [result, setResult] = useState<ReportsResult | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  // Each project's reports in each status, read apart from the pages: the
+  // tabs' and the header's counts
+  const [counts, setCounts] = useState<{
     scope: string;
-    read?: object;
-    issues?: Issue[];
-    reading?: boolean;
-    error?: string;
+    byProject: Record<string, StatusCounts>;
+    failed: boolean;
   } | null>(null);
+  // With no tab picked, an empty Inbox gives way to Open, once per project
+  const [fallbackTab, setFallbackTab] = useState<{ scope: string; tab: TriageTabKey } | null>(null);
 
   const scope = project?.id ?? ALL_PROJECTS;
+  const shortcutMode = useShortcutMode();
+  const searchShortcutHint = formatShortcutHint("/", shortcutMode);
+  const pickedTab = params.tab ?? stateTab;
+  const activeTab: TriageTabKey = !triageOn
+    ? "all"
+    : (pickedTab ?? (fallbackTab?.scope === scope ? fallbackTab.tab : "inbox"));
+  const tabDef = useMemo(
+    () => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0],
+    [activeTab],
+  );
+  const anchorRef = useRef<string | null>(null);
+  const visibleIdsRef = useRef<string[]>([]);
+  const hasSelectionRef = useRef(false);
+  const bulkBusyRef = useRef(false);
+  const editParams = useCallback(
+    (edit: (prev: URLSearchParams) => URLSearchParams) => {
+      setSearchParams(edit, { replace: true, state: stateRef.current });
+    },
+    [setSearchParams],
+  );
+  const updateParams = useCallback(
+    (patch: Parameters<typeof updateReportsParams>[1]) => editParams((prev) => updateReportsParams(prev, patch)),
+    [editParams],
+  );
+  const setFilter = useCallback((next: ReportFilterKey) => updateParams({ filter: next }), [updateParams]);
+  const setTab = useCallback((next: TriageTabKey) => updateParams({ tab: next }), [updateParams]);
+  const setSort = useCallback((next: "newest" | "priority") => updateParams({ sort: next }), [updateParams]);
+  const writeQuery = useCallback((next: string) => updateParams({ q: next }), [updateParams]);
+  const [query, setQuery, flushQuery] = useSearchText(params.q, writeQuery);
+  const togglePriority = useCallback(
+    (priority: IssuePriority, checked: boolean) => {
+      editParams((prev) => {
+        const next = new Set(parseReportsParams(prev).priorities);
+        if (checked) next.add(priority);
+        else next.delete(priority);
+        return updateReportsParams(prev, { priorities: next });
+      });
+    },
+    [editParams],
+  );
+  const clearPriorities = useCallback(() => updateParams({ priorities: EMPTY_PRIORITIES }), [updateParams]);
+  const toggleHiddenProject = useCallback(
+    (projectId: string, visible: boolean) => {
+      editParams((prev) => {
+        const next = new Set(parseReportsParams(prev).hide);
+        if (visible) next.delete(projectId);
+        else next.add(projectId);
+        return updateReportsParams(prev, { hide: next });
+      });
+    },
+    [editParams],
+  );
+  const prevUrlQuery = useRef(params.q);
+  useEffect(() => {
+    if (params.q === prevUrlQuery.current) return;
+    prevUrlQuery.current = params.q;
+    setDebouncedQuery(params.q.trim());
+  }, [params.q]);
   const lists = useRef<HTMLDivElement>(null);
+  const loadMoreController = useRef<AbortController | null>(null);
+  const retryController = useRef<AbortController | null>(null);
   // "/" goes to search, as in most tools that have one; Escape leaves it
   const search = useRef<HTMLInputElement>(null);
   const toSearch = useCallback(() => search.current?.focus(), []);
   useShortcut("/", toSearch);
   const firstTick = useCallback(() => lists.current?.querySelector<HTMLInputElement>('input[type="checkbox"]'), []);
 
-  // Back from a report, the list picks up at that report's row, not at the top:
-  // once, when the list first arrives, whether or not that report is still in it.
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === debouncedQuery) return;
+    const id = window.setTimeout(() => setDebouncedQuery(trimmed), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(id);
+  }, [query, debouncedQuery]);
+
   const from = readFrom(location.state);
   const returned = useRef(false);
-  // A report in an older page waits for that page; one gone from the list
-  // waits for the last.
-  useEffect(() => {
-    if (!from || returned.current || !result?.issues) return;
-    const row = lists.current?.querySelector<HTMLElement>(`li[data-issue="${CSS.escape(from)}"] a[data-row]`);
-    if (!row && result.reading) return;
-    returned.current = true;
-    const li = row?.closest("li");
-    if (!row || !li) return;
-    row.focus({ preventScroll: true });
-    row.scrollIntoView({ block: "center" });
-    li.dataset.returned = "";
-    row.addEventListener("blur", () => delete li.dataset.returned, { once: true });
-  }, [from, result]);
+  const seekPages = useRef(0);
 
   // Opening a row notes it, and the tab, on this list's own history entry, so
   // the browser's Back comes back to both, as the report's own link does.
   const navigate = useNavigate();
 
   // J/K move through the rows, as on a report; Enter opens one (it's a link);
-  // X ticks it. No animation: these are keys, pressed many times a day.
+  // X ticks it; Escape clears active ticks. No animation: these are keys, pressed many times a day.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (
+          // not a character key, so the shortcut mode doesn't apply to it
+          notForShortcuts(e, "single") ||
+          document.querySelector('[role="menu"], [role="listbox"]') !== null ||
+          !hasSelectionRef.current ||
+          bulkBusyRef.current
+        ) {
+          return;
+        }
+        e.preventDefault();
+        anchorRef.current = null;
+        setTicks({ scope, ids: new Set() });
+        setBulk((prev) => (prev?.busy ? prev : null));
+        return;
+      }
       const box = lists.current;
       const key = shortcutKey(e);
       if (!box || notForShortcuts(e) || (key !== "j" && key !== "k" && key !== "x")) return;
@@ -415,6 +746,7 @@ export function Reports() {
       // the row with focus anywhere in it: its link, or its tick box
       const current = rows.findIndex((row) => row.closest("li")?.contains(document.activeElement));
       if (key === "x") {
+        e.preventDefault();
         rows[current]?.closest("li")?.querySelector<HTMLInputElement>('input[type="checkbox"]')?.click();
         return;
       }
@@ -427,74 +759,285 @@ export function Reports() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     let cancelled = false;
-    const stopped = () => cancelled;
+    const controller = new AbortController();
+    loadMoreController.current?.abort();
+    loadMoreController.current = null;
+    retryController.current?.abort();
+    retryController.current = null;
     // With features on, a feature request lives on the Features board, so
     // only bugs are read at all.
     const kind = featuresOn ? "bug" : undefined;
     const shown = project ? [project] : projects;
-    // Each project's reports read so far; the list shows them as they arrive,
-    // newest first across projects, and says when older ones are still coming.
-    const sofar = new Map<string, Issue[]>();
-    // A report triaged here while older pages were on their way keeps its
-    // change: this read's own earlier list has it.
-    const read = {};
-    const show = (reading: boolean) =>
-      setResult((prev) => {
-        const listed = new Map(prev?.read === read ? (prev.issues ?? []).map((i) => [i.id, i]) : []);
-        const issues = shown.flatMap((p) => sofar.get(p.id) ?? []).map((i) => listed.get(i.id) ?? i);
-        return { scope, read, issues: newestFirst(issues), reading };
-      });
-    Promise.all(
+    const q = debouncedQuery || undefined;
+    void Promise.allSettled(
       shown.map((p) =>
-        api
-          .listIssues(p.id, {
-            kind,
-            stopped,
-            onPage: (issues) => {
-              if (cancelled) return;
-              sofar.set(p.id, issues);
-              show(true);
-            },
-          })
-          .then((issues) => {
-            sofar.set(p.id, issues);
-          }),
+        consumeIssuesPage(p.id, {
+          kind,
+          status: tabDef.statuses,
+          q,
+          signal: controller.signal,
+        }).then((page) => [p.id, page] as const),
       ),
-    )
-      .then(() => {
-        if (!cancelled) show(false);
-      })
-      .catch((e: Error) => {
+    ).then((outcomes) => {
+      if (cancelled) return;
+      const pages: Record<string, ProjectPage> = {};
+      const failed: FailedProject[] = [];
+      for (let i = 0; i < outcomes.length; i += 1) {
+        const outcome = outcomes[i];
+        const p = shown[i];
+        if (!outcome || !p) continue;
+        if (outcome.status === "fulfilled") {
+          const [, page] = outcome.value;
+          pages[p.id] = firstPage(page);
+          continue;
+        }
         // A 401/402 is already navigating away; rendering it just flashes a
         // red banner over a page that is about to be replaced.
-        if (!cancelled && !isAuthRedirect(e)) setResult({ scope, error: e.message });
+        if (isAbortError(outcome.reason) || isAuthRedirect(outcome.reason)) return;
+        const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        failed.push({ id: p.id, name: p.name, error: message });
+      }
+      if (shown.length > 0 && failed.length === shown.length) {
+        const firstError = failed[0]?.error ?? "Couldn't load reports.";
+        setResult({
+          scope,
+          tab: activeTab,
+          q: debouncedQuery,
+          pages: {},
+          issues: [],
+          issueIndex: new Map(),
+          loadingMore: false,
+          error: failed.length === 1 ? firstError : "Couldn't load reports for your projects.",
+        });
+        return;
+      }
+      const merged = mergePages(
+        shown.map((p) => p.id),
+        pages,
+      );
+      // With no tab picked, the list opens on the Inbox, or on Open when
+      // nothing is new (a picked tab doesn't read this).
+      if (activeTab === "inbox" && !debouncedQuery && failed.length === 0) {
+        const anyNew = shown.some((p) => (pages[p.id]?.total ?? pages[p.id]?.issues.length ?? 0) > 0);
+        if (!anyNew) setFallbackTab({ scope, tab: "open" });
+      }
+      setResult({
+        scope,
+        tab: activeTab,
+        q: debouncedQuery,
+        pages,
+        issues: merged,
+        issueIndex: updateIssueIndex(undefined, undefined, merged),
+        loadingMore: false,
+        failedProjects: failed,
       });
+    });
+    return () => {
+      cancelled = true;
+      controller.abort();
+      loadMoreController.current?.abort();
+      loadMoreController.current = null;
+      retryController.current?.abort();
+      retryController.current = null;
+    };
+  }, [project, projects, scope, featuresOn, activeTab, tabDef.statuses, debouncedQuery, attempt]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const kind = featuresOn ? "bug" : undefined;
+    const shown = project ? [project] : projects;
+    void Promise.allSettled(shown.map((p) => api.issueCounts(p.id, { kind }))).then((outcomes) => {
+      if (cancelled) return;
+      const byProject: Record<string, StatusCounts> = {};
+      outcomes.forEach((outcome, i) => {
+        const p = shown[i];
+        // a project that failed is left out, as its reports are
+        // (an answer that isn't counts, too)
+        const byStatus: Partial<StatusCounts> | undefined =
+          outcome.status === "fulfilled" ? (outcome.value as Partial<IssueCounts> | undefined)?.byStatus : undefined;
+        if (p && byStatus && typeof byStatus === "object") {
+          byProject[p.id] = {
+            new: byStatus.new ?? 0,
+            open: byStatus.open ?? 0,
+            in_progress: byStatus.in_progress ?? 0,
+            resolved: byStatus.resolved ?? 0,
+            closed: byStatus.closed ?? 0,
+          };
+        }
+      });
+      setCounts({ scope, byProject, failed: shown.length > 0 && Object.keys(byProject).length === 0 });
+    });
     return () => {
       cancelled = true;
     };
-  }, [project, projects, scope, featuresOn]);
+  }, [project, projects, scope, featuresOn, attempt]);
 
-  const current = result?.scope === scope ? result : null;
-  const issues = current?.issues ?? null;
+  const retryAll = useCallback(() => {
+    setResult(null);
+    setAttempt((n) => n + 1);
+  }, []);
+
+  const retryFailedProjects = useCallback(() => {
+    const failedToRetry =
+      result && result.scope === scope && result.tab === activeTab && result.q === debouncedQuery
+        ? (result.failedProjects ?? [])
+        : [];
+    if (failedToRetry.length === 0) return;
+
+    const controller = new AbortController();
+    retryController.current?.abort();
+    retryController.current = controller;
+
+    const reqScope = scope;
+    const reqTab = activeTab;
+    const reqQ = debouncedQuery;
+    const shown = project ? [project] : projects;
+    const kind = featuresOn ? "bug" : undefined;
+    const q = debouncedQuery || undefined;
+
+    setResult((prev) =>
+      prev && prev.scope === reqScope && prev.tab === reqTab && prev.q === reqQ
+        ? { ...prev, failedProjects: [] }
+        : prev,
+    );
+
+    void Promise.allSettled(
+      failedToRetry.map((fp) =>
+        api
+          .listIssuesPage(fp.id, {
+            kind,
+            status: tabDef.statuses,
+            q,
+            signal: controller.signal,
+          })
+          .then((page) => [fp.id, page] as const),
+      ),
+    ).then((outcomes) => {
+      if (controller.signal.aborted) return;
+      const recovered: [string, ProjectPage][] = [];
+      const stillFailed: FailedProject[] = [];
+      for (let i = 0; i < outcomes.length; i += 1) {
+        const outcome = outcomes[i];
+        const fp = failedToRetry[i];
+        if (!outcome || !fp) continue;
+        if (outcome.status === "fulfilled") {
+          const [, page] = outcome.value;
+          recovered.push([fp.id, firstPage(page)]);
+          continue;
+        }
+        if (isAbortError(outcome.reason) || isAuthRedirect(outcome.reason)) return;
+        const message = outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+        stillFailed.push({ id: fp.id, name: fp.name, error: message });
+      }
+      setResult((prev) => {
+        if (!prev || prev.scope !== reqScope || prev.tab !== reqTab || prev.q !== reqQ) return prev;
+        const nextPages: Record<string, ProjectPage> = { ...prev.pages };
+        for (const [id, page] of recovered) {
+          nextPages[id] = page;
+        }
+        return {
+          ...withPages(
+            prev,
+            shown.map((p) => p.id),
+            nextPages,
+          ),
+          failedProjects: stillFailed,
+        };
+      });
+    });
+  }, [result, scope, activeTab, debouncedQuery, project, projects, featuresOn, tabDef.statuses]);
+
+  // Fetch per-project members and governed tags when viewing a project
+  useEffect(() => {
+    if (!project) return;
+    let cancelled = false;
+    Promise.all([
+      teamsOn ? api.listMembers(project.team.id).catch(() => [] as TeamMember[]) : Promise.resolve([] as TeamMember[]),
+      collaborationOn
+        ? api.listProjectTags(project.id).catch(() => [] as ProjectTag[])
+        : Promise.resolve([] as ProjectTag[]),
+    ]).then(([membersList, tagsList]) => {
+      if (!cancelled) setCollabData({ scope: project.id, members: membersList, tags: tagsList });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [project, teamsOn, collaborationOn]);
+
+  const members = useMemo(
+    () => (project && collabData?.scope === project.id ? collabData.members : []),
+    [project, collabData],
+  );
+  const projectTags = useMemo(
+    () => (project && collabData?.scope === project.id ? collabData.tags : []),
+    [project, collabData],
+  );
+  const activeCollab = collabFilter?.scope === scope ? collabFilter : null;
+  const assigneeFilter = activeCollab?.assignee ?? "all";
+  const tagFilter = activeCollab?.tag ?? "all";
+  const unresolvedOnly = activeCollab?.unresolved ?? false;
+  const setAssigneeFilter = useCallback(
+    (assignee: string) =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee,
+        tag: prev?.scope === scope ? prev.tag : "all",
+        unresolved: prev?.scope === scope ? prev.unresolved : false,
+      })),
+    [scope],
+  );
+  const setTagFilter = useCallback(
+    (tag: string) =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee: prev?.scope === scope ? prev.assignee : "all",
+        tag,
+        unresolved: prev?.scope === scope ? prev.unresolved : false,
+      })),
+    [scope],
+  );
+  const toggleUnresolvedOnly = useCallback(
+    () =>
+      setCollabFilter((prev) => ({
+        scope,
+        assignee: prev?.scope === scope ? prev.assignee : "all",
+        tag: prev?.scope === scope ? prev.tag : "all",
+        unresolved: prev?.scope === scope ? !prev.unresolved : true,
+      })),
+    [scope],
+  );
+
+  // the list read for this project, tab and search
+  const fresh =
+    result && result.scope === scope && result.tab === activeTab && result.q === debouncedQuery
+      ? result
+      : null;
+  const typedQuery = query.trim();
+  // While a narrower search is on its way, the last one's list stays, searched
+  // again here, rather than a spinner on every pause in typing.
+  const current =
+    fresh ??
+    (result &&
+    result.scope === scope &&
+    result.tab === activeTab &&
+    !result.error &&
+    narrowsSearch(result.q, debouncedQuery) &&
+    narrowsSearch(result.q, typedQuery)
+      ? result
+      : null);
+  const issues = current && !current.error ? current.issues : null;
   const bulk = bulkState?.scope === scope ? bulkState : { busy: false, error: null };
   const error = current?.error ?? null;
+  const failedProjects = current?.failedProjects ?? [];
   const projectNames = useMemo(
     () => (project ? undefined : new Map(projects.map((p) => [p.id, p.name]))),
     [project, projects],
   );
-  const issueIndex = useMemo(() => {
-    const map = new Map<string, IndexedIssue>();
-    if (issues) {
-      for (const issue of issues) {
-        map.set(issue.id, indexIssue(issue));
-      }
-    }
-    return map;
-  }, [issues]);
+  const issueIndex: ReadonlyMap<string, IndexedIssue> = current?.issueIndex ?? EMPTY_INDEX;
   const visibleFilters = useMemo(() => (issues ? shownFilters(issues) : []), [issues]);
   const filter = useMemo<ReportFilterKey>(() => {
     if (!issues) return pickedFilter;
@@ -507,58 +1050,122 @@ export function Reports() {
   // all view: apply the project tick/untick before anything else, so the
   // filter buttons and counts reflect what's actually on screen
   const hidden = project ? undefined : hiddenProjects;
+  const visibleProjects = useMemo(
+    () => (project ? [project] : projects.filter((p) => !hiddenProjects.has(p.id))),
+    [project, projects, hiddenProjects],
+  );
+  // across projects, a report older than where a project's unread pages start
+  // waits for them: shown now, newer ones would land above it later
+  const boundary = useMemo(
+    () => (current && visibleProjects.length > 1 ? readBoundary(visibleProjects.map((p) => p.id), current.pages) : null),
+    [current, visibleProjects],
+  );
   const scoped = useMemo(
-    () => issues?.filter((i) => !hidden?.has(i.projectId)) ?? null,
-    [issues, hidden],
+    () => issues?.filter((i) => !hidden?.has(i.projectId) && withinBoundary(i, boundary)) ?? null,
+    [issues, hidden, boundary],
   );
-  const activeTab = useMemo<TriageTabKey>(
-    () => (!triageOn ? "all" : picked?.scope === scope ? picked.tab : defaultTab(scoped ?? [])),
-    [triageOn, picked, scope, scoped],
+  const totalCount = useMemo(() => {
+    if (!fresh || fresh.error) return null;
+    let sum = 0;
+    for (const p of visibleProjects) {
+      const page = fresh.pages[p.id];
+      if (!page) continue;
+      sum += page.total ?? page.issues.length;
+    }
+    return sum;
+  }, [fresh, visibleProjects]);
+  const hasMore = useMemo(
+    () => Boolean(fresh && !fresh.error && visibleProjects.some((p) => Boolean(fresh.pages[p.id]?.next))),
+    [fresh, visibleProjects],
   );
-  const tabDef = useMemo(
-    () => TRIAGE_TABS.find((t) => t.key === activeTab) ?? TRIAGE_TABS[0],
-    [activeTab],
-  );
+  // what each tab holds across the ticked projects, whatever the search, as
+  // the tabs have always counted
+  const tabCounts = useMemo(() => {
+    if (!counts || counts.scope !== scope || counts.failed) return null;
+    const sums: Record<TriageTabKey, number> = { inbox: 0, open: 0, done: 0, all: 0 };
+    for (const p of visibleProjects) {
+      const byStatus = counts.byProject[p.id];
+      if (!byStatus) continue;
+      for (const t of TRIAGE_TABS) {
+        const statuses: readonly IssueStatus[] = t.statuses ?? (Object.keys(byStatus) as IssueStatus[]);
+        for (const status of statuses) sums[t.key] += byStatus[status];
+      }
+    }
+    return sums;
+  }, [counts, scope, visibleProjects]);
+  const countsFailed = counts?.scope === scope && counts.failed;
+  // whether the shown projects have any report at all, ticked or not: what
+  // the search and the filter pills wait for (unknown counts don't hide them)
+  const hasReports = useMemo(() => {
+    if (!counts || counts.scope !== scope) return false;
+    if (counts.failed) return true;
+    return Object.values(counts.byProject).some((byStatus) => Object.values(byStatus).some((n) => n > 0));
+  }, [counts, scope]);
   const tabIssues = useMemo(
     () => (scoped ? scoped.filter(tabDef.match) : null),
     [scoped, tabDef],
   );
-  const tabCounts = useMemo(() => {
-    const counts: Record<TriageTabKey, number> = { inbox: 0, open: 0, done: 0, all: 0 };
-    if (!scoped) return counts;
-    for (const issue of scoped) {
-      for (const { key, match } of TRIAGE_TABS) {
-        if (match(issue)) counts[key] += 1;
-      }
-    }
-    return counts;
-  }, [scoped]);
-  const filterCounts = useMemo(() => {
-    const counts: Record<ReportFilterKey, number> = { all: 0, replay: 0, video: 0, errors: 0, crash: 0 };
+  const priorityCounts = useMemo(() => {
+    const counts: Record<IssuePriority, number> = { urgent: 0, high: 0, medium: 0, low: 0, none: 0 };
     if (!tabIssues) return counts;
     for (const issue of tabIssues) {
+      counts[issue.priority] += 1;
+    }
+    return counts;
+  }, [tabIssues]);
+  const priorityIssues = useMemo(
+    () =>
+      !tabIssues || activePriorities.size === 0
+        ? tabIssues
+        : tabIssues.filter((issue) => activePriorities.has(issue.priority)),
+    [tabIssues, activePriorities],
+  );
+  const filterCounts = useMemo(() => {
+    const counts: Record<ReportFilterKey, number> = {
+      all: 0,
+      replay: 0,
+      video: 0,
+      errors: 0,
+      crash: 0,
+      failed_delivery: 0,
+    };
+    if (!priorityIssues) return counts;
+    for (const issue of priorityIssues) {
       for (const { key, match } of REPORT_FILTERS) {
         if (match(issue)) counts[key] += 1;
       }
     }
     return counts;
-  }, [tabIssues]);
+  }, [priorityIssues]);
+  const listedFor = current?.q ?? "";
   const filtered = useMemo(() => {
-    if (!tabIssues) return null;
-    const q = query.trim().toLowerCase();
-    if (!q && active.key === "all") return tabIssues;
+    if (!priorityIssues) return null;
+    // The API has searched for what the list was read with (in console
+    // errors and transcripts too); what was typed since is searched here,
+    // among those, until its own list arrives.
+    const clientSearch =
+      typedQuery !== "" && searchWords(typedQuery).join(" ") !== searchWords(listedFor).join(" ");
+    const hasCollabFilter = assigneeFilter !== "all" || tagFilter !== "all" || unresolvedOnly;
+    if (!clientSearch && active.key === "all" && !hasCollabFilter) return priorityIssues;
     const { match: matchesFilter } = active;
-    return tabIssues.filter((issue) => {
+    return priorityIssues.filter((issue) => {
       if (!matchesFilter(issue)) return false;
-      if (!q) return true;
+      if (assigneeFilter === "unassigned" && issue.assigneeId) return false;
+      if (assigneeFilter !== "all" && assigneeFilter !== "unassigned" && issue.assigneeId !== assigneeFilter) {
+        return false;
+      }
+      if (tagFilter !== "all" && !(issue.tags ?? []).some((t) => t.id === tagFilter)) return false;
+      if (unresolvedOnly && !(issue.unresolvedThreadCount && issue.unresolvedThreadCount > 0)) return false;
+      if (!clientSearch) return true;
       const indexed = issueIndex.get(issue.id);
-      return indexed ? indexed.searchHaystack.includes(q) : matchesIssue(issue, q);
+      return indexed ? matchesSearch(indexed.searchHaystack, typedQuery) : matchesIssue(issue, typedQuery);
     });
-  }, [tabIssues, active, query, issueIndex]);
+  }, [priorityIssues, active, typedQuery, listedFor, issueIndex, assigneeFilter, tagFilter, unresolvedOnly]);
   const visible = useMemo(
     () => (filtered && sort === "priority" ? byPriority(filtered) : filtered),
     [filtered, sort],
   );
+  const visibleIds = useMemo(() => visible?.map((i) => i.id) ?? [], [visible]);
   const { today, earlier } = useMemo(() => {
     if (!visible || sort === "priority") {
       return { today: [] as Issue[], earlier: [] as Issue[] };
@@ -573,53 +1180,239 @@ export function Reports() {
     () => visible?.filter((i) => selected.has(i.id)).map((i) => i.id) ?? [],
     [visible, selected],
   );
+  useEffect(() => {
+    visibleIdsRef.current = visibleIds;
+    hasSelectionRef.current = ticked.length > 0;
+    bulkBusyRef.current = bulk.busy;
+  }, [visibleIds, ticked.length, bulk.busy]);
+  useEffect(() => {
+    anchorRef.current = null;
+  }, [scope]);
+  useEffect(() => {
+    const shownIds = (project ? [project] : projects).map((p) => p.id);
+    // an undo puts reports back as they were, wherever the list they are in
+    const onRestored = (restored: ReadonlyMap<string, Issue>, before: ReadonlyMap<string, IssueStatus>) => {
+      setCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              byProject: moveCounts(
+                prev.byProject,
+                [...restored.values()].flatMap((issue) => {
+                  const from = before.get(issue.id);
+                  return from ? [{ projectId: issue.projectId, from, to: issue.status }] : [];
+                }),
+              ),
+            }
+          : prev,
+      );
+      setResult((prev) => {
+        if (!prev || prev.error) return prev;
+        const pages = restoreRows(prev.pages, restored, listHolds(prev.tab, featuresOn), (issue) =>
+          matchesIssue(issue, prev.q),
+        );
+        return withPages(prev, shownIds, pages);
+      });
+    };
+    restoredListeners.add(onRestored);
+    return () => {
+      restoredListeners.delete(onRestored);
+    };
+  }, [project, projects, featuresOn]);
+  const currentUrl = `${location.pathname}${location.search}`;
   // what a report opened from here steps through: this list, in this order
   const queue = useMemo<Queue>(
     () => ({
       items: (visible ?? []).map(({ id, projectId }) => ({ id, projectId })),
-      back: location.pathname,
+      back: currentUrl,
       ...(triageOn && { tab: activeTab }),
     }),
-    [visible, location.pathname, triageOn, activeTab],
+    [visible, currentUrl, triageOn, activeTab],
   );
   const noteOpened = useCallback(
     (id: string) => {
-      void navigate(location.pathname, { replace: true, state: { tab: activeTab, from: id } });
+      void navigate(currentUrl, { replace: true, state: { tab: activeTab, from: id } });
     },
-    [navigate, location.pathname, activeTab],
+    [navigate, currentUrl, activeTab],
   );
   const setSelected = useCallback(
     (ids: ReadonlySet<string>) => {
+      if (ids.size === 0) anchorRef.current = null;
       setTicks({ scope, ids });
       // the error was about the last change to a selection that is now another
       setBulk((prev) => (prev?.busy ? prev : null));
     },
     [scope],
   );
+  const selectAll = useCallback(() => {
+    if (bulkBusyRef.current) return;
+    setSelected(new Set(visibleIdsRef.current));
+  }, [setSelected]);
   const toggle = useCallback(
-    (id: string) => {
-      if (bulk.busy) return;
+    (id: string, shiftKey = false) => {
+      if (bulkBusyRef.current) return;
       setTicks((prev) => {
-        const next = new Set(prev?.scope === scope ? prev.ids : EMPTY_SET);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
+        const prevIds = prev?.scope === scope ? prev.ids : EMPTY_SET;
+        const next = new Set(prevIds);
+        const nextChecked = !prevIds.has(id);
+        const ids = visibleIdsRef.current;
+        const anchor = anchorRef.current;
+        if (shiftKey && anchor) {
+          const a = ids.indexOf(anchor);
+          const b = ids.indexOf(id);
+          if (a !== -1 && b !== -1) {
+            const [start, end] = a < b ? [a, b] : [b, a];
+            for (let i = start; i <= end; i += 1) {
+              const rowId = ids[i];
+              if (!rowId) continue;
+              if (nextChecked) next.add(rowId);
+              else next.delete(rowId);
+            }
+          } else if (nextChecked) {
+            next.add(id);
+          } else {
+            next.delete(id);
+          }
+        } else if (nextChecked) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
+        anchorRef.current = id;
         return { scope, ids: next };
       });
       setBulk((prev) => (prev?.busy ? prev : null));
     },
-    [bulk.busy, scope],
+    [scope],
   );
+
+  // The next page of each shown project that has one. One that fails says
+  // so beside the button; the pages that came stay.
+  const loadMore = useCallback(async () => {
+    if (!fresh || fresh.error || fresh.loadingMore) return;
+    const moreProjects = visibleProjects.flatMap((p) => {
+      const cursor = fresh.pages[p.id]?.next;
+      return cursor ? [{ id: p.id, cursor }] : [];
+    });
+    if (moreProjects.length === 0) return;
+
+    const controller = new AbortController();
+    loadMoreController.current?.abort();
+    loadMoreController.current = controller;
+    const kind = featuresOn ? "bug" : undefined;
+    const shownIds = (project ? [project] : projects).map((p) => p.id);
+    const read = { scope, tab: activeTab, q: debouncedQuery };
+    const sameList = (prev: ReportsResult | null): prev is ReportsResult =>
+      prev !== null && prev.scope === read.scope && prev.tab === read.tab && prev.q === read.q && !prev.error;
+
+    setResult((prev) => (sameList(prev) ? { ...prev, loadingMore: true, moreError: undefined } : prev));
+    const outcomes = await Promise.allSettled(
+      moreProjects.map(({ id, cursor }) =>
+        api.listIssuesPage(id, {
+          kind,
+          status: tabDef.statuses,
+          q: read.q || undefined,
+          cursor,
+          signal: controller.signal,
+        }),
+      ),
+    );
+    if (loadMoreController.current === controller) loadMoreController.current = null;
+    if (controller.signal.aborted) return;
+    const fetched: [string, IssuePage][] = [];
+    let failure: string | undefined;
+    for (let i = 0; i < outcomes.length; i += 1) {
+      const outcome = outcomes[i];
+      const more = moreProjects[i];
+      if (!outcome || !more) continue;
+      if (outcome.status === "fulfilled") {
+        fetched.push([more.id, outcome.value]);
+        continue;
+      }
+      // a 401/402 is already navigating away
+      if (isAbortError(outcome.reason) || isAuthRedirect(outcome.reason)) return;
+      failure ??= outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason);
+    }
+    setResult((prev) => {
+      if (!sameList(prev)) return prev;
+      const pages: Record<string, ProjectPage> = { ...prev.pages };
+      for (const [id, page] of fetched) pages[id] = appendPage(pages[id], page);
+      return { ...withPages(prev, shownIds, pages), loadingMore: false, moreError: failure };
+    });
+  }, [fresh, visibleProjects, featuresOn, project, projects, scope, activeTab, debouncedQuery, tabDef.statuses]);
+
+  // A filter the API doesn't apply, or the priority sort, is over every
+  // report of the tab, as it was before the list came in pages: the rest is
+  // read. So is the next page when every report read so far has left the
+  // tab (triaged), rather than saying it is empty.
+  const needsEvery =
+    pickedFilter !== "all" ||
+    activePriorities.size > 0 ||
+    assigneeFilter !== "all" ||
+    tagFilter !== "all" ||
+    unresolvedOnly ||
+    sort === "priority";
+  // every report of the tab read so far has left it, not hidden by a search
+  // still being typed
+  const ranOut = tabIssues !== null && tabIssues.length === 0;
+  useEffect(() => {
+    if (!hasMore || !fresh || fresh.loadingMore || fresh.moreError || !(needsEvery || ranOut)) return undefined;
+    // after this render, once: a StrictMode remount doesn't ask twice
+    const id = window.setTimeout(() => void loadMore(), 0);
+    return () => window.clearTimeout(id);
+  }, [hasMore, fresh, needsEvery, ranOut, loadMore]);
+
+  // Back from a report, the list picks up at that report's row, not at the
+  // top: once, when the list first arrives, whether or not that report is
+  // still in it. One in an older page waits for that page (as far as a few
+  // pages: one gone from the list would otherwise read the whole history).
+  useEffect(() => {
+    if (!from || returned.current || !fresh) return undefined;
+    const row = lists.current?.querySelector<HTMLElement>(`li[data-issue="${CSS.escape(from)}"] a[data-row]`);
+    if (!row && hasMore && !fresh.moreError && seekPages.current < RETURN_SEEK_PAGES) {
+      if (fresh.loadingMore) return undefined;
+      const id = window.setTimeout(() => {
+        seekPages.current += 1;
+        void loadMore();
+      }, 0);
+      return () => window.clearTimeout(id);
+    }
+    returned.current = true;
+    const li = row?.closest("li");
+    if (!row || !li) return undefined;
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "center" });
+    li.dataset.returned = "";
+    row.addEventListener("blur", () => delete li.dataset.returned, { once: true });
+    return undefined;
+  }, [from, fresh, hasMore, loadMore]);
 
   if (error) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6">
-        <p className="text-sm text-error">{error}</p>
-      </div>
+      <LoadError variant="page" message={error} onRetry={retryAll} className="min-h-0 flex-1" />
     );
   }
 
+  const projectReportCount = (p: { issueCount?: number; featureRequestCount?: number }) =>
+    p.issueCount === undefined
+      ? undefined
+      : featuresOn
+        ? Math.max(0, p.issueCount - (p.featureRequestCount ?? 0))
+        : p.issueCount;
+
   // All view with nothing anywhere: no snippet (it's per-project).
-  if (!project && issues && issues.length === 0) {
+  const isAllProjectsEmpty =
+    !project &&
+    !query.trim() &&
+    !debouncedQuery &&
+    hiddenProjects.size === 0 &&
+    failedProjects.length === 0 &&
+    issues !== null &&
+    issues.length === 0 &&
+    (projects.every((p) => projectReportCount(p) === 0) ||
+      (projects.every((p) => projectReportCount(p) === undefined) && activeTab === "all"));
+
+  if (isAllProjectsEmpty) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 py-16">
         <EmptyState icon={<Camera />} title="No reports yet">
@@ -631,23 +1424,58 @@ export function Reports() {
     );
   }
 
-  // First-run: the snippet lives where the first report will land.
-  if (project && issues && issues.length === 0) {
+  // First-run: channel hub, live install verifier, and local widget preview.
+  const singleProjectCount = project ? projectReportCount(project) : undefined;
+  const isProjectEmpty =
+    Boolean(project) &&
+    !query.trim() &&
+    !debouncedQuery &&
+    issues !== null &&
+    issues.length === 0 &&
+    (singleProjectCount === 0 || (singleProjectCount === undefined && activeTab === "all"));
+
+  if (isProjectEmpty && project) {
     return (
-      <div className="flex flex-1 items-center justify-center p-6 py-16">
-        <div className="w-full max-w-lg">
-          <EmptyState icon={<Camera />} title="Waiting for the first report">
-            <p className="mt-1 text-sm text-muted">
-              Paste this into your app, just before <code>&lt;/body&gt;</code>.
-              Reports land here as end-users send them. Lock reporting to your own domains in{" "}
-              <Link to={`/projects/${project.id}/settings`} className="text-emphasis underline underline-offset-4">
-                Settings
-              </Link>
-              .
+      <div className="min-h-0 flex-1 lg:overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-10 sm:px-6 sm:py-14">
+          <header className="space-y-1.5">
+            <h1 className="text-2xl font-bold tracking-tight text-emphasis">Waiting for the first report</h1>
+            <p className="text-sm text-muted">
+              Install the widget on your app, verify the connection, or preview capture right here.
             </p>
-          </EmptyState>
-          <div className="mt-6">
-            <InstallSnippet projectKey={project.key} />
+          </header>
+
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+            <div className="flex flex-col gap-6 lg:col-span-7">
+              <InstallSnippet projectKey={project.key} projectId={project.id} />
+              <VerifyInstallPanel project={project} onProjectChange={setProject} showSettingsLink />
+            </div>
+            <div className="lg:col-span-5">
+              <PreviewCapturePanel
+                projectId={project.id}
+                projectName={project.name}
+                onSampleCreated={(created) => {
+                  setCounts((prev) => {
+                    const byStatus = prev?.byProject[project.id];
+                    if (!prev || !byStatus) return prev;
+                    const status = created.status;
+                    return { ...prev, byProject: { ...prev.byProject, [project.id]: { ...byStatus, [status]: byStatus[status] + 1 } } };
+                  });
+                  setResult((prev) => {
+                    if (!prev || prev.scope !== scope) return prev;
+                    const existing = prev.pages[project.id];
+                    const page: ProjectPage = existing
+                      ? {
+                          ...existing,
+                          issues: [created, ...existing.issues],
+                          total: existing.total === null ? null : existing.total + 1,
+                        }
+                      : firstPage({ issues: [created], next: null, total: 1 });
+                    return withPages(prev, [project.id], { ...prev.pages, [project.id]: page });
+                  });
+                }}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -655,20 +1483,102 @@ export function Reports() {
   }
 
   async function applyBulk(patch: IssueTriagePatch) {
-    if (bulk.busy) return;
-    setBulk({ scope, busy: true, error: null });
-    try {
-      const updated = new Map((await api.triageIssues(ticked, patch)).map((i) => [i.id, i]));
+    if (bulk.busy || ticked.length === 0) return;
+    const applyScope = scope;
+    const targetIds = [...ticked];
+    const issueById = new Map((issues ?? []).map((i) => [i.id, i]));
+    const snapshots = targetIds.flatMap((id) => {
+      const item = issueById.get(id);
+      if (!item) return [];
+      return [
+        {
+          id,
+          before: {
+            status: item.status,
+            priority: item.priority,
+            closeReason: item.closeReason,
+            duplicateOf: item.duplicateOf,
+            assigneeId: item.assigneeId,
+            tags: item.tags,
+          },
+        },
+      ];
+    });
+    setBulk({ scope: applyScope, busy: true, error: null });
+    // Sent 100 at a time; the batches that land show, even when a later one fails.
+    const updated = new Map<string, Issue>();
+    const shownIds = (project ? [project] : projects).map((p) => p.id);
+    const showUpdated = () => {
+      if (updated.size === 0) return;
       // a report fetched ahead must not open as it was
-      for (const id of ticked) forgetIssue(id);
-      setResult((prev) =>
-        prev?.issues ? { ...prev, issues: prev.issues.map((i) => updated.get(i.id) ?? i) } : prev,
+      for (const id of updated.keys()) forgetIssue(id);
+      setCounts((prev) =>
+        prev
+          ? {
+              ...prev,
+              byProject: moveCounts(
+                prev.byProject,
+                [...updated.values()].flatMap((item) => {
+                  const from = issueById.get(item.id)?.status;
+                  return from ? [{ projectId: item.projectId, from, to: item.status }] : [];
+                }),
+              ),
+            }
+          : prev,
       );
-      setTicks({ scope, ids: new Set() });
-      setBulk(null);
+      // on whatever tab is on screen by then: one switched to meanwhile keeps
+      // its own reports
+      setResult((prev) =>
+        prev && prev.scope === applyScope && !prev.error
+          ? withPages(prev, shownIds, applyChanges(prev.pages, updated, listHolds(prev.tab, featuresOn)))
+          : prev,
+      );
+    };
+    try {
+      for (const chunk of chunkIds(targetIds)) {
+        for (const item of await api.triageIssues(chunk, patch)) {
+          updated.set(item.id, item);
+        }
+      }
     } catch (e) {
-      setBulk({ scope, busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+      showUpdated();
+      setBulk({ scope: applyScope, busy: false, error: isAuthRedirect(e) ? null : (e as Error).message });
+      return;
     }
+    for (const id of targetIds) forgetIssue(id);
+    showUpdated();
+    anchorRef.current = null;
+    setTicks({ scope: applyScope, ids: new Set() });
+    setBulk(null);
+
+    // Puts back each report's own status, priority, close reason, assignee and
+    // tags, as they were before this change, on whatever list is on screen by then.
+    let undoing = false;
+    const undo = async () => {
+      if (undoing) return;
+      undoing = true;
+      const restored = new Map<string, Issue>();
+      try {
+        for (const group of groupUndoPatches(snapshots, patch)) {
+          for (const item of await api.triageIssues(group.ids, group.patch)) {
+            restored.set(item.id, item);
+          }
+        }
+      } catch (e) {
+        if (!isAuthRedirect(e)) {
+          toast.error("Couldn't undo", {
+            description: (e as Error).message,
+            action: { label: "Retry", onClick: () => void undo() },
+          });
+        }
+      } finally {
+        undoing = false;
+        announceRestored(restored, new Map([...updated].map(([id, item]) => [id, item.status])));
+      }
+    };
+    toast(describeBulkPatch(targetIds.length, patch), {
+      action: { label: "Undo", onClick: () => void undo() },
+    });
   }
 
   return (
@@ -678,29 +1588,35 @@ export function Reports() {
           <div className="flex items-baseline gap-3">
             <h1 className="text-lg font-bold tracking-tight text-emphasis">Reports</h1>
             <span className="text-xs text-muted">
-              {scoped ? scoped.length : "…"}
-              {/* more than this: older reports are still on their way */}
-              {scoped && current?.reading && "+"}
+              {tabCounts ? tabCounts.all : countsFailed && totalCount !== null ? totalCount : "…"}
             </span>
           </div>
-          {issues && issues.length > 0 && (
-            <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-within:ring-[3px] focus-within:ring-focus sm:max-w-xs">
+          {hasReports && (
+            <label className="flex min-w-40 flex-1 items-center gap-2 rounded-lg border border-interactive px-2.5 py-1.5 text-muted focus-ring-within sm:max-w-xs">
               <Search className="h-3.5 w-3.5 shrink-0" aria-hidden />
               <input
                 ref={search}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+                onBlur={flushQuery}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") flushQuery();
+                  if (e.key === "Escape") e.currentTarget.blur();
+                }}
                 placeholder="Search title, reporter, or page…"
                 aria-label="Search reports"
-                aria-keyshortcuts="/"
-                className="peer w-full min-w-0 bg-transparent text-sm text-emphasis outline-none placeholder:text-muted"
+                aria-keyshortcuts={formatAriaKeyShortcuts("/", shortcutMode)}
+                className="peer w-full min-w-0 bg-transparent text-sm text-emphasis focus-ring-none placeholder:text-muted"
               />
               {/* the key that comes here, until it has */}
-              <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">/</Kbd>
+              {searchShortcutHint && (
+                <Kbd className="hidden shrink-0 sm:block peer-focus:hidden peer-[:not(:placeholder-shown)]:hidden">
+                  {searchShortcutHint}
+                </Kbd>
+              )}
             </label>
           )}
-          {issues && issues.length > 0 && (
+          {hasReports && (
             <div className="ml-auto flex flex-wrap items-center gap-1">
               {/* presence keyed to everything fetched (stable while ticking
                   projects and switching tabs); the count is what this tab holds */}
@@ -734,14 +1650,7 @@ export function Reports() {
                       <DropdownMenuCheckboxItem
                         key={p.id}
                         checked={!hiddenProjects.has(p.id)}
-                        onCheckedChange={(checked) =>
-                          setHiddenProjects((prev) => {
-                            const next = new Set(prev);
-                            if (checked === true) next.delete(p.id);
-                            else next.add(p.id);
-                            return next;
-                          })
-                        }
+                        onCheckedChange={(checked) => toggleHiddenProject(p.id, checked === true)}
                         // keep the menu open while ticking several projects
                         onSelect={(e) => e.preventDefault()}
                       >
@@ -755,13 +1664,22 @@ export function Reports() {
           )}
         </div>
 
-        {triageOn && scoped && scoped.length > 0 && (
+        {failedProjects.length > 0 && (
+          <LoadError
+            variant="inline"
+            message={partialErrorMessage(failedProjects, project ? 1 : projects.length)}
+            onRetry={retryFailedProjects}
+            className="mt-4"
+          />
+        )}
+
+        {triageOn && (tabCounts ? tabCounts.all > 0 : countsFailed) && (
           <div className="mt-5 flex flex-wrap items-center gap-1">
             {TRIAGE_TABS.map((t) => (
               <button
                 key={t.key}
                 type="button"
-                onClick={() => setPicked({ scope, tab: t.key })}
+                onClick={() => setTab(t.key)}
                 aria-pressed={activeTab === t.key}
                 className={cn(
                   "border-b-2 px-3 py-2 text-sm",
@@ -770,30 +1688,118 @@ export function Reports() {
                     : "border-transparent text-muted hover:text-emphasis",
                 )}
               >
-                {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
+                {tabCounts ? (
+                  <>
+                    {t.label} <span className="text-xs">{tabCounts[t.key]}</span>
+                  </>
+                ) : (
+                  t.label
+                )}
               </button>
             ))}
-            <label className="ml-auto flex items-center gap-1.5 pb-1 text-xs text-muted">
-              Sort
-              <Select
-                aria-label="Sort"
-                value={sort}
-                onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
-                align="end"
-                className="gap-1 rounded-md px-1 py-0.5 text-emphasis outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
-                options={[
-                  { value: "newest", label: "Newest" },
-                  { value: "priority", label: "Priority" },
-                ]}
-              />
-            </label>
+            <div className="ml-auto flex flex-wrap items-center gap-2 pb-1">
+              {collaborationOn && project && members.length > 0 && (
+                <Select
+                  aria-label="Filter by assignee"
+                  value={assigneeFilter}
+                  onValueChange={setAssigneeFilter}
+                  align="end"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "all", label: "All assignees" },
+                    { value: "unassigned", label: "Unassigned" },
+                    ...members.map((m) => ({ value: m.userId, label: m.name ?? m.email })),
+                  ]}
+                />
+              )}
+              {collaborationOn && project && projectTags.length > 0 && (
+                <Select
+                  aria-label="Filter by tag"
+                  value={tagFilter}
+                  onValueChange={setTagFilter}
+                  align="end"
+                  className="gap-1 rounded-md px-2 py-1 text-xs text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "all", label: "All tags" },
+                    ...projectTags.map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                />
+              )}
+              {collaborationOn && (
+                <button
+                  type="button"
+                  aria-pressed={unresolvedOnly}
+                  onClick={toggleUnresolvedOnly}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs",
+                    unresolvedOnly
+                      ? "bg-interactive-hover text-emphasis"
+                      : "text-muted hover:text-emphasis",
+                  )}
+                >
+                  <MessageSquare className="size-3" aria-hidden />
+                  Unresolved
+                </button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  className={cn(
+                    "flex items-center gap-1 rounded-md px-2.5 py-1 text-xs focus-ring",
+                    activePriorities.size > 0
+                      ? "bg-interactive-hover text-emphasis"
+                      : "text-muted hover:bg-interactive-hover hover:text-emphasis data-[state=open]:bg-interactive-hover data-[state=open]:text-emphasis",
+                  )}
+                >
+                  <span>{priorityFilterLabel(activePriorities)}</span>
+                  <ChevronDown className="size-3 text-muted" aria-hidden />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-48">
+                  {PRIORITIES.map((p) => (
+                    <DropdownMenuCheckboxItem
+                      key={p.value}
+                      checked={activePriorities.has(p.value)}
+                      onCheckedChange={(checked) => togglePriority(p.value, checked === true)}
+                      onSelect={(e) => e.preventDefault()}
+                    >
+                      <PriorityIcon priority={p.value} />
+                      <span>{p.label}</span>
+                      <span className="ml-auto pl-3 text-xs tabular-nums text-muted">
+                        {priorityCounts[p.value]}
+                      </span>
+                    </DropdownMenuCheckboxItem>
+                  ))}
+                  {activePriorities.size > 0 && (
+                    <DropdownMenuItem
+                      onSelect={() => clearPriorities()}
+                      className="mt-1 text-xs text-muted"
+                    >
+                      Clear priorities
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <label className="flex items-center gap-1.5 text-xs text-muted">
+                Sort
+                <Select
+                  aria-label="Sort"
+                  value={sort}
+                  onValueChange={(v) => setSort(v === "priority" ? "priority" : "newest")}
+                  align="end"
+                  className="gap-1 rounded-md px-1 py-0.5 text-emphasis focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+                  options={[
+                    { value: "newest", label: "Newest" },
+                    { value: "priority", label: "Priority" },
+                  ]}
+                />
+              </label>
+            </div>
           </div>
         )}
 
         {/* Room under the last row for the floating bar, kept while triage is on:
             taking it away as the bar leaves would shorten the page and, scrolled
             to the bottom, move every row under the pointer. */}
-        <div ref={lists} className={cn("mt-6", triageOn ? "pb-24" : "pb-6")}>
+        <div ref={lists} className={cn("mt-6", triageOn ? "pb-[calc(9rem+env(safe-area-inset-bottom))] sm:pb-24" : "pb-6")}>
           {!visible && <Loading className="block pt-10 text-center" />}
           {visible && visible.length > 0 && !grouped && (
             <ReportList issues={visible} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
@@ -806,30 +1812,56 @@ export function Reports() {
               <ReportList issues={earlier} issueIndex={issueIndex} projectNames={projectNames} selected={selected} onToggle={triageOn ? toggle : undefined} locked={bulk.busy} queue={queue} onOpen={noteOpened} />
             </>
           )}
-          {visible && current?.reading && (
-            <p className="pt-4 text-center text-xs text-muted" role="status">
-              Loading older reports…
-            </p>
-          )}
-          {visible && visible.length === 0 && !current?.reading && (
+          {visible && visible.length === 0 && !hasMore && failedProjects.length === 0 && (
             <p className="pb-4 pt-10 text-center text-sm text-muted">
               {!project && scoped && scoped.length === 0 && hiddenProjects.size > 0
                 ? "No projects ticked - pick some in the Projects filter."
                 : query.trim()
                   ? `No reports match "${query.trim()}".`
-                  : activeTab === "inbox" && filter === "all"
+                  : activeTab === "inbox" && filter === "all" && activePriorities.size === 0
                     ? "Inbox zero. New reports land here until someone triages them."
-                    : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
+                    : `No ${filter === "all" ? "" : `${active.label.toLowerCase()} `}reports${activePriorities.size > 0 ? " with that priority" : ""} in ${tabDef.label} ${project ? "in this project" : "across your projects"}.`}
             </p>
+          )}
+          {visible && hasMore && (
+            <div className="flex flex-col items-center gap-2 pt-4">
+              {fresh?.moreError ? (
+                <LoadError
+                  variant="inline"
+                  compact
+                  message={fresh.moreError}
+                  onRetry={() => void loadMore()}
+                  className="w-full max-w-md"
+                />
+              ) : fresh?.loadingMore || needsEvery || ranOut ? (
+                <p className="text-xs text-muted" role="status">
+                  Loading older reports…
+                </p>
+              ) : (
+                <>
+                  <p className="text-xs text-muted" role="status">
+                    Showing {visible.length}
+                    {totalCount !== null ? ` of ${totalCount}` : ""} reports
+                  </p>
+                  <Button type="button" variant="secondary" size="sm" onClick={() => void loadMore()}>
+                    Load more
+                  </Button>
+                </>
+              )}
+            </div>
           )}
         </div>
       </div>
       {triageOn && (
         <BulkBar
           count={ticked.length}
+          total={visible?.length ?? 0}
           busy={bulk.busy}
           error={bulk.error}
+          members={project ? members : undefined}
+          tags={project && collaborationOn ? projectTags : undefined}
           onApply={(patch) => void applyBulk(patch)}
+          onSelectAll={selectAll}
           onClear={() => setSelected(new Set())}
           returnFocus={firstTick}
         />

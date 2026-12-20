@@ -23,6 +23,7 @@ import {
 } from "./DestinationControls";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
 type WebhookDestinationRecord = Extract<ProjectDestination, { provider: "webhook" }>;
@@ -41,7 +42,7 @@ export function WebhookDestination({
   projectName: string;
   teamId: string;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   // The endpoint just added, so its secret shows without another click.
   const [added, setAdded] = useState<{ connectionId: string; endpoint: WebhookEndpoint } | null>(null);
 
@@ -58,7 +59,7 @@ export function WebhookDestination({
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !data ? (
         <Loading />
       ) : !available ? (
@@ -120,7 +121,7 @@ function AddWebhook({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function add(e: React.FormEvent) {
+  async function add(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);

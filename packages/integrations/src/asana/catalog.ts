@@ -1,7 +1,7 @@
 import type { AsanaRef } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { AsanaApiError, asanaData, asanaList, asanaRequest, dataOf, seg, str } from "./client.ts";
 
 export interface AsanaCatalogOptions {

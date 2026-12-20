@@ -1,4 +1,5 @@
 import type { FetchLike } from "../destination.ts";
+import { DEFAULT_TIMEOUT_MS } from "../http.ts";
 import { JIRA_API_URL, JIRA_AUTH_URL, JiraApiError, bodyOf, isRecord, records, str } from "./client.ts";
 
 /**
@@ -64,7 +65,7 @@ export function jiraApp(options: JiraAppOptions): JiraApp {
       method: "POST",
       headers: { accept: "application/json", "content-type": "application/json" },
       body: JSON.stringify({ client_id: options.clientId, client_secret: options.clientSecret, ...body }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
     });
     const json = await bodyOf(res);
     if (res.status !== 200) {
@@ -106,7 +107,7 @@ export function jiraApp(options: JiraAppOptions): JiraApp {
     async accessibleResources(accessToken) {
       const res = await doFetch(`${options.apiUrl ?? JIRA_API_URL}/oauth/token/accessible-resources`, {
         headers: { accept: "application/json", authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
       });
       const json = await bodyOf(res);
       if (res.status !== 200) throw new JiraApiError(res.status, json);

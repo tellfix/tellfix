@@ -1,5 +1,6 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // Asana's REST API (https://developers.asana.com/reference). Tellfix signs in
 // with OAuth 2.0 (oauth.ts): the access token goes as `Authorization: Bearer
@@ -10,9 +11,6 @@ import { isRecord } from "../github/client.ts";
 export const ASANA_API_URL = "https://app.asana.com/api/1.0";
 /** Where people open tasks. */
 export const ASANA_APP_URL = "https://app.asana.com";
-const TIMEOUT_MS = 15_000;
-/** A 50 MB screen recording on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 
 export interface AsanaRequest {
   method: "GET" | "POST" | "PUT" | "DELETE";
@@ -45,29 +43,18 @@ export class AsanaApiError extends Error {
 
 /** Resolves on any status; throws only when fetch itself fails. */
 export async function asanaRequest(req: AsanaRequest): Promise<AsanaResponse> {
-  const doFetch = req.fetch ?? fetch;
   const form = req.body instanceof FormData;
-  const res = await doFetch(`${req.apiUrl ?? ASANA_API_URL}${req.path}`, {
+  return jsonRequest({
     method: req.method,
+    url: `${req.apiUrl ?? ASANA_API_URL}${req.path}`,
     headers: {
       accept: "application/json",
       authorization: `Bearer ${req.token}`,
-      // A form sets its own, with the boundary.
-      ...(req.body !== undefined && !form ? { "content-type": "application/json" } : {}),
     },
-    body: req.body === undefined ? undefined : form ? (req.body as FormData) : JSON.stringify({ data: req.body }),
-    signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
+    body: req.body === undefined || form ? req.body : { data: req.body },
+    timeoutMs: req.timeoutMs,
+    fetch: req.fetch,
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
-  return { status: res.status, body };
 }
 
 /** `data` of a 2xx answer; throws `AsanaApiError` on anything else. */
@@ -118,15 +105,4 @@ export function asanaErrorMessage(status: number, body: unknown): string {
   return `Asana answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
-/** A path segment from a gid someone else supplied. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, seg, str };

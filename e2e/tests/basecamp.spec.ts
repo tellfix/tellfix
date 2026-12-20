@@ -13,8 +13,9 @@ import { seed } from "./seed.ts";
 // the way a host app sends it lands as a to-do in the Bugs list, its
 // screenshot attached in the description; completing the to-do in Basecamp
 // resolves the report, and reopening the report in Tellfix uncompletes the
-// to-do. Revoking the app marks the connection, and connecting again brings
-// it back.
+// to-do. Revoking the app marks the connection; Basecamp turning the
+// project's webhook off (as it does after ten failed deliveries) leaves sync
+// one-way; connecting again brings both back.
 
 const TODO_URL = new RegExp(`^${FAKE_BASECAMP_URL}/5550001/buckets/\\d+/todos/\\d+$`);
 
@@ -30,12 +31,13 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
   });
 
   await test.step("decline on Launchpad's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await mary.say("starts connecting Basecamp, then declines on its screen");
     await card.getByRole("button", { name: "Connect Basecamp" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix would like to access your 37signals account" })).toBeVisible();
     await page.getByRole("link", { name: "No thanks" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Basecamp wasn't connected")).toBeVisible();
   });
 
@@ -65,7 +67,8 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await page.goto(`${FAKE_BASECAMP_URL}/apps`);
     await mary.say("Basecamp has the webhook Tellfix added to the project");
     await expect(page.getByText("Webhooks: 1")).toBeVisible();
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -111,6 +114,10 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
       await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      // The fake tells the webhook 200 ms after the change, so a load can
+      // read the report before it moves and its history after: wait for
+      // the report itself to be Resolved, not only its history.
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
@@ -118,6 +125,7 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await mary.say("reopens the report in Tellfix");
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.locator("ol", { hasText: "Reported" })).toContainText("changed status from Resolved to");
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
 
     await mary.say("the to-do is not completed again");
     await expect(async () => {
@@ -131,11 +139,15 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await mary.say("revokes Tellfix's access to Basecamp");
     await page.getByRole("button", { name: "Revoke access" }).click();
     await expect(page.getByText("Not connected.")).toBeVisible();
+    await mary.say("Basecamp turns the project's webhook off too, as after ten failed deliveries");
+    await page.getByRole("button", { name: "Turn webhooks off" }).click();
+    await expect(page.getByText("Webhooks: 0")).toBeVisible();
 
     await mary.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 
@@ -146,6 +158,12 @@ test("a report becomes a Basecamp to-do, and its status syncs both ways", async 
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
     await expect(card.getByRole("combobox", { name: "Project" })).toHaveText("Website");
     await expect(card.getByRole("combobox", { name: "Bugs go to" })).toHaveText("Bugs");
+
+    await mary.say("Basecamp has the project's webhook again");
+    await expect(async () => {
+      await page.goto(`${FAKE_BASECAMP_URL}/apps`);
+      await expect(page.getByText("Webhooks: 1")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
   });
 
   await mary.context.close();

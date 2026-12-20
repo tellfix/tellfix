@@ -40,6 +40,7 @@ export function DraftMarkup({ draft, onDone, onCancel, capture = true, hint }: D
       screenshotUrl={state.screenshotUrl ?? undefined}
       capturePending={state.screenshotPending}
       captureFailed={state.screenshotFailed}
+      onRetryCapture={() => draft.captureScreenshot()}
       hint={hint}
       onDone={(marks) => {
         draft.markUp(marks);

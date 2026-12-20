@@ -71,7 +71,7 @@ export interface FakePage {
  * `deadGrant`: the token endpoint refuses refreshes with invalid_grant.
  * `uploadTooBig`: the workspace refuses the file, as a free plan's 5 MiB limit does.
  */
-export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; uploadTooBig?: boolean } = {}) {
+export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; uploadTooBig?: boolean; noRefreshToken?: boolean } = {}) {
   const calls: NotionCall[] = [];
   const pages = new Map<string, FakePage>();
   const uploads = new Map<string, { filename: string; status: string }>();
@@ -110,7 +110,8 @@ export function fakeNotion(opts: { rejectAll?: boolean; deadGrant?: boolean; upl
       status: 200,
       body: {
         access_token: state.access,
-        refresh_token: refresh,
+        // A grant from before Notion handed out refresh tokens.
+        refresh_token: opts.noRefreshToken ? null : refresh,
         token_type: "bearer",
         bot_id: "b0b0b0b0-0000-4000-8000-000000000001",
         workspace_id: NO_WORKSPACE.id,

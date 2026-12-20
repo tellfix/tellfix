@@ -1,5 +1,6 @@
-import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { errorMessage, type FetchLike } from "../destination.ts";
+import { jsonRequestWithHeaders, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records, str } from "../json.ts";
 
 // Wrike's API v4 (https://developers.wrike.com). Tellfix signs in with OAuth
 // 2.0 (oauth.ts); the token response names the `host` of the account's data
@@ -15,9 +16,6 @@ import { isRecord } from "../github/client.ts";
 
 /** The data centre a token names when it doesn't say (Wrike's US one). */
 export const WRIKE_DEFAULT_HOST = "www.wrike.com";
-const TIMEOUT_MS = 15_000;
-/** A screenshot on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 /** A 429 asking for a wait up to this long is waited out; longer is a failure. */
 const RETRY_AFTER_MAX_S = 10;
 /** The wait after a 429 that names none. */
@@ -25,9 +23,12 @@ const RETRY_DEFAULT_S = 2;
 /** How many times one request waits out a 429. */
 const RETRIES = 2;
 
-/** Whether `host` is one of Wrike's own: the only hosts a token goes to. */
+/** Whether `host` is one of Wrike's data centres: `www.wrike.com` (US) or
+ *  `app-<region>.wrike.com` (app-eu, app-us2, …), with no port or path. The
+ *  only hosts a token, a refresh token or our client secret go to; any other
+ *  name under wrike.com is refused too. */
 export function isWrikeHost(host: string): boolean {
-  return /^([a-z0-9-]+\.)*wrike\.com$/.test(host);
+  return /^(www|app-[a-z0-9]{1,20})\.wrike\.com$/.test(host);
 }
 
 /**
@@ -41,7 +42,7 @@ export function wrikeApiBase(host: string, baseUrl?: string): string {
     if (host !== own.host) throw new Error(`Refusing a Wrike host that isn't ${own.host}`);
     return `${own.protocol}//${host}/api/v4`;
   }
-  if (!isWrikeHost(host)) throw new Error("Refusing a Wrike host outside wrike.com");
+  if (!isWrikeHost(host)) throw new Error("Refusing a Wrike host that isn't one of its data centres");
   return `https://${host}/api/v4`;
 }
 
@@ -82,50 +83,54 @@ export class WrikeApiError extends Error {
   }
 }
 
-/** Resolves on any status; throws only when fetch itself fails. A 429 is
- *  waited out and sent again, twice at most. */
+/** Resolves on any status. A 429 is waited out and sent again, twice at
+ *  most. Throws `WrikeApiError` (502) when Wrike can't be reached or doesn't
+ *  answer in time (15 s; an upload's own `timeoutMs`). */
 export async function wrikeRequest(req: WrikeRequest): Promise<WrikeResponse> {
-  const doFetch = req.fetch ?? fetch;
   const sleep = req.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const url = `${req.apiBase}${req.path}`;
   if (!req.path.startsWith("/")) throw new Error("A Wrike path starts with /");
+  const url = `${req.apiBase}${req.path}`;
   const headers: Record<string, string> = { accept: "application/json", authorization: `bearer ${req.token}` };
-  let body: string | Uint8Array<ArrayBuffer> | undefined;
+  let body: URLSearchParams | Uint8Array | undefined;
+  let contentType: string | undefined;
   if (req.file) {
     // The file as the body, its name in X-File-Name, as Wrike's uploads take it.
-    headers["content-type"] = "application/octet-stream";
     headers["x-file-name"] = encodeURIComponent(req.file.name);
     headers["x-requested-with"] = "XMLHttpRequest";
-    body = req.file.bytes as Uint8Array<ArrayBuffer>;
+    body = req.file.bytes;
+    contentType = "application/octet-stream";
   } else if (req.form) {
-    headers["content-type"] = "application/x-www-form-urlencoded";
     body = formOf(req.form);
   }
   for (let attempt = 0; ; attempt++) {
-    const res = await doFetch(url, { method: req.method, headers, body, signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS) });
-    const text = await res.text();
-    let parsed: unknown = null;
-    if (text) {
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = text;
-      }
+    let res;
+    try {
+      res = await jsonRequestWithHeaders({
+        method: req.method,
+        url,
+        headers,
+        ...(body !== undefined && { body }),
+        ...(contentType && { contentType }),
+        ...(req.timeoutMs !== undefined && { timeoutMs: req.timeoutMs }),
+        ...(req.fetch && { fetch: req.fetch }),
+      });
+    } catch (err) {
+      throw new WrikeApiError(502, `Wrike could not be reached: ${errorMessage(err)}`);
     }
     const wait = res.status === 429 ? retryAfter(res.headers.get("retry-after")) : null;
-    if (wait === null || attempt >= RETRIES) return { status: res.status, body: parsed };
+    if (wait === null || attempt >= RETRIES) return { status: res.status, body: res.body };
     await sleep(wait * 1000);
   }
 }
 
 /** A form body: strings as they are, anything else as JSON (Wrike's arrays). */
-export function formOf(fields: Record<string, unknown>): string {
+export function formOf(fields: Record<string, unknown>): URLSearchParams {
   const form = new URLSearchParams();
   for (const [k, v] of Object.entries(fields)) {
     if (v === undefined) continue;
     form.set(k, typeof v === "string" ? v : JSON.stringify(v));
   }
-  return form.toString();
+  return form;
 }
 
 /** Seconds to wait after a 429, when short enough to wait. */
@@ -145,12 +150,16 @@ export async function wrikeData(req: WrikeRequest): Promise<Record<string, unkno
 
 /** The `data` array of an answer. */
 export function dataOf(body: unknown): Record<string, unknown>[] {
-  return isRecord(body) && Array.isArray(body.data) ? body.data.filter(isRecord) : [];
+  return isRecord(body) ? records(body.data) : [];
 }
 
 /** Wrike's own message when it gives one. */
 export function wrikeErrorMessage(status: number, body: unknown): string {
-  const own = isRecord(body) ? (str(body.errorDescription) ?? str(body.error)) : undefined;
+  const own = isRecord(body)
+    ? (str(body.errorDescription) ?? str(body.error))
+    : typeof body === "string" && !body.trimStart().startsWith("<")
+      ? body.trim()
+      : undefined;
   if (status === 401) return own && own.length <= 300 ? `Wrike rejected the token (${own})` : "Wrike rejected the token";
   if (status === 429) return "Wrike is rate limiting requests; try again in a minute";
   if (own && own.length <= 300) return own;
@@ -159,16 +168,9 @@ export function wrikeErrorMessage(status: number, body: unknown): string {
   return `Wrike answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
 /** A Wrike id (letters and digits, such as IEAAAAAQKQAB5FKW). */
 export function idOf(v: unknown): string | undefined {
   return typeof v === "string" && /^[A-Za-z0-9]{1,64}$/.test(v) ? v : undefined;
 }
 
-/** A path segment from an id someone else supplied. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
-}
+export { UPLOAD_TIMEOUT_MS, seg, str };

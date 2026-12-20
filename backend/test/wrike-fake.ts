@@ -109,6 +109,12 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
   const hooks = new Map<string, FakeHook>();
   const attachments: { task: string; name?: string; url?: string; bytes?: number }[] = [];
   const handshakes: { hookUrl: string; ok: boolean }[] = [];
+  /** Webhooks whose DELETE fails (a 500), to test that the rest still go. */
+  const failDeletes = new Set<string>();
+  /** Folders Wrike won't add a webhook to. */
+  const failHookFolders = new Set<string>();
+  /** Who the token speaks for: change it to sign in as someone else. */
+  const who = { user: { ...WR_USER }, account: { ...WR_ACCOUNT } };
   const state = { access: WR_TOKEN, refreshes: new Set([WR_REFRESH]), issued: 1 };
   let nextTask = 1;
   let nextHook = 1;
@@ -172,9 +178,9 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     const p = url.pathname.slice("/api/v4".length);
     const form = (body && !("bytes" in body) ? body : {}) as Record<string, string>;
     if (method === "GET" && p === "/contacts" && url.searchParams.get("me") === "true") {
-      return data("contacts", [{ ...WR_USER, type: "Person", profiles: [{ accountId: WR_ACCOUNT.id, email: "ada@fabrikam.example", role: "User", external: false, admin: true, owner: false }], me: true }]);
+      return data("contacts", [{ ...who.user, type: "Person", profiles: [{ accountId: who.account.id, email: "ada@fabrikam.example", role: "User", external: false, admin: true, owner: false }], me: true }]);
     }
-    if (method === "GET" && p === "/account") return data("accounts", [WR_ACCOUNT]);
+    if (method === "GET" && p === "/account") return data("accounts", [who.account]);
     if (method === "GET" && p === "/spaces") {
       return data("spaces", [
         { id: WR_SPACE, title: "Engineering", accessType: "Public", archived: false },
@@ -248,7 +254,7 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     }
     const folderHooks = /^\/folders\/([A-Z0-9]+)\/webhooks$/.exec(p);
     if (method === "POST" && folderHooks) {
-      if (opts.failWebhooks) return err(400, "invalid_parameter", "Parameter 'hookUrl' value is invalid");
+      if (opts.failWebhooks || failHookFolders.has(folderHooks[1]!)) return err(400, "invalid_parameter", "Parameter 'hookUrl' value is invalid");
       if (!form.hookUrl || !form.secret) return err(400, "parameter_required", "hookUrl is required");
       // The handshake: a challenge, signed, and its HMAC back.
       const challenge = randomBytes(16).toString("hex");
@@ -270,6 +276,7 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
       const found = hooks.get(hook[1]!);
       if (!found) return err(404, "resource_not_found", "Webhook not found");
       if (method === "DELETE") {
+        if (failDeletes.has(found.id)) return err(500, "internal_error", "Something went wrong");
         hooks.delete(found.id);
         return data("webhooks", []);
       }
@@ -286,6 +293,9 @@ export function fakeWrike(opts: { host?: string; rejectAll?: boolean; deadGrant?
     hooks,
     attachments,
     handshakes,
+    failDeletes,
+    failHookFolders,
+    who,
     state,
     /** Each task-status change asked for, with its form. */
     statusChanges: () => calls.filter((c) => c.method === "PUT" && /\/api\/v4\/tasks\/[A-Z0-9]+$/.test(c.path)).map((c) => c.body as Record<string, string>),

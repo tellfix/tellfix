@@ -3,8 +3,8 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
-import { isDone, pullStatus, type StatusSync, type SyncTarget } from "./status-sync.ts";
-import { markRejected, teamworkGrant } from "./teamwork.ts";
+import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
+import { isTeamworkId, markRejected, teamworkGrant } from "./teamwork.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -12,24 +12,25 @@ import type { IssueStatusMove } from "./webhook-events.ts";
 // Teamwork task is done when it is completed. Resolving or closing a report
 // completes its task; reopening it reopens the task (`uncomplete`), neither
 // firing webhooks. A task completed in Teamwork resolves its report; one
-// reopened reopens it. A report links its task's page on the connection's
-// site, which is how the task is found again.
+// reopened reopens it. The task is found again by its id, which deliver()
+// keeps; only a delivery without one falls back to the task page it links,
+// on the connection's site.
 
 /** The task, as the connection's token, or null (logged) when it can't be
- *  had: a link that isn't a task on the connection's site, a token that
- *  won't open, or one already refused. */
+ *  had: no task id, a token that won't open, or one already refused. */
 async function opened(
   deps: Deps,
   target: SyncTarget,
-  externalUrl: string | null,
+  { externalId, externalUrl }: SentItem,
 ): Promise<{ ref: TeamworkTaskRef; taskId: string; integrations: NonNullable<Deps["store"]["integrations"]> } | null> {
   const settings = deps.integrations.teamwork;
   const { destination, connection } = target;
   const integrations = deps.store.integrations;
-  if (!settings || !integrations || !externalUrl || destination.provider !== "teamwork" || connection.status === "needs_reauth") return null;
+  if (!settings || !integrations || destination.provider !== "teamwork" || connection.status === "needs_reauth") return null;
   try {
     const grant = await teamworkGrant(settings, connection);
-    const taskId = teamworkTaskIdOf(externalUrl, grant.apiBase);
+    // By the task's id, whatever address its page was linked with.
+    const taskId = externalId && isTeamworkId(externalId) ? externalId : externalUrl ? teamworkTaskIdOf(externalUrl, grant.apiBase) : undefined;
     if (!taskId) return null;
     return { ref: { token: grant.token, apiBase: grant.apiBase }, taskId, integrations };
   } catch (err) {
@@ -52,7 +53,7 @@ export const teamworkSync: StatusSync = {
   async setter(deps, target, item) {
     let found;
     try {
-      found = await opened(deps, target, item.externalUrl);
+      found = await opened(deps, target, item);
     } catch (err) {
       console.error(`[integrations] could not get a Teamwork token to sync ${item.externalUrl}:`, err instanceof Error ? err.message : err);
       return null;
@@ -71,7 +72,7 @@ export const teamworkSync: StatusSync = {
     };
   },
   async read(deps, target, item) {
-    const found = await opened(deps, target, item.externalUrl);
+    const found = await opened(deps, target, item);
     if (!found) return null;
     const now = await getTeamworkTask(found.ref, found.taskId);
     if (now.ok) return { done: now.task.done };
@@ -88,12 +89,19 @@ export const teamworkSync: StatusSync = {
 };
 
 /** A task Tellfix filed was completed or reopened, as a webhook of
- *  `connectionId` says: move its report to the side the task is on now
- *  (`pullStatus`). Returns the report it moved, or null. Throws when the
- *  store or Teamwork fails, so the route answers 500. */
-export function pullStatusFromTeamwork(deps: Deps, event: { connectionId: string; taskUrl: string }): Promise<IssueStatusMove | null> {
+ *  `connectionId` on `destinationId` says: move its report to the side the
+ *  task is on now, read back from Teamwork (`pullStatus`). Returns the
+ *  report it moved, or null. Throws when the store or Teamwork fails, so
+ *  the route answers 500. */
+export function pullStatusFromTeamwork(
+  deps: Deps,
+  event: { connectionId: string; destinationId: string; taskId: string },
+): Promise<IssueStatusMove | null> {
+  // By the task's id, which deliver() keeps, not its page's address: a task
+  // filed under another site address still counts.
   return pullStatus(deps, teamworkSync, {
-    externalUrls: [event.taskUrl],
+    externalId: event.taskId,
+    destinationId: event.destinationId,
     from: (conn) => conn.id === event.connectionId,
   });
 }

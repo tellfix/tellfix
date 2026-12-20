@@ -1,7 +1,7 @@
 import type { TeamworkRef } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { TeamworkApiError, hasMore, idOf, seg, str, teamworkJson, teamworkRequest, via } from "./client.ts";
 
 export interface TeamworkCatalogOptions {

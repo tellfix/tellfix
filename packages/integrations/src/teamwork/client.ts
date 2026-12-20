@@ -1,22 +1,20 @@
-import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { errorMessage, type FetchLike } from "../destination.ts";
+import { jsonRequestWithHeaders, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, str } from "../json.ts";
 
 // Teamwork.com's Projects API (https://apidocs.teamwork.com). Tellfix signs
 // in with Teamwork's App Login Flow (oauth.ts); the token response names the
 // installation (the customer's site) and its `apiEndPoint`, such as
-// https://acme.teamwork.com/, https://acme.eu.teamwork.com/ or a custom
-// domain. Every call goes there, so the API base is kept with each
-// connection's token, and checked before any token is sent to it. The token
-// goes as `Authorization: Bearer <token>`. Bodies are JSON; v3 errors are
+// https://acme.teamwork.com/ or https://acme.eu.teamwork.com/. Every call
+// goes there, so the site is kept with each connection's token, and checked
+// to be one of Teamwork's before any token is sent to it. The token goes as
+// `Authorization: Bearer <token>`. Bodies are JSON; v3 errors are
 // `{ errors: [{ title, detail }] }`, v1's `{ MESSAGE }` or `{ message }`.
 // Teamwork allows 150 (or, on Scale, 300) requests a minute for a whole site
 // and answers 429 past that, for up to a minute; a short wait is taken
 // (Retry-After, else X-Rate-Limit-Reset when it is near, else 2 seconds)
 // and the request sent again, twice at most.
 
-const TIMEOUT_MS = 15_000;
-/** A screenshot on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
 /** A 429 asking for a wait up to this long is waited out; longer is a failure. */
 const RETRY_MAX_S = 10;
 /** The wait after a 429 that names none. */
@@ -24,12 +22,27 @@ const RETRY_DEFAULT_S = 2;
 /** How many times one request waits out a 429. */
 const RETRIES = 2;
 
+/** One DNS label: letters, digits and inner hyphens. */
+const LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
+/** A site on Teamwork's own domains: `<site>.teamwork.com` (US) or
+ *  `<site>.eu.teamwork.com` (EU). */
+const TEAMWORK_SITE = new RegExp(`^${LABEL}\\.(?:eu\\.)?teamwork\\.com$`);
+
+/** Whether `host` is a Teamwork site: `<site>.teamwork.com` or
+ *  `<site>.eu.teamwork.com`, with no port. The only hosts a token goes to;
+ *  any other name, even one that starts with a Teamwork site's
+ *  (`acme.teamwork.com.example`), is refused. */
+export function isTeamworkSiteHost(host: string): boolean {
+  return TEAMWORK_SITE.test(host);
+}
+
 /**
  * The origin of an installation's `apiEndPoint`, which every API path is
- * put after: HTTPS, a host name (not an address, not localhost), no
+ * put after: HTTPS, a Teamwork site (`isTeamworkSiteHost`), no port, no
  * credentials, nothing after the `/`. With `baseUrl` (a local fake), only
  * that server's own origin is taken. Throws for anything else, so a token is
- * never sent where Teamwork's sign-in didn't say.
+ * never sent where Teamwork's sign-in didn't say, or anywhere outside
+ * Teamwork.
  */
 export function teamworkApiBase(apiEndPoint: string, baseUrl?: string): string {
   let url: URL;
@@ -46,17 +59,10 @@ export function teamworkApiBase(apiEndPoint: string, baseUrl?: string): string {
     if (url.origin !== own.origin) throw new Error(`Refusing a Teamwork site that isn't ${own.origin}`);
     return own.origin;
   }
-  if (url.protocol !== "https:") throw new Error("Refusing a Teamwork site that isn't HTTPS");
-  if (!isPublicHostName(url.hostname)) throw new Error("Refusing a Teamwork site that isn't a public host name");
+  if (url.protocol !== "https:" || url.port !== "" || !isTeamworkSiteHost(url.hostname)) {
+    throw new Error("Refusing a Teamwork site that isn't on teamwork.com");
+  }
   return url.origin;
-}
-
-/** A name in DNS with a dot in it, not an IP address and not a local name. */
-function isPublicHostName(host: string): boolean {
-  const h = host.toLowerCase();
-  if (h.startsWith("[") || /^[0-9.]+$/.test(h) || !h.includes(".")) return false;
-  if (!/^[a-z0-9.-]+$/.test(h)) return false;
-  return !/(^|\.)(localhost|local|internal|localdomain|home\.arpa)$/.test(h);
 }
 
 export interface TeamworkRequest {
@@ -92,34 +98,32 @@ export class TeamworkApiError extends Error {
   }
 }
 
-/** Resolves on any status; throws only when fetch itself fails. A 429 is
- *  waited out and sent again, twice at most, when the wait is short. */
+/** Resolves on any status. A 429 is waited out and sent again, twice at
+ *  most, when the wait is short. Throws `TeamworkApiError` (502) when
+ *  Teamwork can't be reached or doesn't answer in time (15 s; an upload's
+ *  own `timeoutMs`). */
 export async function teamworkRequest(req: TeamworkRequest): Promise<TeamworkResponse> {
   if (!req.path.startsWith("/")) throw new Error("A Teamwork path starts with /");
-  const doFetch = req.fetch ?? fetch;
   const sleep = req.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const url = `${req.apiBase}${req.path}`;
   const headers: Record<string, string> = { accept: "application/json", authorization: `Bearer ${req.token}` };
-  let body: string | undefined;
-  if (req.json !== undefined) {
-    headers["content-type"] = "application/json";
-    body = JSON.stringify(req.json);
-  }
   for (let attempt = 0; ; attempt++) {
-    const res = await doFetch(url, { method: req.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS) });
-    const parsed = parse(await res.text());
+    let res;
+    try {
+      res = await jsonRequestWithHeaders({
+        method: req.method,
+        url,
+        headers,
+        ...(req.json !== undefined && { body: req.json }),
+        ...(req.timeoutMs !== undefined && { timeoutMs: req.timeoutMs }),
+        ...(req.fetch && { fetch: req.fetch }),
+      });
+    } catch (err) {
+      throw new TeamworkApiError(502, `Teamwork could not be reached: ${errorMessage(err)}`);
+    }
     const wait = res.status === 429 ? retryWait(res.headers, (req.now ?? Date.now)()) : null;
-    if (wait === null || attempt >= RETRIES) return { status: res.status, body: parsed };
+    if (wait === null || attempt >= RETRIES) return { status: res.status, body: res.body };
     await sleep(wait * 1000);
-  }
-}
-
-function parse(text: string): unknown {
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
   }
 }
 
@@ -162,6 +166,7 @@ export function teamworkErrorMessage(status: number, body: unknown): string {
 }
 
 function ownMessage(body: unknown): string | undefined {
+  if (typeof body === "string") return body.trimStart().startsWith("<") ? undefined : body.trim() || undefined;
   if (!isRecord(body)) return undefined;
   if (Array.isArray(body.errors)) {
     const first: unknown = body.errors[0];
@@ -171,21 +176,12 @@ function ownMessage(body: unknown): string | undefined {
   return str(body.MESSAGE) || str(body.message) || str(body.error);
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
 /** A Teamwork id: a positive whole number, as JSON gives it (a number, or
  *  a string in v1), kept as a string. */
 export function idOf(v: unknown): string | undefined {
   if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return String(v);
   if (typeof v === "string" && /^[1-9][0-9]{0,15}$/.test(v)) return v;
   return undefined;
-}
-
-/** A path segment from an id someone else supplied. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
 }
 
 /** Whether a v3 list answer says there are more pages. */
@@ -203,3 +199,5 @@ export function via(ref: { token: string; apiBase: string; fetch?: FetchLike; sl
     ...(ref.sleep && { sleep: ref.sleep }),
   };
 }
+
+export { UPLOAD_TIMEOUT_MS, seg, str };

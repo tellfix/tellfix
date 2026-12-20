@@ -87,13 +87,14 @@ export function fromEnv(): AppDeps {
       },
       ...(env.EMAIL_REPLY_TO && { replyTo: env.EMAIL_REPLY_TO }),
       ingestRateLimit: ingestRateLimitFromEnv(),
+      proxyTrust: env.TRUSTED_PROXY,
     },
   };
 }
 
 /** INGEST_RATE_LIMIT_*, as `options.ingestRateLimit` takes them: a max of 0
  *  turns that limit off. */
-export function ingestRateLimitFromEnv(): IngestRateLimit {
+function ingestRateLimitFromEnv(): IngestRateLimit {
   const windowMs = env.INGEST_RATE_LIMIT_WINDOW_SECONDS * 1000;
   const rule = (max: number) => (max > 0 ? { max, windowMs } : null);
   return {
@@ -223,6 +224,28 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.ASANA_URL && { url: env.ASANA_URL }),
         },
       }),
+    // A token and webhook secrets are stored, so Zendesk needs the key as well as its client.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.ZENDESK_CLIENT_ID &&
+      env.ZENDESK_CLIENT_SECRET && {
+        zendesk: {
+          clientId: env.ZENDESK_CLIENT_ID,
+          clientSecret: env.ZENDESK_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.ZENDESK_URL && { url: env.ZENDESK_URL }),
+        },
+      }),
+    // A token is stored, so Intercom needs the key as well as its app.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.INTERCOM_CLIENT_ID &&
+      env.INTERCOM_CLIENT_SECRET && {
+        intercom: {
+          clientId: env.INTERCOM_CLIENT_ID,
+          clientSecret: env.INTERCOM_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.INTERCOM_URL && { url: env.INTERCOM_URL }),
+        },
+      }),
     // Tokens are stored (and refreshed), so Notion needs the key as well as its integration.
     ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
       env.NOTION_CLIENT_ID &&
@@ -271,7 +294,7 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.WRIKE_URL && { url: env.WRIKE_URL }),
         },
       }),
-    // Tokens and webhook signing tokens are sealed, so Teamwork needs the key too.
+    // Tokens are sealed and webhook signing tokens made with the key, so Teamwork needs it too.
     ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
       env.TEAMWORK_CLIENT_ID &&
       env.TEAMWORK_CLIENT_SECRET && {

@@ -121,7 +121,7 @@ describe("monday catalog", () => {
     const revoked = fakeFetch({ status: 401, body: { errors: [{ message: "Not Authenticated" }] } });
     const r = (await monday({ token: "tok", fetch: revoked }).me().catch((e: unknown) => e)) as MondayApiError;
     expect(r.status).toBe(401);
-    expect(r.message).toBe("monday.com rejected the token (Not Authenticated)");
+    expect(r.message).toBe("Monday.com rejected the token (Not Authenticated)");
   });
 });
 

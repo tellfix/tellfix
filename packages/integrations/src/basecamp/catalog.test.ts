@@ -43,6 +43,21 @@ describe("basecamp catalog", () => {
     ]);
   });
 
+  it("reads one to-do list on its own, only while it is active and the project's", async () => {
+    const fetch = fakeFetch(
+      { status: 200, body: { id: 22, title: "Bugs", status: "active", bucket: { id: 20, type: "Project" } } },
+      { status: 200, body: { id: 22, title: "Bugs", status: "active", bucket: { id: 30, type: "Project" } } },
+      { status: 200, body: { id: 22, title: "Bugs", status: "trashed", bucket: { id: 20, type: "Project" } } },
+      { status: 404, body: null },
+    );
+    const catalog = basecamp({ ...opts, fetch });
+    expect(await catalog.todolist("20", "22")).toEqual({ id: "22", name: "Bugs" });
+    expect(fetch.calls[0]!.url).toBe("https://3.basecampapi.com/999/todolists/22.json");
+    expect(await catalog.todolist("20", "22")).toBeNull();
+    expect(await catalog.todolist("20", "22")).toBeNull();
+    expect(await catalog.todolist("20", "22")).toBeNull();
+  });
+
   it("has no to-do lists for a project without a To-dos tool", async () => {
     const fetch = fakeFetch({ status: 200, body: { id: 20, name: "Website", status: "active", dock: dock({ id: 21, enabled: false }) } });
     expect(await basecamp({ ...opts, fetch }).todolists("20")).toEqual([]);

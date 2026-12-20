@@ -14,8 +14,8 @@ import { seed } from "./seed.ts";
 // a host app sends it lands as an item in the New group, the report as its
 // update with the screenshot uploaded there; setting the item's status to
 // Done in monday resolves the report (the event signed with a JWT), and
-// reopening the report in Tellfix sets it back. Revoking the app marks the
-// connection, and connecting again brings it back.
+// reopening the report in Tellfix sets it back. Uninstalling the app marks
+// the connection and takes its webhook, and connecting again brings both back.
 
 test("a report becomes a monday.com item, and its status syncs both ways", async ({ browser, request }, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-monday.ts");
@@ -29,13 +29,14 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
   });
 
   await test.step("decline on monday's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await mary.say("starts connecting Monday.com, then declines on monday's screen");
     await card.getByRole("button", { name: "Connect Monday.com" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix would like to access your monday.com account" })).toBeVisible();
     await expect(page.getByText("webhooks:write")).toBeVisible();
     await page.getByRole("link", { name: "Deny" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Monday.com wasn't connected")).toBeVisible();
   });
 
@@ -67,7 +68,8 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await page.goto(`${FAKE_MONDAY_URL}/apps`);
     await mary.say("monday has the webhook Tellfix added to the board");
     await expect(page.getByText("Webhooks: 1")).toBeVisible();
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -118,6 +120,10 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await expect(async () => {
       await page.goto(`/projects/${projectId}/issues/${issueId}`);
       await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved", { timeout: 1000 });
+      // The fake tells the webhook 200 ms after the change, so a load can
+      // read the report before it moves and its history after: wait for
+      // the report itself to be Resolved, not only its history.
+      await expect(page.getByRole("button", { name: "Reopen", exact: true })).toBeVisible({ timeout: 1000 });
     }).toPass({ timeout: 15_000 });
   });
 
@@ -125,6 +131,7 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await mary.say("reopens the report in Tellfix");
     await page.getByRole("button", { name: "Reopen", exact: true }).click();
     await expect(page.locator("ol", { hasText: "Reported" })).toContainText("changed status from Resolved to");
+    await expect(page.getByRole("button", { name: "Reopen", exact: true })).toHaveCount(0);
 
     await mary.say("the item is Working on it again");
     await expect(async () => {
@@ -135,14 +142,16 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
 
   await test.step("revoking the app asks for a reconnect", async () => {
     await page.goto(`${FAKE_MONDAY_URL}/apps`);
-    await mary.say("revokes Tellfix's access to monday");
+    await mary.say("uninstalls Tellfix from monday, which takes its webhook");
     await page.getByRole("button", { name: "Revoke access" }).click();
     await expect(page.getByText("Not installed.")).toBeVisible();
+    await expect(page.getByText("Webhooks: 0")).toBeVisible();
 
     await mary.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "initech" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 
@@ -153,6 +162,12 @@ test("a report becomes a monday.com item, and its status syncs both ways", async
     await expect(card.getByText("Sending", { exact: true })).toBeVisible();
     await expect(card.getByRole("combobox", { name: "Board" })).toHaveText("Bugs");
     await expect(card.getByRole("combobox", { name: "Bugs go to" })).toHaveText("New");
+
+    await mary.say("monday has the board's webhook again");
+    await expect(async () => {
+      await page.goto(`${FAKE_MONDAY_URL}/apps`);
+      await expect(page.getByText("Webhooks: 1")).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 15_000 });
   });
 
   await mary.context.close();

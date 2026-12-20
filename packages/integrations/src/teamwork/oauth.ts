@@ -1,5 +1,6 @@
 import { errorMessage, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { jsonRequest } from "../http.ts";
+import { isRecord } from "../json.ts";
 import { OAuth2Error } from "../oauth2.ts";
 import { TeamworkApiError, idOf, str, teamworkApiBase, teamworkRequest } from "./client.ts";
 
@@ -19,7 +20,6 @@ import { TeamworkApiError, idOf, str, teamworkApiBase, teamworkRequest } from ".
 
 export const TEAMWORK_LOGIN_URL = "https://www.teamwork.com";
 
-const TIMEOUT_MS = 15_000;
 
 export interface TeamworkAppOptions {
   clientId: string;
@@ -56,24 +56,24 @@ export function teamworkApp(options: TeamworkAppOptions): TeamworkApp {
       return url.toString();
     },
     async exchangeCode(code) {
-      const doFetch = options.fetch ?? fetch;
-      let res: Response;
+      let res;
       try {
-        res = await doFetch(`${login}/launchpad/v1/token.json`, {
+        // The client secret goes in the body, never in a URL.
+        res = await jsonRequest({
           method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          // The client secret goes in the body, never in a URL.
-          body: JSON.stringify({ code, client_id: options.clientId, client_secret: options.clientSecret, redirect_uri: options.redirectUri }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          url: `${login}/launchpad/v1/token.json`,
+          headers: { accept: "application/json" },
+          body: { code, client_id: options.clientId, client_secret: options.clientSecret, redirect_uri: options.redirectUri },
+          ...(options.fetch && { fetch: options.fetch }),
         });
       } catch (err) {
         throw new OAuth2Error(0, "network", `Teamwork sign-in could not be reached: ${errorMessage(err)}`);
       }
-      const body: unknown = await res.json().catch(() => null);
+      const body = res.body;
       const b = isRecord(body) ? body : {};
       const token = str(b.access_token);
       const installation = isRecord(b.installation) ? b.installation : undefined;
-      if (!res.ok || !token) {
+      if (res.status < 200 || res.status >= 300 || !token) {
         const own = Array.isArray(b.errors) && typeof b.errors[0] === "string" ? b.errors[0] : (str(b.message) ?? str(b.status));
         throw new OAuth2Error(res.status, str(b.status) ?? "", own || `Teamwork sign-in answered HTTP ${res.status}`, false);
       }

@@ -1,5 +1,5 @@
-import { isRecord } from "../github/client.ts";
-import { idOf, str } from "./client.ts";
+import { isRecord, str } from "../json.ts";
+import { idOf } from "./client.ts";
 
 // Basecamp's webhooks (https://github.com/basecamp/bc3-api/blob/master/sections/webhooks.md).
 // One is made on a project with the recording types it is for; Basecamp then

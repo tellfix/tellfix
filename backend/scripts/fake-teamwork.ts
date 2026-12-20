@@ -9,9 +9,9 @@
 // the project's webhooks for that event, unless the change came through the
 // API with `fireWebhook=false`.
 //
-//   pnpm -F @tellfix/backend fake:teamwork     # http://localhost:8807
+//   pnpm -F @tellfix/backend fake:teamwork     # http://localhost:8809
 //
-// Point the backend at it with TEAMWORK_URL=http://localhost:8807,
+// Point the backend at it with TEAMWORK_URL=http://localhost:8809,
 // TEAMWORK_CLIENT_ID=fake-teamwork-client and
 // TEAMWORK_CLIENT_SECRET=fake-teamwork-secret. FAKE_TEAMWORK_FREE_PLAN=1
 // refuses webhooks, as a plan without them does. Everything is in memory and
@@ -22,7 +22,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 import { body, esc, page, redirect, send } from "./fake-http.ts";
 
-const PORT = Number(process.env.FAKE_TEAMWORK_PORT ?? 8807);
+const PORT = Number(process.env.FAKE_TEAMWORK_PORT ?? 8809);
 const CLIENT_ID = process.env.FAKE_TEAMWORK_CLIENT_ID ?? "fake-teamwork-client";
 const CLIENT_SECRET = process.env.FAKE_TEAMWORK_CLIENT_SECRET ?? "fake-teamwork-secret";
 const FREE_PLAN = process.env.FAKE_TEAMWORK_FREE_PLAN === "1";
@@ -96,6 +96,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (method === "POST" && p === "/apps/revoke") {
     // Revoking the app ends its tokens. Its webhooks stay.
     tokens.clear();
+    return redirect(res, "/apps");
+  }
+  if (method === "POST" && p === "/apps/webhooks-off") {
+    // As Teamwork does to a webhook that drops three events.
+    for (const hook of hooks.values()) hook.status = "INACTIVE";
     return redirect(res, "/apps");
   }
   const listPage = /^\/app\/tasklists\/(\d+)$/.exec(p);
@@ -331,6 +336,7 @@ function appsPage(): string {
       <p>${connected ? "Has access to your Teamwork.com site." : "Not connected."}</p>
       ${connected ? `<form method="post" action="/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
       <p>Webhooks: ${all.filter((h) => h.status === "ACTIVE").length} active, ${all.filter((h) => h.status !== "ACTIVE").length} inactive</p>
+      ${all.length > 0 ? `<form method="post" action="/apps/webhooks-off"><button class="button" type="submit">Turn off webhooks</button></form>` : ""}
       <ul>${all.map((h) => `<li>${esc(h.event)}${h.token ? " (signed)" : ""}</li>`).join("")}</ul>
     </div>`);
 }

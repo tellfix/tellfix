@@ -1,5 +1,7 @@
 import type {
   AsanaDestinationConfig,
+  IntercomDestinationConfig,
+  ZendeskDestinationConfig,
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
@@ -40,6 +42,8 @@ import type { z } from "zod";
 import schema from "../../convex/schema.ts";
 import {
   asanaConfig,
+  intercomConfig,
+  zendeskConfig,
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
@@ -88,6 +92,7 @@ type Shape =
   | { type: "string" | "number" | "boolean" | "null" | "any" }
   | { type: "enum"; values: string[] }
   | { type: "array"; of: Shape }
+  | { type: "record"; key: Shape; value: Shape }
   | { type: "object"; fields: Record<string, { shape: Shape; optional: boolean }> }
   | { type: "union"; of: Shape[] };
 
@@ -96,6 +101,7 @@ function fromConvex(validator: GenericValidator): Shape {
     fields?: Record<string, GenericValidator>;
     members?: GenericValidator[];
     element?: GenericValidator;
+    key?: GenericValidator;
     value?: unknown;
   };
   switch (val.kind) {
@@ -114,6 +120,8 @@ function fromConvex(validator: GenericValidator): Shape {
       return { type: "enum", values: [String(val.value)] };
     case "array":
       return { type: "array", of: fromConvex(val.element!) };
+    case "record":
+      return { type: "record", key: fromConvex(val.key!), value: fromConvex(val.value as GenericValidator) };
     case "object":
       return {
         type: "object",
@@ -142,8 +150,12 @@ interface ZodDef {
   shape?: Record<string, z.ZodType>;
   innerType?: z.ZodType;
   element?: z.ZodType;
+  keyType?: z.ZodType;
+  valueType?: z.ZodType;
   entries?: Record<string, string>;
   options?: z.ZodType[];
+  in?: z.ZodType;
+  out?: z.ZodType;
 }
 
 function zodDef(schema: z.ZodType): ZodDef {
@@ -165,6 +177,8 @@ function fromZod(schema: z.ZodType): Shape {
       return { type: "enum", values: Object.values(def.entries!).sort() };
     case "array":
       return { type: "array", of: fromZod(def.element!) };
+    case "record":
+      return { type: "record", key: fromZod(def.keyType!), value: fromZod(def.valueType!) };
     case "object":
       return {
         type: "object",
@@ -177,6 +191,10 @@ function fromZod(schema: z.ZodType): Shape {
       };
     case "union":
       return { type: "union", of: def.options!.map(fromZod) };
+    // A value cut to fit (`z.string().transform(...)`): stored as what goes
+    // in, unless the pipe ends in a schema of its own.
+    case "pipe":
+      return fromZod(zodDef(def.out!).type === "transform" ? def.in! : def.out!);
     default:
       throw new Error(`no Shape for a zod ${def.type}`);
   }
@@ -191,6 +209,12 @@ function differences(expected: Shape, actual: Shape, path: string): string[] {
     return a === b ? [] : [`${path}: ${a} in the wire schema, ${b} in Convex`];
   }
   if (expected.type === "array" && actual.type === "array") return differences(expected.of, actual.of, `${path}[]`);
+  if (expected.type === "record" && actual.type === "record") {
+    return [
+      ...differences(expected.key, actual.key, `${path}<key>`),
+      ...differences(expected.value, actual.value, `${path}<value>`),
+    ];
+  }
   if (expected.type === "object" && actual.type === "object") {
     const out: string[] = [];
     for (const [name, field] of Object.entries(expected.fields)) {
@@ -261,6 +285,9 @@ const CONVEX_ONLY: Record<string, string[]> = {
   // The counts: Convex keeps them up to date rather than counting issues.
   projects: ["ownerId", "issueCount", "featureRequestCount"],
   connections: ["ownerId"],
+  // The issue's project, for an index of a project's open threads (the
+  // unresolved filter in convex/issues.ts); Postgres joins issues instead.
+  issueComments: ["projectId"],
 };
 
 /** Convex fields kept as one object where Postgres keeps several columns:
@@ -348,6 +375,8 @@ const sameTypes: Array<true> = [
   true satisfies Same<Plain<Infer<typeof clickupConfig>>, Plain<ClickupDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof trelloConfig>>, Plain<TrelloDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof asanaConfig>>, Plain<AsanaDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof zendeskConfig>>, Plain<ZendeskDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof intercomConfig>>, Plain<IntercomDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof notionConfig>>, Plain<NotionDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof mondayConfig>>, Plain<MondayDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof basecampConfig>>, Plain<BasecampDestinationConfig>>,

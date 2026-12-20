@@ -1,0 +1,255 @@
+import { useState, type ReactNode } from "react";
+import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
+
+import { api } from "../lib/api";
+import { disconnectConfirmationText, pickConnectionId } from "../lib/integrations";
+import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
+import { useInstallCard, type InstallProvider } from "../lib/use-install-card";
+import { DestinationStatusBadge, InlineConfirm, OAuthConnectionHeader } from "./DestinationControls";
+import { Button } from "./ui/button";
+import { LoadError } from "./ui/load-error";
+import { Loading } from "./ui/loading";
+
+export interface OAuthNotice {
+  text: string;
+  error: boolean;
+}
+
+export interface OAuthReauthRenderProps {
+  connection: IntegrationConnection;
+  busy: boolean;
+  connecting: boolean;
+  onConnect: () => void;
+}
+
+export interface OAuthSettingsRenderProps<P extends InstallProvider> {
+  connectionId: string;
+  destination: Extract<ProjectDestination, { provider: P }> | null;
+  pending: DestinationAction | null;
+  setPending: (pending: DestinationAction | null) => void;
+  confirmingStop: boolean;
+  onRequestStop: () => void;
+  onCancelStop: () => void;
+  onChanged: () => void;
+  runAndRefresh: (kind: DestinationAction, action: () => Promise<unknown>) => Promise<void>;
+}
+
+export interface OAuthDestinationCardProps<P extends InstallProvider, N> {
+  provider: P;
+  projectId: string;
+  teamId: string;
+  teamName: string;
+  result: (search: URLSearchParams) => N | null;
+  start: (projectId: string) => Promise<{ url: string }>;
+  resolveNotice: (notice: N) => OAuthNotice | null;
+  isAvailable: (state: IntegrationsState) => boolean;
+  unavailableText: string;
+  emptyIcon: ReactNode;
+  emptyText: string;
+  buttonIcon: ReactNode;
+  connectLabel: string;
+  headerIcon: ReactNode;
+  headerWrap?: boolean;
+  selectLabel: string;
+  addLabel: string;
+  showStatusBadge?: boolean;
+  renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
+  renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
+}
+
+/** Shared outer card and connection shell for OAuth-backed destination cards. */
+export function OAuthDestinationCard<P extends InstallProvider, N>({
+  provider,
+  projectId,
+  teamId,
+  teamName,
+  result,
+  start,
+  resolveNotice,
+  isAvailable,
+  unavailableText,
+  emptyIcon,
+  emptyText,
+  buttonIcon,
+  connectLabel,
+  headerIcon,
+  headerWrap = true,
+  selectLabel,
+  addLabel,
+  showStatusBadge = false,
+  renderReauth,
+  renderSettings,
+}: OAuthDestinationCardProps<P, N>) {
+  const { notice, loaded, error, connecting, connectError, connect, changed, retry } = useInstallCard({
+    provider,
+    projectId,
+    teamId,
+    result,
+    start,
+  });
+  const said = notice !== null ? resolveNotice(notice) : null;
+  const loadedDestination: ProjectDestination | null = loaded?.destination ?? null;
+
+  return (
+    <div className="rounded-xl bg-elevated px-4 py-3.5">
+      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
+      {error ? (
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
+      ) : !loaded ? (
+        <Loading />
+      ) : !isAvailable(loaded.state) ? (
+        <p className="text-sm text-muted">{unavailableText}</p>
+      ) : loaded.connections.length === 0 ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className="flex items-center gap-2 text-sm text-default">
+            {emptyIcon} {emptyText}
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
+            {buttonIcon} {connecting ? "Connecting…" : connectLabel}
+          </Button>
+        </div>
+      ) : (
+        <OAuthConnectionShell
+          key={loadedDestination?.id ?? "new"}
+          provider={provider}
+          teamName={teamName}
+          connections={loaded.connections}
+          destination={loaded.destination}
+          connecting={connecting}
+          onConnect={connect}
+          onChanged={changed}
+          headerIcon={headerIcon}
+          headerWrap={headerWrap}
+          selectLabel={selectLabel}
+          addLabel={addLabel}
+          showStatusBadge={showStatusBadge}
+          renderReauth={renderReauth}
+          renderSettings={renderSettings}
+        />
+      )}
+      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
+    </div>
+  );
+}
+
+function OAuthConnectionShell<P extends InstallProvider>({
+  provider,
+  teamName,
+  connections,
+  destination,
+  connecting,
+  onConnect,
+  onChanged,
+  headerIcon,
+  headerWrap,
+  selectLabel,
+  addLabel,
+  showStatusBadge,
+  renderReauth,
+  renderSettings,
+}: {
+  provider: P;
+  teamName: string;
+  connections: IntegrationConnection[];
+  destination: Extract<ProjectDestination, { provider: P }> | null;
+  connecting: boolean;
+  onConnect: () => void;
+  onChanged: () => void;
+  headerIcon: ReactNode;
+  headerWrap: boolean;
+  selectLabel: string;
+  addLabel: string;
+  showStatusBadge: boolean;
+  renderReauth?: (props: OAuthReauthRenderProps) => ReactNode;
+  renderSettings: (props: OAuthSettingsRenderProps<P>) => ReactNode;
+}) {
+  const destinationRecord: ProjectDestination | null = destination;
+  const [chosen, setConnectionId] = useState(destinationRecord?.connectionId ?? connections[0]?.id ?? "");
+  // after a disconnect the picked id can be gone from the list
+  const connectionId = pickConnectionId(chosen, connections, destinationRecord?.connectionId);
+  const connection = connections.find((c) => c.id === connectionId);
+  // One action for the whole card: a disconnect and a save or test below must
+  // not run at once.
+  const { busy, pending, setPending, error, run } = useDestinationAction();
+  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
+
+  const rejected = Boolean(renderReauth && connection?.status === "needs_reauth");
+  const saved = destinationRecord?.connectionId === connectionId ? destination : null;
+  const savedRecord: ProjectDestination | null = saved;
+
+  const runAndRefresh = (kind: DestinationAction, action: () => Promise<unknown>) =>
+    run(kind, async () => {
+      await action();
+      setConfirmAction(null);
+      // A test report changes nothing saved: reloading would only flicker.
+      if (kind !== "test") onChanged();
+    });
+
+  return (
+    <div className="space-y-3">
+      <OAuthConnectionHeader
+        wrap={headerWrap}
+        icon={headerIcon}
+        connections={connections}
+        connectionId={connectionId}
+        onSelectConnection={(id) => {
+          setConnectionId(id);
+          setConfirmAction(null);
+        }}
+        selectLabel={selectLabel}
+        status={
+          showStatusBadge ? (
+            <DestinationStatusBadge
+              errorLabel={rejected ? "Needs reconnecting" : null}
+              active={Boolean(saved)}
+              enabled={savedRecord?.enabled}
+            />
+          ) : undefined
+        }
+        addLabel={addLabel}
+        showAdd={!rejected}
+        busy={busy}
+        connecting={connecting}
+        onConnect={onConnect}
+        onDisconnect={() => setConfirmAction("disconnect")}
+        disconnectArmed={confirmAction === "disconnect"}
+      />
+
+      {confirmAction === "disconnect" && connection && (
+        <InlineConfirm
+          message={disconnectConfirmationText({
+            label: connection.label,
+            teamName,
+            provider,
+            usedByProjects: connection.usedByProjects,
+          })}
+          confirmLabel="Disconnect from team"
+          busyLabel="Disconnecting…"
+          busy={pending === "disconnect"}
+          onConfirm={() => void runAndRefresh("disconnect", () => api.deleteConnection(connectionId))}
+          onCancel={() => setConfirmAction(null)}
+        />
+      )}
+
+      <div
+        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
+        aria-hidden={confirmAction === "disconnect" || undefined}
+      >
+        {rejected && connection && renderReauth
+          ? renderReauth({ connection, busy, connecting, onConnect })
+          : renderSettings({
+              connectionId,
+              destination: saved,
+              pending,
+              setPending,
+              confirmingStop: confirmAction === "stop",
+              onRequestStop: () => setConfirmAction("stop"),
+              onCancelStop: () => setConfirmAction(null),
+              onChanged,
+              runAndRefresh,
+            })}
+      </div>
+      {error && <p className="text-xs text-error">{error}</p>}
+    </div>
+  );
+}

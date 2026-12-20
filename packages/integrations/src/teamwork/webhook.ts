@@ -1,6 +1,7 @@
-import { fromHex, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
-import { idOf, str } from "./client.ts";
+import { utf8 } from "../encoding.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
+import { isRecord, str } from "../json.ts";
+import { idOf } from "./client.ts";
 
 // Teamwork's webhooks (https://apidocs.teamwork.com/guides/teamwork/setting-up-webhooks).
 // A version 2 webhook made with a `token` signs every delivery: the
@@ -21,16 +22,10 @@ async function hmac(secret: string, data: string | Uint8Array): Promise<Uint8Arr
 }
 
 /** Whether `header` is the HMAC-SHA256 of the raw body keyed with `token`,
- *  as hex. Compared in constant time. */
-export async function verifyTeamworkSignature(rawBody: string | Uint8Array, header: string | undefined, token: string): Promise<boolean> {
+ *  as hex. Checked in constant time, by WebCrypto's verify. */
+export async function verifyTeamworkSignature(rawBody: string, header: string | undefined, token: string): Promise<boolean> {
   if (!header || !token) return false;
-  const value = header.trim();
-  if (!/^[0-9a-fA-F]{64}$/.test(value)) return false;
-  const given = fromHex(value.toLowerCase());
-  const want = await hmac(token, rawBody);
-  let diff = 0;
-  for (let i = 0; i < want.length; i++) diff |= (want[i] ?? 0) ^ (given[i] ?? 0);
-  return diff === 0;
+  return verifyHmacSha256Hex(token, rawBody, header.trim());
 }
 
 /** The signature Teamwork sends for a body: how the fake and the tests sign. */

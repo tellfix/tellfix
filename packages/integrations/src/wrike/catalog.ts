@@ -131,7 +131,8 @@ export function wrike(options: WrikeCatalogOptions): WrikeCatalog {
 /**
  * A space's folder tree as a list: the folders and projects below the space
  * (not the space itself, the recycle bin or the account root), in the
- * tree's order, each named by its path. Folders the tree doesn't place
+ * tree's order, each named by its path and naming the folder it is in
+ * (`parentId`, absent at the space's top). Folders the tree doesn't place
  * under the space come last, by name.
  */
 export function folderTree(rows: Record<string, unknown>[], spaceId: string): WrikeFolderRef[] {
@@ -145,14 +146,14 @@ export function folderTree(rows: Record<string, unknown>[], spaceId: string): Wr
     Array.isArray(r?.childIds) ? r.childIds.flatMap((c) => (idOf(c) ? [c as string] : [])) : [];
   const out: WrikeFolderRef[] = [];
   const placed = new Set<string>();
-  const walk = (id: string, path: string[], depth: number) => {
+  const walk = (id: string, path: string[], depth: number, parentId?: string) => {
     if (placed.has(id) || depth > 50) return;
     const r = byId.get(id);
     if (!r) return;
     placed.add(id);
     const here = usable(r) ? [...path, str(r.title) ?? id] : path;
-    if (usable(r)) out.push({ id, name: here.join(" / "), project: r.project !== undefined && r.project !== null });
-    for (const child of children(r)) walk(child, here, depth + 1);
+    if (usable(r)) out.push({ id, name: here.join(" / "), project: r.project !== undefined && r.project !== null, ...(parentId && { parentId }) });
+    for (const child of children(r)) walk(child, here, depth + 1, usable(r) ? id : parentId);
   };
   walk(spaceId, [], 0);
   // Without the space's own entry: start from the folders no other folder names.

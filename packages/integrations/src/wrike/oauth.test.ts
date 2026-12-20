@@ -37,7 +37,12 @@ describe("wrikeApp", () => {
 
   it("refuses a token whose host isn't Wrike's", async () => {
     const fetch = fakeFetch({ status: 200, body: { ...tokenBody, host: "evil.example" } });
-    await expect(wrikeApp({ ...options, fetch }).exchangeCode("code")).rejects.toThrow(/outside wrike.com/);
+    await expect(wrikeApp({ ...options, fetch }).exchangeCode("code")).rejects.toThrow(/isn.t one of its data centres/);
+  });
+
+  it("refuses a token naming another host under wrike.com", async () => {
+    const fetch = fakeFetch({ status: 200, body: { ...tokenBody, host: "files.wrike.com" } });
+    await expect(wrikeApp({ ...options, fetch }).exchangeCode("code")).rejects.toThrow(/isn.t one of its data centres/);
   });
 
   it("refreshes at the grant's own data centre, taking the new (rotated) refresh token", async () => {
