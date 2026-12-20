@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection, IntegrationsState, ProjectDestination } from "@tellfix/shared";
 
 import { ApiError, api } from "../lib/api";
+import { DestinationDataProvider } from "../lib/use-destination-data";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
 import { DiscordDestination, TeamsDestination } from "./ChatDestination";
 import { ClickupDestination } from "./ClickupDestination";
@@ -1493,5 +1494,41 @@ describe("destination card inline confirmations and per-action busy state", () =
     expect(host.textContent).toContain("Jira no longer accepts Tellfix on acme.atlassian.net");
     expect(findButton("Add site")).toBeNull();
     expect(findButton("Reconnect Jira")).not.toBeNull();
+  });
+
+  it("shares one getIntegrations and one listDestinations call across ChatDestination and sibling cards under DestinationDataProvider", async () => {
+    const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue({
+      ...makeState([]),
+      teams: { available: true },
+      discord: { available: true },
+    });
+    const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue([]);
+
+    const { host } = mount(
+      createElement(
+        DestinationDataProvider,
+        { teamId: "t1", projectId: "p1" },
+        createElement(TeamsDestination, { projectId: "p1", teamId: "t1" }),
+        createElement(DiscordDestination, { projectId: "p1", teamId: "t1" }),
+        createElement(GithubDestination, {
+          projectId: "p1",
+          projectName: "Web App",
+          teamId: "t1",
+          teamName: "Acme Team",
+        }),
+        createElement(WebhookDestination, {
+          projectId: "p1",
+          projectName: "Web App",
+          teamId: "t1",
+        }),
+      ),
+    );
+    await flush();
+
+    expect(getIntegrations).toHaveBeenCalledTimes(1);
+    expect(listDestinations).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("Microsoft Teams");
+    expect(host.textContent).toContain("Discord");
+    expect(host.textContent).toContain("Connect GitHub");
   });
 });

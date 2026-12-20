@@ -6,11 +6,12 @@ import {
   lapsedHeading,
   planDisplayName,
   planPitchCopy,
+  projectNudge,
   subscriptionStatusMessage,
 } from "./billing-copy";
 
 const ALL_STATUSES: SubscriptionStatus[] = ["pending", "active", "on_hold", "cancelled", "expired"];
-const ALL_PLANS: PlanId[] = ["pro", "business"];
+const ALL_PLANS: PlanId[] = ["starter", "team", "agency", "pro", "business"];
 
 function sub(overrides: Partial<Subscription> = {}): Subscription {
   return {
@@ -19,6 +20,10 @@ function sub(overrides: Partial<Subscription> = {}): Subscription {
     status: "active",
     ticketsPerPeriod: 1_000,
     ticketsUsed: 0,
+    projectsUsed: 1,
+    projectLimit: null,
+    overageCentsPerTicket: 5,
+    spendCapCents: null,
     currentPeriodStart: "2026-12-01T00:00:00Z",
     currentPeriodEnd: "2027-01-01T00:00:00Z",
     hasAccess: true,
@@ -28,7 +33,10 @@ function sub(overrides: Partial<Subscription> = {}): Subscription {
 
 describe("planDisplayName", () => {
   it("maps every PlanId to a human-readable display name", () => {
-    expect(planDisplayName("pro")).toBe("Pro");
+    expect(planDisplayName("starter")).toBe("Starter");
+    expect(planDisplayName("team")).toBe("Team");
+    expect(planDisplayName("agency")).toBe("Agency");
+    expect(planDisplayName("pro")).toBe("Founding");
     expect(planDisplayName("business")).toBe("Business");
     for (const id of ALL_PLANS) {
       expect(planDisplayName(id)).not.toBe(id);
@@ -77,7 +85,7 @@ describe("accessSummary", () => {
 
   it("formats active paid plans with human display names", () => {
     expect(accessSummary({ exempt: false, subscription: sub({ plan: "pro" }) })).toEqual({
-      heading: "You're on Pro",
+      heading: "You're on Founding",
       description: "Your subscription is active.",
     });
     expect(accessSummary({ exempt: false, subscription: sub({ plan: "business" }) })).toEqual({
@@ -88,15 +96,31 @@ describe("accessSummary", () => {
 });
 
 describe("planPitchCopy", () => {
-  it("uses single-plan copy when one plan is offered", () => {
-    const copy = planPitchCopy(1);
-    expect(copy).toBe("Unlimited projects, seats and pageviews included.");
-    expect(copy).not.toContain("both plans");
+  it("names what every plan includes and what differs", () => {
+    const copy = planPitchCopy();
+    expect(copy).toContain("Unlimited seats");
+    expect(copy).toContain("MCP");
+    expect(copy).not.toContain("Unlimited projects");
+  });
+});
+
+describe("projectNudge", () => {
+  const starter = { plan: "starter" as const, projectsUsed: 3, projectLimit: 3 };
+
+  it("says nothing within the cap or on an unlimited plan", () => {
+    expect(projectNudge(starter, null)).toBeNull();
+    expect(projectNudge({ plan: "pro", projectsUsed: 40, projectLimit: null }, null)).toBeNull();
   });
 
-  it("uses multi-plan copy when multiple plans are offered", () => {
-    const copy = planPitchCopy(2);
-    expect(copy).toContain("on all plans");
-    expect(copy).not.toContain("both plans");
+  it("nudges past the cap toward the tier that fits, never blocking", () => {
+    const nudge = projectNudge({ ...starter, projectsUsed: 5 }, { name: "Team", projectLimit: 15 });
+    expect(nudge).toBe(
+      "You have 5 projects; Starter includes 3. Everything keeps working and no report is ever blocked. Move to Team for up to 15.",
+    );
+  });
+
+  it("points past the largest tier to us", () => {
+    const nudge = projectNudge({ plan: "agency", projectsUsed: 51, projectLimit: 50 }, null);
+    expect(nudge).toContain("Contact us");
   });
 });
