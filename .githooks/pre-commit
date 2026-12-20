@@ -4,8 +4,9 @@
 set -eu
 
 if ! command -v pnpm >/dev/null 2>&1; then
-  echo "pre-commit: pnpm is not on PATH, skipping lint and repo rules" >&2
+  echo "pre-commit: pnpm is not on PATH, skipping format, lint and repo rules" >&2
   exit 0
 fi
+pnpm format:check
 pnpm lint
 pnpm test:repo

@@ -612,7 +612,7 @@ describe("git hooks", () => {
       expect(modes, file).toMatch(new RegExp(`^100755 \\S+ 0\\t${file}$`, "m"));
       expect(read(file), file).toMatch(/^#!\/bin\/sh\n(#.*\n)*set -eu\n/);
     }
-    expect(read(".githooks/pre-commit")).toMatch(/\npnpm lint\npnpm test:repo\n$/);
+    expect(read(".githooks/pre-commit")).toMatch(/\npnpm format:check\npnpm lint\npnpm test:repo\n$/);
     expect(read(".githooks/pre-push")).toMatch(/\npnpm typecheck\n$/);
   });
 
