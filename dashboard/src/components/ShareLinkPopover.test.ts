@@ -29,6 +29,7 @@ vi.mock("../lib/api", () => ({
   isAuthRedirect: () => false,
 }));
 
+import { cachedShareUrl, rememberShare } from "../lib/ai-handoff";
 import { ShareLinkPopover } from "./ShareLinkPopover";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -66,7 +67,7 @@ function render(issueId: string) {
 }
 
 describe("ShareLinkPopover", () => {
-  it("creates, copies, toggles reporter details, and revokes a guest share link", async () => {
+  it("creates, copies, previews, toggles reporter details, and revokes a guest share link", async () => {
     getIssueShareMock.mockResolvedValue({ share: null });
     createIssueShareMock.mockResolvedValue({
       share: {
@@ -74,7 +75,7 @@ describe("ShareLinkPopover", () => {
         issueId: "iss_1",
         includeReporter: false,
         createdAt: "2026-12-17T10:00:00Z",
-        expiresAt: "2027-01-16T10:00:00Z",
+        expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
         token: "tfs_abc123",
         url: "https://app.tellfix.dev/share/tfs_abc123",
       },
@@ -85,7 +86,7 @@ describe("ShareLinkPopover", () => {
         issueId: "iss_1",
         includeReporter: true,
         createdAt: "2026-12-17T10:00:00Z",
-        expiresAt: "2027-01-16T10:00:00Z",
+        expiresAt: new Date(Date.now() + 30 * 86400_000).toISOString(),
       },
     });
     revokeIssueShareMock.mockResolvedValue({ revoked: true });
@@ -107,9 +108,16 @@ describe("ShareLinkPopover", () => {
     });
     expect(createIssueShareMock).toHaveBeenCalledWith("iss_1", { includeReporter: false, expiresInDays: 30 });
     expect(writeTextMock).toHaveBeenCalledWith("https://app.tellfix.dev/share/tfs_abc123");
+    expect(cachedShareUrl("iss_1")).toBe("https://app.tellfix.dev/share/tfs_abc123");
 
     const urlInput = host.querySelector<HTMLInputElement>('input[aria-label="Guest share link URL"]');
     expect(urlInput?.value).toBe("https://app.tellfix.dev/share/tfs_abc123");
+
+    // Preview link opens the guest share page in a new tab without leaking referrer
+    const previewLink = Array.from(host.querySelectorAll("a")).find((a) => a.textContent?.includes("Preview"));
+    expect(previewLink?.getAttribute("href")).toBe("https://app.tellfix.dev/share/tfs_abc123");
+    expect(previewLink?.getAttribute("target")).toBe("_blank");
+    expect(previewLink?.getAttribute("rel")).toBe("noopener noreferrer");
 
     // Toggle Include reporter details
     const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"]')!;
@@ -126,8 +134,21 @@ describe("ShareLinkPopover", () => {
       revokeBtn.click();
     });
     expect(revokeIssueShareMock).toHaveBeenCalledWith("iss_1");
+    expect(cachedShareUrl("iss_1")).toBeNull();
     expect(host.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
     expect(host.textContent).toContain("Create link");
+  });
+
+  it("hides the old URL if a teammate has replaced the link", async () => {
+    const share = { id: "old", issueId: "replaced", includeReporter: false, createdAt: new Date().toISOString() };
+    rememberShare(share.issueId, { ...share, token: "tfs_old", url: "https://example.test/share/tfs_old" });
+    getIssueShareMock.mockResolvedValue({ share: { ...share, id: "new" } });
+    const host = render(share.issueId);
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelector('input[aria-label="Guest share link URL"]')).toBeNull();
+    expect(host.querySelector("a")).toBeNull();
+    expect(cachedShareUrl(share.issueId)).toBeNull();
+    expect(host.textContent).toContain("New link");
   });
 
   it("reloads the link's state each time it opens, so a link revoked elsewhere shows as gone", async () => {

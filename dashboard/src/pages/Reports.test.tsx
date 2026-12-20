@@ -179,7 +179,7 @@ async function mountReports(
 
   await act(async () => {
     root.render(
-      <ModulesContext.Provider value={modules}>
+      <ModulesContext value={modules}>
         <TooltipProvider>
           <MemoryRouter initialEntries={[entry]}>
             <Routes>
@@ -190,7 +190,7 @@ async function mountReports(
             </Routes>
           </MemoryRouter>
         </TooltipProvider>
-      </ModulesContext.Provider>,
+      </ModulesContext>,
     );
   });
 
@@ -817,7 +817,7 @@ describe("Reports", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/projects/all"]}>
               <Routes>
@@ -827,7 +827,7 @@ describe("Reports", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await act(async () => {
@@ -844,7 +844,7 @@ describe("Reports", () => {
     );
 
     listIssuesPage.mockClear();
-    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Try again");
+    const retry = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Retry failed");
     expect(retry).toBeDefined();
 
     await act(async () => {
@@ -888,7 +888,7 @@ describe("Reports", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/projects/all"]}>
               <Routes>
@@ -898,7 +898,7 @@ describe("Reports", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await act(async () => {
@@ -941,7 +941,7 @@ describe("Reports", () => {
 
     await act(async () => {
       root.render(
-        <ModulesContext.Provider value={TEST_MODULES}>
+        <ModulesContext value={TEST_MODULES}>
           <TooltipProvider>
             <MemoryRouter initialEntries={["/projects/p1"]}>
               <Routes>
@@ -951,7 +951,7 @@ describe("Reports", () => {
               </Routes>
             </MemoryRouter>
           </TooltipProvider>
-        </ModulesContext.Provider>,
+        </ModulesContext>,
       );
     });
     await act(async () => {
@@ -1456,5 +1456,169 @@ describe("Reports", () => {
 
     const searched = await mountReports(issues, null, "/projects/all?hide=p1&q=save");
     expect(rendered(searched.host)).toEqual(["b1"]);
+  });
+
+  it("exposes screen-reader status and priority text inside report rows and a named filter group", async () => {
+    const issues = [makeIssue(1, { id: "a1", status: "new", priority: "urgent", text: "Payment error" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1");
+
+    const rowLink = host.querySelector<HTMLAnchorElement>("a[data-row]");
+    expect(rowLink).not.toBeNull();
+    expect(rowLink?.querySelectorAll("button").length).toBe(0);
+    const srTexts = [...(rowLink?.querySelectorAll(".sr-only") ?? [])].map((el) => el.textContent);
+    expect(srTexts).toContain("Status: New");
+    expect(srTexts).toContain("Urgent priority");
+
+    const filterGroup = host.querySelector('[role="group"][aria-label="Filter reports by status"]');
+    expect(filterGroup).not.toBeNull();
+    const pressed = [...(filterGroup?.querySelectorAll<HTMLButtonElement>("button[aria-pressed]") ?? [])];
+    expect(pressed.some((b) => b.getAttribute("aria-pressed") === "true")).toBe(true);
+  });
+
+  it("keeps the status filters on an empty tab after the first sample report", async () => {
+    const issues: Issue[] = [];
+    vi.spyOn(api, "getInstallStatus").mockResolvedValue({ allowedOrigins: [], lastOk: null, lastBlocked: null });
+    vi.spyOn(api, "createSampleReport").mockImplementation(async () => {
+      const sample = makeIssue(1);
+      issues.push(sample);
+      return sample;
+    });
+    const { host } = await mountReports(issues, { ...makeProject(), issueCount: 0 });
+    const click = async (label: string) => {
+      const button = [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+      expect(button, label).toBeDefined();
+      await act(async () => button?.click());
+      await settle(2);
+    };
+    await click("Send sample report");
+    await click("Done 0");
+    expect(host.textContent).not.toContain("Waiting for the first report");
+    await click("All 1");
+    expect(host.querySelector('[data-issue="iss_1"]')).not.toBeNull();
+  });
+
+  it("ignores stale or unknown project IDs in ?hide= so project counts stay accurate", async () => {
+    const issues = [
+      makeIssue(1, { id: "a1", projectId: "p1", text: "alpha bug" }),
+      makeIssue(2, { id: "b1", projectId: "p2", text: "beta bug" }),
+    ];
+    const { host } = await mountReports(issues, null, "/projects/all?hide=stale_1,stale_2,p2");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["a1"]);
+    const projectsTrigger = [...host.querySelectorAll("button")].find((b) => b.textContent.startsWith("Projects"));
+    expect(projectsTrigger?.textContent).toContain("1/2");
+    expect(projectsTrigger?.parentElement?.lastElementChild).toBe(projectsTrigger);
+  });
+
+  it("shows an inline Clear search button when query is present and clears search + ?q= on click", async () => {
+    const issues = [
+      makeIssue(0, { id: "c", text: "Checkout fails" }),
+      makeIssue(1, { id: "t", text: "Typo on pricing" }),
+    ];
+    const { host, getLocation } = await mountReports(issues, makeProject(), "/projects/p1?q=checkout");
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search reports"]')!;
+    const clearBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Clear search"]');
+    expect(search.value).toBe("checkout");
+    expect(clearBtn).not.toBeNull();
+    expect(clearBtn?.classList.contains("min-w-[24px]")).toBe(true);
+    expect(clearBtn?.classList.contains("min-h-[24px]")).toBe(true);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["c"]);
+
+    await act(async () => {
+      clearBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(search.value).toBe("");
+    expect(getLocation().search).toBe("");
+    expect(host.querySelector('button[aria-label="Clear search"]')).toBeNull();
+    expect(document.activeElement).toBe(search);
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual(["c", "t"]);
+  });
+
+  it("shows a compact Reset button when filters are active and resets filters while keeping the tab", async () => {
+    const issues = [
+      makeIssue(0, {
+        id: "a1",
+        projectId: "p1",
+        status: "open",
+        priority: "urgent",
+        text: "Checkout fails",
+        metadata: { ...makeIssue(0).metadata, consoleErrors: ["500"] },
+      }),
+      makeIssue(1, {
+        id: "b1",
+        projectId: "p2",
+        status: "open",
+        priority: "low",
+        text: "Pricing typo",
+        metadata: { ...makeIssue(1).metadata, consoleErrors: [] },
+      }),
+    ];
+    const url = "/projects/all?tab=open&filter=errors&sort=priority&q=checkout&hide=p2";
+    const { host, getLocation } = await mountReports(issues, null, url);
+
+    const resetBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset");
+    expect(resetBtn).toBeDefined();
+
+    await act(async () => {
+      resetBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(getLocation().search).toBe("?tab=open");
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset")).toBeUndefined();
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "a1",
+      "b1",
+    ]);
+  });
+
+  it("renders Clear filters in the empty filtered state and restores the unfiltered list in one click", async () => {
+    const issues = [
+      makeIssue(0, {
+        id: "a1",
+        status: "new",
+        priority: "low",
+        text: "Checkout button aligned",
+        metadata: { ...makeIssue(0).metadata, consoleErrors: [] },
+      }),
+      makeIssue(1, {
+        id: "a2",
+        status: "new",
+        priority: "urgent",
+        text: "Profile avatar",
+        metadata: { ...makeIssue(1).metadata, consoleErrors: ["500"] },
+      }),
+    ];
+    const { host, getLocation } = await mountReports(
+      issues,
+      makeProject(),
+      "/projects/p1?priority=urgent&sort=priority&q=checkout",
+    );
+
+    expect(host.querySelectorAll("li[data-issue]").length).toBe(0);
+    expect(host.textContent).toContain('No reports match "checkout" with current filters.');
+    const clearFiltersBtn = [...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters");
+    expect(clearFiltersBtn).toBeDefined();
+
+    await act(async () => {
+      clearFiltersBtn?.click();
+      await Promise.resolve();
+    });
+
+    expect(getLocation().search).toBe("");
+    expect([...host.querySelectorAll("li[data-issue]")].map((el) => el.getAttribute("data-issue"))).toEqual([
+      "a1",
+      "a2",
+    ]);
+  });
+
+  it("omits Reset and Clear filters when the list is genuinely empty with no active filters", async () => {
+    const issues = [makeIssue(0, { id: "o1", status: "open" })];
+    const { host } = await mountReports(issues, makeProject(), "/projects/p1?tab=inbox");
+
+    expect(host.textContent).toContain("Inbox zero.");
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Reset")).toBeUndefined();
+    expect([...host.querySelectorAll("button")].find((b) => b.textContent.trim() === "Clear filters")).toBeUndefined();
   });
 });

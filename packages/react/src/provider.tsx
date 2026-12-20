@@ -99,7 +99,7 @@ export type TellfixProviderProps = (OwnedProps | GivenProps) & { children?: Reac
  */
 export function TellfixProvider(props: TellfixProviderProps) {
   if (props.tellfix) {
-    return <TellfixContext.Provider value={props.tellfix}>{props.children}</TellfixContext.Provider>;
+    return <TellfixContext value={props.tellfix}>{props.children}</TellfixContext>;
   }
   return <OwnedProvider {...props} />;
 }
@@ -214,7 +214,7 @@ function OwnedProvider({
     tellfix?.setSentry(sentry ?? true);
   }, [tellfix, sentry]);
 
-  return <TellfixContext.Provider value={tellfix}>{children}</TellfixContext.Provider>;
+  return <TellfixContext value={tellfix}>{children}</TellfixContext>;
 }
 
 /** The nearest provider's instance. `null` during the first render and on the

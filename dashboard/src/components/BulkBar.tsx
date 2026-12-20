@@ -3,6 +3,7 @@ import type { IssueTriagePatch, ProjectTag, TeamMember } from "@tellfix/shared";
 
 import { cn } from "../lib/utils";
 import { AssigneeMenu, BulkTagMenu, PriorityMenu, StatusMenu } from "./TriageControls";
+import { StatusBanner } from "./ui/status-banner";
 
 /**
  * Shown while rows are ticked: one change for all of them.
@@ -100,12 +101,13 @@ export function BulkBar({
           )}
         </div>
         {error && (
-          <span
+          <StatusBanner
+            as="span"
             title={error}
-            className="order-4 min-w-0 basis-full text-xs text-error wrap-anywhere sm:order-3 sm:basis-auto sm:truncate"
+            className="order-4 min-w-0 basis-full text-xs wrap-anywhere sm:order-3 sm:basis-auto sm:truncate"
           >
             {error}
-          </span>
+          </StatusBanner>
         )}
         <button
           type="button"

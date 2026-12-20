@@ -13,8 +13,8 @@
 # below in the root .env too, e.g.
 #   VITE_API_URL=https://app.example.com            (dashboard -> API)
 #   VITE_LEGAL_URL=https://example.com/legal        (sign-in page: /terms, /privacy)
-# An unset one is not passed, so the default applies. VITE_LEGAL_URL defaults
-# to empty, so the sign-in page links no terms until you set your own.
+#   VITE_SUPPORT_URL=https://example.com/support    (help and support links)
+# Legal and support links are hidden until you set your own URLs.
 
 # Every target shares the one build stage, so all three get the same args
 # (otherwise each would rebuild it with a different cache key).
@@ -23,6 +23,7 @@ x-build: &build
   args:
     - VITE_API_URL
     - VITE_LEGAL_URL
+    - VITE_SUPPORT_URL
 
 x-app-env: &app-env
   env_file: backend/.env

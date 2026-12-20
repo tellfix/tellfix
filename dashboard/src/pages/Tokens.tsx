@@ -7,6 +7,7 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Select } from "../components/ui/select";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import {
   DEFAULT_EXPIRY,
@@ -66,13 +67,13 @@ function NewToken({ onCreated }: { onCreated: () => void }) {
           {busy ? "Creating…" : "Create token"}
         </Button>
       </form>
-      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2 text-xs">{error}</StatusBanner>}
       {created && (
         <div className="mt-3 space-y-2">
-          <p className="text-sm text-default">
+          <StatusBanner variant="status" className="text-sm">
             Copy the token for {created.name} now. It is not shown again. Give it to the CLI as{" "}
             <code>TELLFIX_TOKEN</code>, or send it to the API as <code>Authorization: Bearer</code>.
-          </p>
+          </StatusBanner>
           <div className="flex items-center justify-between gap-3 rounded-lg bg-interactive-hover px-3 py-2">
             <code className="truncate text-xs text-default" aria-label="New token">
               {created.token}

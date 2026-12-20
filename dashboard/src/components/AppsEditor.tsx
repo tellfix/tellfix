@@ -2,7 +2,9 @@ import { useState } from "react";
 import { Plus, Smartphone, X } from "lucide-react";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { StatusBanner } from "./ui/status-banner";
 import { normalizeAppId } from "../lib/utils";
+import { Button } from "./ui/button";
 
 /** The bundle IDs and package names a project takes reports from, beside its
  *  domains. A filter against mistakes, not a lock: an app's ID travels as
@@ -60,15 +62,17 @@ export function AppsEditor({
           >
             <Smartphone className="h-3 w-3 text-muted" />
             {id}
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="icon-sm"
               aria-label={`Remove ${id}`}
               disabled={saving}
               onClick={() => void save(apps.filter((x) => x !== id))}
-              className="rounded-full p-0.5 text-muted hover:bg-interactive-hover hover:text-error"
+              className="rounded-full text-muted hover:bg-interactive-hover hover:text-error"
             >
-              <X className="h-3 w-3" />
-            </button>
+              <X className="size-3" />
+            </Button>
           </span>
         ))}
         <form
@@ -100,7 +104,7 @@ export function AppsEditor({
           </button>
         </form>
       </div>
-      {error && <p className="mt-2.5 text-xs text-error">{error}</p>}
+      {error && <StatusBanner className="mt-2.5 text-xs">{error}</StatusBanner>}
     </div>
   );
 }

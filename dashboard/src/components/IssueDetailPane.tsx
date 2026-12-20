@@ -11,6 +11,7 @@ import {
   Inbox,
   Lightbulb,
   RotateCcw,
+  Sparkles,
   ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -33,7 +34,9 @@ import "@tellfix/replay/styles.css";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
+import { useFlash } from "../lib/flash";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
@@ -51,6 +54,7 @@ import { afterTriage, issuePath, position, readQueue, type Queue, type QueueItem
 import { applyTriage, revertTriage, statusLabel, TRIAGE_TABS, undoPatch } from "../lib/triage";
 import { canAdmin } from "../lib/team";
 import { useProject } from "../lib/useProject";
+import { usePageTitle } from "../lib/page-title";
 import { cn } from "../lib/utils";
 import { useModules } from "../lib/modules";
 import { useAppEvents } from "../lib/use-app-events";
@@ -70,6 +74,7 @@ import { SimilarReports } from "./SimilarReports";
 import { Lightbox } from "./Lightbox";
 import { StatusDot } from "./TriageControls";
 import { Button } from "./ui/button";
+import { StatusBanner } from "./ui/status-banner";
 import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { Tip } from "./ui/tooltip";
@@ -82,7 +87,7 @@ function Figure({ label, aside, children }: { label: string; aside?: string; chi
   return (
     <figure>
       <div className="flex items-baseline justify-between px-1 pb-2">
-        <Eyebrow>{label}</Eyebrow>
+        <Eyebrow as="h2">{label}</Eyebrow>
         {aside && <span className="text-xs text-muted">{aside}</span>}
       </div>
       {children}
@@ -180,7 +185,11 @@ function TriageBar({
           <RotateCcw /> Reopen
         </Button>
       )}
-      {error && <span className="text-xs text-error">{error}</span>}
+      {error && (
+        <StatusBanner as="span" className="text-xs">
+          {error}
+        </StatusBanner>
+      )}
     </div>
   );
 }
@@ -266,6 +275,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
+  const [copiedForAi, flashCopiedForAi] = useFlash(1500);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -284,7 +294,8 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   }, []);
 
   const { has } = useModules();
-  const { projects } = useProject();
+  const { project, projects } = useProject();
+  usePageTitle(issue ? (project ? `${issueTitle(issue)} · ${project.name}` : issueTitle(issue)) : null);
   const triageOn = has("triage");
   const collaborationOn = has("collaboration");
   const teamsOn = has("teams");
@@ -898,9 +909,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
             className="mb-3"
           />
         )}
-        <h2 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
+        <h1 className={cn("text-lg tracking-tight text-emphasis wrap-anywhere", !noteIsTitle && "line-clamp-2")}>
           {issueTitle(issue)}
-        </h2>
+        </h1>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
           {issue.kind === "feature" && (
             <span className="flex items-center gap-1 text-emphasis">
@@ -912,24 +923,58 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {(triageOn || has("shares")) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            {triageOn ? (
-              <TriageBar
-                issue={issue}
-                busy={triage.busy}
-                error={triage.error}
-                notifyReporter={notifyReporter}
-                onNotifyReporterChange={setNotifyReporter}
-                onChange={(patch) => void changeTriage(patch)}
-                onQuick={quickTriage}
-              />
-            ) : (
-              <div />
-            )}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {triageOn ? (
+            <TriageBar
+              issue={issue}
+              busy={triage.busy}
+              error={triage.error}
+              notifyReporter={notifyReporter}
+              onNotifyReporterChange={setNotifyReporter}
+              onChange={(patch) => void changeTriage(patch)}
+              onQuick={quickTriage}
+            />
+          ) : (
+            <div />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () => {
+                let url = has("shares") ? cachedShareUrl(issue.id) : null;
+                if (url) {
+                  try {
+                    const { share } = await api.getIssueShare(issue.id);
+                    url = rememberShare(issue.id, share);
+                  } catch {
+                    toast.error("Couldn't check the guest link. Try again.");
+                    return;
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(formatAiHandoff(issue, url));
+                  flashCopiedForAi();
+                } catch {
+                  toast.error("Couldn't copy to the clipboard");
+                }
+              }}
+            >
+              {copiedForAi ? (
+                <>
+                  <Check className="size-3.5" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-3.5" />
+                  Copy for AI
+                </>
+              )}
+            </Button>
             {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
           </div>
-        )}
+        </div>
         {issue.duplicateOf && (
           <div
             className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-elevated px-3.5 py-2.5"
@@ -1102,7 +1147,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           {transcript && (
             <div className="mb-6">
               <div className="flex items-center justify-between px-1 pb-2">
-                <Eyebrow>{transcript.label}</Eyebrow>
+                <Eyebrow as="h2">{transcript.label}</Eyebrow>
                 {transcript.text && <CopyButton text={transcript.text} />}
               </div>
               {transcript.text ? (
@@ -1119,7 +1164,9 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
 
           <IssueSentry issue={issue} />
 
-          <Eyebrow className="block px-1 pb-1">Environment</Eyebrow>
+          <Eyebrow as="h2" className="block px-1 pb-1">
+            Environment
+          </Eyebrow>
           {issue.imported && (
             <Meta
               label="Imported from"

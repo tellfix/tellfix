@@ -74,6 +74,12 @@ function hasProjectsLink(host: HTMLElement): boolean {
   );
 }
 
+function hasWordmarkLink(host: HTMLElement): boolean {
+  return Array.from(host.querySelectorAll("header a")).some(
+    (a) => a.textContent?.trim() === "tellfix" && a.getAttribute("href") === "/",
+  );
+}
+
 describe("Billing page", () => {
   it("offers Starter, Team and Agency to new subscribers, with each tier's caps and overage", async () => {
     getBillingStateMock.mockResolvedValue({
@@ -86,6 +92,8 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(host.querySelector("header")?.textContent).toContain("tellfix");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -117,6 +125,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Loading");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -133,6 +142,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("Network down");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -156,6 +166,7 @@ describe("Billing page", () => {
 
     expect(host.textContent).toContain("dev@tellfix.io");
     expect(host.querySelector('[role="status"]')?.textContent).toContain("Taking you to checkout for Team");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     expect(findLogOutButton(host)).toBeDefined();
   });
@@ -185,6 +196,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     const logOutBtn = findLogOutButton(host);
     expect(logOutBtn).toBeDefined();
@@ -236,6 +248,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(false);
     expect(hasProjectsLink(host)).toBe(false);
     expect(findLogOutButton(host)).toBeDefined();
   });
@@ -251,6 +264,7 @@ describe("Billing page", () => {
     const host = await renderBilling();
 
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Complimentary access");
@@ -282,6 +296,7 @@ describe("Billing page", () => {
 
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(host.textContent).toContain("Log out");
     expect(host.textContent).toContain("Founding · Monthly");
@@ -356,6 +371,7 @@ describe("Billing page", () => {
 
     const host = await renderBilling();
     expect(host.textContent).toContain("dev@tellfix.io");
+    expect(hasWordmarkLink(host)).toBe(true);
     expect(hasProjectsLink(host)).toBe(true);
     expect(findLogOutButton(host)).toBeDefined();
     expect(host.textContent).toContain("Covered by your team");
@@ -472,6 +488,8 @@ describe("Billing page", () => {
     });
     const host = await renderBilling();
     expect(host.querySelector("h1")?.textContent).toBe("Choose your plan");
+    expect(hasWordmarkLink(host)).toBe(true);
+    expect(hasProjectsLink(host)).toBe(true);
     expect(host.textContent).toContain("You have 1 day left in your free trial.");
     expect(Array.from(host.querySelectorAll("button")).map((b) => b.textContent)).toEqual(
       expect.arrayContaining(["Back to your projects", "Choose Starter", "Choose Team", "Choose Agency"]),
@@ -494,6 +512,8 @@ describe("Billing page", () => {
     });
     const host = await renderBilling();
     expect(host.querySelector("h1")?.textContent).toBe("Your 14-day free trial has ended");
+    expect(hasWordmarkLink(host)).toBe(false);
+    expect(hasProjectsLink(host)).toBe(false);
     expect(host.textContent).toContain("incoming widget reports are still being saved");
   });
 

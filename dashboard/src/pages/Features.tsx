@@ -12,18 +12,22 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
+import { FilterToggleGroup, FilterToggleItem } from "../components/ui/toggle-group";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { api, isAuthRedirect } from "../lib/api";
 import { byDemand, FEATURE_FILTERS, type FeatureFilterKey, titleFromRequest, waitingRequests } from "../lib/feature";
 import { importanceLabel } from "../lib/issue";
+import { usePageTitle } from "../lib/page-title";
 import { cleanIdentity } from "../lib/reporter";
 import { useProject } from "../lib/useProject";
-import { cn, timeAgo } from "../lib/utils";
+import { timeAgo } from "../lib/utils";
 
 function GroupLabel({ children }: { children: React.ReactNode }) {
-  return <div className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</div>;
+  return <h2 className="mb-2 mt-8 px-0.5 text-xs text-muted first:mt-0">{children}</h2>;
 }
 
 /** How many asked, as the number a voting board would show. */
@@ -109,6 +113,7 @@ function WaitingRow({
 
 export function Features() {
   const { project } = useProject();
+  usePageTitle(project ? `Features · ${project.name}` : null);
   // Features belong to one project; there is no all-projects board.
   if (!project) return <Navigate to="/projects/all" replace />;
   return <FeaturesBoard key={project.id} projectId={project.id} />;
@@ -122,6 +127,7 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FeatureFilterKey>("open");
+  const [titleError, setTitleError] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -173,12 +179,13 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
   async function start(title: string, requestIds: string[] = []) {
     setBusy(true);
-    setError(null);
+    const reportError = requestIds.length === 0 ? setTitleError : setError;
+    reportError(null);
     try {
       const feature = await api.createFeature(projectId, { title, requestIds });
       navigate(`/projects/${projectId}/features/${feature.id}`);
     } catch (e) {
-      if (!isAuthRedirect(e)) setError((e as Error).message);
+      if (!isAuthRedirect(e)) reportError((e as Error).message);
       setBusy(false);
     }
   }
@@ -200,7 +207,10 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
             variant="secondary"
             // closing mid-create would hide the form the error belongs to
             disabled={busy}
-            onClick={() => setNewTitle((t) => (t === null ? "" : null))}
+            onClick={() => {
+              setTitleError(null);
+              setNewTitle((t) => (t === null ? "" : null));
+            }}
           >
             <Plus /> New feature
           </Button>
@@ -211,29 +221,39 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {newTitle !== null && (
           <form
-            className="mt-4 flex gap-2"
+            className="mt-4"
             onSubmit={(e) => {
               e.preventDefault();
               if (newTitle.trim()) void start(newTitle.trim());
             }}
           >
-            <Input
-              autoFocus
-              value={newTitle}
-              onChange={(e) => setNewTitle(e.target.value)}
-              placeholder="What should it do? e.g. Export invoices to CSV"
-              maxLength={200}
-              disabled={busy}
-            />
-            <Button type="submit" disabled={busy || !newTitle.trim()}>
-              Create
-            </Button>
+            <FormField label="New feature title" hideLabel error={titleError} errorClassName="mt-4 text-sm text-error">
+              {(control) => (
+                <div className="flex gap-2">
+                  <Input
+                    {...control}
+                    autoFocus
+                    value={newTitle}
+                    onChange={(e) => {
+                      setTitleError(null);
+                      setNewTitle(e.target.value);
+                    }}
+                    placeholder="What should it do? e.g. Export invoices to CSV"
+                    maxLength={200}
+                    disabled={busy}
+                  />
+                  <Button type="submit" disabled={busy || !newTitle.trim()}>
+                    Create
+                  </Button>
+                </div>
+              )}
+            </FormField>
           </form>
         )}
 
         {loadError && <LoadError message={loadError} onRetry={retry} className="mt-4" />}
 
-        {error && <p className="mt-4 text-sm text-error">{error}</p>}
+        {error && <StatusBanner className="mt-4 text-sm">{error}</StatusBanner>}
 
         {!data && !loadError && <Loading className="mt-6 block" />}
 
@@ -273,25 +293,22 @@ function FeaturesBoard({ projectId }: { projectId: string }) {
 
         {data && data.features.length > 0 && (
           <section className="mt-6">
-            <div className="mb-2 flex flex-wrap items-center gap-1">
+            <FilterToggleGroup
+              aria-label="Filter features by status"
+              value={filter}
+              onValueChange={setFilter}
+              className="mb-2"
+            >
               {FEATURE_FILTERS.map((f) => {
                 const count = data.features.filter(f.match).length;
                 if (f.key !== "open" && f.key !== "all" && count === 0) return null;
                 return (
-                  <button
-                    key={f.key}
-                    type="button"
-                    onClick={() => setFilter(f.key)}
-                    className={cn(
-                      "rounded-md px-3 py-1 text-xs",
-                      filter === f.key ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
-                    )}
-                  >
+                  <FilterToggleItem key={f.key} value={f.key}>
                     {f.label} <span className="tabular-nums">{count}</span>
-                  </button>
+                  </FilterToggleItem>
                 );
               })}
-            </div>
+            </FilterToggleGroup>
             {shown.length > 0 ? (
               <ul className="overflow-hidden rounded-xl bg-elevated">
                 {shown.map((feature) => (

@@ -3,11 +3,14 @@ import { Link, useNavigate } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { Project, ReceivedInvite, Team } from "@tellfix/shared";
 
+import { SkipLink } from "../components/SkipLink";
 import { Wordmark } from "../components/Wordmark";
 import { Button } from "../components/ui/button";
+import { FormField } from "../components/ui/form-field";
 import { Input } from "../components/ui/input";
 import { LoadError } from "../components/ui/load-error";
 import { Loading } from "../components/ui/loading";
+import { StatusBanner } from "../components/ui/status-banner";
 import { track } from "../lib/analytics";
 import { api, isAuthRedirect } from "../lib/api";
 import { consumeInvites, setCachedProjects } from "../lib/boot-cache";
@@ -28,18 +31,19 @@ function Onboarding({ teams }: { teams: Team[] }) {
   const [domain, setDomain] = useState("");
   const [allowLocalhost, setAllowLocalhost] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [domainError, setDomainError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function create(e: React.SubmitEvent) {
     e.preventDefault();
     if (!name.trim()) return;
+    setError(null);
     const origin = domain.trim() ? normalizeOrigin(domain) : null;
     if (domain.trim() && !origin) {
-      setError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
+      setDomainError("Enter a domain like myapp.com, *.myapp.com, or http://localhost:3000");
       return;
     }
     setBusy(true);
-    setError(null);
     try {
       const allowedOrigins = origin
         ? allowLocalhost && origin !== LOCALHOST_ORIGIN
@@ -73,37 +77,54 @@ function Onboarding({ teams }: { teams: Team[] }) {
           One per site or app. You'll get the install snippet right after.
         </p>
         <form onSubmit={create} className="mt-8 space-y-3">
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Project name - e.g. Acme Store"
-            autoFocus
-          />
-          <Input
-            value={domain}
-            onChange={(e) => {
-              setDomain(e.target.value);
-              setError(null);
-            }}
-            placeholder="Your app's domain (optional) - e.g. myapp.com or *.myapp.com"
-          />
-          {domain.trim() && (
-            <label className="flex cursor-pointer items-center gap-2 text-sm text-default select-none">
-              <input
-                type="checkbox"
-                checked={allowLocalhost}
-                onChange={(e) => setAllowLocalhost(e.target.checked)}
-                disabled={busy}
-                className="size-4 accent-[var(--bg-brand)]"
+          <FormField label="Project name" hideLabel>
+            {(control) => (
+              <Input
+                {...control}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Project name - e.g. Acme Store"
+                autoFocus
               />
-              Also allow localhost for local testing
-            </label>
-          )}
-          <Button type="submit" className="w-full" disabled={busy || !name.trim()}>
-            {busy ? "Creating…" : "Create project"}
-          </Button>
+            )}
+          </FormField>
+          <FormField
+            label="App domain (optional)"
+            hideLabel
+            error={domainError}
+            errorClassName="mt-3 text-center text-sm text-error"
+          >
+            {(control) => (
+              <div className="space-y-3">
+                <Input
+                  {...control}
+                  value={domain}
+                  onChange={(e) => {
+                    setDomain(e.target.value);
+                    setDomainError(null);
+                  }}
+                  placeholder="Your app's domain (optional) - e.g. myapp.com or *.myapp.com"
+                />
+                {domain.trim() && (
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-default select-none">
+                    <input
+                      type="checkbox"
+                      checked={allowLocalhost}
+                      onChange={(e) => setAllowLocalhost(e.target.checked)}
+                      disabled={busy}
+                      className="size-4 accent-[var(--bg-brand)]"
+                    />
+                    Also allow localhost for local testing
+                  </label>
+                )}
+                <Button type="submit" className="w-full" disabled={busy || !name.trim()}>
+                  {busy ? "Creating…" : "Create project"}
+                </Button>
+              </div>
+            )}
+          </FormField>
+          {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
         </form>
-        {error && <p className="mt-3 text-center text-sm text-error">{error}</p>}
         {teams.length > 0 && (
           <ul className="mt-10 space-y-1 text-center text-xs text-muted">
             {teams.map((t) => (
@@ -161,7 +182,7 @@ function PendingInvites({ invites, onSkip }: { invites: ReceivedInvite[]; onSkip
             </li>
           ))}
         </ul>
-        {error && <p className="mt-3 text-center text-sm text-error">{error}</p>}
+        {error && <StatusBanner className="mt-3 text-center text-sm">{error}</StatusBanner>}
         <button type="button" onClick={onSkip} className="mx-auto mt-6 block text-xs text-muted hover:text-emphasis">
           Not now
         </button>
@@ -233,6 +254,7 @@ export function Home() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-background">
+      <SkipLink />
       <header>
         <div className="mx-auto flex h-14 w-full max-w-2xl items-center justify-between px-4 sm:px-6">
           <Wordmark />
@@ -252,17 +274,19 @@ export function Home() {
         </div>
       </header>
 
-      {error ? (
-        <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
-      ) : invites && invites.length > 0 ? (
-        <PendingInvites invites={invites} onSkip={() => setInvites([])} />
-      ) : projects?.length === 0 ? (
-        <Onboarding teams={teams} />
-      ) : (
-        <div className="flex flex-1 items-center justify-center">
-          <Loading />
-        </div>
-      )}
+      <main id="main-content" tabIndex={-1} className="flex min-h-0 flex-1 flex-col focus-ring-none">
+        {error ? (
+          <LoadError variant="page" message={error} onRetry={retry} className="min-h-0 flex-1" />
+        ) : invites && invites.length > 0 ? (
+          <PendingInvites invites={invites} onSkip={() => setInvites([])} />
+        ) : projects?.length === 0 ? (
+          <Onboarding teams={teams} />
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <Loading />
+          </div>
+        )}
+      </main>
     </div>
   );
 }
