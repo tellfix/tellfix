@@ -50,7 +50,11 @@ function ihdr(width: number, height: number, depth: number, colorType: number, i
 }
 
 function file(...chunks: Uint8Array[]): Uint8Array {
-  const parts = [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), ...chunks, chunk("IEND", new Uint8Array(0))];
+  const parts = [
+    new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    ...chunks,
+    chunk("IEND", new Uint8Array(0)),
+  ];
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
   let at = 0;
   for (const p of parts) {
@@ -79,7 +83,17 @@ function filteredRow(samples: number[], depth: number, bpp: number, prev: Uint8A
     const b = prev[i] ?? 0;
     const c = i >= bpp ? (prev[i - bpp] ?? 0) : 0;
     const p = a + b - c;
-    const pred = [0, a, b, (a + b) >> 1, Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c) ? a : Math.abs(p - b) <= Math.abs(p - c) ? b : c][filter]!;
+    const pred = [
+      0,
+      a,
+      b,
+      (a + b) >> 1,
+      Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c)
+        ? a
+        : Math.abs(p - b) <= Math.abs(p - c)
+          ? b
+          : c,
+    ][filter]!;
     out[1 + i] = (raw[i]! - pred) & 0xff;
   }
   return { out, raw };
@@ -129,7 +143,7 @@ function handmade(opts: {
 /** A `w` x `h` image of pseudo-random samples below `max`. */
 function noise(w: number, h: number, channels: number, max: number, seed = 7): number[][][] {
   let s = seed;
-  const next = () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) % max);
+  const next = () => (s = (s * 1103515245 + 12345) & 0x7fffffff) % max;
   return Array.from({ length: h }, () => Array.from({ length: w }, () => Array.from({ length: channels }, next)));
 }
 
@@ -248,7 +262,10 @@ describe("cropRegion", () => {
     expect(bomb.length).toBeLessThan(100 * 1024);
     const image = file(ihdr(100, 100, 8, 6), chunk("IDAT", new Uint8Array(bomb)));
     const started = performance.now();
-    expect(size(await cropRegion(image, { x: 0, y: 0, width: 50, height: 50 }, 100))).toEqual({ width: 50, height: 50 });
+    expect(size(await cropRegion(image, { x: 0, y: 0, width: 50, height: 50 }, 100))).toEqual({
+      width: 50,
+      height: 50,
+    });
     expect(performance.now() - started).toBeLessThan(1000);
   });
 
@@ -280,7 +297,9 @@ describe("cropRegion", () => {
     // The region alone is 100x50x4 = 20,000 bytes.
     await expect(cropRegion(image, region, 400, { ...tight, maxCropBytes: 19_999 })).rejects.toThrow("too large");
     // Rows down to the region's bottom: 70 x (1 + 1600) bytes.
-    await expect(cropRegion(image, region, 400, { ...tight, maxScanBytes: 70 * 1601 - 1 })).rejects.toThrow("too large");
+    await expect(cropRegion(image, region, 400, { ...tight, maxScanBytes: 70 * 1601 - 1 })).rejects.toThrow(
+      "too large",
+    );
     expect(size(await cropRegion(image, region, 400, { ...tight, maxScanBytes: 70 * 1601 }))).toEqual({
       width: 100,
       height: 50,

@@ -20,6 +20,18 @@ describe("http helpers", () => {
     expect(await readJson(new Response("invalid token"))).toBe("invalid token");
   });
 
+  it("jsonRequest sends URLSearchParams as a urlencoded form", async () => {
+    const fetch = fakeFetch({ status: 200, body: { ok: 1 } });
+    await jsonRequest({
+      method: "POST",
+      url: "https://example.test/form",
+      body: new URLSearchParams({ title: "A & B" }),
+      fetch,
+    });
+    expect(fetch.calls[0]?.headers["content-type"]).toBe("application/x-www-form-urlencoded");
+    expect(fetch.calls[0]?.body).toBe("title=A+%26+B");
+  });
+
   it("jsonRequest encodes JSON bodies with content-type and omits it for FormData or no body", async () => {
     const fetch = fakeFetch(
       { status: 200, body: { ok: 1 } },
@@ -66,6 +78,16 @@ describe("http helpers", () => {
     expect(fetch.calls[2]?.headers["content-type"]).toBeUndefined();
   });
 
+  it("jsonRequest sends raw bytes as they are, with their content-type", async () => {
+    const fetch = fakeFetch({ status: 201, body: { ok: true } }, { status: 200 });
+    const bytes = new Uint8Array([1, 2, 3]);
+    await jsonRequest({ method: "POST", url: "https://example.test/up", body: bytes, contentType: "image/png", fetch });
+    expect(fetch.calls[0]?.headers["content-type"]).toBe("image/png");
+    expect(fetch.calls[0]?.body).toBe(bytes);
+    await jsonRequest({ method: "POST", url: "https://example.test/up", body: bytes, fetch });
+    expect(fetch.calls[1]?.headers["content-type"]).toBe("application/octet-stream");
+  });
+
   it("jsonRequest attaches an AbortSignal timeout", async () => {
     let seenSignal: AbortSignal | null | undefined;
     const res = await jsonRequest({
@@ -83,7 +105,13 @@ describe("http helpers", () => {
   it("jsonRequest times out after the caller's timeoutMs, else the default", async () => {
     const timeout = vi.spyOn(AbortSignal, "timeout");
     const fetch = fakeFetch({ status: 200 }, { status: 200 });
-    await jsonRequest({ method: "POST", url: "https://example.test/upload", body: {}, timeoutMs: UPLOAD_TIMEOUT_MS, fetch });
+    await jsonRequest({
+      method: "POST",
+      url: "https://example.test/upload",
+      body: {},
+      timeoutMs: UPLOAD_TIMEOUT_MS,
+      fetch,
+    });
     await jsonRequest({ method: "GET", url: "https://example.test/ping", fetch });
     expect(timeout.mock.calls).toEqual([[UPLOAD_TIMEOUT_MS], [DEFAULT_TIMEOUT_MS]]);
   });

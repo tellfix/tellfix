@@ -86,7 +86,9 @@ export const STATUS_CHOICES: readonly { label: string; patch: IssueTriagePatch }
 /** The choices for a report, without the status it has now. */
 export function statusChoices(issue: Pick<Issue, "status" | "closeReason">) {
   return STATUS_CHOICES.filter(
-    (choice) => choice.patch.status !== issue.status || (issue.status === "closed" && choice.patch.closeReason !== issue.closeReason),
+    (choice) =>
+      choice.patch.status !== issue.status ||
+      (issue.status === "closed" && choice.patch.closeReason !== issue.closeReason),
   );
 }
 
@@ -135,7 +137,8 @@ export class ReportsTree {
   private async roots(api: Api): Promise<Node[]> {
     this.projects ??= api.projects();
     const projects = await this.projects;
-    if (projects.length === 0) return [{ kind: "message", text: "No projects yet. Make one in the dashboard.", error: false }];
+    if (projects.length === 0)
+      return [{ kind: "message", text: "No projects yet. Make one in the dashboard.", error: false }];
     return projects.map((project) => ({ kind: "project", project, expanded: projects.length === 1 }));
   }
 
@@ -147,7 +150,12 @@ export class ReportsTree {
     }
     const issues = await loading;
     const groups: Node[] = (["new", "open"] as const)
-      .map((group) => ({ kind: "group" as const, project, group, issues: issues.filter((issue) => groupOf(issue) === group) }))
+      .map((group) => ({
+        kind: "group" as const,
+        project,
+        group,
+        issues: issues.filter((issue) => groupOf(issue) === group),
+      }))
       .filter((node) => node.issues.length > 0);
     return groups.length > 0 ? groups : [{ kind: "message", text: "No new or open reports.", error: false }];
   }

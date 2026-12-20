@@ -30,9 +30,11 @@ function sampleIssue(over: Partial<Issue> = {}): Issue {
 
 describe("saidIn", () => {
   it("picks typed text, then voice transcript, then recording transcript", () => {
-    expect(saidIn(sampleIssue({ text: "  typed  ", audio: { key: "a", url: "u", mime: "audio/webm", transcript: "voice" } }))).toBe(
-      "typed",
-    );
+    expect(
+      saidIn(
+        sampleIssue({ text: "  typed  ", audio: { key: "a", url: "u", mime: "audio/webm", transcript: "voice" } }),
+      ),
+    ).toBe("typed");
     expect(
       saidIn(
         sampleIssue({
@@ -88,7 +90,9 @@ describe("formatIssueLines", () => {
     expect(lines).toContain("Created:   2026-11-30T14:05:12.000Z");
     expect(lines).toContain("Dashboard: https://app.test/issues/i-42");
     // Unreadable replay note shown when steps === null and session exists
-    expect(lines).toContain(`Steps: the session replay couldn't be read here; \`${viewAll}\` reads it on your machine.`);
+    expect(lines).toContain(
+      `Steps: the session replay couldn't be read here; \`${viewAll}\` reads it on your machine.`,
+    );
     // MCP attachment heading and single-space padding
     expect(lines).toContain("Files (links expire; get the report again for new ones):");
     expect(lines).toContain("  Screenshot:     https://files.test/p.png");

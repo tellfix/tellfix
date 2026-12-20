@@ -171,9 +171,7 @@ export function createAnnotations(): Annotations {
       // Measured while the container is still childless, so what comes back is
       // its own box rather than the ink bounds of a shape overflowing it.
       const origin = originOffset(svg);
-      svg.appendChild(
-        shapeFor(translateMark(m, window.scrollX - origin.x, window.scrollY - origin.y)),
-      );
+      svg.appendChild(shapeFor(translateMark(m, window.scrollX - origin.x, window.scrollY - origin.y)));
       live.push({ el: svg, mark: translateMark(m, window.scrollX, window.scrollY) });
     },
     remove(id) {

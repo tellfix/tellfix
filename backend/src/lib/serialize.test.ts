@@ -302,7 +302,9 @@ describe("toIssue", () => {
     const issue = await toIssue({ ...base, duplicateOf: "parent-1" }, storage, undefined, undefined, target);
     expect(issue.duplicateTarget).toEqual({ id: "parent-1", title: "Checkout freezes", status: "open" });
     expect(issueTitle({ text: null, metadata: { ...metadata, title: "" }, crash: null })).toBe("host/app");
-    expect(issueTitle({ text: null, metadata: { ...metadata, title: "", url: "" }, crash: null })).toBe("Untitled report");
+    expect(issueTitle({ text: null, metadata: { ...metadata, title: "", url: "" }, crash: null })).toBe(
+      "Untitled report",
+    );
   });
 
   it("gives a tracker each screenshot as the type it was stored as, not always PNG", () => {
@@ -499,7 +501,15 @@ describe("toIssues", () => {
     expect(issues[1]?.screenshot?.url).toContain("p2/i2/screenshot.png");
     expect(issues[1]?.audio).toBeUndefined();
     for (const issue of issues) {
-      for (const f of [issue.screenshot, issue.crop, issue.video, issue.session, issue.events, issue.crash, issue.audio]) {
+      for (const f of [
+        issue.screenshot,
+        issue.crop,
+        issue.video,
+        issue.session,
+        issue.events,
+        issue.crash,
+        issue.audio,
+      ]) {
         if (f) expect(f.key.startsWith(`${issue.projectId}/`)).toBe(true);
       }
     }
@@ -513,8 +523,7 @@ describe("toIssues", () => {
       presignGet: async () => {
         throw new Error("should not call presignGet");
       },
-      presignGetMany: async (keys) =>
-        new Map(keys.filter((k) => !gone.has(k)).map((k) => [k, `https://batched/${k}`])),
+      presignGetMany: async (keys) => new Map(keys.filter((k) => !gone.has(k)).map((k) => [k, `https://batched/${k}`])),
     };
     const issues = await toIssues(rows, batchStorage);
     expect(issues).toHaveLength(2);
@@ -603,7 +612,11 @@ describe("toIssueEvent", () => {
     );
     expect(toIssueEvent(mergedRow, new Map(), new Map())).not.toHaveProperty("targetTitle");
     expect(
-      toIssueEvent({ ...mergedRow, from: "target-1", to: null }, new Map(), new Map([["target-1", "Checkout freezes"]])),
+      toIssueEvent(
+        { ...mergedRow, from: "target-1", to: null },
+        new Map(),
+        new Map([["target-1", "Checkout freezes"]]),
+      ),
     ).not.toHaveProperty("targetTitle");
   });
 });

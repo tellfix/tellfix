@@ -1,4 +1,7 @@
 import type {
+  AsanaDestinationConfig,
+  IntercomDestinationConfig,
+  ZendeskDestinationConfig,
   AzureDevopsDestinationConfig,
   CapturedMetadata,
   ClickupDestinationConfig,
@@ -15,6 +18,11 @@ import type {
   IssuePriority,
   IssueStatus,
   LinearDestinationConfig,
+  TeamworkDestinationConfig,
+  WrikeDestinationConfig,
+  BasecampDestinationConfig,
+  MondayDestinationConfig,
+  NotionDestinationConfig,
   ShortcutDestinationConfig,
   JiraDestinationConfig,
   Region,
@@ -33,6 +41,9 @@ import type { z } from "zod";
 
 import schema from "../../convex/schema.ts";
 import {
+  asanaConfig,
+  intercomConfig,
+  zendeskConfig,
   azureDevopsConfig,
   capturedMetadata,
   clickupConfig,
@@ -46,6 +57,11 @@ import {
   issueEventKind,
   issueKind,
   issuePriority,
+  notionConfig,
+  mondayConfig,
+  basecampConfig,
+  wrikeConfig,
+  teamworkConfig,
   issueStatus,
   linearConfig,
   shortcutConfig,
@@ -286,7 +302,9 @@ const CONVEX_ONLY_TABLES = ["files"];
 
 const convexTables = (schema as unknown as { tables: Record<string, { validator: GenericValidator }> }).tables;
 
-const pgTables = Object.entries(pg as Record<string, unknown>).filter((entry): entry is [string, PgTable] => is(entry[1], PgTable));
+const pgTables = Object.entries(pg as Record<string, unknown>).filter((entry): entry is [string, PgTable] =>
+  is(entry[1], PgTable),
+);
 
 describe("the Convex schema and the Postgres schema", () => {
   it("have the same tables", () => {
@@ -313,7 +331,8 @@ describe("the Convex schema and the Postgres schema", () => {
           continue;
         }
         const takesNull =
-          field.shape.type === "null" || (field.shape.type === "union" && field.shape.of.some((m) => m.type === "null"));
+          field.shape.type === "null" ||
+          (field.shape.type === "union" && field.shape.of.some((m) => m.type === "null"));
         // Auth.js leaves its optional account fields out rather than null
         if (!def.notNull && !takesNull && !field.optional) {
           problems.push(`${convexName}.${column}: nullable in Postgres, never null in Convex`);
@@ -358,6 +377,14 @@ const sameTypes: Array<true> = [
   true satisfies Same<Plain<Infer<typeof jiraConfig>>, Plain<JiraDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof clickupConfig>>, Plain<ClickupDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof trelloConfig>>, Plain<TrelloDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof asanaConfig>>, Plain<AsanaDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof zendeskConfig>>, Plain<ZendeskDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof intercomConfig>>, Plain<IntercomDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof notionConfig>>, Plain<NotionDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof mondayConfig>>, Plain<MondayDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof basecampConfig>>, Plain<BasecampDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof wrikeConfig>>, Plain<WrikeDestinationConfig>>,
+  true satisfies Same<Plain<Infer<typeof teamworkConfig>>, Plain<TeamworkDestinationConfig>>,
   true satisfies Same<Plain<Infer<typeof webhookConfig>>, Plain<WebhookDestinationConfig>>,
   true satisfies Same<Infer<typeof webhookEventType>, WebhookEventType>,
   true satisfies Same<Infer<typeof issueStatus>, IssueStatus>,

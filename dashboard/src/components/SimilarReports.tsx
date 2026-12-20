@@ -63,23 +63,21 @@ export function SimilarReports({
   useEffect(() => {
     let cancelled = false;
     const similarRead = suggest ? api.getSimilarIssues(id) : Promise.resolve([]);
-    void Promise.allSettled([similarRead, api.listMergedIssues(projectId, id)]).then(
-      ([similarRes, mergedRes]) => {
-        if (cancelled) return;
-        let err: string | null = null;
-        if (similarRes.status === "fulfilled") {
-          setSimilar(similarRes.value);
-        } else if (!isAuthRedirect(similarRes.reason)) {
-          err = (similarRes.reason as Error)?.message || "Couldn't load similar reports.";
-        }
-        if (mergedRes.status === "fulfilled") {
-          setMerged(mergedRes.value);
-        } else if (!isAuthRedirect(mergedRes.reason)) {
-          err ??= (mergedRes.reason as Error)?.message || "Couldn't load merged reports.";
-        }
-        setLoadError(err);
-      },
-    );
+    void Promise.allSettled([similarRead, api.listMergedIssues(projectId, id)]).then(([similarRes, mergedRes]) => {
+      if (cancelled) return;
+      let err: string | null = null;
+      if (similarRes.status === "fulfilled") {
+        setSimilar(similarRes.value);
+      } else if (!isAuthRedirect(similarRes.reason)) {
+        err = (similarRes.reason as Error)?.message || "Couldn't load similar reports.";
+      }
+      if (mergedRes.status === "fulfilled") {
+        setMerged(mergedRes.value);
+      } else if (!isAuthRedirect(mergedRes.reason)) {
+        err ??= (mergedRes.reason as Error)?.message || "Couldn't load merged reports.";
+      }
+      setLoadError(err);
+    });
     return () => {
       cancelled = true;
     };
@@ -224,7 +222,10 @@ export function SimilarReports({
           <ul className="space-y-2">
             {merged.map((other) => (
               <li key={other.id} className="flex items-center justify-between gap-2 text-xs">
-                <Link to={path(other)} className="min-w-0 flex-1 truncate text-default hover:text-emphasis hover:underline">
+                <Link
+                  to={path(other)}
+                  className="min-w-0 flex-1 truncate text-default hover:text-emphasis hover:underline"
+                >
                   {issueTitle(other)}
                 </Link>
                 {canMerge && (

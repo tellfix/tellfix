@@ -21,7 +21,8 @@ const SITE = `http://localhost:${EXTENSION_SITE_PORT}`;
 
 /** A checkout page that allows its own scripts and requests and nothing more:
  *  no inline script, and no request to Tellfix. */
-const CSP = "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'";
+const CSP =
+  "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'";
 
 const PAGES: Record<string, { type: string; body: string }> = {
   "/": {
@@ -83,7 +84,9 @@ async function launch(extension: string, profile: string): Promise<{ context: Br
 /** The tab showing `url`, by the id the extension knows it by. */
 async function tabId(popup: Page, url: string): Promise<number> {
   return popup.evaluate(async (wanted) => {
-    const tabs = await (globalThis as unknown as { chrome: { tabs: { query(q: object): Promise<{ id: number; url: string }[]> } } }).chrome.tabs.query({});
+    const tabs = await (
+      globalThis as unknown as { chrome: { tabs: { query(q: object): Promise<{ id: number; url: string }[]> } } }
+    ).chrome.tabs.query({});
     const tab = tabs.find((t) => t.url === wanted);
     if (!tab) throw new Error(`no tab at ${wanted}`);
     return tab.id;
@@ -111,7 +114,14 @@ test("the extension signs in through the dashboard and reports from a page with 
     await shop.goto(`${SITE}/`);
     await expect(shop.getByRole("heading", { name: "Checkout" })).toBeVisible();
     // the page itself can't reach Tellfix: a widget sending from here would fail
-    const reached = await shop.evaluate((api) => fetch(`${api}/health`).then(() => "reached", () => "blocked"), API_URL);
+    const reached = await shop.evaluate(
+      (api) =>
+        fetch(`${api}/health`).then(
+          () => "reached",
+          () => "blocked",
+        ),
+      API_URL,
+    );
     expect(reached).toBe("blocked");
     await shop.getByRole("button", { name: "Pay now" }).click();
   });

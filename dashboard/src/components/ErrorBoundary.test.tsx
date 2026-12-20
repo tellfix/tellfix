@@ -214,8 +214,18 @@ describe("ErrorBoundary and RouteErrorFallback", () => {
     }
     const queue = { items: [{ id: "i1", projectId: "p1" }] };
     const router = createMemoryRouter(
-      [{ path: "/projects/:projectId/issues/:issueId", element: <CrashingReport />, errorElement: <RouteErrorFallback /> }],
-      { initialEntries: [{ pathname: "/projects/p1/issues/i1", search: "?tab=done", hash: "#replay", state: { queue } }] },
+      [
+        {
+          path: "/projects/:projectId/issues/:issueId",
+          element: <CrashingReport />,
+          errorElement: <RouteErrorFallback />,
+        },
+      ],
+      {
+        initialEntries: [
+          { pathname: "/projects/p1/issues/i1", search: "?tab=done", hash: "#replay", state: { queue } },
+        ],
+      },
     );
     const host = document.body.appendChild(document.createElement("div"));
     const root = createRoot(host);

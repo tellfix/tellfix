@@ -39,7 +39,8 @@ export interface CtaButtonOptions {
 
 /** The white call-to-action button. `href` and `label` are plain text: both are escaped here. */
 export function renderCtaButton(href: string, label: string, options: CtaButtonOptions = {}): string {
-  const sizeStyle = options.size === "compact" ? "padding:10px 20px;font-size:14px;" : "padding:12px 24px;font-size:15px;";
+  const sizeStyle =
+    options.size === "compact" ? "padding:10px 20px;font-size:14px;" : "padding:12px 24px;font-size:15px;";
   return `<table role="presentation" cellpadding="0" cellspacing="0">
                   <tr>
                     <td style="border-radius:10px;background:#fafafa;">

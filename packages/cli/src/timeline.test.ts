@@ -38,16 +38,18 @@ function metadata(over: Partial<CapturedMetadata> = {}): CapturedMetadata {
 describe("requestLine", () => {
   const page = "https://shop.test/checkout";
   it("says where it went and how it ended, as a path on the page's own origin", () => {
-    expect(requestLine({ at: T0, method: "POST", url: "https://shop.test/api/pay?x=1", status: 500, ms: 1_240 }, page)).toBe(
-      "POST /api/pay?x=1 → 500 (1.2 s)",
-    );
+    expect(
+      requestLine({ at: T0, method: "POST", url: "https://shop.test/api/pay?x=1", status: 500, ms: 1_240 }, page),
+    ).toBe("POST /api/pay?x=1 → 500 (1.2 s)");
     expect(requestLine({ at: T0, method: "GET", url: "https://cdn.test/a.json", status: 200, ms: 38 }, page)).toBe(
       "GET https://cdn.test/a.json → 200 (38 ms)",
     );
     expect(requestLine({ at: T0, method: "GET", url: "https://shop.test/me", failed: "network", ms: 3 }, page)).toBe(
       "GET /me → failed: network (3 ms)",
     );
-    expect(requestLine({ at: T0, method: "GET", url: "https://shop.test/slow" }, page)).toBe("GET /slow → no response yet");
+    expect(requestLine({ at: T0, method: "GET", url: "https://shop.test/slow" }, page)).toBe(
+      "GET /slow → no response yet",
+    );
   });
 
   it("shows an address it can't read as it came", () => {
@@ -104,7 +106,9 @@ describe("slowInteractionLine", () => {
     expect(slowInteractionLine(click)).toBe("click on button#save took 480 ms");
     expect(slowInteractionLine(click, T0 + 12_400)).toBe("click on button#save took 480 ms (12 s before the report)");
     expect(slowInteractionLine(click, T0 + 200)).toBe("click on button#save took 480 ms (1 s before the report)");
-    expect(slowInteractionLine(click, T0 + 3 * 60_000)).toBe("click on button#save took 480 ms (3 min before the report)");
+    expect(slowInteractionLine(click, T0 + 3 * 60_000)).toBe(
+      "click on button#save took 480 ms (3 min before the report)",
+    );
     expect(slowInteractionLine({ at: T0, type: "keypress", ms: 1_250 }, T0 + 2 * 3_600_000)).toBe(
       "key press took 1.3 s (2 h before the report)",
     );
@@ -163,7 +167,10 @@ describe("timelines", () => {
   });
 
   it("puts the slow interactions on the timeline", () => {
-    const slow = metadata({ ...trail, slowInteractions: [{ at: T0 + 1_000, type: "click", target: "button#pay", ms: 900 }] });
+    const slow = metadata({
+      ...trail,
+      slowInteractions: [{ at: T0 + 1_000, type: "click", target: "button#pay", ms: 900 }],
+    });
     expect(timelineLines(trailTimeline(slow))).toContain("0:06  slow click on button#pay took 900 ms");
   });
 
@@ -189,7 +196,9 @@ describe("timelines", () => {
     const cutShort = { at: T0, level: "error" as const, text: long.slice(0, 2_000) };
     expect(untrailedErrors(metadata({ consoleErrors: [long], console: [cutShort] }))).toEqual([]);
     // but a short one isn't taken for a longer one it starts
-    expect(untrailedErrors(metadata({ consoleErrors: ["Error: a"], console: [{ ...error, text: "Error" }] }))).toEqual(["Error: a"]);
+    expect(untrailedErrors(metadata({ consoleErrors: ["Error: a"], console: [{ ...error, text: "Error" }] }))).toEqual([
+      "Error: a",
+    ]);
   });
 
   it("shows the recording's steps before the page's lines from before Record", () => {
@@ -201,7 +210,10 @@ describe("timelines", () => {
     expect(shown.lines[0]?.text).toBe("GET /api/poll 10");
     expect(shown.lines.at(-1)?.text).toBe("Click 19");
     // a long recording: every line before Record goes, then the tail
-    const long = shownTimeline([...before.slice(0, 5), ...Array.from({ length: 100 }, (_, i) => ({ at: i, text: `s${i}` }))], 80);
+    const long = shownTimeline(
+      [...before.slice(0, 5), ...Array.from({ length: 100 }, (_, i) => ({ at: i, text: `s${i}` }))],
+      80,
+    );
     expect(long).toMatchObject({ earlier: 5, later: 20 });
     expect(long.lines[0]?.text).toBe("s0");
     // what fits is shown whole

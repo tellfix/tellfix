@@ -95,9 +95,7 @@ describe("screenshotCovers", () => {
 
   it("adds the host's own selector, or every line of text", () => {
     const widget = page();
-    expect(covered({ maskScreenshots: true, maskTextSelector: ".phi" }, widget)).toEqual([
-      2, 3, 4, 5, 8, 10, 16, 17,
-    ]);
+    expect(covered({ maskScreenshots: true, maskTextSelector: ".phi" }, widget)).toEqual([2, 3, 4, 5, 8, 10, 16, 17]);
     expect(covered({ maskScreenshots: true, maskAllText: true }, widget)).toEqual([
       1, 2, 3, 4, 5, 8, 10, 15, 16, 17, 19,
     ]);
@@ -167,11 +165,18 @@ describe("screenshotPrivacy", () => {
     expect([1, 9, 14, 15, 19].map(kind)).toEqual([SHOWN, SHOWN, SHOWN, SHOWN, SHOWN]);
     expect([2, 3, 4].map(kind)).toEqual([MASKED, MASKED, MASKED]);
     // blocks and what is in them, fields and editors, a masked button
-    expect([5, 6, 7, 8, 10, 16, 17, 18].map(kind)).toEqual([HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN]);
+    expect([5, 6, 7, 8, 10, 16, 17, 18].map(kind)).toEqual([
+      HIDDEN,
+      HIDDEN,
+      HIDDEN,
+      HIDDEN,
+      HIDDEN,
+      HIDDEN,
+      HIDDEN,
+      HIDDEN,
+    ]);
     expect(kindOf(widget)).toBe(SHOWN);
-    expect(screenshotPrivacy({ maskAllText: true })(document.querySelector('[data-at="1"]') as Element)).toBe(
-      MASKED,
-    );
+    expect(screenshotPrivacy({ maskAllText: true })(document.querySelector('[data-at="1"]') as Element)).toBe(MASKED);
   });
 });
 

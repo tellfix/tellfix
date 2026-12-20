@@ -94,7 +94,12 @@ export function gitlabApp(options: GitlabAppOptions): GitlabApp {
       return url.toString();
     },
     exchangeCode(code, codeVerifier) {
-      return token({ grant_type: "authorization_code", code, code_verifier: codeVerifier, redirect_uri: options.redirectUri });
+      return token({
+        grant_type: "authorization_code",
+        code,
+        code_verifier: codeVerifier,
+        redirect_uri: options.redirectUri,
+      });
     },
     // No redirect URI: a refresh isn't tied to one, and a caller refreshing
     // in the background may not know it.

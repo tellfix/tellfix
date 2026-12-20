@@ -31,10 +31,7 @@ export function captureUrl(file: string, scriptSrc: string): string {
 }
 
 /** Inject `widget-capture-screenshot.js` once and resolve with `{ domToCanvas }`. */
-export const loadScreenshotCapture = createSiblingLoader<ScreenshotLib>(
-  SCREENSHOT_FILE,
-  SCREENSHOT_GLOBAL,
-);
+export const loadScreenshotCapture = createSiblingLoader<ScreenshotLib>(SCREENSHOT_FILE, SCREENSHOT_GLOBAL);
 
 /** Inject `widget-capture-record.js` once and resolve with `{ record }`. */
 export const loadRecordCapture = createSiblingLoader<RecordLib>(RECORD_FILE, RECORD_GLOBAL);

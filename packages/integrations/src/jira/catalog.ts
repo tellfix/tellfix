@@ -39,7 +39,12 @@ const MAX_PAGES = 50;
 
 export function jira(options: JiraCatalogOptions): JiraCatalog {
   const get = (path: string, query: Record<string, string | undefined> = {}) =>
-    jiraCall({ method: "GET", url: jiraUrl(options.apiUrl, options.cloudId, path, query), token: options.token, fetch: options.fetch });
+    jiraCall({
+      method: "GET",
+      url: jiraUrl(options.apiUrl, options.cloudId, path, query),
+      token: options.token,
+      fetch: options.fetch,
+    });
 
   /** Every page of a list that pages with startAt, under `key`. */
   async function all(path: string, key: string[], query: Record<string, string> = {}) {
@@ -112,8 +117,10 @@ function kindOf(f: Record<string, unknown>): JiraFieldKind | undefined {
   const type = str(schema.type);
   const items = str(schema.items);
   const allowed = allowedOf(f).length > 0;
-  if (type === "array" && allowed && (items === "option" || items === "component" || items === "version")) return "options";
-  if (allowed && (type === "option" || type === "priority" || type === "component" || type === "version")) return "option";
+  if (type === "array" && allowed && (items === "option" || items === "component" || items === "version"))
+    return "options";
+  if (allowed && (type === "option" || type === "priority" || type === "component" || type === "version"))
+    return "option";
   if (type === "string" && !allowed) return "text";
   if (type === "number" && !allowed) return "number";
   return undefined;

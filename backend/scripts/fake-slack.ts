@@ -102,7 +102,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   const archive = /^\/archives\/([A-Z0-9]+)(?:\/p(\d+))?$/.exec(url.pathname);
   if (method === "GET" && archive) {
     const found = channels.find((c) => c.id === archive[1]);
-    return found ? page(res, channelPage(found, archive[2])) : send(res, 404, { ok: false, error: "channel_not_found" });
+    return found
+      ? page(res, channelPage(found, archive[2]))
+      : send(res, 404, { ok: false, error: "channel_not_found" });
   }
   return send(res, 404, { ok: false, error: "not_found" });
 }
@@ -145,7 +147,8 @@ async function api(method: string, req: IncomingMessage): Promise<Record<string,
 
   const token = authorization.startsWith("Bearer ") ? authorization.slice("Bearer ".length) : "";
   if (!token) return { ok: false, error: "not_authed" };
-  if (!tokens.has(token)) return { ok: false, error: token.startsWith("xoxb-fake-") ? "token_revoked" : "invalid_auth" };
+  if (!tokens.has(token))
+    return { ok: false, error: token.startsWith("xoxb-fake-") ? "token_revoked" : "invalid_auth" };
 
   if (method === "conversations.list") {
     const visible = channels.filter((c) => !(args.exclude_archived === "true" && c.is_archived));
@@ -170,7 +173,11 @@ async function api(method: string, req: IncomingMessage): Promise<Record<string,
   if (method === "chat.getPermalink") {
     const found = messages.find((m) => m.channel === args.channel && m.ts === args.message_ts);
     if (!found) return { ok: false, error: "message_not_found" };
-    return { ok: true, channel: found.channel, permalink: `${ORIGIN}/archives/${found.channel}/p${found.ts.replace(".", "")}` };
+    return {
+      ok: true,
+      channel: found.channel,
+      permalink: `${ORIGIN}/archives/${found.channel}/p${found.ts.replace(".", "")}`,
+    };
   }
   return { ok: false, error: "unknown_method" };
 }
@@ -212,7 +219,10 @@ function authorize(url: URL): string {
   const redirectUri = url.searchParams.get("redirect_uri") ?? "";
   const state = url.searchParams.get("state") ?? "";
   if (url.searchParams.get("client_id") !== CLIENT_ID || !/^https?:\/\//.test(redirectUri)) {
-    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p></div>`);
+    return shell(
+      "Something went wrong",
+      `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p></div>`,
+    );
   }
   const code = randomBytes(12).toString("hex");
   codes.set(code, redirectUri);
@@ -222,7 +232,9 @@ function authorize(url: URL): string {
     return esc(to.toString());
   };
   const scopes = (url.searchParams.get("scope") ?? "").split(",").filter(Boolean);
-  return shell("Tellfix is requesting permission", `
+  return shell(
+    "Tellfix is requesting permission",
+    `
     <div class="consent">
       <h1>Tellfix is requesting permission to access the ${esc(TEAM.name)} Slack workspace</h1>
       <p>What will Tellfix be able to do?</p>
@@ -231,23 +243,30 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">Cancel</a>
         <a class="button" href="${back({ code })}">Allow</a>
       </div>
-    </div>`);
+    </div>`,
+  );
 }
 
 function appsPage(): string {
   const installed = tokens.size > 0;
-  return shell("Apps", `
+  return shell(
+    "Apps",
+    `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${installed ? `Installed in ${esc(TEAM.name)}.` : `Not installed in ${esc(TEAM.name)}.`}</p>
       ${installed ? `<form method="post" action="/apps/remove"><button class="button danger" type="submit">Remove app</button></form>` : ""}
-    </div>`);
+    </div>`,
+  );
 }
 
 function channelPage(c: Channel, permalinkTs: string | undefined): string {
   const side = channels
     .filter((x) => !x.is_archived)
-    .map((x) => `<a class="${x.id === c.id ? "on" : ""}" href="/archives/${x.id}">${x.is_private ? "🔒" : "#"} ${esc(x.name)}</a>`)
+    .map(
+      (x) =>
+        `<a class="${x.id === c.id ? "on" : ""}" href="/archives/${x.id}">${x.is_private ? "🔒" : "#"} ${esc(x.name)}</a>`,
+    )
     .join("");
   const rows = messages
     .filter((m) => m.channel === c.id)
@@ -259,12 +278,15 @@ function channelPage(c: Channel, permalinkTs: string | undefined): string {
       </article>`;
     })
     .join("");
-  return shell(`#${c.name}`, `
+  return shell(
+    `#${c.name}`,
+    `
     <div class="slack">
       <nav><h2>${esc(TEAM.name)}</h2>${side}<a class="apps" href="/apps">Apps</a></nav>
       <main><h1>${c.is_private ? "🔒" : "#"} ${esc(c.name)}</h1>${rows || `<p class="empty">No messages yet.</p>`}</main>
     </div>
-    ${permalinkTs ? "" : `<script>setTimeout(() => location.reload(), 4000)</script>`}`);
+    ${permalinkTs ? "" : `<script>setTimeout(() => location.reload(), 4000)</script>`}`,
+  );
 }
 
 function block(b: Block): string {
@@ -298,7 +320,9 @@ function block(b: Block): string {
 function mrkdwn(raw: string): string {
   return angles(raw.replace(/"/g, "&quot;"))
     .split("\n")
-    .map((line) => (line.startsWith("&gt;") ? `<blockquote>${line.slice(line.startsWith("&gt; ") ? 5 : 4)}</blockquote>` : line))
+    .map((line) =>
+      line.startsWith("&gt;") ? `<blockquote>${line.slice(line.startsWith("&gt; ") ? 5 : 4)}</blockquote>` : line,
+    )
     .join("\n")
     .replace(/`([^`\n]+)`/g, "<code>$1</code>")
     .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s.,:;!?)])/g, "$1<b>$2</b>")

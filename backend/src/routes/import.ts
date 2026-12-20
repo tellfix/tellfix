@@ -155,10 +155,13 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
   const item = parsed.data;
   const named = { index, source: item.source, originalId: item.originalId };
   const status = item.status ?? (item.closeReason ? "closed" : "new");
-  const refused = triageError({ id: "", status: "new", priority: "none", closeReason: null }, {
-    status,
-    ...(item.closeReason && { closeReason: item.closeReason }),
-  });
+  const refused = triageError(
+    { id: "", status: "new", priority: "none", closeReason: null },
+    {
+      status,
+      ...(item.closeReason && { closeReason: item.closeReason }),
+    },
+  );
   if (refused) return { ...named, status: "failed", error: refused };
 
   try {

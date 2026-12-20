@@ -33,10 +33,18 @@ describe("AUTH_EMAIL_MODE=off", () => {
 });
 
 describe("AUTH_REVIEWER_*", () => {
-  const REVIEWER = { AUTH_REVIEWER_EMAIL: "reviewer@tellfix.app", AUTH_REVIEWER_CODE: "314159", AUTH_REVIEWER_UNTIL: "2027-01-31" };
+  const REVIEWER = {
+    AUTH_REVIEWER_EMAIL: "reviewer@tellfix.app",
+    AUTH_REVIEWER_CODE: "314159",
+    AUTH_REVIEWER_UNTIL: "2027-01-31",
+  };
 
   it("takes the address lower-cased and the code trimmed, as a secret set from a shell often ends in a newline", async () => {
-    const env = await loadEnv({ ...REVIEWER, AUTH_REVIEWER_EMAIL: " Reviewer@Tellfix.app ", AUTH_REVIEWER_CODE: "314159\n" });
+    const env = await loadEnv({
+      ...REVIEWER,
+      AUTH_REVIEWER_EMAIL: " Reviewer@Tellfix.app ",
+      AUTH_REVIEWER_CODE: "314159\n",
+    });
     expect(env.AUTH_REVIEWER_EMAIL).toBe("reviewer@tellfix.app");
     expect(env.AUTH_REVIEWER_CODE).toBe("314159");
   });
@@ -47,8 +55,12 @@ describe("AUTH_REVIEWER_*", () => {
   });
 
   it("names the setting that is wrong, rather than failing later in every request", async () => {
-    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_CODE: "31415" })).rejects.toThrow(/AUTH_REVIEWER_CODE must be 6 digits/);
-    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_UNTIL: "next month" })).rejects.toThrow(/AUTH_REVIEWER_UNTIL must be a date/);
+    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_CODE: "31415" })).rejects.toThrow(
+      /AUTH_REVIEWER_CODE must be 6 digits/,
+    );
+    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_UNTIL: "next month" })).rejects.toThrow(
+      /AUTH_REVIEWER_UNTIL must be a date/,
+    );
     await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_EMAIL: "Reviewer <r@x.test>" })).rejects.toThrow(
       /AUTH_REVIEWER_EMAIL must be a plain address/,
     );
@@ -133,7 +145,9 @@ describe("INGEST_RATE_LIMIT_*", () => {
     vi.unstubAllEnvs();
     await expect(loadEnv({ INGEST_RATE_LIMIT_PER_IP: "-1" })).rejects.toThrow(/INGEST_RATE_LIMIT_PER_IP must be/);
     vi.unstubAllEnvs();
-    await expect(loadEnv({ INGEST_RATE_LIMIT_PER_PROJECT: "1.5" })).rejects.toThrow(/INGEST_RATE_LIMIT_PER_PROJECT must be/);
+    await expect(loadEnv({ INGEST_RATE_LIMIT_PER_PROJECT: "1.5" })).rejects.toThrow(
+      /INGEST_RATE_LIMIT_PER_PROJECT must be/,
+    );
   });
 });
 

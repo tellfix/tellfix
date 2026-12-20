@@ -111,10 +111,7 @@ async function dodoFetch(dodo: DodoSettings, path: string, init: RequestInit): P
     });
   } catch (err) {
     if (err instanceof Error && err.name === "TimeoutError") {
-      throw new Error(
-        `Dodo ${init.method ?? "GET"} ${path} timed out after ${REQUEST_TIMEOUT_MS}ms`,
-        { cause: err },
-      );
+      throw new Error(`Dodo ${init.method ?? "GET"} ${path} timed out after ${REQUEST_TIMEOUT_MS}ms`, { cause: err });
     }
     throw err;
   }
@@ -139,14 +136,17 @@ interface CheckoutSession {
  * eventually confirms the subscription arrives out-of-band with no session, so
  * without it we could not tell whose subscription just went active.
  */
-export async function createCheckoutSession(dodo: DodoSettings, opts: {
-  productId: string;
-  userId: string;
-  email: string;
-  name?: string | null;
-  returnUrl: string;
-  cancelUrl: string;
-}): Promise<CheckoutSession> {
+export async function createCheckoutSession(
+  dodo: DodoSettings,
+  opts: {
+    productId: string;
+    userId: string;
+    email: string;
+    name?: string | null;
+    returnUrl: string;
+    cancelUrl: string;
+  },
+): Promise<CheckoutSession> {
   const json = (await dodoFetch(dodo, "/checkouts", {
     method: "POST",
     body: JSON.stringify({

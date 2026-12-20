@@ -20,9 +20,7 @@ export const listTags = serverQuery({
       .query("projectTags")
       .withIndex("by_project", (q) => q.eq("projectId", projectId))
       .collect();
-    return rows
-      .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
-      .map(strip);
+    return rows.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)).map(strip);
   },
 });
 
@@ -270,7 +268,9 @@ export const bulkUpdateIssueTags = serverMutation({
         }
       }
       if (changed) {
-        const afterTags = [...nextMap.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        const afterTags = [...nextMap.values()].sort(
+          (a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+        );
         await ctx.db.insert("issueEvents", {
           id: crypto.randomUUID(),
           issueId,
@@ -299,7 +299,10 @@ export const listComments = serverQuery({
           .query("commentMentions")
           .withIndex("by_comment", (q) => q.eq("commentId", row.id))
           .collect();
-        return toComment(row, mentions.map((m) => m.mentionedUserId));
+        return toComment(
+          row,
+          mentions.map((m) => m.mentionedUserId),
+        );
       }),
     );
   },
@@ -317,7 +320,10 @@ export const getComment = serverQuery({
       .query("commentMentions")
       .withIndex("by_comment", (q) => q.eq("commentId", id))
       .collect();
-    return toComment(row, mentions.map((m) => m.mentionedUserId));
+    return toComment(
+      row,
+      mentions.map((m) => m.mentionedUserId),
+    );
   },
 });
 
@@ -448,7 +454,10 @@ export const setCommentResolved = serverMutation({
       .query("commentMentions")
       .withIndex("by_comment", (q) => q.eq("commentId", id))
       .collect();
-    return toComment(updated, mentions.map((m) => m.mentionedUserId));
+    return toComment(
+      updated,
+      mentions.map((m) => m.mentionedUserId),
+    );
   },
 });
 

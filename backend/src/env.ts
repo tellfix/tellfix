@@ -37,7 +37,8 @@ function wholeNumber(name: string, fallback: number, min = 0): number {
   const value = (process.env[name] ?? "").trim();
   if (!value) return fallback;
   const n = Number(value);
-  if (!/^\d+$/.test(value) || n < min) throw new Error(`${name} must be a whole number, ${min} or more; got "${value}"`);
+  if (!/^\d+$/.test(value) || n < min)
+    throw new Error(`${name} must be a whole number, ${min} or more; got "${value}"`);
   return n;
 }
 
@@ -107,7 +108,9 @@ if (REVIEWER_SET !== 0 && REVIEWER_SET !== 3) {
   throw new Error("Set AUTH_REVIEWER_EMAIL, AUTH_REVIEWER_CODE and AUTH_REVIEWER_UNTIL together, or none of them");
 }
 if (AUTH_REVIEWER_EMAIL && !isReviewerEmail(AUTH_REVIEWER_EMAIL)) {
-  throw new Error(`AUTH_REVIEWER_EMAIL must be a plain address like reviewer@example.com; got "${AUTH_REVIEWER_EMAIL}"`);
+  throw new Error(
+    `AUTH_REVIEWER_EMAIL must be a plain address like reviewer@example.com; got "${AUTH_REVIEWER_EMAIL}"`,
+  );
 }
 if (AUTH_REVIEWER_CODE && !isReviewerCode(AUTH_REVIEWER_CODE)) {
   throw new Error("AUTH_REVIEWER_CODE must be 6 digits, the length the login page takes");
@@ -369,6 +372,130 @@ export const env = {
   // (`pnpm fake:trello`, http://localhost:8786), which serves the sign-in
   // page, the token endpoint, the API and the card pages from one address.
   TRELLO_URL: process.env.TRELLO_URL ? trimTrailingSlashes(process.env.TRELLO_URL) : "",
+
+  // Asana OAuth app, made at https://app.asana.com/0/my-apps with granular
+  // scopes (see ASANA_SCOPES in @tellfix/integrations). Optional: without the
+  // client id and secret (and INTEGRATIONS_ENCRYPTION_KEY, which seals each
+  // connection's tokens and each webhook's secret) the Asana section answers
+  // 503 and the dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/asana/callback. Status sync needs
+  // Asana to reach <PUBLIC_API_URL>/webhooks/asana/... over HTTPS.
+  ASANA_CLIENT_ID: process.env.ASANA_CLIENT_ID ?? "",
+  ASANA_CLIENT_SECRET: process.env.ASANA_CLIENT_SECRET ?? "",
+  // Asana itself unless set, e.g. to the local fake (`pnpm fake:asana`,
+  // http://localhost:8802), which serves the sign-in page, the token
+  // endpoint, the API and the task pages from one address.
+  ASANA_URL: process.env.ASANA_URL ? trimTrailingSlashes(process.env.ASANA_URL) : "",
+
+  // Zendesk global OAuth client (identifier `zdg-...`), made in a Zendesk
+  // developer account and made global through the Marketplace portal.
+  // Optional: without the client id and secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's token and each
+  // webhook's signing secret) the Zendesk section answers 503 and the
+  // dashboard hides its Connect button. The client's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/zendesk/callback.
+  ZENDESK_CLIENT_ID: process.env.ZENDESK_CLIENT_ID ?? "",
+  ZENDESK_CLIENT_SECRET: process.env.ZENDESK_CLIENT_SECRET ?? "",
+  // Every account's own https://<subdomain>.zendesk.com unless set, e.g. to
+  // the local fake (`pnpm fake:zendesk`, http://localhost:8784), which serves
+  // the sign-in page, the token endpoint, the API and the ticket pages of
+  // every subdomain from one address.
+  ZENDESK_URL: process.env.ZENDESK_URL ? trimTrailingSlashes(process.env.ZENDESK_URL) : "",
+
+  // Intercom public app, made in the Intercom Developer Hub. Optional:
+  // without the client id and secret (and INTEGRATIONS_ENCRYPTION_KEY, which
+  // seals each connection's token) the Intercom section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/intercom/callback, and its webhooks go
+  // to <PUBLIC_API_URL>/webhooks/intercom. The secret also checks Intercom's
+  // webhook signatures. Workspaces in Intercom's US region only.
+  INTERCOM_CLIENT_ID: process.env.INTERCOM_CLIENT_ID ?? "",
+  INTERCOM_CLIENT_SECRET: process.env.INTERCOM_CLIENT_SECRET ?? "",
+  // app.intercom.com and api.intercom.io unless set, e.g. to the local fake
+  // (`pnpm fake:intercom`, http://localhost:8785), which serves the sign-in
+  // page, the token endpoint, the API and the conversation pages from one
+  // address.
+  INTERCOM_URL: process.env.INTERCOM_URL ? trimTrailingSlashes(process.env.INTERCOM_URL) : "",
+
+  // Notion public integration ("Any workspace"), made in Notion's developer
+  // portal. Optional: without the client id and secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's tokens) the
+  // Notion section answers 503 and the dashboard hides its Connect button.
+  // The integration's redirect URI is
+  // <PUBLIC_API_URL>/api/integrations/notion/callback.
+  NOTION_CLIENT_ID: process.env.NOTION_CLIENT_ID ?? "",
+  NOTION_CLIENT_SECRET: process.env.NOTION_CLIENT_SECRET ?? "",
+  // The verification token of the integration's one webhook subscription, to
+  // <PUBLIC_API_URL>/webhooks/notion: it signs every event (X-Notion-Signature).
+  // Notion sends it to that address when the subscription is made, and the
+  // backend logs it. Without it status doesn't sync back from Notion.
+  NOTION_WEBHOOK_TOKEN: process.env.NOTION_WEBHOOK_TOKEN ?? "",
+  // Notion itself unless set, e.g. to the local fake (`pnpm fake:notion`,
+  // http://localhost:8803), which serves the sign-in page, the token
+  // endpoint, the API (under /v1) and the pages from one address.
+  NOTION_URL: process.env.NOTION_URL ? trimTrailingSlashes(process.env.NOTION_URL) : "",
+
+  // monday.com app, made in the monday Developer Center (OAuth 2.1 with PKCE;
+  // scopes in MONDAY_SCOPES in @tellfix/integrations). Optional: without the
+  // client id, client secret and signing secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's tokens) the
+  // monday section answers 503 and the dashboard hides its Connect button. The
+  // app's redirect URL is <PUBLIC_API_URL>/api/integrations/monday/callback.
+  // The signing secret checks the JWT monday signs every webhook event with;
+  // status sync needs monday to reach <PUBLIC_API_URL>/webhooks/monday/...
+  MONDAY_CLIENT_ID: process.env.MONDAY_CLIENT_ID ?? "",
+  MONDAY_CLIENT_SECRET: process.env.MONDAY_CLIENT_SECRET ?? "",
+  MONDAY_SIGNING_SECRET: process.env.MONDAY_SIGNING_SECRET ?? "",
+  // monday.com itself unless set, e.g. to the local fake (`pnpm fake:monday`,
+  // http://localhost:8804), which serves the sign-in page, the token endpoint,
+  // the API (under /v2) and the item pages from one address.
+  MONDAY_URL: process.env.MONDAY_URL ? trimTrailingSlashes(process.env.MONDAY_URL) : "",
+
+  // Basecamp (Basecamp 4) app, registered on 37signals Launchpad
+  // (https://launchpad.37signals.com/integrations). Optional: without the
+  // client id and client secret (and INTEGRATIONS_ENCRYPTION_KEY, which
+  // seals each connection's tokens) the Basecamp section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/basecamp/callback; status sync needs
+  // Basecamp to reach <PUBLIC_API_URL>/webhooks/basecamp/... over HTTPS.
+  BASECAMP_CLIENT_ID: process.env.BASECAMP_CLIENT_ID ?? "",
+  BASECAMP_CLIENT_SECRET: process.env.BASECAMP_CLIENT_SECRET ?? "",
+  // Basecamp itself unless set, e.g. to the local fake (`pnpm fake:basecamp`,
+  // http://localhost:8805), which serves Launchpad (the sign-in page, the
+  // token endpoint and /authorization.json), the API (under /api) and the
+  // to-do pages from one address.
+  BASECAMP_URL: process.env.BASECAMP_URL ? trimTrailingSlashes(process.env.BASECAMP_URL) : "",
+
+  // Wrike app, made in the Wrike App Console
+  // (https://developers.wrike.com/oauth-20-authorization/).
+  // Optional: without the client id and client secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's tokens and
+  // makes its webhooks' secrets) the Wrike section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/wrike/callback; status sync needs Wrike
+  // to reach <PUBLIC_API_URL>/webhooks/wrike/... on port 443.
+  WRIKE_CLIENT_ID: process.env.WRIKE_CLIENT_ID ?? "",
+  WRIKE_CLIENT_SECRET: process.env.WRIKE_CLIENT_SECRET ?? "",
+  // Wrike itself unless set, e.g. to the local fake (`pnpm fake:wrike`,
+  // http://localhost:8808), which serves the sign-in page, the token
+  // endpoint, the API (under /api/v4, as the token's host) and task pages
+  // from one address.
+  WRIKE_URL: process.env.WRIKE_URL ? trimTrailingSlashes(process.env.WRIKE_URL) : "",
+
+  // Teamwork (Teamwork.com Projects) app, made in the Teamwork Developer
+  // Portal (https://apidocs.teamwork.com/guides/teamwork/app-login-flow).
+  // Optional: without the client id and client secret (and
+  // INTEGRATIONS_ENCRYPTION_KEY, which seals each connection's token and
+  // makes its webhooks' signing tokens) the Teamwork section answers 503 and the
+  // dashboard hides its Connect button. The app's redirect URL is
+  // <PUBLIC_API_URL>/api/integrations/teamwork/callback; status sync needs a
+  // paid Teamwork plan and Teamwork to reach <PUBLIC_API_URL>/webhooks/teamwork/...
+  TEAMWORK_CLIENT_ID: process.env.TEAMWORK_CLIENT_ID ?? "",
+  TEAMWORK_CLIENT_SECRET: process.env.TEAMWORK_CLIENT_SECRET ?? "",
+  // Teamwork itself unless set, e.g. to the local fake (`pnpm fake:teamwork`,
+  // http://localhost:8809), which serves the sign-in page, the token endpoint,
+  // the API (as the installation's site) and task pages from one address.
+  TEAMWORK_URL: process.env.TEAMWORK_URL ? trimTrailingSlashes(process.env.TEAMWORK_URL) : "",
 
   // Accounts allowed past the paywall without a subscription (ours). Kept in
   // env rather than the codebase so access can be granted or revoked without a

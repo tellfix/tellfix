@@ -31,11 +31,14 @@ export interface MountOptions extends TellfixOptions {
   /** With `optIn`, whether `?tellfix=on` / `?tellfix=off` opts the user in
    *  or out (default `true`). */
   optInLink?: boolean;
-  /** Names the remembered choice: pass your project key, so two projects on
-   *  one site keep their own. */
+  /** Names the remembered choices (opt-in and keyboard shortcut mode): pass
+   *  your project key, so two projects on one site keep their own. */
   optInScope?: string;
   /** Let the end user drag the launcher to another corner (default `true`). */
   draggable?: boolean;
+  /** Keyboard shortcuts, page-wide and in the markup step (default `true`);
+   *  `false` turns them all off, whatever the user picked. */
+  shortcuts?: boolean;
   /** Your own React components for any step; see `TellfixWidgetProps`. They
    *  must use the same React as this package. */
   components?: WidgetComponents;
@@ -90,6 +93,7 @@ export function mount(
     optInLink,
     optInScope,
     draggable,
+    shortcuts,
     components,
     caption,
     emailCapture,
@@ -128,6 +132,7 @@ export function mount(
           optInLink={optInLink}
           optInScope={optInScope}
           draggable={draggable}
+          shortcuts={shortcuts}
           components={components}
           caption={caption}
           emailCapture={emailCapture}

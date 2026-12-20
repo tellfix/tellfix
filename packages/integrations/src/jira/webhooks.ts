@@ -28,7 +28,9 @@ export function jiraProjectsJql(projectIds: string[]): string {
  * its id. Jira answers 200 with an error per webhook it refused, which is
  * thrown as a `JiraApiError` like any other refusal.
  */
-export async function registerJiraWebhook(call: JiraWebhookCall & { url: string; jql: string }): Promise<{ id: string }> {
+export async function registerJiraWebhook(
+  call: JiraWebhookCall & { url: string; jql: string },
+): Promise<{ id: string }> {
   const body = await jiraCall({
     method: "POST",
     url: jiraUrl(call.apiUrl, call.cloudId, "webhook"),
@@ -53,7 +55,9 @@ export async function refreshJiraWebhooks(call: JiraWebhookCall & { ids: string[
     body: { webhookIds: call.ids.map(Number) },
     fetch: call.fetch,
   });
-  const when = isRecord(body) ? (str(body.expirationDate) ?? (typeof body.expirationDate === "number" ? body.expirationDate : undefined)) : undefined;
+  const when = isRecord(body)
+    ? (str(body.expirationDate) ?? (typeof body.expirationDate === "number" ? body.expirationDate : undefined))
+    : undefined;
   const ms = when === undefined ? Number.NaN : typeof when === "number" ? when : Date.parse(when);
   return Number.isFinite(ms) ? { expiresAt: ms } : {};
 }
@@ -92,7 +96,9 @@ export async function verifyJiraWebhookJwt(
   try {
     const header = JSON.parse(new TextDecoder().decode(fromBase64url(head))) as unknown;
     if (!isRecord(header) || header.alg !== "HS256") return false;
-    const key = await crypto.subtle.importKey("raw", utf8(options.secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    const key = await crypto.subtle.importKey("raw", utf8(options.secret), { name: "HMAC", hash: "SHA-256" }, false, [
+      "verify",
+    ]);
     if (!(await crypto.subtle.verify("HMAC", key, fromBase64url(signature), utf8(`${head}.${payload}`)))) return false;
     const claims = JSON.parse(new TextDecoder().decode(fromBase64url(payload))) as unknown;
     if (!isRecord(claims)) return false;

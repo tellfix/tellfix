@@ -23,7 +23,28 @@ const featureLink = z.object({ featureId: z.string().min(1).nullable() });
 const sendSchema = z
   .object({
     provider: z
-      .enum(["github", "azure-devops", "slack", "linear", "jira", "webhook", "teams", "discord", "shortcut", "gitlab", "clickup", "trello"])
+      .enum([
+        "github",
+        "azure-devops",
+        "slack",
+        "linear",
+        "jira",
+        "webhook",
+        "teams",
+        "discord",
+        "shortcut",
+        "gitlab",
+        "clickup",
+        "trello",
+        "asana",
+        "notion",
+        "zendesk",
+        "intercom",
+        "monday",
+        "basecamp",
+        "wrike",
+        "teamwork",
+      ])
       .optional(),
     destinationId: z.string().min(1).optional(),
   })
@@ -442,9 +463,14 @@ export const issueDeliveriesRoute = new Hono<AppEnv>().post("/:id/deliveries", a
   const attempted = await deliverIssue(c.get("deps"), access.issue.id, { force: true, provider, destinationId });
   const deliveries = await integrations.listDeliveries(access.issue.id);
   const asked = new Set(targets.map((t) => t.destination.id));
-  const inFlight = deliveries.filter((d) => d.status === "pending" && d.destinationId !== null && asked.has(d.destinationId));
+  const inFlight = deliveries.filter(
+    (d) => d.status === "pending" && d.destinationId !== null && asked.has(d.destinationId),
+  );
   if (attempted.length === 0 && inFlight.length > 0) {
-    return c.json({ error: "This report is already being sent. Try again in a moment.", code: "delivery_in_flight" }, 409);
+    return c.json(
+      { error: "This report is already being sent. Try again in a moment.", code: "delivery_in_flight" },
+      409,
+    );
   }
   return c.json(deliveries.map(toDelivery));
 });

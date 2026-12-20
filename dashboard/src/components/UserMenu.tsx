@@ -5,6 +5,7 @@ import { Link } from "react-router";
 import { logout } from "../lib/logout";
 import { useModules } from "../lib/modules";
 import { cn, userInitial } from "../lib/utils";
+import { ShortcutModeRadioItems } from "./ShortcutModeMenu";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -51,8 +52,8 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
         aria-label="Account menu"
         className={
           compact
-            ? "grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-interactive outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
-            : "flex w-full items-center gap-2.5 rounded-lg p-2 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus data-[state=open]:bg-interactive-hover"
+            ? "grid size-8 shrink-0 place-items-center overflow-hidden rounded-lg border border-interactive focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
+            : "flex w-full items-center gap-2.5 rounded-lg p-2 text-left focus-ring hover:bg-interactive-hover data-[state=open]:bg-interactive-hover"
         }
       >
         {compact ? (
@@ -63,9 +64,7 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
             <Avatar image={user?.image} initial={initial} className="size-8" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm text-emphasis">{name}</span>
-              {user?.email && user.name && (
-                <span className="block truncate text-xs text-muted">{user.email}</span>
-              )}
+              {user?.email && user.name && <span className="block truncate text-xs text-muted">{user.email}</span>}
             </span>
             <EllipsisVertical className="h-4 w-4 shrink-0 text-muted" />
           </>
@@ -73,11 +72,7 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
       </DropdownMenuTrigger>
       {/* sidebar footer has 8px padding, so 16px from the trigger = 8px of
           visible air between the sidebar and the menu */}
-      <DropdownMenuContent
-        side={compact ? "bottom" : "right"}
-        align="end"
-        sideOffset={compact ? 8 : 16}
-      >
+      <DropdownMenuContent side={compact ? "bottom" : "right"} align="end" sideOffset={compact ? 8 : 16}>
         <DropdownMenuLabel className="flex items-center gap-2.5">
           <Avatar image={user?.image} initial={initial} className="size-8" />
           <span className="min-w-0 flex-1">
@@ -103,7 +98,8 @@ export function UserMenu({ compact = false }: { compact?: boolean }) {
             </Link>
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem className={has("tokens") || has("billing") ? undefined : "mt-1"} onSelect={() => void logout()}>
+        <ShortcutModeRadioItems className="mt-2" />
+        <DropdownMenuItem className="mt-2" onSelect={() => void logout()}>
           <LogOut />
           Log out
         </DropdownMenuItem>

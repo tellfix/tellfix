@@ -58,7 +58,12 @@ const ISSUES = [
   issue("i1"),
   issue("i2", { status: "open", priority: "high", text: "Totals are wrong\nafter a coupon" }),
   issue("i3", { kind: "feature", importance: "important", text: "Let me save my cart" }),
-  issue("i4", { status: "closed", closeReason: "duplicate", text: undefined, audio: { key: "a", mime: "audio/webm", transcript: "The page is blank" } }),
+  issue("i4", {
+    status: "closed",
+    closeReason: "duplicate",
+    text: undefined,
+    audio: { key: "a", mime: "audio/webm", transcript: "The page is blank" },
+  }),
 ];
 
 /** A Tellfix with the given projects, and ISSUES in the first. */
@@ -186,7 +191,11 @@ describe("project list", () => {
 
 describe("project view", () => {
   it("shows a project by id, by name, or the only one there is", async () => {
-    for (const argv of [["project", "view", P1], ["project", "view", "acme web"], ["project", "view"]]) {
+    for (const argv of [
+      ["project", "view", P1],
+      ["project", "view", "acme web"],
+      ["project", "view"],
+    ]) {
       const io = loggedIn(fakeIo(tellfix()));
       expect(await run(argv, io)).toBe(EXIT.ok);
       expect(io.stdout).toEqual([
@@ -457,7 +466,15 @@ describe("issue view", () => {
           node: {
             type: 0,
             id: 1,
-            childNodes: [{ type: 2, id: 2, tagName: "button", attributes: {}, childNodes: [{ type: 3, id: 3, textContent: "Pay now" }] }],
+            childNodes: [
+              {
+                type: 2,
+                id: 2,
+                tagName: "button",
+                attributes: {},
+                childNodes: [{ type: 3, id: 3, textContent: "Pay now" }],
+              },
+            ],
           },
         },
       },
@@ -550,8 +567,21 @@ describe("issue view", () => {
   });
 
   it("saves an app's steps and crash, reads the steps, and shows the crash", async () => {
-    const events = { v: 1, events: [{ at: 9_000, type: "screen", name: "Checkout" }, { at: 4_000, type: "tap", label: "Pay now", element: "button" }] };
-    const crashFile = { kind: "crash", at: 2_000, reason: "REASON_CRASH", stack: "boom\n\tat Pay.pay", appVersion: "2.3.0", build: "45" };
+    const events = {
+      v: 1,
+      events: [
+        { at: 9_000, type: "screen", name: "Checkout" },
+        { at: 4_000, type: "tap", label: "Pay now", element: "button" },
+      ],
+    };
+    const crashFile = {
+      kind: "crash",
+      at: 2_000,
+      reason: "REASON_CRASH",
+      stack: "boom\n\tat Pay.pay",
+      appVersion: "2.3.0",
+      build: "45",
+    };
     const report = issue("i9", {
       events: { key: `${P1}/i9/events.json`, url: "https://store.test/events.json?sig=3" },
       crash: {
@@ -568,8 +598,10 @@ describe("issue view", () => {
     });
     const io = loggedIn(
       fakeIo((call) => {
-        if (call.path.startsWith("/events")) return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(events)) };
-        if (call.path.startsWith("/crash")) return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(crashFile)) };
+        if (call.path.startsWith("/events"))
+          return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(events)) };
+        if (call.path.startsWith("/crash"))
+          return { status: 200, bytes: new TextEncoder().encode(JSON.stringify(crashFile)) };
         if (call.path === "/api/issues/i9") return { status: 200, body: report };
         return { status: 404, body: { error: "Not found" } };
       }),
@@ -655,7 +687,14 @@ describe("issue view", () => {
   });
 
   it("names the marked element's React component", async () => {
-    const metadata = { ...issue("i9").metadata, selector: "#save", component: { stack: ["SettingsPage", "SaveButton"], source: { file: "src/billing/Card.tsx", line: 42, column: 7 } } };
+    const metadata = {
+      ...issue("i9").metadata,
+      selector: "#save",
+      component: {
+        stack: ["SettingsPage", "SaveButton"],
+        source: { file: "src/billing/Card.tsx", line: 42, column: 7 },
+      },
+    };
     const { server } = withFiles({ session: undefined, metadata });
     const io = loggedIn(fakeIo(server));
     expect(await run(["issue", "view", "i9"], io)).toBe(EXIT.ok);
@@ -666,7 +705,13 @@ describe("issue view", () => {
     const recording = {
       video: { key: `${P1}/i9/recording.webm`, url: "https://store.test/recording.webm", mime: "video/webm" },
     };
-    const { server } = withFiles({ screenshot: undefined, crop: undefined, session: undefined, audio: undefined, ...recording });
+    const { server } = withFiles({
+      screenshot: undefined,
+      crop: undefined,
+      session: undefined,
+      audio: undefined,
+      ...recording,
+    });
 
     const io = loggedIn(fakeIo(server));
     io.programs.ffmpeg = (args) => {
@@ -682,7 +727,9 @@ describe("issue view", () => {
       `ffmpeg -v error -y -i ${DIR}/recording.webm -vf fps=1/2,scale='min(1280,iw)':-2 -frames:v 40 ${DIR}/frames/%02d.jpg`,
     ]);
     expect(io.stdout).toContain(`  Recording:  ${DIR}/recording.webm`);
-    expect(io.stdout).toContain(`  Frames:     ${DIR}/frames (3 stills, one every 2 s: 01.jpg is 0:00, 03.jpg is 0:04)`);
+    expect(io.stdout).toContain(
+      `  Frames:     ${DIR}/frames (3 stills, one every 2 s: 01.jpg is 0:00, 03.jpg is 0:04)`,
+    );
     expect(io.disk.has(`${DIR}/frames/04.jpg`)).toBe(false);
     expect(io.disk.has(`${DIR}/frames/.keep`)).toBe(false);
 
@@ -792,7 +839,9 @@ describe("issue view", () => {
     };
     expect(await run(["issue", "view", "i9", "--json"], io)).toBe(EXIT.ok);
     expect(JSON.parse(io.stdout.join("\n")).id).toBe("i9");
-    expect(io.stderr).toEqual([`Could not save the files in ${DIR} (EACCES: permission denied), so here are links to them.`]);
+    expect(io.stderr).toEqual([
+      `Could not save the files in ${DIR} (EACCES: permission denied), so here are links to them.`,
+    ]);
     expect(io.disk.has("/work/shop/.tellfix/issues/.gitignore")).toBe(true);
   });
 
@@ -910,7 +959,11 @@ describe("api", () => {
   it("makes the request as the logged-in person and prints the answer as it came", async () => {
     const io = loggedIn(fakeIo(tellfix()));
     expect(await run(["api", "/api/me"], io)).toBe(EXIT.ok);
-    expect(io.calls[0]).toMatchObject({ method: "GET", path: "/api/me", headers: { authorization: "Bearer tfx_saved" } });
+    expect(io.calls[0]).toMatchObject({
+      method: "GET",
+      path: "/api/me",
+      headers: { authorization: "Bearer tfx_saved" },
+    });
     expect(JSON.parse(io.stdout.join("\n"))).toEqual(ME);
   });
 
@@ -1034,7 +1087,13 @@ describe("issue similar and merge", () => {
     if (call.path === "/api/issues/i1/similar") {
       return {
         status: 200,
-        body: [{ issue: issue("i2", { text: "Checkout button covers the total" }), score: 0.86, reasons: ["same_page", "similar_text"] }],
+        body: [
+          {
+            issue: issue("i2", { text: "Checkout button covers the total" }),
+            score: 0.86,
+            reasons: ["same_page", "similar_text"],
+          },
+        ],
       };
     }
     if (call.path === "/api/issues/i9/similar") return { status: 200, body: [] };
@@ -1067,7 +1126,10 @@ describe("issue similar and merge", () => {
 
     const two = loggedIn(fakeIo(similarTo));
     expect(await run(["issue", "merge", "i2", "i3", "--into", "i1"], two)).toBe(EXIT.ok);
-    expect(two.calls[0]).toMatchObject({ path: "/api/issues", body: { ids: ["i2", "i3"], patch: { duplicateOf: "i1" } } });
+    expect(two.calls[0]).toMatchObject({
+      path: "/api/issues",
+      body: { ids: ["i2", "i3"], patch: { duplicateOf: "i1" } },
+    });
   });
 
   it("refuses a merge it can tell is wrong, before asking the server", async () => {
@@ -1153,9 +1215,26 @@ describe("issue send", () => {
   });
 
   it("judges each of a project's webhooks on its own", async () => {
-    const zap = delivery("webhook", { id: "d1", destinationId: "dst_zap", url: undefined, status: "failed", error: "HTTP 500" });
-    const agent = delivery("webhook", { id: "d2", destinationId: "dst_agent", url: undefined, updatedAt: "2026-12-30T09:00:00.000Z" });
-    const removed = delivery("webhook", { id: "d0", url: undefined, status: "failed", error: "gone", updatedAt: "2026-12-31T09:00:00.000Z" });
+    const zap = delivery("webhook", {
+      id: "d1",
+      destinationId: "dst_zap",
+      url: undefined,
+      status: "failed",
+      error: "HTTP 500",
+    });
+    const agent = delivery("webhook", {
+      id: "d2",
+      destinationId: "dst_agent",
+      url: undefined,
+      updatedAt: "2026-12-30T09:00:00.000Z",
+    });
+    const removed = delivery("webhook", {
+      id: "d0",
+      url: undefined,
+      status: "failed",
+      error: "gone",
+      updatedAt: "2026-12-31T09:00:00.000Z",
+    });
     const io = loggedIn(fakeIo(() => ({ status: 200, body: [zap, agent, removed] })));
     expect(await run(["issue", "send", "i1", "--to", "webhook"], io)).toBe(EXIT.failure);
     expect(io.stdout).toEqual(["webhook: failed HTTP 500", "webhook: sent"]);
@@ -1189,7 +1268,11 @@ describe("issue send", () => {
   });
 
   it("takes one id and a tracker it knows", async () => {
-    for (const argv of [["issue", "send"], ["issue", "send", "i1", "i2"], ["issue", "send", "i1", "--to", "asana"]]) {
+    for (const argv of [
+      ["issue", "send"],
+      ["issue", "send", "i1", "i2"],
+      ["issue", "send", "i1", "--to", "carrier-pigeon"],
+    ]) {
       const io = loggedIn(fakeIo());
       expect(await run(argv, io)).toBe(EXIT.usage);
       expect(io.calls).toEqual([]);
@@ -1251,7 +1334,9 @@ describe("skill", () => {
     // Zed's agent reads the shared folder too.
     const zed = withSkill();
     expect(await run(["skill", "install", "--agent", "zed", "--json"], zed)).toBe(EXIT.ok);
-    expect(JSON.parse(zed.stdout.join("\n"))).toEqual([{ agent: "agents", path: "/home/dana/.agents/skills/tellfix/SKILL.md" }]);
+    expect(JSON.parse(zed.stdout.join("\n"))).toEqual([
+      { agent: "agents", path: "/home/dana/.agents/skills/tellfix/SKILL.md" },
+    ]);
   });
 
   it("leaves Antigravity out of a project, which reads .agents/skills there", async () => {

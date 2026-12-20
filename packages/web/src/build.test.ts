@@ -3,7 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
-import { componentNames, nameComponents, NAMES_LOADER, type NextConfigLike, tellfixNames, withTellfixNames } from "./build.ts";
+import {
+  componentNames,
+  nameComponents,
+  NAMES_LOADER,
+  type NextConfigLike,
+  tellfixNames,
+  withTellfixNames,
+} from "./build.ts";
 import tellfixNamesLoader from "./names-loader.ts";
 
 /** Runs `code` as a module body and returns what it binds to `names`. */
@@ -143,7 +150,10 @@ describe("the names loader", () => {
 describe("withTellfixNames", () => {
   it("adds the loader to Turbopack for the browser build of a production build, beside rules of yours", () => {
     const mine = { loaders: ["@svgr/webpack"], as: "*.js" };
-    const config = withTellfixNames<{ reactStrictMode: boolean; turbopack: { rules: Record<string, unknown> } }>({ reactStrictMode: true, turbopack: { rules: { "*.svg": mine, "*.tsx": mine } } });
+    const config = withTellfixNames<{ reactStrictMode: boolean; turbopack: { rules: Record<string, unknown> } }>({
+      reactStrictMode: true,
+      turbopack: { rules: { "*.svg": mine, "*.tsx": mine } },
+    });
     const rule = { loaders: [NAMES_LOADER], condition: { all: ["production", "browser", { not: "foreign" }] } };
     expect(config.reactStrictMode).toBe(true);
     expect(config.turbopack?.rules).toEqual({ "*.svg": mine, "*.tsx": [mine, rule], "*.jsx": [rule] });
@@ -158,7 +168,9 @@ describe("withTellfixNames", () => {
   });
 
   it("wraps a config written as a function of the phase", async () => {
-    const config = withTellfixNames(async (phase: string): Promise<NextConfigLike & { basePath: string }> => ({ basePath: `/${phase}` }));
+    const config = withTellfixNames(
+      async (phase: string): Promise<NextConfigLike & { basePath: string }> => ({ basePath: `/${phase}` }),
+    );
     const resolved = await config("app");
     expect(resolved.basePath).toBe("/app");
     expect(Object.keys(resolved.turbopack?.rules ?? {})).toEqual(["*.jsx", "*.tsx"]);
@@ -208,7 +220,10 @@ describe("tellfixNames, in a real Vite build", () => {
         plugins: plugins as never,
         build: { write: false, minify: true, lib: { entry, formats: ["es"], fileName: "app" } },
       })) as Output | Output[];
-      return (Array.isArray(result) ? result : [result]).flatMap((out) => out.output).map((chunk) => chunk.code ?? "").join("\n");
+      return (Array.isArray(result) ? result : [result])
+        .flatMap((out) => out.output)
+        .map((chunk) => chunk.code ?? "")
+        .join("\n");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -55,6 +55,16 @@ import type {
   ClickupRef,
   ClickupTag,
   TrelloLabel,
+  AsanaRef,
+  BasecampRef,
+  WrikeFolderRef,
+  TeamworkRef,
+  WrikeRef,
+  MondayBoardDetail,
+  MondayRef,
+  SupportRef,
+  NotionDataSource,
+  NotionSchema,
   TrelloRef,
   ReceivedInvite,
   SignInOptions,
@@ -309,8 +319,7 @@ export const api = {
       resolutionMessage?: string | null;
       teamAlertEmails?: string[];
     },
-  ) =>
-    req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  ) => req<Project>(`/api/projects/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteProject: (id: string) => req<{ ok: boolean }>(`/api/projects/${id}`, { method: "DELETE" }),
   listIssuesPage,
   listIssues,
@@ -371,25 +380,21 @@ export const api = {
     body: { title: string; description?: string; status?: FeatureStatus; requestIds?: string[] },
   ) => req<Feature>(`/api/projects/${projectId}/features`, { method: "POST", body: JSON.stringify(body) }),
   getFeature: (id: string) => req<FeatureDetail>(`/api/features/${id}`),
-  updateFeature: (
-    id: string,
-    body: { title?: string; description?: string | null; status?: FeatureStatus },
-  ) => req<Feature>(`/api/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  updateFeature: (id: string, body: { title?: string; description?: string | null; status?: FeatureStatus }) =>
+    req<Feature>(`/api/features/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteFeature: (id: string) => req<{ ok: boolean }>(`/api/features/${id}`, { method: "DELETE" }),
   /** Fold a duplicate into `into`; its requests move over and it is gone. */
   mergeFeature: (id: string, into: string) =>
     req<Feature>(`/api/features/${id}/merge`, { method: "POST", body: JSON.stringify({ into }) }),
 
-  getIntegrations: (teamId: string) =>
-    req<IntegrationsState>(`/api/integrations?teamId=${encodeURIComponent(teamId)}`),
+  getIntegrations: (teamId: string) => req<IntegrationsState>(`/api/integrations?teamId=${encodeURIComponent(teamId)}`),
   /** Returns the GitHub App install url to send the browser to. */
   startGithubInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/github/install", {
       method: "POST",
       body: JSON.stringify({ projectId }),
     }),
-  listRepos: (connectionId: string) =>
-    req<IntegrationRepo[]>(`/api/integrations/connections/${connectionId}/repos`),
+  listRepos: (connectionId: string) => req<IntegrationRepo[]>(`/api/integrations/connections/${connectionId}/repos`),
   deleteConnection: (connectionId: string) =>
     req<{ ok: boolean }>(`/api/integrations/connections/${connectionId}`, { method: "DELETE" }),
   /** Connects (or reconnects) an Azure DevOps organization with a personal access token. */
@@ -402,9 +407,7 @@ export const api = {
   adoProjects: (connectionId: string) =>
     req<AzureDevopsProject[]>(`/api/integrations/connections/${connectionId}/projects`),
   adoTeams: (connectionId: string, project: string) =>
-    req<AzureDevopsTeam[]>(
-      `/api/integrations/connections/${connectionId}/teams?${new URLSearchParams({ project })}`,
-    ),
+    req<AzureDevopsTeam[]>(`/api/integrations/connections/${connectionId}/teams?${new URLSearchParams({ project })}`),
   adoTeam: (connectionId: string, project: AzureDevopsProject, team: string) =>
     req<AzureDevopsTeamSettings>(
       `/api/integrations/connections/${connectionId}/team?${new URLSearchParams({ project: project.id, projectName: project.name, team })}`,
@@ -452,9 +455,13 @@ export const api = {
       `/api/integrations/connections/${connectionId}/clickup-workspaces/${encodeURIComponent(workspaceId)}/spaces`,
     ),
   clickupLists: (connectionId: string, spaceId: string) =>
-    req<ClickupList[]>(`/api/integrations/connections/${connectionId}/clickup-spaces/${encodeURIComponent(spaceId)}/lists`),
+    req<ClickupList[]>(
+      `/api/integrations/connections/${connectionId}/clickup-spaces/${encodeURIComponent(spaceId)}/lists`,
+    ),
   clickupTags: (connectionId: string, spaceId: string) =>
-    req<ClickupTag[]>(`/api/integrations/connections/${connectionId}/clickup-spaces/${encodeURIComponent(spaceId)}/tags`),
+    req<ClickupTag[]>(
+      `/api/integrations/connections/${connectionId}/clickup-spaces/${encodeURIComponent(spaceId)}/tags`,
+    ),
   /** One list, with its statuses in ClickUp's order. */
   clickupList: (connectionId: string, listId: string) =>
     req<ClickupListDetail>(`/api/integrations/connections/${connectionId}/clickup-lists/${encodeURIComponent(listId)}`),
@@ -465,11 +472,119 @@ export const api = {
       body: JSON.stringify({ projectId }),
     }),
   // What a Trello connection offers the destination pickers.
-  trelloBoards: (connectionId: string) => req<TrelloRef[]>(`/api/integrations/connections/${connectionId}/trello-boards`),
+  trelloBoards: (connectionId: string) =>
+    req<TrelloRef[]>(`/api/integrations/connections/${connectionId}/trello-boards`),
   trelloLists: (connectionId: string, boardId: string) =>
-    req<TrelloRef[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/lists`),
+    req<TrelloRef[]>(
+      `/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/lists`,
+    ),
   trelloLabels: (connectionId: string, boardId: string) =>
-    req<TrelloLabel[]>(`/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/labels`),
+    req<TrelloLabel[]>(
+      `/api/integrations/connections/${connectionId}/trello-boards/${encodeURIComponent(boardId)}/labels`,
+    ),
+  /** Returns Asana's authorize url to send the browser to. */
+  startAsanaInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/asana/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What an Asana connection offers the destination pickers.
+  asanaWorkspaces: (connectionId: string) =>
+    req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces`),
+  asanaProjects: (connectionId: string, workspaceId: string) =>
+    req<AsanaRef[]>(
+      `/api/integrations/connections/${connectionId}/asana-workspaces/${encodeURIComponent(workspaceId)}/projects`,
+    ),
+  asanaSections: (connectionId: string, projectId: string) =>
+    req<AsanaRef[]>(
+      `/api/integrations/connections/${connectionId}/asana-projects/${encodeURIComponent(projectId)}/sections`,
+    ),
+  /** Returns Basecamp's (Launchpad's) authorize url to send the browser to. */
+  startBasecampInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/basecamp/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Basecamp connection offers the destination pickers.
+  basecampAccounts: (connectionId: string) =>
+    req<BasecampRef[]>(`/api/integrations/connections/${connectionId}/basecamp-accounts`),
+  basecampProjects: (connectionId: string, accountId: string) =>
+    req<BasecampRef[]>(
+      `/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects`,
+    ),
+  /** Returns Wrike's authorize url to send the browser to. */
+  startWrikeInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/wrike/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Wrike connection offers the destination pickers.
+  wrikeSpaces: (connectionId: string) => req<WrikeRef[]>(`/api/integrations/connections/${connectionId}/wrike-spaces`),
+  wrikeFolders: (connectionId: string, spaceId: string) =>
+    req<WrikeFolderRef[]>(
+      `/api/integrations/connections/${connectionId}/wrike-spaces/${encodeURIComponent(spaceId)}/folders`,
+    ),
+  /** Returns Teamwork's sign-in url to send the browser to. */
+  startTeamworkInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/teamwork/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Teamwork connection offers the destination pickers.
+  teamworkProjects: (connectionId: string) =>
+    req<TeamworkRef[]>(`/api/integrations/connections/${connectionId}/teamwork-projects`),
+  teamworkTasklists: (connectionId: string, projectId: string) =>
+    req<TeamworkRef[]>(
+      `/api/integrations/connections/${connectionId}/teamwork-projects/${encodeURIComponent(projectId)}/tasklists`,
+    ),
+  basecampTodolists: (connectionId: string, accountId: string, projectId: string) =>
+    req<BasecampRef[]>(
+      `/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects/${encodeURIComponent(projectId)}/todolists`,
+    ),
+  /** Returns monday.com's authorize url to send the browser to. */
+  startMondayInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/monday/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a monday.com connection offers the destination pickers.
+  mondayBoards: (connectionId: string) =>
+    req<MondayRef[]>(`/api/integrations/connections/${connectionId}/monday-boards`),
+  mondayBoard: (connectionId: string, boardId: string) =>
+    req<MondayBoardDetail>(
+      `/api/integrations/connections/${connectionId}/monday-boards/${encodeURIComponent(boardId)}`,
+    ),
+  /** Returns the Zendesk account's own authorize url to send the browser to. */
+  startZendeskInstall: (projectId: string, subdomain: string) =>
+    req<{ url: string }>("/api/integrations/zendesk/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId, subdomain }),
+    }),
+  /** The groups a Zendesk connection's tickets can be assigned to. */
+  zendeskGroups: (connectionId: string) =>
+    req<SupportRef[]>(`/api/integrations/connections/${connectionId}/zendesk-groups`),
+  /** Returns Intercom's authorize url to send the browser to. */
+  startIntercomInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/intercom/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  /** The teams (team inboxes) of an Intercom connection's workspace. */
+  intercomTeams: (connectionId: string) =>
+    req<SupportRef[]>(`/api/integrations/connections/${connectionId}/intercom-teams`),
+  /** Returns Notion's authorize url to send the browser to. */
+  startNotionInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/notion/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Notion connection offers the destination pickers.
+  notionDataSources: (connectionId: string) =>
+    req<NotionDataSource[]>(`/api/integrations/connections/${connectionId}/notion-data-sources`),
+  notionSchema: (connectionId: string, dataSourceId: string) =>
+    req<NotionSchema>(
+      `/api/integrations/connections/${connectionId}/notion-data-sources/${encodeURIComponent(dataSourceId)}`,
+    ),
   /** Returns Slack's authorize url to send the browser to. */
   startSlackInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/slack/install", {
@@ -539,13 +654,11 @@ export const api = {
       body: JSON.stringify({ teamId, url, ...(featureUrl?.trim() && { featureUrl }) }),
     }),
   /** A webhook's URL and signing secret, for the Team's admins. */
-  getWebhook: (connectionId: string) =>
-    req<WebhookEndpoint>(`/api/integrations/connections/${connectionId}/webhook`),
+  getWebhook: (connectionId: string) => req<WebhookEndpoint>(`/api/integrations/connections/${connectionId}/webhook`),
   /** A new signing secret; the old one signs beside it for a day. */
   rollWebhookSecret: (connectionId: string) =>
     req<WebhookEndpoint>(`/api/integrations/connections/${connectionId}/webhook/roll`, { method: "POST" }),
-  listDestinations: (projectId: string) =>
-    req<ProjectDestination[]>(`/api/projects/${projectId}/destinations`),
+  listDestinations: (projectId: string) => req<ProjectDestination[]>(`/api/projects/${projectId}/destinations`),
   /** Azure DevOps answers 422 with the rule its process enforces when the setup
    *  can't work; Slack, with why a report couldn't post in the channel. */
   saveDestination: <P extends IntegrationProvider>(
@@ -562,7 +675,13 @@ export const api = {
    *  made (no `url` for a webhook, which keeps no page). `connectionId` picks
    *  one webhook of several. */
   testDestination: <P extends IntegrationProvider>(projectId: string, provider: P, connectionId?: string) =>
-    req<{ externalId: string } & (P extends "webhook" | "teams" ? { url?: undefined } : P extends "discord" ? { url?: string } : { url: string })>(`/api/projects/${projectId}/destinations/${provider}/test`, {
+    req<
+      { externalId: string } & (P extends "webhook" | "teams"
+        ? { url?: undefined }
+        : P extends "discord"
+          ? { url?: string }
+          : { url: string })
+    >(`/api/projects/${projectId}/destinations/${provider}/test`, {
       method: "POST",
       ...(connectionId && { body: JSON.stringify({ connectionId }) }),
     }),
@@ -596,8 +715,7 @@ export const api = {
   // The invited person's side. Never behind the paywall.
   myInvites: (opts?: RequestOpts) => req<ReceivedInvite[]>("/api/invites", undefined, opts),
   getInvite: (inviteId: string) => req<ReceivedInvite>(`/api/invites/${inviteId}`),
-  acceptInvite: (inviteId: string) =>
-    req<{ teamId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" }),
+  acceptInvite: (inviteId: string) => req<{ teamId: string }>(`/api/invites/${inviteId}/accept`, { method: "POST" }),
 
   // API tokens and the CLI's login. Never behind the paywall.
   /** The `tellfix login` waiting on this code; 404 when there is none. */

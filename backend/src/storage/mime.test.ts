@@ -43,7 +43,8 @@ describe("storage mime helpers", () => {
   });
 
   it("coerces active Content-Type headers in ConvexStorage.put", async () => {
-    const mutation = vi.fn<ConvexCaller["mutation"]>()
+    const mutation = vi
+      .fn<ConvexCaller["mutation"]>()
       .mockResolvedValueOnce("https://convex.test/upload")
       .mockResolvedValueOnce(undefined);
     const query = vi.fn<ConvexCaller["query"]>();

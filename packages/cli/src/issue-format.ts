@@ -5,7 +5,15 @@ import { logsLabel, whereFields } from "./environment.ts";
 import { fields, oneLine, when } from "./format.ts";
 import { sentrySection } from "./sentry.ts";
 import { stepsHeading, type Step } from "./steps.ts";
-import { componentText, hasTrail, requestsSummary, shownTimeline, timelineLines, trailTimeline, untrailedErrors } from "./timeline.ts";
+import {
+  componentText,
+  hasTrail,
+  requestsSummary,
+  shownTimeline,
+  timelineLines,
+  trailTimeline,
+  untrailedErrors,
+} from "./timeline.ts";
 
 /** What a report says, in whichever form it was given: typed, or spoken and
  *  transcribed. */
@@ -179,7 +187,9 @@ export function formatIssueLines(issue: Issue, options: IssueFormatOptions): str
   if (issue.deliveries && issue.deliveries.length > 0) {
     lines.push("", "Sent to:");
     for (const delivery of issue.deliveries) {
-      lines.push(`  ${delivery.provider}: ${[delivery.status, delivery.url, delivery.error].filter(Boolean).join(" ")}`);
+      lines.push(
+        `  ${delivery.provider}: ${[delivery.status, delivery.url, delivery.error].filter(Boolean).join(" ")}`,
+      );
     }
   }
   return lines;

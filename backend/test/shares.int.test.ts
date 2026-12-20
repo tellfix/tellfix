@@ -118,9 +118,9 @@ describe("guest report share links", () => {
     expect((await app.request(`/api/issues/${issueId}/share`)).status).toBe(401);
     expect((await app.request(`/api/issues/${issueId}/share`, { method: "POST" })).status).toBe(401);
 
-    expect(
-      (await app.request(`/api/issues/${issueId}/share`, { headers: { cookie: outsiderCookie } })).status,
-    ).toBe(404);
+    expect((await app.request(`/api/issues/${issueId}/share`, { headers: { cookie: outsiderCookie } })).status).toBe(
+      404,
+    );
     expect(
       (
         await app.request(`/api/issues/${issueId}/share`, {
@@ -210,7 +210,15 @@ describe("guest report share links", () => {
 
     // Internal fields omitted: no project id (not even inside a storage key),
     // no deliveries, assignee, tags or the Team's discussion.
-    for (const field of ["projectId", "deliveries", "assigneeId", "assignee", "tags", "unresolvedThreadCount", "emails"]) {
+    for (const field of [
+      "projectId",
+      "deliveries",
+      "assigneeId",
+      "assignee",
+      "tags",
+      "unresolvedThreadCount",
+      "emails",
+    ]) {
       expect(guest[field]).toBeUndefined();
     }
     expect(raw).not.toContain(project.id);
@@ -227,7 +235,13 @@ describe("guest report share links", () => {
     ]);
 
     // Every file loads, without auth, from behind the share's own token.
-    const files = { screenshot: guest.screenshot, crop: guest.crop, video: guest.video, session: guest.session, audio: guest.audio };
+    const files = {
+      screenshot: guest.screenshot,
+      crop: guest.crop,
+      video: guest.video,
+      session: guest.session,
+      audio: guest.audio,
+    };
     for (const [kind, file] of Object.entries(files)) {
       expect(file?.key).toBe(kind);
       const path = new URL(file?.url ?? "missing:").pathname;
@@ -307,7 +321,13 @@ describe("guest report share links", () => {
     const issue = await makeIssue(project.id);
     const token = newShareToken();
     await requireModule(getStore(), "shares").create(
-      { issueId: issue.id, tokenHash: await hashToken(token), includeReporter: false, createdBy: owner.id, expiresAt: null },
+      {
+        issueId: issue.id,
+        tokenHash: await hashToken(token),
+        includeReporter: false,
+        createdBy: owner.id,
+        expiresAt: null,
+      },
       new Date(),
     );
 

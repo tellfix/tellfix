@@ -1,13 +1,7 @@
 import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createTellfix,
-  type Draft,
-  type DraftState,
-  type Mark,
-  type Report,
-} from "@tellfix/core";
+import { createTellfix, type Draft, type DraftState, type Mark, type Report } from "@tellfix/core";
 import { TellfixShadow, createShadowHost, DraftMarkup, MarkupOverlay } from "./markup.ts";
 
 // The markup step as a brick of its own, through the public `./markup` entry:
@@ -50,10 +44,12 @@ function drawBox(scope: ParentNode, from: [number, number], to: [number, number]
 function fakeDraft() {
   let state: DraftState = {
     screenshotUrl: null,
+    baseScreenshotUrl: null,
     screenshotPending: false,
     screenshotFailed: false,
     hasSession: false,
     hasVoice: false,
+    voice: null,
   };
   const listeners = new Set<() => void>();
   const set = (patch: Partial<DraftState>) => {
@@ -68,6 +64,7 @@ function fakeDraft() {
     },
     captureScreenshot: vi.fn(() => set({ screenshotPending: true })),
     markUp: vi.fn<(marks: Mark[]) => void>(),
+    clearVoice: vi.fn(),
     pointAt: () => null,
     startRecording: () => {
       throw new Error("not part of the markup step");
@@ -111,15 +108,13 @@ describe("MarkupOverlay over a plain image", () => {
     const onCancel = vi.fn();
     render(<MarkupOverlay screenshotUrl="blob:design" onDone={() => {}} onCancel={onCancel} />);
 
-    const colourButton = findButton(container, "Colour");
+    const colourButton = findButton(container, "Colour: Red");
     expect(colourButton).toBeDefined();
     expect(colourButton?.getAttribute("aria-expanded")).toBe("false");
 
     act(() => colourButton?.click());
     expect(colourButton?.getAttribute("aria-expanded")).toBe("true");
-    const swatch = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.getAttribute("aria-label")?.startsWith("Colour #"),
-    );
+    const swatch = findButton(container, "Red");
     expect(swatch).toBeDefined();
     swatch?.focus();
     expect(document.activeElement).toBe(swatch);
@@ -147,9 +142,7 @@ describe("MarkupOverlay over a plain image", () => {
     });
     const surface = container.querySelector(".cursor-text");
     act(() => {
-      surface?.dispatchEvent(
-        new MouseEvent("pointerdown", { bubbles: true, clientX: 50, clientY: 80 }),
-      );
+      surface?.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 50, clientY: 80 }));
     });
     const input = container.querySelector("input");
     expect(input).not.toBeNull();
@@ -264,9 +257,13 @@ describe("MarkupOverlay over a plain image", () => {
 
     // Move right by 64px (Shift), down by 16px (default), right by 4px (Alt)
     act(() => {
-      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }));
+      surface.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true, bubbles: true, cancelable: true }),
+      );
       surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
-      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true }));
+      surface.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true, cancelable: true }),
+      );
     });
     expect(Number(reticle()?.getAttribute("data-x"))).toBe(startX + 68);
     expect(Number(reticle()?.getAttribute("data-y"))).toBe(startY + 16);
@@ -282,7 +279,9 @@ describe("MarkupOverlay over a plain image", () => {
     });
     act(() => {
       surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-      surface.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }));
+      surface.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", shiftKey: true, bubbles: true, cancelable: true }),
+      );
       surface.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
 
@@ -422,9 +421,7 @@ describe("MarkupOverlay two-point placement next to dragging", () => {
 
     fire("pointerdown", 140, 110);
     fire("pointerup", 140, 110);
-    expect(nextMarks(onDone)).toEqual([
-      expect.objectContaining({ kind: "box", x: 40, y: 50, width: 100, height: 60 }),
-    ]);
+    expect(nextMarks(onDone)).toEqual([expect.objectContaining({ kind: "box", x: 40, y: 50, width: 100, height: 60 })]);
   });
 
   it("keeps a stroke the browser cancels, as it always has", () => {
@@ -435,9 +432,7 @@ describe("MarkupOverlay two-point placement next to dragging", () => {
     fire("pointermove", 140, 90);
     fire("pointercancel", 140, 90);
     expect(container.querySelector('[data-tellfix-anchor="true"]')).toBeNull();
-    expect(nextMarks(onDone)).toEqual([
-      expect.objectContaining({ kind: "box", x: 20, y: 30, width: 120, height: 60 }),
-    ]);
+    expect(nextMarks(onDone)).toEqual([expect.objectContaining({ kind: "box", x: 20, y: 30, width: 120, height: 60 })]);
   });
 
   it("leaves the visible hint alone and speaks a repeated status again", () => {

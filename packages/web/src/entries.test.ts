@@ -26,7 +26,9 @@ describe("the package's entries", () => {
       entry,
       file.replace("./src/", "./dist/").replace(/\.tsx?$/, ".js"),
     ]);
-    expect(Object.entries(manifest.publishConfig.exports).map(([entry, { default: file }]) => [entry, file])).toEqual(built);
+    expect(Object.entries(manifest.publishConfig.exports).map(([entry, { default: file }]) => [entry, file])).toEqual(
+      built,
+    );
     for (const { default: file } of Object.values(manifest.exports)) expect(() => source(`.${file}`)).not.toThrow();
   });
 

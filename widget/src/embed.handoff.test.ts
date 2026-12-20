@@ -52,6 +52,10 @@ describe("widget.js when mount() throws", () => {
 
     await import("./embed.ts");
     window.Tellfix.enable();
+    // widget.js's own store for this project, held in memory only, as a
+    // shortcut the loader listens for would read it
+    const { shortcutModePreference } = await import("@tellfix/core");
+    shortcutModePreference("pk_throws").set("off");
     await flush();
     expect(launcher()).not.toBeNull();
 
@@ -73,6 +77,9 @@ describe("widget.js when mount() throws", () => {
     // the choice that holds the in-memory enable(), not a fresh one that
     // would read blocked storage as "off"
     expect(handoff.optIn?.isEnabled()).toBe(true);
+    // the same for the shortcut mode, kept per project key
+    expect(handoff.shortcuts).toBe(shortcutModePreference("pk_throws"));
+    expect(handoff.shortcuts?.get()).toBe("off");
     expect(handle.open).toHaveBeenCalledTimes(1);
     // the UI owns the host from here: our own launcher is gone
     expect(launcher()).toBeNull();

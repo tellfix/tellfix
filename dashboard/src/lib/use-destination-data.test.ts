@@ -117,9 +117,7 @@ describe("useDestinationData", () => {
   it("ignores stale responses after unmount or reload cancellation", async () => {
     const first = deferred<IntegrationsState>();
     const second = deferred<IntegrationsState>();
-    vi.spyOn(api, "getIntegrations")
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise);
+    vi.spyOn(api, "getIntegrations").mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
     vi.spyOn(api, "listDestinations").mockResolvedValue([]);
 
     const hook = mount("team-1", "proj-1");

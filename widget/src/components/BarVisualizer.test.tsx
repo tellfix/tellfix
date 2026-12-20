@@ -24,9 +24,7 @@ describe("BarRow", () => {
     const bars = Array.from(container.querySelectorAll<HTMLElement>("span > span"));
 
     expect(bars).toHaveLength(3);
-    expect(bars.map((b) => b.style.transform)).toEqual(
-      [0, 0.5, 1].map((l) => `scaleY(${barHeight(l) / 100})`),
-    );
+    expect(bars.map((b) => b.style.transform)).toEqual([0, 0.5, 1].map((l) => `scaleY(${barHeight(l) / 100})`));
     for (const b of bars) {
       // full height, with no inline height to re-lay out on every frame
       expect(b.style.height).toBe("");

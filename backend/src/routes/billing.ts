@@ -4,12 +4,7 @@ import { TIER_IDS } from "@tellfix/pricing";
 import type { BillingPeriod, PlanId } from "@tellfix/shared";
 
 import { billingStateFor, isExempt, requireBilling } from "../lib/billing.ts";
-import {
-  billingConfigured,
-  createCheckoutSession,
-  createCustomerPortalSession,
-  productIdFor,
-} from "../lib/dodo.ts";
+import { billingConfigured, createCheckoutSession, createCustomerPortalSession, productIdFor } from "../lib/dodo.ts";
 import type { AppEnv } from "../types.ts";
 
 // Only the tiers on sale: Founding (pro) is kept by those who have it, never

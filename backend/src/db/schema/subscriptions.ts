@@ -45,12 +45,8 @@ export const subscriptions = pgTable(
     // this is compared before applying an update and older events are dropped.
     lastEventAt: timestamp("last_event_at", { mode: "date", withTimezone: true }),
 
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("subscriptions_user_id_key").on(t.userId)],
 );
@@ -113,7 +109,5 @@ export const usageAlerts = pgTable(
 export const webhookEvents = pgTable("webhook_events", {
   id: text("id").primaryKey(),
   type: text("type").notNull(),
-  receivedAt: timestamp("received_at", { mode: "date", withTimezone: true })
-    .notNull()
-    .defaultNow(),
+  receivedAt: timestamp("received_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
 });

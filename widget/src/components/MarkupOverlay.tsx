@@ -5,14 +5,17 @@ import {
   hitTest,
   DEFAULT_COLOR,
   isDegenerate,
+  isTyping,
   nextColor,
   pixelateRegion,
+  shortcutEventKey,
   type Mark,
   type Tool,
 } from "@tellfix/core";
 import { EnsureDismissLayerProvider } from "../lib/dismiss-stack.tsx";
 import { useDismissLayer } from "../lib/use-dismiss-layer.ts";
 import { lockScroll } from "../lib/scroll-lock.ts";
+import { useShortcutMode } from "../lib/shortcut-mode.ts";
 import { isDragTool, isTwoPointTool, nextMarkId, useDrawing, type TwoPointTool } from "../lib/use-drawing.ts";
 import { useKeyboardReticle } from "../lib/use-keyboard-reticle.ts";
 import { describeMark } from "../lib/mark-label.ts";
@@ -64,6 +67,8 @@ export interface MarkupOverlayProps {
   capturePending?: boolean;
   /** The screenshot could not be taken. */
   captureFailed?: boolean;
+  /** Marks already drawn on this screenshot, when returning to re-edit them. */
+  initialMarks?: Mark[];
   /** Retry capturing the page when `captureFailed` is true. */
   onRetryCapture?: () => void;
   /** What the line above the toolbar says once the screenshot is up. */
@@ -86,6 +91,7 @@ export function MarkupOverlay({
   screenshotUrl,
   capturePending = false,
   captureFailed = false,
+  initialMarks,
   onRetryCapture,
   hint = "This is a snapshot of the page. Mark what's wrong, or hit Next",
   onDone,
@@ -93,7 +99,8 @@ export function MarkupOverlay({
 }: MarkupOverlayProps) {
   const [tool, setTool] = useState<Tool>("box");
   const [color, setColor] = useState(DEFAULT_COLOR);
-  const [marks, setMarks] = useState<Mark[]>([]);
+  const [shortcutMode, setShortcutMode] = useShortcutMode();
+  const [marks, setMarks] = useState<Mark[]>(() => initialMarks ?? []);
   const [past, setPast] = useState<Mark[][]>([]);
   const [future, setFuture] = useState<Mark[][]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -249,9 +256,7 @@ export function MarkupOverlay({
   // No new marks once the screenshot has failed: there's nothing to draw on.
   // A stroke or note already under way still finishes.
   const reticleActive =
-    !typing &&
-    !captureFailed &&
-    (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur");
+    !typing && !captureFailed && (tool === "box" || tool === "arrow" || tool === "text" || tool === "blur");
 
   const handleReticleActivate = useCallback(
     (point: { x: number; y: number }) => {
@@ -297,9 +302,10 @@ export function MarkupOverlay({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // While the text box is open every key belongs to it; once the capture
-      // has failed, the drawing and history keys are off with their buttons.
-      if (typing || captureFailed) return;
+      // While the text box is open every key belongs to it, as do keys typed
+      // into any other field; once the capture has failed, the drawing and
+      // history keys are off with their buttons.
+      if (typing || captureFailed || isTyping(e)) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -316,13 +322,14 @@ export function MarkupOverlay({
         removeSelected();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key.toLowerCase() === "c") {
+      const key = shortcutEventKey(e, shortcutMode);
+      if (!key) return;
+      if (key === "c") {
         e.preventDefault();
         setColor(nextColor);
         return;
       }
-      const next = KEY_TO_TOOL[e.key.toLowerCase()];
+      const next = KEY_TO_TOOL[key];
       if (next) {
         e.preventDefault();
         selectTool(next);
@@ -330,7 +337,7 @@ export function MarkupOverlay({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [captureFailed, redo, removeSelected, selectTool, typing, undo]);
+  }, [captureFailed, redo, removeSelected, selectTool, shortcutMode, typing, undo]);
 
   const onPointerDown = (e: React.PointerEvent) => {
     reticle.markPointerInteraction();
@@ -370,10 +377,7 @@ export function MarkupOverlay({
     [marks, imgLoaded],
   );
 
-  const hasBlur = useMemo(
-    () => marks.some((m) => m.kind === "blur") || draft?.kind === "blur",
-    [marks, draft],
-  );
+  const hasBlur = useMemo(() => marks.some((m) => m.kind === "blur") || draft?.kind === "blur", [marks, draft]);
 
   useEffect(() => {
     const img = imgRef.current;
@@ -463,11 +467,7 @@ export function MarkupOverlay({
   }, [noteOpen]);
 
   const cursor =
-    captureFailed || tool === "select"
-      ? "cursor-default"
-      : tool === "text"
-        ? "cursor-text"
-        : "cursor-crosshair";
+    captureFailed || tool === "select" ? "cursor-default" : tool === "text" ? "cursor-text" : "cursor-crosshair";
 
   return (
     <EnsureDismissLayerProvider>
@@ -480,7 +480,7 @@ export function MarkupOverlay({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- WCAG G202 keyboard-operable drawing surface
         tabIndex={0}
         aria-label={canvasAriaLabel(tool)}
-        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus:outline-none ${cursor}`}
+        className={`fixed inset-0 z-[2147483647] touch-none select-none overflow-hidden focus-ring-none ${cursor}`}
         onFocus={reticle.onFocus}
         onBlur={reticle.onBlur}
         onKeyDown={reticle.onKeyDown}
@@ -495,147 +495,142 @@ export function MarkupOverlay({
           finish(e);
         }}
       >
-      {screenshotUrl ? (
-        <img
-          ref={imgRef}
-          src={screenshotUrl}
-          alt=""
-          aria-hidden="true"
-          draggable={false}
-          onLoad={(e) => {
-            if (e.currentTarget.naturalWidth > 0) setImgLoaded(true);
-          }}
-          className="absolute inset-0 h-full w-full"
-        />
-      ) : (
-        // Until the freeze lands the live page shows through, dimmed - the user
-        // can already start drawing and the marks land in the same coordinates.
-        <div className="absolute inset-0 bg-black/30" />
-      )}
+        {screenshotUrl ? (
+          <img
+            ref={imgRef}
+            src={screenshotUrl}
+            alt=""
+            aria-hidden="true"
+            draggable={false}
+            onLoad={(e) => {
+              if (e.currentTarget.naturalWidth > 0) setImgLoaded(true);
+            }}
+            className="absolute inset-0 h-full w-full"
+          />
+        ) : (
+          // Until the freeze lands the live page shows through, dimmed - the user
+          // can already start drawing and the marks land in the same coordinates.
+          <div className="absolute inset-0 bg-black/30" />
+        )}
 
-      {screenshotUrl && imgLoaded && hasBlur && (
-        <canvas
-          ref={blurCanvasRef}
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full"
-        />
-      )}
+        {screenshotUrl && imgLoaded && hasBlur && (
+          <canvas
+            ref={blurCanvasRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          />
+        )}
 
-      {/* Hidden from assistive tech: the mark buttons below name each mark. */}
-      <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-        {/* Held apart from the draft on purpose: the committed layer keeps the
+        {/* Hidden from assistive tech: the mark buttons below name each mark. */}
+        <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
+          {/* Held apart from the draft on purpose: the committed layer keeps the
             same element identities across a stroke, so React skips it entirely
             and only the one shape being drawn re-renders per frame. */}
-        {committed}
-        {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
-        <KeyboardReticle
-          position={reticle.position}
-          visible={reticle.visible}
-          anchor={anchor}
-          color={color}
-        />
-        {focusedBounds && (
-          <g data-tellfix-focus-ring="true" aria-hidden="true">
-            <rect
-              x={focusedBounds.x - 6}
-              y={focusedBounds.y - 6}
-              width={focusedBounds.width + 12}
-              height={focusedBounds.height + 12}
-              fill="none"
-              stroke="#000000"
-              strokeWidth={4}
-            />
-            <rect
-              x={focusedBounds.x - 6}
-              y={focusedBounds.y - 6}
-              width={focusedBounds.width + 12}
-              height={focusedBounds.height + 12}
-              fill="none"
-              stroke="#ffffff"
-              strokeWidth={2}
-            />
-          </g>
-        )}
-        {selectedBounds && (
-          // A dark band under the white dashes, so the outline reads on a
-          // light screenshot as well as a dark one.
-          <g data-selection-outline="true">
-            <rect
-              x={selectedBounds.x - 4}
-              y={selectedBounds.y - 4}
-              width={selectedBounds.width + 8}
-              height={selectedBounds.height + 8}
-              fill="none"
-              stroke="rgba(0, 0, 0, 0.75)"
-              strokeWidth={3}
-            />
-            <rect
-              x={selectedBounds.x - 4}
-              y={selectedBounds.y - 4}
-              width={selectedBounds.width + 8}
-              height={selectedBounds.height + 8}
-              fill="none"
-              stroke="#ffffff"
-              strokeWidth={1.5}
-              strokeDasharray="4 3"
-            />
-          </g>
-        )}
-      </svg>
-
-      {labeledMarks.length > 0 && (
-        <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
-          {labeledMarks.map(({ mark, label }) => {
-            const b = boundsOf(mark);
-            const isSelected = selected === mark.id;
-            return (
-              <button
-                key={mark.id}
-                type="button"
-                aria-label={label}
-                aria-pressed={isSelected}
-                onFocus={() => setFocusedMarkId(mark.id)}
-                onBlur={() => setFocusedMarkId((curr) => (curr === mark.id ? null : curr))}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (isSelected) {
-                    setSelected(null);
-                    setStatusMessage(`${label} deselected.`);
-                  } else {
-                    setSelected(mark.id);
-                    setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
-                  }
-                }}
-                className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus:outline-none focus:ring-2 focus:ring-focus"
-                style={{
-                  left: Math.max(0, b.x - 4),
-                  top: Math.max(0, b.y - 4),
-                  width: Math.max(16, b.width + 8),
-                  height: Math.max(16, b.height + 8),
-                }}
+          {committed}
+          {draft && <MarkShape mark={draft} blurLive={imgLoaded} />}
+          <KeyboardReticle position={reticle.position} visible={reticle.visible} anchor={anchor} color={color} />
+          {focusedBounds && (
+            <g data-tellfix-focus-ring="true" aria-hidden="true">
+              <rect
+                x={focusedBounds.x - 6}
+                y={focusedBounds.y - 6}
+                width={focusedBounds.width + 12}
+                height={focusedBounds.height + 12}
+                fill="none"
+                stroke="#000000"
+                strokeWidth={4}
               />
-            );
-          })}
-        </div>
-      )}
+              <rect
+                x={focusedBounds.x - 6}
+                y={focusedBounds.y - 6}
+                width={focusedBounds.width + 12}
+                height={focusedBounds.height + 12}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth={2}
+              />
+            </g>
+          )}
+          {selectedBounds && (
+            // A dark band under the white dashes, so the outline reads on a
+            // light screenshot as well as a dark one.
+            <g data-selection-outline="true">
+              <rect
+                x={selectedBounds.x - 4}
+                y={selectedBounds.y - 4}
+                width={selectedBounds.width + 8}
+                height={selectedBounds.height + 8}
+                fill="none"
+                stroke="rgba(0, 0, 0, 0.75)"
+                strokeWidth={3}
+              />
+              <rect
+                x={selectedBounds.x - 4}
+                y={selectedBounds.y - 4}
+                width={selectedBounds.width + 8}
+                height={selectedBounds.height + 8}
+                fill="none"
+                stroke="#ffffff"
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+              />
+            </g>
+          )}
+        </svg>
 
-      {typing && (
-        <MarkTextInput
-          at={typing}
-          color={color}
-          onChange={(value) => setTyping({ ...typing, value })}
-          onCommit={() => {
-            commitTyping();
-            refocusSurface();
-          }}
-          onCancel={() => {
-            setTyping(null);
-            refocusSurface();
-          }}
-        />
-      )}
+        {labeledMarks.length > 0 && (
+          <div role="group" aria-label="Committed marks" className="pointer-events-none absolute inset-0">
+            {labeledMarks.map(({ mark, label }) => {
+              const b = boundsOf(mark);
+              const isSelected = selected === mark.id;
+              return (
+                <button
+                  key={mark.id}
+                  type="button"
+                  aria-label={label}
+                  aria-pressed={isSelected}
+                  onFocus={() => setFocusedMarkId(mark.id)}
+                  onBlur={() => setFocusedMarkId((curr) => (curr === mark.id ? null : curr))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (isSelected) {
+                      setSelected(null);
+                      setStatusMessage(`${label} deselected.`);
+                    } else {
+                      setSelected(mark.id);
+                      setStatusMessage(`${label} selected. Press Delete or Backspace to remove.`);
+                    }
+                  }}
+                  className="pointer-events-none absolute rounded-sm bg-transparent p-0 focus-ring [--focus-ring-width:2px]"
+                  style={{
+                    left: Math.max(0, b.x - 4),
+                    top: Math.max(0, b.y - 4),
+                    width: Math.max(16, b.width + 8),
+                    height: Math.max(16, b.height + 8),
+                  }}
+                />
+              );
+            })}
+          </div>
+        )}
 
-      {/* Stacked just above the toolbar, not at the top of the viewport (#62):
+        {typing && (
+          <MarkTextInput
+            at={typing}
+            color={color}
+            onChange={(value) => setTyping({ ...typing, value })}
+            onCommit={() => {
+              commitTyping();
+              refocusSurface();
+            }}
+            onCancel={() => {
+              setTyping(null);
+              refocusSurface();
+            }}
+          />
+        )}
+
+        {/* Stacked just above the toolbar, not at the top of the viewport (#62):
           the top of the page is the header, nav and hero - very often the exact
           thing the user opened the widget to report - and a label sitting over it
           hides what they came to mark up. `bottom-24` clears the toolbar, whose
@@ -643,96 +638,96 @@ export function MarkupOverlay({
           into two rows (see MarkupToolbar), so the label climbs by one row and its gap: 8.875rem.
           Squared off, not a pill, and at body size: it is the one sentence on
           this screen. */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
-        {confirming ? (
-          <div
-            role="alertdialog"
-            aria-label="Discard your marks?"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-          >
-            <span className="text-sm text-default">Discard your marks?</span>
-            <button
-              type="button"
-              autoFocus
-              onClick={keepEditing}
-              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] flex justify-center max-[32rem]:bottom-[calc(8.875rem+env(safe-area-inset-bottom,0px))]">
+          {confirming ? (
+            <div
+              role="alertdialog"
+              aria-label="Discard your marks?"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
             >
-              Keep editing
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmDiscard(false);
-                setTyping(null);
-                onCancel();
-              }}
-              className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
-            >
-              Discard
-            </button>
-          </div>
-        ) : capturePending ? (
-          // Static words, not a spinner: nothing in the widget moves.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">
-            Freezing the page…
-          </span>
-        ) : captureFailed ? (
-          <div
-            role="alert"
-            onPointerDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
-          >
-            <ImageOff className="h-4 w-4 shrink-0 text-muted" />
-            <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
-            {onRetryCapture && (
+              <span className="text-sm text-default">Discard your marks?</span>
               <button
                 type="button"
-                onClick={onRetryCapture}
-                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+                autoFocus
+                onClick={keepEditing}
+                className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
               >
-                Retry capture
+                Keep editing
               </button>
-            )}
-            <button
-              type="button"
-              onClick={done}
-              className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default outline-none hover:bg-interactive-hover hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  setTyping(null);
+                  onCancel();
+                }}
+                className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+              >
+                Discard
+              </button>
+            </div>
+          ) : capturePending ? (
+            // Static words, not a spinner: nothing in the widget moves.
+            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">Freezing the page…</span>
+          ) : captureFailed ? (
+            <div
+              role="alert"
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-md border border-default bg-elevated px-3 py-2 text-xs text-default shadow-3xl max-[32rem]:max-w-[calc(100%-1rem)]"
             >
-              Continue without screenshot
-            </button>
-          </div>
-        ) : (
-          // Say plainly that this is a picture: people otherwise try to click
-          // the page, which Record is for.
-          <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
-        )}
-      </div>
+              <ImageOff className="h-4 w-4 shrink-0 text-muted" />
+              <span className="text-xs text-default">Couldn&apos;t grab the screenshot</span>
+              {onRetryCapture && (
+                <button
+                  type="button"
+                  onClick={onRetryCapture}
+                  className="rounded-md bg-brand px-3 py-1.5 text-xs font-bold text-on-brand focus-ring hover:bg-brand-hover"
+                >
+                  Retry capture
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={done}
+                className="rounded-md border border-default bg-interactive px-3 py-1.5 text-xs text-default focus-ring hover:bg-interactive-hover hover:text-emphasis"
+              >
+                Continue without screenshot
+              </button>
+            </div>
+          ) : (
+            // Say plainly that this is a picture: people otherwise try to click
+            // the page, which Record is for.
+            <span className="rounded-md bg-elevated px-3 py-1 text-sm text-default">{hint}</span>
+          )}
+        </div>
 
-      {/* What just happened, for screen readers. The hint above stays as it is
+        {/* What just happened, for screen readers. The hint above stays as it is
           for everyone else: the anchor square and the marks show it. */}
-      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {statusMessage}
-      </span>
+        <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {statusMessage}
+        </span>
 
-      <MarkupToolbar
-        tool={tool}
-        color={color}
-        canUndo={past.length > 0}
-        canRedo={future.length > 0}
-        canDelete={!!selected}
-        disabled={captureFailed}
-        onTool={(t) => {
-          commitTyping();
-          selectTool(t);
-        }}
-        onColor={setColor}
-        onUndo={undo}
-        onRedo={redo}
-        onDelete={removeSelected}
-        onCancel={requestCancel}
-        onDone={done}
-      />
+        <MarkupToolbar
+          tool={tool}
+          color={color}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          canDelete={!!selected}
+          shortcutMode={shortcutMode}
+          onShortcutMode={setShortcutMode}
+          disabled={captureFailed}
+          onTool={(t) => {
+            commitTyping();
+            selectTool(t);
+          }}
+          onColor={setColor}
+          onUndo={undo}
+          onRedo={redo}
+          onDelete={removeSelected}
+          onCancel={requestCancel}
+          onDone={done}
+        />
       </div>
     </EnsureDismissLayerProvider>
   );

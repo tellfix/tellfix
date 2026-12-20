@@ -55,12 +55,14 @@ afterEach(() => {
 // which webhook-fetch.test.ts covers), and with every host name resolving
 // to a public address unless a test says otherwise.
 const { integrations: configured = {}, ...options } = fromEnv();
-const viaGlobalFetch = ((input: string | URL | Request, init?: RequestInit) => globalThis.fetch(input, init)) as typeof fetch;
+const viaGlobalFetch = ((input: string | URL | Request, init?: RequestInit) =>
+  globalThis.fetch(input, init)) as typeof fetch;
 const settings = { ...configured.gitlab!, fetch: viaGlobalFetch, resolveHost: async () => ["203.0.113.10"] };
 const input: AppDeps = { ...options, integrations: { ...configured, gitlab: settings } };
 const app = createApp(input);
 const deps = resolveDeps(input);
-const pushToGitlab = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(deps, gitlabSync, before, issue);
+const pushToGitlab = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
+  pushStatus(deps, gitlabSync, before, issue);
 
 const JSON_HEADERS = { "content-type": "application/json" };
 const DASHBOARD = testEnv.DASHBOARD_ORIGIN ?? "http://localhost:5173";
@@ -101,7 +103,11 @@ async function tokenOf(connectionId: string) {
 }
 
 function saveDestination(projectId: string, headers: Record<string, string>, body: unknown) {
-  return app.request(`/api/projects/${projectId}/destinations/gitlab`, { method: "PUT", headers, body: JSON.stringify(body) });
+  return app.request(`/api/projects/${projectId}/destinations/gitlab`, {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(body),
+  });
 }
 
 const CONFIG_INPUT = { projectId: WEB.id, labels: ["bug"], featureLabels: ["feature"] };
@@ -109,7 +115,11 @@ const CONFIG_INPUT = { projectId: WEB.id, labels: ["bug"], featureLabels: ["feat
 function sendEvent(connectionId: string, payload: unknown, token: string | undefined, event = "Issue Hook") {
   return app.request(`/webhooks/gitlab/${connectionId}`, {
     method: "POST",
-    headers: { "content-type": "application/json", "x-gitlab-event": event, ...(token !== undefined && { "x-gitlab-token": token }) },
+    headers: {
+      "content-type": "application/json",
+      "x-gitlab-event": event,
+      ...(token !== undefined && { "x-gitlab-token": token }),
+    },
     body: JSON.stringify(payload),
   });
 }
@@ -122,7 +132,9 @@ describe("GET /api/integrations", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { gitlab: unknown; connections: unknown[] };
     expect(body.gitlab).toEqual({ available: true, oauth: true, url: "https://gitlab.com" });
-    expect(body.connections).toMatchObject([{ provider: "gitlab", label: "@ana on gitlab.com", auth: "oauth", status: "active" }]);
+    expect(body.connections).toMatchObject([
+      { provider: "gitlab", label: "@ana on gitlab.com", auth: "oauth", status: "active" },
+    ]);
     expect(raw).not.toContain("credentials");
     expect(raw).not.toContain(GITLAB_TOKEN);
   });
@@ -133,7 +145,11 @@ describe("GET /api/integrations", () => {
     fakeGitlab();
     const { me, project, cookie, headers } = await setup();
     const res = await without.request(`/api/integrations?teamId=${await teamOf(me.id)}`, { headers: { cookie } });
-    expect(((await res.json()) as { gitlab: unknown }).gitlab).toEqual({ available: true, oauth: false, url: "https://gitlab.com" });
+    expect(((await res.json()) as { gitlab: unknown }).gitlab).toEqual({
+      available: true,
+      oauth: false,
+      url: "https://gitlab.com",
+    });
     expect((await startInstall(cookie, project.id, without)).status).toBe(503);
     const pasted = await pasteToken(headers, { teamId: project.teamId, url: OWN_SERVER, token: OWN_TOKEN }, without);
     expect(pasted.status).toBe(201);
@@ -180,13 +196,23 @@ describe("connecting gitlab.com", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?gitlab=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({ provider: "gitlab", externalId: `gitlab.com:${OAUTH_USER.id}`, label: "@ana on gitlab.com", auth: "oauth" });
+    expect(conn).toMatchObject({
+      provider: "gitlab",
+      externalId: `gitlab.com:${OAUTH_USER.id}`,
+      label: "@ana on gitlab.com",
+      auth: "oauth",
+    });
     expect(String(conn?.credentials)).not.toContain(GITLAB_TOKEN);
     expect(String(conn?.credentials)).not.toContain(GITLAB_REFRESH);
     expect(await tokenOf(conn!.id)).toBe(GITLAB_TOKEN);
     expect(gl.calls[0]).toMatchObject({
       path: "/oauth/token",
-      body: { grant_type: "authorization_code", code: "good-code", redirect_uri: CALLBACK, code_verifier: (await gitlabPkce(testEnv.AUTH_SECRET!, state)).verifier },
+      body: {
+        grant_type: "authorization_code",
+        code: "good-code",
+        redirect_uri: CALLBACK,
+        code_verifier: (await gitlabPkce(testEnv.AUTH_SECRET!, state)).verifier,
+      },
     });
   });
 
@@ -209,14 +235,25 @@ describe("connecting a GitLab server of the Team's own", () => {
   it("tries the token, then keeps the server and token sealed as a connection", async () => {
     const gl = fakeGitlab();
     const { project, headers } = await setup();
-    const res = await pasteToken(headers, { teamId: project.teamId, url: "gitlab.acme.test/acme/web", token: OWN_TOKEN });
+    const res = await pasteToken(headers, {
+      teamId: project.teamId,
+      url: "gitlab.acme.test/acme/web",
+      token: OWN_TOKEN,
+    });
     expect(res.status).toBe(201);
-    expect(await res.json()).toMatchObject({ provider: "gitlab", label: "@project_7_bot on gitlab.acme.test", auth: "pat" });
+    expect(await res.json()).toMatchObject({
+      provider: "gitlab",
+      label: "@project_7_bot on gitlab.acme.test",
+      auth: "pat",
+    });
     const [conn] = await stored.connections(project.teamId);
     expect(conn?.externalId).toBe(`gitlab.acme.test:${OWN_USER.id}`);
     expect(String(conn?.credentials)).not.toContain(OWN_TOKEN);
     expect(await tokenOf(conn!.id)).toBe(OWN_TOKEN);
-    expect(gl.calls.map((c) => `${c.host}${c.path}`)).toEqual(["gitlab.acme.test/user", "gitlab.acme.test/personal_access_tokens/self"]);
+    expect(gl.calls.map((c) => `${c.host}${c.path}`)).toEqual([
+      "gitlab.acme.test/user",
+      "gitlab.acme.test/personal_access_tokens/self",
+    ]);
   });
 
   it("refuses a token GitLab rejects, or one without the api scope", async () => {
@@ -234,7 +271,13 @@ describe("connecting a GitLab server of the Team's own", () => {
   it("refuses a local or private address, as webhook URLs are, before calling it", async () => {
     const gl = fakeGitlab();
     const { project, headers } = await setup();
-    for (const url of ["http://gitlab.acme.test", "https://localhost", "https://10.0.0.8", "https://169.254.169.254", "not a url at all"]) {
+    for (const url of [
+      "http://gitlab.acme.test",
+      "https://localhost",
+      "https://10.0.0.8",
+      "https://169.254.169.254",
+      "not a url at all",
+    ]) {
       const res = await pasteToken(headers, { teamId: project.teamId, url, token: OWN_TOKEN });
       expect(res.status, url).toBe(400);
     }
@@ -266,9 +309,17 @@ describe("the project picker", () => {
     const gl = fakeGitlab();
     const { me, cookie } = await setup();
     const conn = await makeGitlabConnection(me.id);
-    const res = await app.request(`/api/integrations/connections/${conn.id}/gitlab-projects?search=web`, { headers: { cookie } });
+    const res = await app.request(`/api/integrations/connections/${conn.id}/gitlab-projects?search=web`, {
+      headers: { cookie },
+    });
     expect(await res.json()).toEqual([
-      { id: WEB.id, name: "acme / web", pathWithNamespace: WEB.path, webUrl: "https://gitlab.com/acme/web", accessLevel: 40 },
+      {
+        id: WEB.id,
+        name: "acme / web",
+        pathWithNamespace: WEB.path,
+        webUrl: "https://gitlab.com/acme/web",
+        accessLevel: 40,
+      },
     ]);
     expect(new URL(`https://x${gl.calls[0]!.path}`).searchParams.get("min_access_level")).toBe("30");
   });
@@ -289,7 +340,10 @@ describe("saving a GitLab destination", () => {
     const gl = fakeGitlab();
     const { me, project, headers } = await setup();
     const conn = await makeGitlabConnection(me.id);
-    const res = await saveDestination(project.id, headers, { connectionId: conn.id, config: { ...CONFIG_INPUT, labels: ["bug", "bug"] } });
+    const res = await saveDestination(project.id, headers, {
+      connectionId: conn.id,
+      config: { ...CONFIG_INPUT, labels: ["bug", "bug"] },
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { config: unknown; notice?: string };
     expect(body.notice).toBeUndefined();
@@ -315,11 +369,20 @@ describe("saving a GitLab destination", () => {
     const { me, project, headers } = await setup();
     const conn = await makeGitlabConnection(me.id);
     await saveDestination(project.id, headers, { connectionId: conn.id, config: CONFIG_INPUT });
-    const again = await saveDestination(project.id, headers, { connectionId: conn.id, config: { ...CONFIG_INPUT, confidential: true } });
-    expect(((await again.json()) as { config: unknown }).config).toMatchObject({ confidential: true, hook: { id: 100 } });
+    const again = await saveDestination(project.id, headers, {
+      connectionId: conn.id,
+      config: { ...CONFIG_INPUT, confidential: true },
+    });
+    expect(((await again.json()) as { config: unknown }).config).toMatchObject({
+      confidential: true,
+      hook: { id: 100 },
+    });
     expect(gl.hooks).toMatchObject([{ id: 100, body: { confidential_issues_events: true } }]);
 
-    const off = await saveDestination(project.id, headers, { connectionId: conn.id, config: { ...CONFIG_INPUT, syncStatus: false } });
+    const off = await saveDestination(project.id, headers, {
+      connectionId: conn.id,
+      config: { ...CONFIG_INPUT, syncStatus: false },
+    });
     expect(((await off.json()) as { config: { hook?: unknown } }).config.hook).toBeUndefined();
     expect(gl.hooks).toEqual([]);
   });
@@ -328,10 +391,18 @@ describe("saving a GitLab destination", () => {
     const gl = fakeGitlab();
     const { me, project, headers } = await setup();
     const conn = await makeGitlabConnection(me.id);
-    const res = await saveDestination(project.id, headers, { connectionId: conn.id, config: { ...CONFIG_INPUT, projectId: DOCS.id } });
+    const res = await saveDestination(project.id, headers, {
+      connectionId: conn.id,
+      config: { ...CONFIG_INPUT, projectId: DOCS.id },
+    });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { config: unknown; notice?: string };
-    expect(body.config).toEqual({ project: { id: DOCS.id, pathWithNamespace: DOCS.path }, labels: ["bug"], featureLabels: ["feature"], syncStatus: false });
+    expect(body.config).toEqual({
+      project: { id: DOCS.id, pathWithNamespace: DOCS.path },
+      labels: ["bug"],
+      featureLabels: ["feature"],
+      syncStatus: false,
+    });
     expect(body.notice).toBe(SYNC_NEEDS_MAINTAINER);
     expect(gl.calls.some((c) => c.path.endsWith("/hooks"))).toBe(false);
   });
@@ -340,8 +411,22 @@ describe("saving a GitLab destination", () => {
     fakeGitlab();
     const { me, project, headers } = await setup();
     const conn = await makeGitlabConnection(me.id);
-    expect((await saveDestination(project.id, headers, { connectionId: conn.id, config: { ...CONFIG_INPUT, projectId: 999 } })).status).toBe(422);
-    expect((await saveDestination(project.id, headers, { connectionId: conn.id, config: { ...CONFIG_INPUT, labels: ["a,b"] } })).status).toBe(400);
+    expect(
+      (
+        await saveDestination(project.id, headers, {
+          connectionId: conn.id,
+          config: { ...CONFIG_INPUT, projectId: 999 },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await saveDestination(project.id, headers, {
+          connectionId: conn.id,
+          config: { ...CONFIG_INPUT, labels: ["a,b"] },
+        })
+      ).status,
+    ).toBe(400);
     expect(await stored.destinations()).toEqual([]);
   });
 
@@ -385,7 +470,11 @@ describe("filing reports in GitLab", () => {
       ? await makeGitlabConnection(me.id, { server: OWN_SERVER, user: OWN_USER })
       : await makeGitlabConnection(me.id, { ...(opts.expiresAt !== undefined && { expiresAt: opts.expiresAt }) });
     await makeGitlabDestination(project.id, conn.id, {
-      config: { ...GITLAB_CONFIG, ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }), hook: { id: 100 } },
+      config: {
+        ...GITLAB_CONFIG,
+        ...(opts.syncStatus !== undefined && { syncStatus: opts.syncStatus }),
+        hook: { id: 100 },
+      },
     });
     return { me, project, cookie, conn };
   }
@@ -394,13 +483,26 @@ describe("filing reports in GitLab", () => {
     const gl = fakeGitlab();
     const { project } = await connected();
     const fd = new FormData();
-    fd.append("json", JSON.stringify({ projectKey: project.key, kind: "bug", text: "Totals are wrong on the invoice", metadata: REPORT_METADATA }));
+    fd.append(
+      "json",
+      JSON.stringify({
+        projectKey: project.key,
+        kind: "bug",
+        text: "Totals are wrong on the invoice",
+        metadata: REPORT_METADATA,
+      }),
+    );
     fd.append("screenshot", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "s.png", { type: "image/png" }));
     const res = await app.request("/ingest", { method: "POST", body: fd });
     expect(res.status).toBe(201);
     const { id } = (await res.json()) as { id: string };
     const [delivery] = await settled(id);
-    expect(delivery).toMatchObject({ provider: "gitlab", status: "sent", externalId: "gitlab.com:7:1", externalUrl: "https://gitlab.com/acme/web/-/issues/1" });
+    expect(delivery).toMatchObject({
+      provider: "gitlab",
+      status: "sent",
+      externalId: "gitlab.com:7:1",
+      externalUrl: "https://gitlab.com/acme/web/-/issues/1",
+    });
 
     const upload = gl.calls.find((c) => c.path === "/projects/7/uploads")!;
     expect(upload.authorization).toBe(`Bearer ${GITLAB_TOKEN}`);
@@ -450,7 +552,10 @@ describe("filing reports in GitLab", () => {
     const [delivery] = await deliverIssue(deps, issue.id);
     expect(delivery).toMatchObject({ status: "sent" });
     const [refresh, create] = gl.calls;
-    expect(refresh).toMatchObject({ path: "/oauth/token", body: { grant_type: "refresh_token", refresh_token: GITLAB_REFRESH } });
+    expect(refresh).toMatchObject({
+      path: "/oauth/token",
+      body: { grant_type: "refresh_token", refresh_token: GITLAB_REFRESH },
+    });
     expect(create).toMatchObject({ path: "/projects/7/issues", authorization: "Bearer gl-oauth-refreshed-1" });
     expect(await tokenOf(conn.id)).toBe("gl-oauth-refreshed-1");
     expect(gl.calls.filter((c) => c.path === "/oauth/token")).toHaveLength(1);
@@ -473,7 +578,10 @@ describe("filing reports in GitLab", () => {
     const issue = await makeIssue(project.id, { text: "Broken", screenshotKey: null });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const [failed] = await deliverIssue(deps, issue.id);
-    expect(failed).toMatchObject({ status: "failed", error: "GitLab rejected the token. Connect GitLab again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "GitLab rejected the token. Connect GitLab again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     fakeGitlab({ rejectAll: true });
@@ -487,7 +595,10 @@ describe("filing reports in GitLab", () => {
   it("sends a test report from Settings", async () => {
     const gl = fakeGitlab();
     const { project, cookie } = await connected();
-    const res = await app.request(`/api/projects/${project.id}/destinations/gitlab/test`, { method: "POST", headers: { cookie } });
+    const res = await app.request(`/api/projects/${project.id}/destinations/gitlab/test`, {
+      method: "POST",
+      headers: { cookie },
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ externalId: "gitlab.com:7:1", url: "https://gitlab.com/acme/web/-/issues/1" });
     expect(String(gl.issues[0]?.body.title)).toBe("Test report from Tellfix");
@@ -495,7 +606,11 @@ describe("filing reports in GitLab", () => {
 
   describe("status, Tellfix to GitLab", () => {
     function triage(issueId: string, cookie: string, body: unknown) {
-      return app.request(`/api/issues/${issueId}`, { method: "PATCH", headers: { cookie, ...JSON_HEADERS }, body: JSON.stringify(body) });
+      return app.request(`/api/issues/${issueId}`, {
+        method: "PATCH",
+        headers: { cookie, ...JSON_HEADERS },
+        body: JSON.stringify(body),
+      });
     }
 
     it("closes the issue on resolve or close, and reopens it on reopen", async () => {
@@ -584,7 +699,9 @@ describe("filing reports in GitLab", () => {
       const before = gl.calls.length;
       expect((await sendEvent(conn.id, issueEvent(url, "update"), secret)).status).toBe(200);
       expect((await sendEvent(conn.id, issueEvent(url, "close"), secret, "Push Hook")).status).toBe(200);
-      expect((await sendEvent(conn.id, issueEvent("https://gitlab.com/acme/web/-/issues/99", "close"), secret)).status).toBe(200);
+      expect(
+        (await sendEvent(conn.id, issueEvent("https://gitlab.com/acme/web/-/issues/99", "close"), secret)).status,
+      ).toBe(200);
       expect(await statusOf(issue.id)).toBe("new");
       expect(gl.calls.length).toBe(before);
 

@@ -100,12 +100,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function renderWidget(components: WidgetComponents, props: { trigger?: "floating" | "manual"; featureRequests?: boolean } = {}) {
+async function renderWidget(
+  components: WidgetComponents,
+  props: { trigger?: "floating" | "manual"; featureRequests?: boolean } = {},
+) {
   act(() => {
     root.render(
       <TellfixProvider transport={transport}>
         <Host />
-        <TellfixWidget trigger={props.trigger ?? "manual"} featureRequests={props.featureRequests} components={components} />
+        <TellfixWidget
+          trigger={props.trigger ?? "manual"}
+          featureRequests={props.featureRequests}
+          components={components}
+        />
       </TellfixProvider>,
     );
   });

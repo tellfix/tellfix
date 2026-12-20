@@ -58,13 +58,7 @@ async function renderBilling(initialEntry = "/billing") {
   const root = createRoot(host);
   roots.push(root);
   await act(async () => {
-    root.render(
-      createElement(
-        MemoryRouter,
-        { initialEntries: [initialEntry] },
-        createElement(Billing),
-      ),
-    );
+    root.render(createElement(MemoryRouter, { initialEntries: [initialEntry] }, createElement(Billing)));
     await Promise.resolve();
   });
   return host;

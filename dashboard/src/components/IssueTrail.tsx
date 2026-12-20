@@ -56,10 +56,7 @@ function defaultInspectTab(row: RequestRow): InspectTab {
 function matchesQuery(item: TrailItem, needle: string): boolean {
   if (!needle) return true;
   if (item.kind === "console") {
-    return (
-      item.row.text.toLowerCase().includes(needle) ||
-      item.row.level.toLowerCase().includes(needle)
-    );
+    return item.row.text.toLowerCase().includes(needle) || item.row.level.toLowerCase().includes(needle);
   }
   if (item.kind === "slow") {
     return (
@@ -176,25 +173,23 @@ function RequestDetails({ row }: { row: RequestRow }) {
         </div>
       )}
 
-      {tab === "request" && (
-        row.requestBody ? (
+      {tab === "request" &&
+        (row.requestBody ? (
           <pre className="max-h-60 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
             <code>{formatPayload(row.requestBody)}</code>
           </pre>
         ) : (
           <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No request body</p>
-        )
-      )}
+        ))}
 
-      {tab === "response" && (
-        row.responseBody ? (
+      {tab === "response" &&
+        (row.responseBody ? (
           <pre className="max-h-60 overflow-auto rounded-lg bg-elevated p-3 text-xs leading-relaxed text-default tabular-nums">
             <code>{formatPayload(row.responseBody)}</code>
           </pre>
         ) : (
           <p className="rounded-lg bg-elevated p-3 text-xs text-muted">No response body</p>
-        )
-      )}
+        ))}
     </div>
   );
 }
@@ -293,7 +288,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search logs and requests"
         aria-label="Search logs and requests"
-        className="w-full rounded-lg bg-background px-3 py-2 text-xs text-emphasis outline-none focus:ring-1 focus:ring-focus"
+        className="w-full rounded-lg bg-background px-3 py-2 text-xs text-emphasis focus-ring [--focus-ring-width:1px]"
       />
 
       <div className="flex items-center gap-5" role="tablist" aria-label="Trail filters">
@@ -316,9 +311,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
               onClick={() => setFilter(tab.key)}
               className={cn(
                 "border-b-2 pb-1.5 text-xs",
-                active
-                  ? "border-current font-bold text-emphasis"
-                  : "border-transparent text-muted hover:text-emphasis",
+                active ? "border-current font-bold text-emphasis" : "border-transparent text-muted hover:text-emphasis",
               )}
             >
               {tab.label}
@@ -341,9 +334,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
               const content = (
                 <>
                   {clock !== undefined && (
-                    <span className={cn("shrink-0 tabular-nums", isError ? "text-error" : "text-muted")}>
-                      {clock}
-                    </span>
+                    <span className={cn("shrink-0 tabular-nums", isError ? "text-error" : "text-muted")}>{clock}</span>
                   )}
                   <span className={cn("shrink-0 font-bold", isError ? "text-error" : "text-muted")}>
                     {item.row.level}
@@ -446,12 +437,7 @@ export function IssueTrail({ metadata, reportedAt, replayStart, replayTime, onSe
                       {row.method} {row.address}
                     </span>
                   </span>
-                  <span
-                    className={cn(
-                      "shrink-0 tabular-nums",
-                      row.failed ? "font-bold text-error" : "text-muted",
-                    )}
-                  >
+                  <span className={cn("shrink-0 tabular-nums", row.failed ? "font-bold text-error" : "text-muted")}>
                     {row.outcome}
                     {row.took && <span className={row.failed ? "text-error" : "text-muted"}> · {row.took}</span>}
                   </span>

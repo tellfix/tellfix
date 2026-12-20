@@ -102,9 +102,7 @@ describe("GET /api/billing/subscription", () => {
       },
       teams: {
         listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),
-        ownersForTeams: vi.fn().mockResolvedValue([
-          { teamId: "team_1", userId: "owner_1", email: "owner@acme.test" },
-        ]),
+        ownersForTeams: vi.fn().mockResolvedValue([{ teamId: "team_1", userId: "owner_1", email: "owner@acme.test" }]),
       },
     });
     const res = await app.request("/api/billing/subscription");

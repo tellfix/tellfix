@@ -59,18 +59,14 @@ describe("project tags, assignment, and threaded discussions", () => {
     expect(renamed.name).toBe("Billing & Checkout");
     expect(renamed.slug).toBe("billing-checkout");
 
-    const afterRename = (await (
-      await app.request(`/api/issues/${issue.id}`, { headers: { cookie } })
-    ).json()) as Issue;
+    const afterRename = (await (await app.request(`/api/issues/${issue.id}`, { headers: { cookie } })).json()) as Issue;
     expect(afterRename.tags?.map((t) => t.name)).toEqual(["Billing & Checkout"]);
 
     // Delete tag — immediately removed from report
     const delRes = await jsonReq(`/api/projects/${project.id}/tags/${tag.id}`, "DELETE", cookie);
     expect(delRes.status).toBe(200);
 
-    const afterDelete = (await (
-      await app.request(`/api/issues/${issue.id}`, { headers: { cookie } })
-    ).json()) as Issue;
+    const afterDelete = (await (await app.request(`/api/issues/${issue.id}`, { headers: { cookie } })).json()) as Issue;
     expect(afterDelete.tags).toEqual([]);
   });
 
@@ -107,11 +103,7 @@ describe("project tags, assignment, and threaded discussions", () => {
     const actRes = await app.request(`/api/issues/${i1.id}/activity`, { headers: { cookie } });
     expect(actRes.status).toBe(200);
     const events = (await actRes.json()) as IssueEvent[];
-    expect(events).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ kind: "assignee", to: "Test" }),
-      ]),
-    );
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "assignee", to: "Test" })]));
 
     // Valid bulk assignment & unassignment
     const bulkRes = await jsonReq(`/api/issues`, "PATCH", cookie, {
@@ -137,9 +129,15 @@ describe("project tags, assignment, and threaded discussions", () => {
     const i2 = await makeIssue(p1.id);
     const cookie = await authCookie(owner.id);
 
-    const t1 = (await (await jsonReq(`/api/projects/${p1.id}/tags`, "POST", cookie, { name: "Mobile" })).json()) as ProjectTag;
-    const t2 = (await (await jsonReq(`/api/projects/${p1.id}/tags`, "POST", cookie, { name: "Regression" })).json()) as ProjectTag;
-    const foreignTag = (await (await jsonReq(`/api/projects/${p2.id}/tags`, "POST", cookie, { name: "Other" })).json()) as ProjectTag;
+    const t1 = (await (
+      await jsonReq(`/api/projects/${p1.id}/tags`, "POST", cookie, { name: "Mobile" })
+    ).json()) as ProjectTag;
+    const t2 = (await (
+      await jsonReq(`/api/projects/${p1.id}/tags`, "POST", cookie, { name: "Regression" })
+    ).json()) as ProjectTag;
+    const foreignTag = (await (
+      await jsonReq(`/api/projects/${p2.id}/tags`, "POST", cookie, { name: "Other" })
+    ).json()) as ProjectTag;
 
     // Foreign tag rejected with 400
     const badTag = await jsonReq(`/api/issues/${i1.id}`, "PATCH", cookie, { tagIds: [foreignTag.id] });
@@ -319,7 +317,9 @@ describe("project tags, assignment, and threaded discussions", () => {
     const i2 = await makeIssue(project.id);
     const cookie = await authCookie(owner.id);
 
-    const tag = (await (await jsonReq(`/api/projects/${project.id}/tags`, "POST", cookie, { name: "Checkout" })).json()) as ProjectTag;
+    const tag = (await (
+      await jsonReq(`/api/projects/${project.id}/tags`, "POST", cookie, { name: "Checkout" })
+    ).json()) as ProjectTag;
     await jsonReq(`/api/issues/${i1.id}`, "PATCH", cookie, { assigneeId: dev.id, tagIds: [tag.id] });
     await jsonReq(`/api/issues/${i1.id}/comments`, "POST", cookie, { body: "Needs investigation" });
 

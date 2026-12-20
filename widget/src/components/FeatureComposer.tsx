@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { Importance } from "@tellfix/core";
 import type { EmailCaptureMode } from "@tellfix/shared";
-import { Camera, ImageOff, Send, X } from "./icons.tsx";
+import { Camera, ImageOff, Send } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
@@ -71,9 +72,7 @@ export function FeatureComposer({
   draftScope,
   active = true,
 }: FeatureComposerProps) {
-  const [restored] = useState(() =>
-    draftScope === undefined ? null : loadStoredDraft(draftScope, "feature"),
-  );
+  const [restored] = useState(() => (draftScope === undefined ? null : loadStoredDraft(draftScope, "feature")));
   const [text, setText] = useState(restored?.text ?? "");
   const [audio, setAudio] = useState<Blob | null>(null);
   const [importance, setImportance] = useState<Importance | undefined>(restored?.importance);
@@ -108,20 +107,25 @@ export function FeatureComposer({
   const canSend = !voiceBusy && (!!text.trim() || !!audio) && isEmailReady(emailMode, email);
   const hasShot = !!screenshotUrl || !!capturePending;
 
+  const submit = () => {
+    if (!canSend) return;
+    dropMicRequest();
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
+    else onSubmit(text, audio, importance);
+  };
+
   return (
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Suggest a feature</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Suggest a feature" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
@@ -133,7 +137,7 @@ export function FeatureComposer({
           onChange={(e) => handleTextChange(e.target.value)}
           placeholder="What are you trying to do, and what's in the way?"
           aria-label="Your idea"
-          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+          className="h-24 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
         />
         <VoiceNote
           key={voiceKey}
@@ -154,7 +158,7 @@ export function FeatureComposer({
             onClick={() => toggleImportance(option.value)}
             // The chosen one is filled; the others only take a darker label on
             // hover, so a hovered option never looks chosen.
-            className={`flex-1 rounded-lg border px-2 py-1.5 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-focus ${
+            className={`flex-1 rounded-lg border px-2 py-1.5 text-xs focus-ring ${
               importance === option.value
                 ? "border-interactive bg-interactive-hover text-emphasis"
                 : "border-default text-default hover:text-emphasis"
@@ -171,8 +175,8 @@ export function FeatureComposer({
           aria-live="assertive"
           className="mt-3 flex items-center gap-2 rounded-lg bg-background p-2 text-xs text-default"
         >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
-          idea still gets through.
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your idea still gets
+          through.
         </p>
       ) : hasShot ? (
         <div className="mt-3 flex items-center gap-3">
@@ -189,17 +193,14 @@ export function FeatureComposer({
             </span>
           )}
           <span className="flex-1 text-xs text-default">Screenshot attached</span>
-          <button
-            onClick={onRemoveScreenshot}
-            className="rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-          >
+          <button onClick={onRemoveScreenshot} className="rounded-md text-xs text-muted focus-ring hover:text-emphasis">
             Remove
           </button>
         </div>
       ) : (
         <button
           onClick={onScreenshot}
-          className="mt-3 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="mt-3 flex items-center gap-1.5 rounded-md text-xs text-default focus-ring hover:text-emphasis"
         >
           <Camera className="h-3.5 w-3.5" /> Add a screenshot
         </button>
@@ -208,14 +209,9 @@ export function FeatureComposer({
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
 
       <button
-        onClick={() => {
-          dropMicRequest();
-          const trimmed = email.trim();
-          if (emailMode !== "off" && trimmed) onSubmit(text, audio, importance, trimmed);
-          else onSubmit(text, audio, importance);
-        }}
+        onClick={submit}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send idea
       </button>

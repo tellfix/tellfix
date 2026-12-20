@@ -82,10 +82,7 @@ export const PRESIGN_CONCURRENCY = 50;
  *  for each, at most PRESIGN_CONCURRENCY at a time. Each URL is the one
  *  presignGet gives for its key. A key missing from the map has nothing
  *  stored (Convex); the fallback lets presignGet's own error through. */
-export async function presignGetMany(
-  storage: Storage,
-  keys: readonly string[],
-): Promise<Map<string, string>> {
+export async function presignGetMany(storage: Storage, keys: readonly string[]): Promise<Map<string, string>> {
   const unique = [...new Set(keys)];
   if (unique.length === 0) return new Map();
   if (storage.presignGetMany) return storage.presignGetMany(unique);
@@ -94,11 +91,7 @@ export async function presignGetMany(
 }
 
 /** `fn` over `items`, in order, with at most `limit` calls in flight. */
-export async function mapBounded<T, R>(
-  items: readonly T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
+export async function mapBounded<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = [];
   let next = 0;
   const worker = async () => {

@@ -99,8 +99,14 @@ beats rrweb's load attaches no session.
 > recorded, and the draft attaches no session).
 
 `DraftState` is what a UI renders from: `screenshotUrl`, `screenshotPending`,
-`screenshotFailed`, `hasSession`, `hasVoice`. It is a new object on every
+`screenshotFailed`, `hasSession`, `hasVoice`, and `voice`: the clip a recording
+caught, for playing it back before sending (make and revoke your own object URL
+for it; `clearVoice()` drops it from the report). It is a new object on every
 change, so `useSyncExternalStore` and friends can compare by reference.
+
+> **New required members.** `DraftState.voice` and `Draft.clearVoice()` are
+> required. Code that builds a `DraftState` or a `Draft` by hand, such as a
+> test double, has to add `voice: null` and a `clearVoice` method.
 
 ## Privacy
 

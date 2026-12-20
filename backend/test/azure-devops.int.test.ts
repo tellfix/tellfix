@@ -48,7 +48,12 @@ const INPUT = {
   team: ADO_CONFIG.team,
   areaPath: ADO_CONFIG.areaPath,
   bug: { type: "Bug", iteration: { kind: "current" }, tags: ["tellfix"], priority: 2 },
-  feature: { type: "User Story", iteration: { kind: "backlog", path: "Web" }, tags: ["tellfix", "feature-request"], priority: 3 },
+  feature: {
+    type: "User Story",
+    iteration: { kind: "backlog", path: "Web" },
+    tags: ["tellfix", "feature-request"],
+    priority: 3,
+  },
 };
 
 describe("connecting Azure DevOps with a token", () => {
@@ -70,7 +75,13 @@ describe("connecting Azure DevOps with a token", () => {
     const res = await connect("https://dev.azure.com/acme/Web/_boards", "fake-pat");
     expect(res.status).toBe(201);
     const conn = await res.json();
-    expect(conn).toMatchObject({ provider: "azure-devops", externalId: "pat:acme", label: "acme", auth: "pat", status: "active" });
+    expect(conn).toMatchObject({
+      provider: "azure-devops",
+      externalId: "pat:acme",
+      label: "acme",
+      auth: "pat",
+      status: "active",
+    });
     expect(conn).not.toHaveProperty("credentials");
     expect(ado.calls.at(-1)?.path).toBe("/acme/_apis/projects?%24top=500&api-version=7.1");
 
@@ -135,7 +146,11 @@ describe("Azure DevOps setup lookups", () => {
       backlogIteration: "Web",
       iterations: [{ name: "Sprint 12", path: "Web\\Sprint 12", timeFrame: "current" }],
     });
-    expect(await get("work-item-types?project=p-1")).toEqual([{ name: "Bug" }, { name: "Issue" }, { name: "User Story" }]);
+    expect(await get("work-item-types?project=p-1")).toEqual([
+      { name: "Bug" },
+      { name: "Issue" },
+      { name: "User Story" },
+    ]);
     expect(await get("work-item-type?project=p-1&type=Bug")).toMatchObject({
       bodyField: "Microsoft.VSTS.TCM.ReproSteps",
       hasPriority: true,
@@ -193,18 +208,27 @@ describe("saving an Azure DevOps destination", () => {
     const res = await app.request(`/api/projects/${project.id}/destinations/azure-devops`, {
       method: "PUT",
       headers,
-      body: JSON.stringify({ connectionId: conn.id, config: { ...INPUT, feature: { ...INPUT.feature, type: "Issue" } } }),
+      body: JSON.stringify({
+        connectionId: conn.id,
+        config: { ...INPUT, feature: { ...INPUT.feature, type: "Issue" } },
+      }),
     });
     expect(res.status).toBe(200);
     const saved = (await res.json()) as { config: typeof ADO_CONFIG };
     expect(saved.config).toMatchObject({
       organization: "acme",
-      bug: { bodyField: "Microsoft.VSTS.TCM.ReproSteps", systemInfoField: "Microsoft.VSTS.TCM.SystemInfo", priority: 2 },
+      bug: {
+        bodyField: "Microsoft.VSTS.TCM.ReproSteps",
+        systemInfoField: "Microsoft.VSTS.TCM.SystemInfo",
+        priority: 2,
+      },
       feature: { type: "Issue", bodyField: "System.Description", fields: [] },
     });
     // Issue has no Priority field here, so none is kept for it.
     expect(saved.config.feature).not.toHaveProperty("priority");
-    const dryRuns = ado.calls.filter((c) => c.path.includes("validateOnly=true")).map((c) => c.path.split("$")[1]?.split("?")[0]);
+    const dryRuns = ado.calls
+      .filter((c) => c.path.includes("validateOnly=true"))
+      .map((c) => c.path.split("$")[1]?.split("?")[0]);
     expect(dryRuns).toEqual(["Bug", "Issue"]);
     expect(ado.created()).toEqual([]);
   });
@@ -227,10 +251,15 @@ describe("saving an Azure DevOps destination", () => {
 
     const res = await put(INPUT);
     expect(res.status).toBe(422);
-    expect(await res.json()).toEqual({ error: "User Story: TF401320: Rule Error for field Product. Error code: Required." });
+    expect(await res.json()).toEqual({
+      error: "User Story: TF401320: Rule Error for field Product. Error code: Required.",
+    });
     expect(await stored.destinations()).toEqual([]);
 
-    const fixed = await put({ ...INPUT, feature: { ...INPUT.feature, fields: [{ referenceName: "Custom.Product", value: "Web" }] } });
+    const fixed = await put({
+      ...INPUT,
+      feature: { ...INPUT.feature, fields: [{ referenceName: "Custom.Product", value: "Web" }] },
+    });
     expect(fixed.status).toBe(200);
   });
 
@@ -330,7 +359,14 @@ describe("delivering to Azure DevOps", () => {
     expect(body).toContain(">Watch the recording</a>");
     expect(body).toContain(">Listen to the voice note</a>");
     expect(body).not.toContain("/f/");
-    for (const text of ["Ana Lima &lt;ana@fabrikam.example&gt;", "Fabrikam Retail", "Downtown", "ten-1", "loc-3", "TypeError: total is undefined"]) {
+    for (const text of [
+      "Ana Lima &lt;ana@fabrikam.example&gt;",
+      "Fabrikam Retail",
+      "Downtown",
+      "ten-1",
+      "loc-3",
+      "TypeError: total is undefined",
+    ]) {
       expect(body).toContain(text);
     }
     expect(fieldOf(ops, "System.IterationPath")).toBe("Web\\Sprint 12");
@@ -346,7 +382,12 @@ describe("delivering to Azure DevOps", () => {
     const { me, project } = await setup();
     const conn = await makeAzureDevopsConnection(me.id);
     await makeAzureDevopsDestination(project.id, conn.id);
-    const issue = await makeIssue(project.id, { kind: "feature", importance: "critical", text: "Bulk invoice export", screenshotKey: null });
+    const issue = await makeIssue(project.id, {
+      kind: "feature",
+      importance: "critical",
+      text: "Bulk invoice export",
+      screenshotKey: null,
+    });
 
     const [delivery] = await deliverIssue(testDeps, issue.id);
     expect(delivery?.status).toBe("sent");
@@ -366,7 +407,10 @@ describe("delivering to Azure DevOps", () => {
     const first = await makeIssue(project.id, { screenshotKey: null });
 
     const [failed] = await deliverIssue(testDeps, first.id);
-    expect(failed).toMatchObject({ status: "failed", error: "Azure DevOps rejected the token. Connect Azure DevOps again in Settings." });
+    expect(failed).toMatchObject({
+      status: "failed",
+      error: "Azure DevOps rejected the token. Connect Azure DevOps again in Settings.",
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = ado.calls.length;
@@ -419,7 +463,7 @@ describe("retrying a delivery", () => {
     const bad = await app.request(`/api/issues/${issue.id}/deliveries`, {
       method: "POST",
       headers,
-      body: JSON.stringify({ provider: "asana" }),
+      body: JSON.stringify({ provider: "carrier-pigeon" }),
     });
     expect(bad.status).toBe(400);
   });
@@ -450,7 +494,10 @@ describe("sending a test report", () => {
     const conn = await makeAzureDevopsConnection(me.id);
     await makeAzureDevopsDestination(project.id, conn.id, { enabled: false });
 
-    const res = await app.request(`/api/projects/${project.id}/destinations/azure-devops/test`, { method: "POST", headers });
+    const res = await app.request(`/api/projects/${project.id}/destinations/azure-devops/test`, {
+      method: "POST",
+      headers,
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ externalId: "100", url: "https://dev.azure.com/acme/Web/_workitems/edit/100" });
     expect(String(fieldOf(ado.created()[0]?.ops ?? [], "System.Title"))).toBe("Test report from Tellfix");
@@ -466,7 +513,11 @@ describe("a stored token that can't be read", () => {
   // every connection without anyone reconnecting.
   const otherKey = Buffer.alloc(32, 9).toString("base64");
   async function sealedWithOtherKey(userId: string) {
-    const identity = { teamId: await teamOf(userId), provider: "azure-devops" as const, externalId: patExternalId("acme") };
+    const identity = {
+      teamId: await teamOf(userId),
+      provider: "azure-devops" as const,
+      externalId: patExternalId("acme"),
+    };
     return getStore().integrations.saveConnection({
       ...identity,
       label: "acme",
@@ -483,7 +534,10 @@ describe("a stored token that can't be read", () => {
 
     const res = await app.request(`/api/integrations/connections/${conn.id}/projects`, { headers });
     expect(res.status).toBe(409);
-    expect(await res.json()).toMatchObject({ code: "credentials_unreadable", error: expect.stringContaining("INTEGRATIONS_ENCRYPTION_KEY") });
+    expect(await res.json()).toMatchObject({
+      code: "credentials_unreadable",
+      error: expect.stringContaining("INTEGRATIONS_ENCRYPTION_KEY"),
+    });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("active");
     expect(ado.calls).toHaveLength(0);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("CANNOT READ"), expect.anything());
@@ -540,7 +594,7 @@ describe("a rejection that lands after a reconnect", () => {
     await makeAzureDevopsConnection(me.id, "new-token");
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    const result = await sendTicket(testDeps, dest, before, testTicket("https://dash.test", project));
+    const result = await sendTicket(testDeps, dest, before, testTicket("https://dash.test", project), project);
     expect(result).toMatchObject({ ok: false, status: 401 });
     expect((await getStore().integrations.getConnection(before.id))?.status).toBe("active");
     error.mockRestore();
@@ -899,7 +953,10 @@ describe("pause toggle and two-way status sync", () => {
       app.request(`/webhooks/azure-devops/${project.id}`, {
         method: "POST",
         headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
-        body: JSON.stringify({ eventType: "workitem.updated", resource: { ...resource, fields: { "System.State": {} } } }),
+        body: JSON.stringify({
+          eventType: "workitem.updated",
+          resource: { ...resource, fields: { "System.State": {} } },
+        }),
       });
 
     // `id` alone is the update's number: nothing is looked up by it.
@@ -943,7 +1000,10 @@ describe("pause toggle and two-way status sync", () => {
     const res = await app.request(`/webhooks/azure-devops/${project.id}`, {
       method: "POST",
       headers: { ...JSON_HEADERS, "x-tellfix-secret": secret },
-      body: JSON.stringify({ eventType: "workitem.updated", resource: { workItemId: 100, fields: { "System.State": {} } } }),
+      body: JSON.stringify({
+        eventType: "workitem.updated",
+        resource: { workItemId: 100, fields: { "System.State": {} } },
+      }),
     });
     expect(res.status).toBe(401);
     expect((await getStore().issues.get(issue.id))?.status).toBe("resolved");

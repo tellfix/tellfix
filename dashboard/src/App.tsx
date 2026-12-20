@@ -1,10 +1,4 @@
-import {
-  createBrowserRouter,
-  Navigate,
-  Outlet,
-  type RouteObject,
-  type ShouldRevalidateFunction,
-} from "react-router";
+import { createBrowserRouter, Navigate, Outlet, type RouteObject, type ShouldRevalidateFunction } from "react-router";
 
 import { RouteErrorFallback } from "./components/ErrorBoundary";
 import { ProjectLayout } from "./components/ProjectLayout";

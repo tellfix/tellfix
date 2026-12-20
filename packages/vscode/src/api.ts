@@ -45,7 +45,8 @@ export const MAX_FILE_BYTES = 25 * 1024 * 1024;
 function errorText(text: string, status: number): string {
   try {
     const body: unknown = JSON.parse(text);
-    if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") return body.error;
+    if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string")
+      return body.error;
   } catch {
     // not JSON: the status has to do
   }
@@ -77,7 +78,8 @@ export function createApi(options: { url: string; token: string; fetch: Fetch; u
     }
     const text = await res.text();
     if (res.status === 401) throw new ApiError(`${url} no longer accepts this sign-in. Sign in again.`, 401);
-    if (res.status === 402) throw new ApiError("This account needs a plan before the API answers. Pick one in the dashboard.", 402);
+    if (res.status === 402)
+      throw new ApiError("This account needs a plan before the API answers. Pick one in the dashboard.", 402);
     if (!res.ok) throw new ApiError(errorText(text, res.status), res.status);
     try {
       return JSON.parse(text) as T;

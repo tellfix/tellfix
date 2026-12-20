@@ -92,9 +92,7 @@ export function autoStartDue(page: BillingPage): { plan: PlanId; period: Billing
 export function planPriceLabel(plan: PlanId, period: BillingPeriod): string | null {
   const option = planOption(plan);
   if (!option) return null;
-  return period === "annual"
-    ? `${formatUsd(option.annualCents)} / year`
-    : `${formatUsd(option.monthlyCents)} / month`;
+  return period === "annual" ? `${formatUsd(option.annualCents)} / year` : `${formatUsd(option.monthlyCents)} / month`;
 }
 
 const LONG_DATE = new Intl.DateTimeFormat("en-US", {

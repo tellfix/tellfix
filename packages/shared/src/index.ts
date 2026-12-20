@@ -16,3 +16,4 @@ export type * from "./sentry.ts";
 export type * from "./review-links.ts";
 export type * from "./shares.ts";
 export type * from "./import.ts";
+export type * from "./shortcuts.ts";

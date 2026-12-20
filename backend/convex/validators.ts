@@ -1,4 +1,4 @@
-import { v, type Infer } from "convex/values";
+import { v, type Infer, type Validator } from "convex/values";
 
 // Validators for the shapes Tellfix stores, mirroring @tellfix/shared.
 // Kept in one place so tables and function arguments agree. A field added to
@@ -86,9 +86,7 @@ export const capturedMetadata = v.object({
   // browser extension, and the review link a report came through.
   source: v.optional(v.literal("extension")),
   platform: v.optional(v.union(v.literal("web"), v.literal("ios"), v.literal("android"))),
-  app: v.optional(
-    v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() }),
-  ),
+  app: v.optional(v.object({ id: v.string(), name: v.optional(v.string()), version: v.string(), build: v.string() })),
   device: v.optional(
     v.object({
       model: v.string(),
@@ -176,6 +174,14 @@ export const provider = v.union(
   v.literal("jira"),
   v.literal("clickup"),
   v.literal("trello"),
+  v.literal("asana"),
+  v.literal("zendesk"),
+  v.literal("intercom"),
+  v.literal("notion"),
+  v.literal("monday"),
+  v.literal("basecamp"),
+  v.literal("wrike"),
+  v.literal("teamwork"),
 );
 export const connectionAuth = v.union(v.literal("app"), v.literal("pat"), v.literal("oauth"), v.literal("secret"));
 export const connectionStatus = v.union(v.literal("active"), v.literal("needs_reauth"));
@@ -295,6 +301,89 @@ export const trelloConfig = v.object({
   labels: v.array(v.object({ id: v.string(), name: v.string(), color: v.optional(v.string()) })),
   syncStatus: v.optional(v.boolean()),
 });
+export const asanaConfig = v.object({
+  workspace: named,
+  project: named,
+  section: v.optional(named),
+  featureSection: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), secret: v.optional(v.string()), key: v.optional(v.string()) })),
+});
+export const zendeskConfig = v.object({
+  subdomain: v.string(),
+  group: v.optional(named),
+  tags: v.array(v.string()),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), triggerId: v.optional(v.string()), secret: v.optional(v.string()) })),
+});
+export const intercomConfig = v.object({
+  workspace: named,
+  admin: named,
+  team: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+});
+const notionProperty = <T extends Validator<string>>(type: T) => v.object({ id: v.string(), name: v.string(), type });
+// As loose as NotionPropertyRef: the backend checks which type each mapping
+// may be before it saves one (prepareNotionDestination).
+const notionAnyProperty = notionProperty(
+  v.union(
+    v.literal("title"),
+    v.literal("status"),
+    v.literal("select"),
+    v.literal("multi_select"),
+    v.literal("checkbox"),
+    v.literal("rich_text"),
+  ),
+);
+export const notionConfig = v.object({
+  workspace: named,
+  dataSource: named,
+  title: notionAnyProperty,
+  status: v.optional(
+    v.union(
+      v.object({ property: notionProperty(v.literal("status")), done: named, open: named }),
+      v.object({ property: notionProperty(v.literal("select")), done: named, open: v.optional(named) }),
+      v.object({ property: notionProperty(v.literal("checkbox")) }),
+    ),
+  ),
+  kind: v.optional(notionAnyProperty),
+  importance: v.optional(notionAnyProperty),
+  syncStatus: v.optional(v.boolean()),
+});
+const mondayLabel = v.object({ id: v.number(), name: v.string() });
+export const mondayConfig = v.object({
+  account: v.object({ id: v.string(), name: v.string(), slug: v.string() }),
+  board: named,
+  group: v.optional(named),
+  featureGroup: v.optional(named),
+  status: v.optional(v.object({ column: named, done: mondayLabel, open: v.optional(mondayLabel) })),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string() })),
+});
+export const basecampConfig = v.object({
+  account: named,
+  project: named,
+  todolist: named,
+  featureTodolist: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ id: v.string(), keyHash: v.optional(v.string()) })),
+});
+export const wrikeConfig = v.object({
+  space: named,
+  folder: named,
+  featureFolder: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(
+    v.object({ hooks: v.array(v.object({ id: v.string(), folderId: v.string() })), keyHash: v.optional(v.string()) }),
+  ),
+});
+export const teamworkConfig = v.object({
+  project: named,
+  tasklist: named,
+  featureTasklist: v.optional(named),
+  syncStatus: v.optional(v.boolean()),
+  webhook: v.optional(v.object({ ids: v.array(v.string()), keyHash: v.optional(v.string()) })),
+});
 export const destinationConfig = v.union(
   githubConfig,
   azureDevopsConfig,
@@ -306,6 +395,14 @@ export const destinationConfig = v.union(
   jiraConfig,
   clickupConfig,
   trelloConfig,
+  asanaConfig,
+  zendeskConfig,
+  intercomConfig,
+  notionConfig,
+  mondayConfig,
+  basecampConfig,
+  wrikeConfig,
+  teamworkConfig,
 );
 /** Why Tellfix paused a webhook (src/store/webhook-health.ts), `at` in ms. */
 export const webhookAutoPause = v.object({ at: v.number(), failures: v.number(), lastError: v.string() });

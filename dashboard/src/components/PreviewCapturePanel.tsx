@@ -29,11 +29,7 @@ function createLocalPreviewTransport(): Transport {
 /** Interactive preview card in the empty inbox: lets teams launch a local
  *  @tellfix/widget session with a transport that sends nothing, or create a
  *  realistic sample report in the inbox. */
-export function PreviewCapturePanel({
-  projectId,
-  projectName,
-  onSampleCreated,
-}: PreviewCapturePanelProps) {
+export function PreviewCapturePanel({ projectId, projectName, onSampleCreated }: PreviewCapturePanelProps) {
   const handleRef = useRef<WidgetHandle | null>(null);
   // Cleared on unmount, so a widget that finishes loading after it doesn't mount.
   const mountedRef = useRef(true);
@@ -115,7 +111,7 @@ export function PreviewCapturePanel({
             type="button"
             aria-label="Open widget preview"
             onClick={() => void openPreview()}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-on-brand hover:bg-brand-hover focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-focus"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-brand text-on-brand hover:bg-brand-hover focus-ring"
           >
             <Bug aria-hidden className="h-4 w-4" />
           </button>

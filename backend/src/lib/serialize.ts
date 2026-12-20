@@ -181,13 +181,7 @@ export async function toIssues(
   const orgOption = options?.sentryOrg;
   return rows.map((row) => {
     const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
-    return buildIssue(
-      row,
-      urls,
-      options?.deliveries?.get(row.id),
-      org,
-      options?.duplicateTarget?.(row),
-    );
+    return buildIssue(row, urls, options?.deliveries?.get(row.id), org, options?.duplicateTarget?.(row));
   });
 }
 
@@ -307,9 +301,30 @@ export function toDestination(row: DestinationRow): ProjectDestination {
       config: { ...out.config, hook: out.config.hook.id ? { id: out.config.hook.id } : {} },
     };
   }
-  // A ClickUp webhook's secret, sealed or not, stays in the backend.
+  // A ClickUp or Asana webhook's secret, sealed or not, stays in the backend
+  // (and the key in an Asana webhook's address with it).
   if (out.provider === "clickup" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  if (out.provider === "asana" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  // A Zendesk webhook's signing secret too; its trigger's id is no secret.
+  if (out.provider === "zendesk" && out.config.webhook) {
+    const { id, triggerId } = out.config.webhook;
+    return { ...out, config: { ...out.config, webhook: { id, ...(triggerId && { triggerId }) } } };
+  }
+  // A Basecamp webhook's key hash stays in the backend too.
+  if (out.provider === "basecamp" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  // And a Wrike webhook's.
+  if (out.provider === "wrike" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { hooks: out.config.webhook.hooks } } };
+  }
+  // A Teamwork webhook's key hash stays in the backend too.
+  if (out.provider === "teamwork" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { ids: out.config.webhook.ids } } };
   }
   return out;
 }

@@ -30,8 +30,7 @@ export function siblingUrl(file: string, scriptSrc: string, version = VERSIONS[f
 // Read at eval time - for a classic <script src> this is our own tag. The
 // fallback is the same one embed.ts uses for the tag it reads config from.
 const ownScript: HTMLScriptElement | null =
-  (document.currentScript as HTMLScriptElement | null) ??
-  document.querySelector<HTMLScriptElement>(SCRIPT_SELECTOR);
+  (document.currentScript as HTMLScriptElement | null) ?? document.querySelector<HTMLScriptElement>(SCRIPT_SELECTOR);
 
 /** The URL of the script tag that loaded the widget, captured at eval time. */
 export const ownScriptSrc: string = ownScript?.src ?? "";
@@ -52,11 +51,7 @@ export const SIBLING_LOAD_TIMEOUT_MS = 30_000;
 export function createSiblingLoader<T>(file: string, globalKey: string) {
   let loading: Promise<T> | null = null;
 
-  return function load(
-    src = ownScriptSrc,
-    timeoutMs = SIBLING_LOAD_TIMEOUT_MS,
-    nonce = ownNonce,
-  ): Promise<T> {
+  return function load(src = ownScriptSrc, timeoutMs = SIBLING_LOAD_TIMEOUT_MS, nonce = ownNonce): Promise<T> {
     loading ??= new Promise<T>((resolve, reject) => {
       const script = document.createElement("script");
       const fail = (err: Error) => {

@@ -33,7 +33,8 @@ function mount(value: string, options: SelectOption[], placeholder?: string) {
     if (!el) throw new Error("no trigger");
     return el;
   };
-  const open = () => act(() => void trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  const open = () =>
+    act(() => void trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
   const pick = (label: string) => {
     const item = [...document.querySelectorAll('[role="option"]')].find((o) => o.textContent === label);
     if (!item) throw new Error(`no option ${label}`);
@@ -68,7 +69,10 @@ describe("select", () => {
   });
 
   it("takes an option meaning none, and gives it back as an empty value", () => {
-    const options = [{ value: "", label: "Waiting to be sorted" }, { value: "f1", label: "Dark mode (3)" }];
+    const options = [
+      { value: "", label: "Waiting to be sorted" },
+      { value: "f1", label: "Dark mode (3)" },
+    ];
     const { trigger, open, pick, onValueChange } = mount("", options, "Waiting to be sorted");
     // chosen, not a placeholder
     expect(trigger().hasAttribute("data-placeholder")).toBe(false);
@@ -89,7 +93,11 @@ describe("select", () => {
     const render = (value: string, options: SelectOption[]) =>
       act(() =>
         root.render(
-          createElement("form", null, createElement(Select, { value, options, onValueChange, placeholder: "Pick a team first" })),
+          createElement(
+            "form",
+            null,
+            createElement(Select, { value, options, onValueChange, placeholder: "Pick a team first" }),
+          ),
         ),
       );
     render("", []);

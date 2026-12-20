@@ -20,12 +20,7 @@ const GITHUB_HOSTS = new Set(["github.com", "api.github.com"]);
  *  Requests to any other host go to the real fetch, so a store that talks
  *  HTTP (Convex) keeps working. */
 export function fakeGithub(
-  opts: {
-    createIssue?: () => Reply;
-    setIssueState?: Answer;
-    getIssue?: Answer;
-    userInstallationIds?: number[];
-  } = {},
+  opts: { createIssue?: () => Reply; setIssueState?: Answer; getIssue?: Answer; userInstallationIds?: number[] } = {},
 ) {
   const calls: GithubCall[] = [];
   /** Each issue's state, as PATCHes and `setIssue` leave it; open until then. */
@@ -119,7 +114,9 @@ export function sendGithubEvent(
   opts: { event: string; id?: string; secret?: string; to?: Pick<typeof app, "request"> },
 ) {
   const raw = JSON.stringify(body);
-  const sig = createHmac("sha256", opts.secret ?? testEnv.GITHUB_WEBHOOK_SECRET!).update(raw).digest("hex");
+  const sig = createHmac("sha256", opts.secret ?? testEnv.GITHUB_WEBHOOK_SECRET!)
+    .update(raw)
+    .digest("hex");
   return (opts.to ?? app).request("/webhooks/github", {
     method: "POST",
     headers: {

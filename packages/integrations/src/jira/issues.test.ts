@@ -2,7 +2,14 @@ import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket } from "../ticket.ts";
-import { getJiraIssueState, jiraIssues, jiraLabels, parseJiraIssueUrl, transitionJiraIssue, type JiraIssuesOptions } from "./issues.ts";
+import {
+  getJiraIssueState,
+  jiraIssues,
+  jiraLabels,
+  parseJiraIssueUrl,
+  transitionJiraIssue,
+  type JiraIssuesOptions,
+} from "./issues.ts";
 
 const base = "https://api.atlassian.com/ex/jira/cloud-1/rest/api/3";
 
@@ -66,7 +73,11 @@ describe("jiraIssues", () => {
     expect(JSON.stringify(fields.description)).toContain("screenshot.png");
     expect(JSON.stringify(fields.description)).not.toContain("/f/shot");
 
-    expect(attach).toMatchObject({ url: `${base}/issue/WEB-7/attachments`, method: "POST", headers: { "x-atlassian-token": "no-check" } });
+    expect(attach).toMatchObject({
+      url: `${base}/issue/WEB-7/attachments`,
+      method: "POST",
+      headers: { "x-atlassian-token": "no-check" },
+    });
     expect(attach?.body).toBeInstanceOf(FormData);
     const sent = (attach?.body as FormData | undefined)?.get("file") as File;
     expect(sent.name).toBe("screenshot.png");
@@ -104,7 +115,11 @@ describe("jiraIssues", () => {
   });
 
   it("still counts as sent when the link back fails", async () => {
-    const fetch = fakeFetch(created, { status: 200, body: [] }, { status: 403, body: { errorMessages: ["No permission"] } });
+    const fetch = fakeFetch(
+      created,
+      { status: 200, body: [] },
+      { status: 403, body: { errorMessages: ["No permission"] } },
+    );
     const warnings: string[] = [];
     const result = await jiraIssues({ ...options, fetch, onWarning: (m) => warnings.push(m) }).deliver(ticket);
     expect(result.ok).toBe(true);
@@ -112,7 +127,10 @@ describe("jiraIssues", () => {
   });
 
   it("fails with Jira's per-field errors when the issue is refused", async () => {
-    const fetch = fakeFetch({ status: 400, body: { errorMessages: [], errors: { customfield_2: "Team is required." } } });
+    const fetch = fakeFetch({
+      status: 400,
+      body: { errorMessages: [], errors: { customfield_2: "Team is required." } },
+    });
     expect(await jiraIssues({ ...options, fetch }).deliver(ticket)).toEqual({
       ok: false,
       status: 400,
@@ -140,7 +158,10 @@ describe("jiraLabels", () => {
 
 describe("parseJiraIssueUrl", () => {
   it("reads the site and key of a browse link, and nothing else", () => {
-    expect(parseJiraIssueUrl("https://acme.atlassian.net/browse/WEB-7")).toEqual({ siteUrl: "https://acme.atlassian.net", key: "WEB-7" });
+    expect(parseJiraIssueUrl("https://acme.atlassian.net/browse/WEB-7")).toEqual({
+      siteUrl: "https://acme.atlassian.net",
+      key: "WEB-7",
+    });
     expect(parseJiraIssueUrl("https://acme.atlassian.net/browse/WEB")).toBeNull();
     expect(parseJiraIssueUrl("https://acme.atlassian.net/browse/WEB-7/extra")).toBeNull();
     expect(parseJiraIssueUrl("https://github.com/a/b/issues/1")).toBeNull();
@@ -151,7 +172,9 @@ describe("getJiraIssueState", () => {
   it("reads the status's category and the resolution", async () => {
     const fetch = fakeFetch({
       status: 200,
-      body: { fields: { status: { name: "Closed", statusCategory: { key: "done" } }, resolution: { name: "Won't Do" } } },
+      body: {
+        fields: { status: { name: "Closed", statusCategory: { key: "done" } }, resolution: { name: "Won't Do" } },
+      },
     });
     expect(await getJiraIssueState({ cloudId: "cloud-1", key: "WEB-7", token: "t", fetch })).toEqual({
       ok: true,
@@ -161,7 +184,10 @@ describe("getJiraIssueState", () => {
   });
 
   it("falls back to the category's id when it has no key", async () => {
-    const fetch = fakeFetch({ status: 200, body: { fields: { status: { name: "Doing", statusCategory: { id: 4 } }, resolution: null } } });
+    const fetch = fakeFetch({
+      status: 200,
+      body: { fields: { status: { name: "Doing", statusCategory: { id: 4 } }, resolution: null } },
+    });
     expect(await getJiraIssueState({ cloudId: "cloud-1", key: "WEB-7", token: "t", fetch })).toEqual({
       ok: true,
       issue: { status: "Doing", category: "indeterminate" },
@@ -185,7 +211,11 @@ describe("transitionJiraIssue", () => {
       moved: true,
       status: "Done",
     });
-    expect(fetch.calls[1]).toMatchObject({ url: `${base}/issue/WEB-7/transitions`, method: "POST", body: { transition: { id: "31" } } });
+    expect(fetch.calls[1]).toMatchObject({
+      url: `${base}/issue/WEB-7/transitions`,
+      method: "POST",
+      body: { transition: { id: "31" } },
+    });
   });
 
   it("reopens to to do before in progress", async () => {
@@ -196,12 +226,18 @@ describe("transitionJiraIssue", () => {
 
   it("moves nothing when no transition gets there (no permission, or no way in the workflow)", async () => {
     const fetch = fakeFetch({ status: 200, body: { transitions: [] } });
-    expect(await transitionJiraIssue({ cloudId: "cloud-1", key: "WEB-7", token: "t", fetch, to: "done" })).toEqual({ ok: true, moved: false });
+    expect(await transitionJiraIssue({ cloudId: "cloud-1", key: "WEB-7", token: "t", fetch, to: "done" })).toEqual({
+      ok: true,
+      moved: false,
+    });
     expect(fetch.calls).toHaveLength(1);
   });
 
   it("fails when Jira refuses the transition (a screen wants a field)", async () => {
-    const fetch = fakeFetch({ status: 200, body: transitions }, { status: 400, body: { errors: { resolution: "Resolution is required." } } });
+    const fetch = fakeFetch(
+      { status: 200, body: transitions },
+      { status: 400, body: { errors: { resolution: "Resolution is required." } } },
+    );
     expect(await transitionJiraIssue({ cloudId: "cloud-1", key: "WEB-7", token: "t", fetch, to: "done" })).toEqual({
       ok: false,
       status: 400,

@@ -47,7 +47,7 @@ export function Result({
   return (
     <div
       tabIndex={-1}
-      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl outline-none`}
+      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl focus-ring-none`}
       data-report-id={id}
     >
       {/* Static words, not a spinner: the ellipsis says it is under way. */}
@@ -63,10 +63,7 @@ export function Result({
             <Check className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="min-w-0 [overflow-wrap:anywhere]">{thanks}</span>
           </p>
-          <button
-            onClick={onClose}
-            className="mt-3 rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-          >
+          <button onClick={onClose} className="mt-3 rounded-md text-xs text-muted focus-ring hover:text-emphasis">
             Close
           </button>
         </div>
@@ -79,23 +76,15 @@ export function Result({
               keeps its size beside it. */}
           <p role="alert" aria-live="assertive" className="flex items-start gap-2 text-sm text-error">
             <X className="mt-0.5 h-4 w-4 shrink-0" />
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              {message ?? "Something went wrong"}
-            </span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{message ?? "Something went wrong"}</span>
           </p>
           <div className="mt-3 flex gap-3">
             {onRetry && (
-              <button
-                onClick={onRetry}
-                className="rounded-md text-xs text-emphasis outline-none hover:text-default focus-visible:ring-[3px] focus-visible:ring-focus"
-              >
+              <button onClick={onRetry} className="rounded-md text-xs text-emphasis focus-ring hover:text-default">
                 Try again
               </button>
             )}
-            <button
-              onClick={onClose}
-              className="rounded-md text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-            >
+            <button onClick={onClose} className="rounded-md text-xs text-muted focus-ring hover:text-emphasis">
               Dismiss
             </button>
           </div>

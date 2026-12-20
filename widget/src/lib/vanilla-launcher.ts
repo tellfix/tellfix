@@ -1,12 +1,24 @@
 import { launcherCss } from "./launcher-css.ts";
 import { loadCorner, saveCorner } from "./launcher-corner.ts";
-import { clampOffset, nearestCorner, type Insets, type Position } from "./position.ts";
+import {
+  adjacentCorner,
+  clampOffset,
+  isArrowDirection,
+  nearestCorner,
+  POSITION_LABELS,
+  type Insets,
+  type Position,
+} from "./position.ts";
 
 // Vanilla-DOM floating launcher rendered by the thin `widget.js` loader inside
 // the Shadow DOM host before `widget-app.js` is ever fetched. Visual appearance,
 // drag-to-corner persistence, and accessibility match `components/Launcher.tsx`.
 
 const DRAG_THRESHOLD = 6;
+/** Tailwind's `sr-only`: this launcher's CSS has no Tailwind. */
+const SR_ONLY =
+  "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;" +
+  "clip:rect(0,0,0,0);white-space:nowrap;border-width:0";
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export interface VanillaLauncherOptions {
@@ -86,6 +98,7 @@ export function createVanillaLauncher({
 }: VanillaLauncherOptions): VanillaLauncherHandle {
   let styleEl: HTMLStyleElement | null = null;
   let buttonEl: HTMLButtonElement | null = null;
+  let statusEl: HTMLSpanElement | null = null;
   let visible = false;
   let destroyed = false;
   let moved: Position | null = draggable ? loadCorner() : null;
@@ -101,6 +114,12 @@ export function createVanillaLauncher({
       buttonEl.style.transform = "";
       buttonEl.removeAttribute("data-dragging");
     }
+  };
+
+  const moveTo = (next: Position) => {
+    moved = next === position ? null : next;
+    saveCorner(moved);
+    buttonEl?.setAttribute("data-position", moved ?? position);
   };
 
   const ensureElements = () => {
@@ -167,19 +186,23 @@ export function createVanillaLauncher({
           setTimeout(() => {
             swallowClick = false;
           }, 0);
-          const { dx, dy } = clampOffset(
-            d.rect,
-            e.clientX - d.startX,
-            e.clientY - d.startY,
-            viewport(),
-            d.insets,
-          );
+          const { dx, dy } = clampOffset(d.rect, e.clientX - d.startX, e.clientY - d.startY, viewport(), d.insets);
           const x = (d.rect.left + d.rect.right) / 2 + dx;
           const y = (d.rect.top + d.rect.bottom) / 2 + dy;
-          const next = nearestCorner(x, y, viewport(), d.insets);
-          moved = next === position ? null : next;
-          saveCorner(moved);
-          btn.setAttribute("data-position", moved ?? position);
+          moveTo(nearestCorner(x, y, viewport(), d.insets));
+        });
+
+        // Arrow keys move it a corner at a time, as the React launcher does.
+        btn.setAttribute("aria-keyshortcuts", "ArrowUp ArrowDown ArrowLeft ArrowRight");
+        btn.addEventListener("keydown", (e) => {
+          if (e.altKey || e.ctrlKey || e.metaKey || !isArrowDirection(e.key)) return;
+          e.preventDefault();
+          const current = moved ?? position;
+          const next = adjacentCorner(current, e.key);
+          if (next === current) return;
+          moveTo(next);
+          // Each move lands on another corner, so the words always change.
+          if (statusEl) statusEl.textContent = `Feedback button moved to ${POSITION_LABELS[next]}`;
         });
 
         btn.addEventListener("pointercancel", endDrag);
@@ -190,6 +213,12 @@ export function createVanillaLauncher({
 
       buttonEl = btn;
     }
+    if (draggable && !statusEl) {
+      statusEl = document.createElement("span");
+      statusEl.setAttribute("aria-live", "polite");
+      statusEl.setAttribute("aria-atomic", "true");
+      statusEl.style.cssText = SR_ONLY;
+    }
   };
 
   return {
@@ -199,12 +228,14 @@ export function createVanillaLauncher({
       ensureElements();
       if (styleEl && !styleEl.isConnected) container.appendChild(styleEl);
       if (buttonEl && !buttonEl.isConnected) container.appendChild(buttonEl);
+      if (statusEl && !statusEl.isConnected) container.appendChild(statusEl);
       visible = true;
     },
     hide() {
       if (!visible) return;
       endDrag();
       buttonEl?.remove();
+      statusEl?.remove();
       styleEl?.remove();
       visible = false;
     },
@@ -213,8 +244,10 @@ export function createVanillaLauncher({
       destroyed = true;
       endDrag();
       buttonEl?.remove();
+      statusEl?.remove();
       styleEl?.remove();
       buttonEl = null;
+      statusEl = null;
       styleEl = null;
       visible = false;
     },

@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import type { EmailCaptureMode } from "@tellfix/shared";
-import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
+import { ImageOff, Pencil, Play, Send } from "./icons.tsx";
 import { EmailField } from "./EmailField.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
 import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
 import { isEmailReady } from "../lib/email.ts";
@@ -16,6 +17,12 @@ export interface ComposerProps {
   sessionReady?: boolean;
   /** The recording caught the user's voice, so the composer needn't ask for it. */
   voiceCaptured?: boolean;
+  /** That voice, played back in the form so the user can hear what goes out,
+   *  and delete it to record a note in its place. Unset, the form only says a
+   *  voice was caught. */
+  voiceClip?: Blob;
+  /** The user deleted `voiceClip`: leave it out of the report. */
+  onDeleteVoice?: () => void;
   /** Screenshot still rasterising - the composer opens without waiting for it. */
   capturePending?: boolean;
   /** The screenshot could not be taken. The report still goes out with words. */
@@ -24,6 +31,8 @@ export interface ComposerProps {
   position: Position;
   /** Throw the report away and close. */
   onCancel: () => void;
+  /** Return to the markup overlay to adjust screenshot annotations. */
+  onEditMarkup?: () => void;
   /** Send the report with what the user typed, the voice note, and their
    *  optional email. Send is held while a voice note is still recording. */
   onSubmit: (text: string, audio: Blob | null, email?: string) => void;
@@ -51,10 +60,13 @@ export function Composer({
   screenshotUrl,
   sessionReady,
   voiceCaptured,
+  voiceClip,
+  onDeleteVoice,
   capturePending,
   captureFailed,
   position,
   onCancel,
+  onEditMarkup,
   onSubmit,
   caption,
   emailMode = "off",
@@ -70,7 +82,7 @@ export function Composer({
   const [audio, setAudio] = useState<Blob | null>(null);
   const [email, setEmail] = useState(defaultEmail);
   // The record flow already captures voice, so the composer only offers a mic
-  // when there isn't one attached already.
+  // when there isn't one attached already, or plays back the one there is.
   const voiceDone = !!voiceCaptured;
   const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
   // Whether the textarea takes focus when it opens. Not when it opens beside
@@ -82,8 +94,7 @@ export function Composer({
     setFocusTyping(focus);
     setTyping(true);
   };
-  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) =>
-    openTyping(kind === "mic" && active);
+  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) => openTyping(kind === "mic" && active);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -110,20 +121,25 @@ export function Composer({
     (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
     isEmailReady(emailMode, email);
 
+  const submit = () => {
+    if (!canSend) return;
+    dropMicRequest();
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+    else onSubmit(text, audio);
+  };
+
   return (
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
     >
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Send feedback</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+      <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       {capturePending ? (
@@ -137,17 +153,13 @@ export function Composer({
           aria-live="assertive"
           className="mb-3 flex items-center gap-2 rounded-lg bg-background p-3 text-xs text-default"
         >
-          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your
-          note still gets through.
+          <ImageOff className="h-3.5 w-3.5 shrink-0" /> Couldn&apos;t grab the screenshot - your note still gets
+          through.
         </p>
       ) : sessionReady && screenshotUrl ? (
         <>
           <div className="relative mb-3 overflow-hidden rounded-lg">
-            <img
-              src={screenshotUrl}
-              alt="Recording preview"
-              className="max-h-44 w-full bg-background object-contain"
-            />
+            <img src={screenshotUrl} alt="Recording preview" className="max-h-44 w-full bg-background object-contain" />
             <span className="absolute inset-0 flex items-center justify-center">
               <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand">
                 <Play className="h-4 w-4 text-on-brand" />
@@ -159,11 +171,18 @@ export function Composer({
           <SessionNote voice={voiceCaptured} />
         </>
       ) : screenshotUrl ? (
-        <img
-          src={screenshotUrl}
-          alt="Captured screenshot"
-          className="mb-3 max-h-44 w-full rounded-lg bg-background object-contain"
-        />
+        <div className="relative mb-3 overflow-hidden rounded-lg">
+          <img src={screenshotUrl} alt="Captured screenshot" className="max-h-44 w-full bg-background object-contain" />
+          {onEditMarkup && (
+            <button
+              type="button"
+              onClick={onEditMarkup}
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+            >
+              <Pencil className="h-3 w-3" /> Edit markup
+            </button>
+          )}
+        </div>
       ) : sessionReady ? (
         <SessionNote voice={voiceCaptured} />
       ) : null}
@@ -172,9 +191,11 @@ export function Composer({
           textarea sitting above it made the panel look inert and buried the mic.
           Typing is one click away for whoever wants it. */}
       <div className="overflow-hidden rounded-xl border border-default bg-background focus-within:border-interactive">
-        {!voiceDone && (
+        {(!voiceDone || voiceClip) && (
           <VoiceNote
             key={voiceKey}
+            clip={voiceDone ? voiceClip : undefined}
+            onDeleteClip={onDeleteVoice}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
             onError={onVoiceError}
@@ -189,9 +210,10 @@ export function Composer({
               maxLength={10000}
               autoFocus={focusTyping}
               data-autofocus={focusTyping ? "" : undefined}
+              aria-label={voiceDone ? "Additional details" : "Describe what went wrong"}
               onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
             />
           </div>
         )}
@@ -200,7 +222,7 @@ export function Composer({
       {!typing && (
         <button
           onClick={() => openTyping(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default focus-ring hover:text-emphasis"
         >
           <Pencil className="h-3 w-3" /> Prefer to type?
         </button>
@@ -209,14 +231,9 @@ export function Composer({
       {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
 
       <button
-        onClick={() => {
-          dropMicRequest();
-          const trimmed = email.trim();
-          if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
-          else onSubmit(text, audio);
-        }}
+        onClick={submit}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send
       </button>

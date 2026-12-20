@@ -15,8 +15,7 @@ async function setup() {
       headers: { cookie, "content-type": "application/json" },
       ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
     });
-  const request = (text: string) =>
-    makeIssue(project.id, { kind: "feature", text, screenshotKey: null, region: null });
+  const request = (text: string) => makeIssue(project.id, { kind: "feature", text, screenshotKey: null, region: null });
   return { me, project, call, request };
 }
 
@@ -130,12 +129,8 @@ describe("features", () => {
     expect(updated.updatedAt >= feature.updatedAt).toBe(true);
 
     expect((await call(`/api/features/${feature.id}`, { method: "PATCH", body: {} })).status).toBe(400);
-    expect(
-      (await call(`/api/features/${feature.id}`, { method: "PATCH", body: { status: "done" } })).status,
-    ).toBe(400);
-    expect(
-      (await call(`/api/features/${feature.id}`, { method: "PATCH", body: { title: "  " } })).status,
-    ).toBe(400);
+    expect((await call(`/api/features/${feature.id}`, { method: "PATCH", body: { status: "done" } })).status).toBe(400);
+    expect((await call(`/api/features/${feature.id}`, { method: "PATCH", body: { title: "  " } })).status).toBe(400);
   });
 
   it("merges a duplicate into another feature, moving its requests", async () => {
@@ -258,9 +253,12 @@ describe("features", () => {
     // As if retention removed `gone` between the check and the attach.
     const store = getStore();
     const attachMany = store.features.attachMany.bind(store.features);
-    const spy = vi
-      .spyOn(store.features, "attachMany")
-      .mockImplementation((ids, featureId) => attachMany(ids.filter((id) => id !== gone.id), featureId));
+    const spy = vi.spyOn(store.features, "attachMany").mockImplementation((ids, featureId) =>
+      attachMany(
+        ids.filter((id) => id !== gone.id),
+        featureId,
+      ),
+    );
     try {
       const feature = await create(call, project.id, { title: "Raced", requestIds: [kept.id, gone.id] });
       expect(feature.requestCount).toBe(1);

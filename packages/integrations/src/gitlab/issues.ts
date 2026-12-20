@@ -52,7 +52,11 @@ export function gitlabIssues(options: GitlabIssuesOptions): Destination {
       try {
         token = await resolveToken(options.token);
       } catch (err) {
-        return { ok: false, ...(err instanceof GitlabApiError && { status: err.status }), error: `token: ${errorMessage(err)}` };
+        return {
+          ok: false,
+          ...(err instanceof GitlabApiError && { status: err.status }),
+          error: `token: ${errorMessage(err)}`,
+        };
       }
 
       const uploaded: UploadedFiles = {};
@@ -120,7 +124,11 @@ async function upload(
 
 /** A `multipart/form-data` body with one file in the field `file`, built by
  *  hand so it goes through any fetch as plain bytes. */
-export function multipart(name: string, contentType: string, bytes: Uint8Array): { body: Uint8Array<ArrayBuffer>; contentType: string } {
+export function multipart(
+  name: string,
+  contentType: string,
+  bytes: Uint8Array,
+): { body: Uint8Array<ArrayBuffer>; contentType: string } {
   const boundary = `tellfix-${crypto.randomUUID()}`;
   // A name is ours (screenshot.png), but quotes and line breaks would end the header.
   const safeName = name.replace(/["\r\n\\]/g, "_");
@@ -185,12 +193,15 @@ export async function getGitlabIssueState(options: GitlabIssueCallOptions): Prom
     fetch: options.fetch,
   });
   const state = isRecord(body) ? body.state : undefined;
-  if (state !== "opened" && state !== "closed") throw new GitlabApiError(502, "GitLab returned an unexpected issue body");
+  if (state !== "opened" && state !== "closed")
+    throw new GitlabApiError(502, "GitLab returned an unexpected issue body");
   return state;
 }
 
 /** Closes or reopens one issue. Throws `GitlabApiError`. */
-export async function setGitlabIssueState(options: GitlabIssueCallOptions & { state: GitlabIssueState }): Promise<void> {
+export async function setGitlabIssueState(
+  options: GitlabIssueCallOptions & { state: GitlabIssueState },
+): Promise<void> {
   await gitlabRequest({
     method: "PUT",
     baseUrl: options.baseUrl ?? GITLAB_URL,

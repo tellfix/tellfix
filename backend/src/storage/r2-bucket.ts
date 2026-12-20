@@ -8,10 +8,7 @@ import {
 } from "./types.ts";
 
 /** Subset of Cloudflare Workers `R2Range` accepted by `R2Bucket.get`. */
-export type R2Range =
-  | { offset: number; length?: number }
-  | { offset?: number; length: number }
-  | { suffix: number };
+export type R2Range = { offset: number; length?: number } | { offset?: number; length: number } | { suffix: number };
 
 /** Subset of Cloudflare Workers `R2ObjectBody` used by this driver. */
 export interface R2ObjectLike {
@@ -24,11 +21,7 @@ export interface R2ObjectLike {
 /** The part of a Workers R2 binding this driver uses. Structural, so the
  *  backend needs no Workers type package: any `R2Bucket` satisfies it. */
 export interface R2BucketLike {
-  put(
-    key: string,
-    value: Uint8Array,
-    options?: { httpMetadata?: { contentType?: string } },
-  ): Promise<unknown>;
+  put(key: string, value: Uint8Array, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   get(key: string, options?: { range?: R2Range }): Promise<R2ObjectLike | null>;
   head?(key: string): Promise<{ readonly size: number } | null>;
   /** Up to 1,000 keys per call; a missing key is not an error. */

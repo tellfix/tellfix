@@ -3,7 +3,14 @@ import type { IssueStatus, LinearStateType, LinearWorkflowState } from "@tellfix
 
 import type { Deps } from "../deps.ts";
 import { linearAccessToken } from "./linear.ts";
-import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget, type TrackerSide } from "./status-sync.ts";
+import {
+  isDone,
+  pullStatus,
+  type SentItem,
+  type StatusSync,
+  type SyncTarget,
+  type TrackerSide,
+} from "./status-sync.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
 // Two-way status sync with Linear, on the rules in status-sync.ts. Resolving
@@ -24,7 +31,11 @@ function isLinearDone(state: LinearWorkflowState): boolean {
 function linearStateFor(status: IssueStatus, issue: LinearIssueNow): LinearWorkflowState | null {
   if (isDone(status) === isLinearDone(issue.state)) return null;
   const types: LinearStateType[] =
-    status === "resolved" ? ["completed"] : status === "closed" ? ["canceled", "completed"] : ["unstarted", "backlog", "triage"];
+    status === "resolved"
+      ? ["completed"]
+      : status === "closed"
+        ? ["canceled", "completed"]
+        : ["unstarted", "backlog", "triage"];
   return firstStateOf(issue.teamStates, types) ?? null;
 }
 
@@ -32,7 +43,9 @@ function linearStateFor(status: IssueStatus, issue: LinearIssueNow): LinearWorkf
  *  completed resolves it. */
 function linearSide(state: LinearWorkflowState): TrackerSide {
   if (!isLinearDone(state)) return { done: false };
-  return state.type === "canceled" ? { done: true, patch: { status: "closed", closeReason: "wont_fix" } } : { done: true };
+  return state.type === "canceled"
+    ? { done: true, patch: { status: "closed", closeReason: "wont_fix" } }
+    : { done: true };
 }
 
 /** How to call Linear about the issue a delivery filed, or null to leave it

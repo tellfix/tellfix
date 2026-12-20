@@ -80,8 +80,7 @@ async function send(
     headers: {
       accept: "application/json",
       authorization: req.authorization,
-      "content-type":
-        req.json === undefined ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8",
+      "content-type": req.json === undefined ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8",
     },
     body: req.json === undefined ? new URLSearchParams(req.form).toString() : JSON.stringify(req.json),
     signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),

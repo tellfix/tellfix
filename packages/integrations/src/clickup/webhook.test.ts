@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import { CLICKUP_WEBHOOK_EVENTS, clickupTaskEvent, verifyClickupSignature } from "./webhook.ts";
 
 const secret = "O94IM25S7PXBPYTMNXLLET230SRP0S89COR7B1YOJ2ZIE8WQNK5UUKEF26W0Z5GA";
-const body = JSON.stringify({ event: "taskStatusUpdated", task_id: "1vj38vv", webhook_id: "7fa3ec74", history_items: [] });
+const body = JSON.stringify({
+  event: "taskStatusUpdated",
+  task_id: "1vj38vv",
+  webhook_id: "7fa3ec74",
+  history_items: [],
+});
 const sign = (s: string, b: string) => createHmac("sha256", s).update(b).digest("hex");
 
 describe("verifyClickupSignature", () => {
@@ -36,7 +41,9 @@ describe("clickupTaskEvent", () => {
     expect(
       clickupTaskEvent({
         event: "taskStatusUpdated",
-        history_items: [{ field: "status", before: { status: "to do", type: "open" }, after: { status: "complete", type: "closed" } }],
+        history_items: [
+          { field: "status", before: { status: "to do", type: "open" }, after: { status: "complete", type: "closed" } },
+        ],
         task_id: "1vj38vv",
         webhook_id: "7fa3ec74-69a8-4530-a251-8a13730bd204",
       }),

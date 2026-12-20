@@ -290,7 +290,15 @@ describe("POST /ingest", () => {
     const user = await makeUser();
     const project = await makeProject(user.id);
     const stack = Array.from({ length: 50 }, (_, i) => `frame ${i}`).join("\n");
-    const crash = { kind: "crash", at: 5000, reason: "REASON_CRASH", signal: "SIGABRT", stack, appVersion: "2.3.0", build: "44" };
+    const crash = {
+      kind: "crash",
+      at: 5000,
+      reason: "REASON_CRASH",
+      signal: "SIGABRT",
+      stack,
+      appVersion: "2.3.0",
+      build: "44",
+    };
     const fd = form({ ...appPayload(project.key), text: undefined }, null);
     fd.append("crash", new File([JSON.stringify(crash)], "crash.json", { type: "application/json" }));
 
@@ -300,7 +308,13 @@ describe("POST /ingest", () => {
     const row = (await stored.issues(id))[0]!;
     expect(row.screenshotKey).toBeNull();
     expect(row.crashKey).toBe(`${project.id}/${id}/crash.json`);
-    expect(row.crash).toMatchObject({ kind: "crash", at: 5000, reason: "REASON_CRASH", signal: "SIGABRT", stackLines: 50 });
+    expect(row.crash).toMatchObject({
+      kind: "crash",
+      at: 5000,
+      reason: "REASON_CRASH",
+      signal: "SIGABRT",
+      stackLines: 50,
+    });
     expect(row.crash?.stackHead.split("\n")).toHaveLength(30);
     // the whole of it, stack and all, in the file
     const bytes = await (getStorage() as LocalStorage).read(row.crashKey ?? "");
@@ -318,7 +332,10 @@ describe("POST /ingest", () => {
     const user = await makeUser();
     const project = await makeProject(user.id);
     const bad = form(appPayload(project.key));
-    bad.append("events", new File([JSON.stringify({ v: 1, events: [{ type: "tap" }] })], "e.json", { type: "application/json" }));
+    bad.append(
+      "events",
+      new File([JSON.stringify({ v: 1, events: [{ type: "tap" }] })], "e.json", { type: "application/json" }),
+    );
     expect((await post(bad)).status).toBe(400);
     const badCrash = form(appPayload(project.key), null);
     badCrash.append("crash", new File([JSON.stringify({ kind: "crash" })], "c.json", { type: "application/json" }));

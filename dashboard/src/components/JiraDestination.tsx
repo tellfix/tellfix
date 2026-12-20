@@ -182,7 +182,13 @@ function SiteForm({
           setConfirmAction(null);
         }}
         selectLabel="Jira site"
-        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
+        status={
+          <DestinationStatusBadge
+            errorLabel={rejected ? "Needs reconnecting" : null}
+            active={Boolean(saved)}
+            enabled={saved?.enabled}
+          />
+        }
         addLabel="Add site"
         showAdd={!rejected}
         busy={busy}
@@ -533,7 +539,12 @@ function KindFields({
         {info?.labels !== false && (
           <label className="block text-xs text-muted">
             Labels
-            <Input value={draft.labels} onChange={(e) => set({ labels: e.target.value })} disabled={busy} className="mt-1" />
+            <Input
+              value={draft.labels}
+              onChange={(e) => set({ labels: e.target.value })}
+              disabled={busy}
+              className="mt-1"
+            />
           </label>
         )}
         {info?.priorities && info.priorities.length > 0 && (

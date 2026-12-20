@@ -74,14 +74,18 @@ describe("NotificationsEditor", () => {
     const host = mount(<NotificationsEditor project={project} admin onChange={onChange} />);
 
     // 1. Segmented control
-    const requiredBtn = host.querySelector<HTMLButtonElement>('button[role="radio"][aria-checked="false"]:last-of-type')!;
+    const requiredBtn = host.querySelector<HTMLButtonElement>(
+      'button[role="radio"][aria-checked="false"]:last-of-type',
+    )!;
     expect(requiredBtn.textContent).toBe("Required");
     await act(async () => requiredBtn.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { emailCapture: "required" });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ emailCapture: "required" }));
 
     // 2. Toggle switch
-    const receiptSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Send receipt email"]')!;
+    const receiptSwitch = host.querySelector<HTMLButtonElement>(
+      'button[role="switch"][aria-label="Send receipt email"]',
+    )!;
     expect(receiptSwitch.getAttribute("aria-checked")).toBe("true");
     await act(async () => receiptSwitch.click());
     expect(updateProjectMock).toHaveBeenCalledWith("proj_1", { sendReceiptEmail: false });
@@ -169,9 +173,7 @@ describe("ReporterCard email delivery status", () => {
     expect(host.textContent).toContain("Receipt email sent");
     expect(host.textContent).toContain("Resolution email sent");
 
-    const host2 = mount(
-      <ReporterCard identity={{ name: "Dana", email: "dana@client.com" }} fields={[]} />,
-    );
+    const host2 = mount(<ReporterCard identity={{ name: "Dana", email: "dana@client.com" }} fields={[]} />);
     expect(host2.textContent).toContain("No automated emails sent");
   });
 });

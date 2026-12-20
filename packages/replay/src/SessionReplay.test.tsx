@@ -157,7 +157,10 @@ describe("SessionReplay", () => {
   });
 
   it("holds playback still while the scrubber is dragged, then plays on from where it landed", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     act(() => play()?.click());
@@ -182,7 +185,10 @@ describe("SessionReplay", () => {
   });
 
   it("stays paused after a scrub that started paused", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     replayers.calls = [];
@@ -199,7 +205,10 @@ describe("SessionReplay", () => {
   });
 
   it("ends a scrub when the window loses focus mid-drag", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     act(() => play()?.click());
@@ -217,7 +226,10 @@ describe("SessionReplay", () => {
   });
 
   it("doesn't scrub on a right-click", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
     act(() => play()?.click());
@@ -229,7 +241,10 @@ describe("SessionReplay", () => {
   });
 
   it("reports metadata, emits time changes, exposes imperative seek, and seeks when clicking a marker", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     const handle = createRef<SessionReplayHandle>();
     let meta: SessionReplayMeta | null = null;
     const times: number[] = [];
@@ -267,7 +282,10 @@ describe("SessionReplay", () => {
   });
 
   it("cycles playback speed and keeps voice playbackRate synchronized", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" audioUrl="/v.webm" vw={800} vh={600} defaultSpeed={1.5} />));
     await settle();
 
@@ -294,11 +312,14 @@ describe("SessionReplay", () => {
   });
 
   it("defaults Skip idle based on audioUrl and updates replayer config on toggle", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
 
-    const skipBtn = () => container.querySelector<HTMLButtonElement>('button[aria-pressed]');
+    const skipBtn = () => container.querySelector<HTMLButtonElement>("button[aria-pressed]");
     expect(skipBtn()?.textContent).toBe("Skip idle");
     expect(skipBtn()?.getAttribute("aria-pressed")).toBe("true");
     expect(replayers.options[0]?.skipInactive).toBe(true);
@@ -319,7 +340,10 @@ describe("SessionReplay", () => {
 
   it("exposes accessible scrubber step, label, and formatted valuetext", async () => {
     replayers.totalTime = 102000;
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} />));
     await settle();
 
@@ -344,7 +368,10 @@ describe("SessionReplay", () => {
 
   it("handles keyboard shortcuts on the focusable player without intercepting dashboard keys", async () => {
     replayers.totalTime = 20000;
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" audioUrl="/v.webm" vw={800} vh={600} />));
     await settle();
 
@@ -426,7 +453,10 @@ describe("SessionReplay", () => {
   });
 
   it("leaves keys typed in a field elsewhere on the page alone", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" audioUrl="/v.webm" vw={800} vh={600} />));
     await settle();
     const comment = document.createElement("textarea");
@@ -445,7 +475,10 @@ describe("SessionReplay", () => {
   });
 
   it("starts at 1x when defaultSpeed isn't one of the speeds", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     act(() => root.render(<SessionReplay url="/a.json" vw={800} vh={600} defaultSpeed={3 as 2} />));
     await settle();
     const speedBtn = container.querySelector<HTMLButtonElement>(".bb-replay__text-btn--speed");
@@ -460,7 +493,10 @@ describe("SessionReplay", () => {
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
     vi.stubGlobal("cancelAnimationFrame", () => {});
     const tick = () => act(() => frames.splice(0).forEach((cb) => cb(0)));
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
     replayers.totalTime = 60000;
     act(() => root.render(<SessionReplay url="/a.json" audioUrl="/v.webm" vw={800} vh={600} />));
     await settle();
@@ -544,7 +580,10 @@ describe("SessionReplay", () => {
         unobserve = vi.fn();
       },
     );
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(log)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(log)),
+    );
 
     act(() => root.render(<SessionReplay url="/a.json" vw={1000} vh={500} />));
     const frame = container.querySelector<HTMLDivElement>(".bb-replay__frame");
@@ -603,7 +642,10 @@ describe("SessionReplay", () => {
   });
 
   it("offers no Try again for a recording too short to replay", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ v: 1, events: [{ type: 4 }] }))));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ v: 1, events: [{ type: 4 }] }))),
+    );
 
     act(() => root.render(<SessionReplay url="/short.json" vw={800} vh={600} />));
     await settle();

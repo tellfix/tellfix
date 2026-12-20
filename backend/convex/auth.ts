@@ -60,9 +60,7 @@ export const getUserByAccount = serverQuery({
   handler: async (ctx, { provider, providerAccountId }) => {
     const link = await ctx.db
       .query("authAccounts")
-      .withIndex("by_provider_account", (q) =>
-        q.eq("provider", provider).eq("providerAccountId", providerAccountId),
-      )
+      .withIndex("by_provider_account", (q) => q.eq("provider", provider).eq("providerAccountId", providerAccountId))
       .unique();
     if (!link) return null;
     const row = await userById(ctx, link.userId);

@@ -211,9 +211,9 @@ describe("billingStateFor", () => {
       store: {
         teams: {
           listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),
-          ownersForTeams: vi.fn().mockResolvedValue([
-            { teamId: "team_1", userId: "owner_1", email: "owner@acme.test" },
-          ]),
+          ownersForTeams: vi
+            .fn()
+            .mockResolvedValue([{ teamId: "team_1", userId: "owner_1", email: "owner@acme.test" }]),
         },
       },
     } as unknown as Deps;
@@ -238,9 +238,9 @@ describe("billingStateFor", () => {
       store: {
         teams: {
           listForUser: vi.fn().mockResolvedValue([{ id: "team_1", name: "Acme" }]),
-          ownersForTeams: vi.fn().mockResolvedValue([
-            { teamId: "team_1", userId: "owner_1", email: "owner@acme.test" },
-          ]),
+          ownersForTeams: vi
+            .fn()
+            .mockResolvedValue([{ teamId: "team_1", userId: "owner_1", email: "owner@acme.test" }]),
         },
       },
     } as unknown as Deps;
@@ -306,14 +306,13 @@ describe("teamsWithAccess & teamHasAccess", () => {
       { teamId: "t3", userId: "o3", email: "exempt@tellfix.io" },
       { teamId: "t3", userId: "o4", email: "co-owner@acme.test" },
     ]);
-    const subscriptionsForUsers = vi.fn().mockResolvedValue([
-      makeSubscription({ userId: "o1", status: "active" }),
-      makeSubscription({ userId: "o2", status: "on_hold" }),
-    ]);
-    const billing = makeBilling(
-      { subscriptionFor, subscriptionsForUsers },
-      { exemptEmails: ["exempt@tellfix.io"] },
-    );
+    const subscriptionsForUsers = vi
+      .fn()
+      .mockResolvedValue([
+        makeSubscription({ userId: "o1", status: "active" }),
+        makeSubscription({ userId: "o2", status: "on_hold" }),
+      ]);
+    const billing = makeBilling({ subscriptionFor, subscriptionsForUsers }, { exemptEmails: ["exempt@tellfix.io"] });
     const deps = {
       billing,
       store: { teams: { members, ownersForTeams } },

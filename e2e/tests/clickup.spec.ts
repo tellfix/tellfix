@@ -70,7 +70,11 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await grace.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "hooli" });
+    issueId = await sendReport(request, page, {
+      projectKey,
+      text: "Coupon code is ignored at checkout",
+      site: "hooli",
+    });
   });
 
   let taskUrl = "";
@@ -101,7 +105,9 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
 
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await grace.say("the report in Tellfix is resolved");
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved");
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
+      "Tellfix changed status from New to Resolved",
+    );
   });
 
   await test.step("reopening the report moves the task back", async () => {

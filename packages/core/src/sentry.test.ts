@@ -108,7 +108,11 @@ describe("sentryId and parseDsn", () => {
 describe("sendSentryFeedback", () => {
   const report = {
     text: "  The cart is empty  ",
-    metadata: { url: "https://app.example/cart", identity: { name: "Ana", email: "ana@x.co" }, sentry: { eventId: EVENT } },
+    metadata: {
+      url: "https://app.example/cart",
+      identity: { name: "Ana", email: "ana@x.co" },
+      sentry: { eventId: EVENT },
+    },
   };
 
   it("files the words beside the event", () => {

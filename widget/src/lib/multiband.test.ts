@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandLevels, bandsChanged, downsample, normalizeDb, peakLevel } from "./multiband.ts";
+import { bandLevels, bandsChanged, downsample, normalizeDb, peakLevel, sampleLevels } from "./multiband.ts";
 
 describe("normalizeDb", () => {
   it("reports silence at or below the floor", () => {
@@ -128,5 +128,26 @@ describe("downsample", () => {
 
   it("returns nothing for a non-positive bar count", () => {
     expect(downsample([0.5], 0)).toEqual([]);
+  });
+});
+
+describe("sampleLevels", () => {
+  it("is each bucket's peak against the loudest, lifted by a sqrt", () => {
+    const samples = Float32Array.from([0.1, -0.4, 0, 0.1, 0.025, -0.01, 0, 0]);
+    const levels = sampleLevels(samples, 4);
+    expect(levels).toHaveLength(4);
+    expect(levels[0]).toBeCloseTo(1);
+    expect(levels[1]).toBeCloseTo(0.5);
+    expect(levels[2]).toBeCloseTo(0.25);
+    expect(levels[3]).toBe(0);
+  });
+
+  it("leaves silence at zero and asks for no bars when given none", () => {
+    expect(sampleLevels(new Float32Array(8), 4)).toEqual([0, 0, 0, 0]);
+    // near silence, such as a mic muted throughout, stays near the floor
+    for (const level of sampleLevels(Float32Array.from([1e-4, 0, 1e-4, 0]), 2)) {
+      expect(level).toBeLessThan(0.1);
+    }
+    expect(sampleLevels(new Float32Array(8), 0)).toEqual([]);
   });
 });

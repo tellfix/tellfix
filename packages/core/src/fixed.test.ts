@@ -46,7 +46,10 @@ describe("fetchFixedReports", () => {
     rememberReport(KEY, "a");
     answer({ error: "nope" }, 404);
     expect(await fetchFixedReports("https://x/ingest", KEY)).toBeNull();
-    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Promise.reject(new TypeError("offline"))),
+    );
     expect(await fetchFixedReports("https://x/ingest", KEY)).toBeNull();
     expect(kept()).toEqual(["a"]);
   });

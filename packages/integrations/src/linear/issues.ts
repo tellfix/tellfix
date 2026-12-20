@@ -54,7 +54,11 @@ export function linearIssues(options: LinearIssuesOptions): Destination {
       try {
         token = await resolveToken(options.token);
       } catch (err) {
-        return { ok: false, ...(err instanceof LinearApiError && { status: err.status }), error: `token: ${errorMessage(err)}` };
+        return {
+          ok: false,
+          ...(err instanceof LinearApiError && { status: err.status }),
+          error: `token: ${errorMessage(err)}`,
+        };
       }
 
       let data;

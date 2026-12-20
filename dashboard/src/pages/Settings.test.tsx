@@ -2,9 +2,20 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Outlet, Route, Routes, useLocation, useNavigate, type NavigateFunction } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BackendModule, IntegrationConnection, IntegrationsState, Project, ProjectDestination } from "@tellfix/shared";
+import type {
+  BackendModule,
+  IntegrationConnection,
+  IntegrationsState,
+  Project,
+  ProjectDestination,
+} from "@tellfix/shared";
 
-import { destinationSummary, oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import {
+  DESTINATION_PROVIDERS,
+  destinationSummary,
+  oauthCallbackProvider,
+  withoutOauthParams,
+} from "../lib/destinations";
 import { api } from "../lib/api";
 import { EVERY_MODULE, ModulesContext } from "../lib/modules";
 import type { ProjectOutletContext } from "../lib/useProject";
@@ -157,14 +168,87 @@ function mountSettings({
 describe("destinationSummary and oauthCallbackProvider", () => {
   it("formats summaries for configured, paused, multi-webhook, and unconfigured providers without secrets", () => {
     const connections: IntegrationConnection[] = [
-      { id: "c-gh", provider: "github", externalId: "1", label: "acme", auth: "app", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
-      { id: "c-lin", provider: "linear", externalId: "2", label: "Acme Workspace", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
-      { id: "c-wh1", provider: "webhook", externalId: "3", label: "hooks.zapier.com", auth: "secret", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
-      { id: "c-wh2", provider: "webhook", externalId: "4", label: "api.acme.dev", auth: "secret", status: "active", createdAt: "2026-01-02T00:00:00.000Z" },
-      { id: "c-disc", provider: "discord", externalId: "5", label: "#triage-alerts", auth: "secret", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
-      { id: "c-jira", provider: "jira", externalId: "6", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
-      { id: "c-cu", provider: "clickup", externalId: "7", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
-      { id: "c-tr", provider: "trello", externalId: "8", label: "Acme", auth: "oauth", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      {
+        id: "c-gh",
+        provider: "github",
+        externalId: "1",
+        label: "acme",
+        auth: "app",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-lin",
+        provider: "linear",
+        externalId: "2",
+        label: "Acme Workspace",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-wh1",
+        provider: "webhook",
+        externalId: "3",
+        label: "hooks.zapier.com",
+        auth: "secret",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-wh2",
+        provider: "webhook",
+        externalId: "4",
+        label: "api.acme.dev",
+        auth: "secret",
+        status: "active",
+        createdAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        id: "c-disc",
+        provider: "discord",
+        externalId: "5",
+        label: "#triage-alerts",
+        auth: "secret",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-jira",
+        provider: "jira",
+        externalId: "6",
+        label: "Acme",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-cu",
+        provider: "clickup",
+        externalId: "7",
+        label: "Acme",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-tr",
+        provider: "trello",
+        externalId: "8",
+        label: "Acme",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "c-as",
+        provider: "asana",
+        externalId: "9",
+        label: "Acme",
+        auth: "oauth",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
     const destinations: ProjectDestination[] = [
       {
@@ -255,16 +339,248 @@ describe("destinationSummary and oauthCallbackProvider", () => {
         enabled: true,
         createdAt: "2026-01-01T00:00:00.000Z",
       },
+      {
+        id: "d9",
+        projectId: "p1",
+        connectionId: "c-as",
+        provider: "asana",
+        config: {
+          workspace: { id: "w1", name: "Acme" },
+          project: { id: "ap1", name: "Website" },
+          section: { id: "as1", name: "Triage" },
+        },
+        enabled: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d10",
+        projectId: "p1",
+        connectionId: "c-no",
+        provider: "notion",
+        config: {
+          workspace: { id: "nw1", name: "Acme HQ" },
+          dataSource: { id: "ds1", name: "Bugs" },
+          title: { id: "title", name: "Name", type: "title" },
+        },
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
+      {
+        id: "d11",
+        projectId: "p1",
+        connectionId: "c-mo",
+        provider: "monday",
+        config: {
+          account: { id: "a1", name: "Fabrikam", slug: "fabrikam" },
+          board: { id: "b1", name: "Website" },
+          group: { id: "g1", name: "Bugs" },
+        },
+        enabled: false,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
 
-    expect(destinationSummary("github", destinations, connections)).toEqual({ target: "acme/web-app", status: "Sending" });
+    expect(destinationSummary("github", destinations, connections)).toEqual({
+      target: "acme/web-app",
+      status: "Sending",
+    });
     expect(destinationSummary("jira", destinations, connections)).toEqual({ target: "Acme / WEB", status: "Sending" });
-    expect(destinationSummary("linear", destinations, connections)).toEqual({ target: "Acme Workspace / ENG", status: "Sending" });
-    expect(destinationSummary("clickup", destinations, connections)).toEqual({ target: "Product / Engineering / Bugs", status: "Sending" });
-    expect(destinationSummary("trello", destinations, connections)).toEqual({ target: "Product / Inbox", status: "Sending" });
-    expect(destinationSummary("discord", destinations, connections)).toEqual({ target: "#triage-alerts", status: "Paused" });
-    expect(destinationSummary("webhook", destinations, connections)).toEqual({ target: "2 endpoints", status: "Sending" });
-    expect(destinationSummary("shortcut", destinations, connections)).toEqual({ target: null, status: "Not configured" });
+    expect(destinationSummary("linear", destinations, connections)).toEqual({
+      target: "Acme Workspace / ENG",
+      status: "Sending",
+    });
+    expect(destinationSummary("clickup", destinations, connections)).toEqual({
+      target: "Product / Engineering / Bugs",
+      status: "Sending",
+    });
+    expect(destinationSummary("trello", destinations, connections)).toEqual({
+      target: "Product / Inbox",
+      status: "Sending",
+    });
+    expect(destinationSummary("asana", destinations, connections)).toEqual({
+      target: "Website / Triage",
+      status: "Paused",
+    });
+    expect(destinationSummary("notion", destinations, connections)).toEqual({
+      target: "Acme HQ / Bugs",
+      status: "Sending",
+    });
+    expect(destinationSummary("monday", destinations, connections)).toEqual({
+      target: "Website / Bugs",
+      status: "Paused",
+    });
+    expect(destinationSummary("discord", destinations, connections)).toEqual({
+      target: "#triage-alerts",
+      status: "Paused",
+    });
+    expect(destinationSummary("webhook", destinations, connections)).toEqual({
+      target: "2 endpoints",
+      status: "Sending",
+    });
+    expect(destinationSummary("shortcut", destinations, connections)).toEqual({
+      target: null,
+      status: "Not configured",
+    });
+  });
+
+  it("summarizes Zendesk and Intercom destinations, and reads their OAuth returns", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-zd",
+        provider: "zendesk",
+        externalId: "acme",
+        label: "acme.zendesk.com",
+        auth: "oauth",
+        status: "active",
+        createdAt: at,
+      },
+      {
+        id: "c-ic",
+        provider: "intercom",
+        externalId: "ws1",
+        label: "Acme",
+        auth: "oauth",
+        status: "active",
+        createdAt: at,
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dz",
+        projectId: "p1",
+        connectionId: "c-zd",
+        provider: "zendesk",
+        config: { subdomain: "acme", group: { id: "1", name: "Support" }, tags: [] },
+        enabled: true,
+        createdAt: at,
+      },
+      {
+        id: "di",
+        projectId: "p1",
+        connectionId: "c-ic",
+        provider: "intercom",
+        config: { workspace: { id: "ws1", name: "Acme" }, admin: { id: "991", name: "Grace" } },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("zendesk", destinations, connections)).toEqual({
+      target: "acme.zendesk.com / Support",
+      status: "Sending",
+    });
+    expect(destinationSummary("intercom", destinations, connections)).toEqual({ target: "Acme", status: "Paused" });
+    expect(oauthCallbackProvider(new URLSearchParams("zendesk=connected"))).toBe("zendesk");
+    expect(oauthCallbackProvider(new URLSearchParams("intercom=cancelled"))).toBe("intercom");
+  });
+
+  it("summarizes a Basecamp destination, and reads its OAuth return", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-bc",
+        provider: "basecamp",
+        externalId: "77",
+        label: "Grace Hopper",
+        auth: "oauth",
+        status: "active",
+        createdAt: at,
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "db",
+        projectId: "p1",
+        connectionId: "c-bc",
+        provider: "basecamp",
+        config: {
+          account: { id: "999", name: "Acme" },
+          project: { id: "20", name: "Website" },
+          todolist: { id: "30", name: "Bugs" },
+        },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("basecamp", destinations, connections)).toEqual({
+      target: "Website / Bugs",
+      status: "Paused",
+    });
+    expect(oauthCallbackProvider(new URLSearchParams("basecamp=no_account"))).toBe("basecamp");
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&basecamp=connected")).toString()).toBe(
+      "tab=destinations",
+    );
+  });
+
+  it("summarizes a Wrike destination, and reads its OAuth return", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-wr",
+        provider: "wrike",
+        externalId: "IEAAAFAB:KUAAAADA",
+        label: "Ada (Fabrikam)",
+        auth: "oauth",
+        status: "active",
+        createdAt: at,
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dw",
+        projectId: "p1",
+        connectionId: "c-wr",
+        provider: "wrike",
+        config: {
+          space: { id: "IEAAAFABI4SP0001", name: "Engineering" },
+          folder: { id: "IEAAAFABI4FB0001", name: "Web / Bugs" },
+        },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("wrike", destinations, connections)).toEqual({
+      target: "Engineering / Web / Bugs",
+      status: "Paused",
+    });
+    expect(oauthCallbackProvider(new URLSearchParams("wrike=cancelled"))).toBe("wrike");
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&wrike=connected")).toString()).toBe(
+      "tab=destinations",
+    );
+  });
+
+  it("summarizes a Teamwork destination, and reads its OAuth return", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      {
+        id: "c-tw",
+        provider: "teamwork",
+        externalId: "4242:77",
+        label: "Ada (Fabrikam)",
+        auth: "oauth",
+        status: "active",
+        createdAt: at,
+      },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "dt",
+        projectId: "p1",
+        connectionId: "c-tw",
+        provider: "teamwork",
+        config: { project: { id: "101", name: "Website" }, tasklist: { id: "201", name: "Bugs" } },
+        enabled: true,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("teamwork", destinations, connections)).toEqual({
+      target: "Website / Bugs",
+      status: "Sending",
+    });
+    expect(oauthCallbackProvider(new URLSearchParams("teamwork=cancelled"))).toBe("teamwork");
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&teamwork=connected")).toString()).toBe(
+      "tab=destinations",
+    );
   });
 
   it("detects OAuth callback providers from URL search params", () => {
@@ -275,6 +591,9 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("jira=connected"))).toBe("jira");
     expect(oauthCallbackProvider(new URLSearchParams("clickup=connected"))).toBe("clickup");
     expect(oauthCallbackProvider(new URLSearchParams("trello=connected"))).toBe("trello");
+    expect(oauthCallbackProvider(new URLSearchParams("asana=connected"))).toBe("asana");
+    expect(oauthCallbackProvider(new URLSearchParams("notion=connected"))).toBe("notion");
+    expect(oauthCallbackProvider(new URLSearchParams("monday=connected"))).toBe("monday");
     expect(oauthCallbackProvider(new URLSearchParams("tab=general"))).toBeNull();
     expect(withoutOauthParams(new URLSearchParams("tab=destinations&slack=denied&github=connected")).toString()).toBe(
       "tab=destinations",
@@ -373,7 +692,15 @@ describe("Settings page", () => {
 
   it("fetches destinations once and lets admins expand one provider at a time", async () => {
     const connections: IntegrationConnection[] = [
-      { id: "c-gh", provider: "github", externalId: "1", label: "acme", auth: "app", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      {
+        id: "c-gh",
+        provider: "github",
+        externalId: "1",
+        label: "acme",
+        auth: "app",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
     const destinations: ProjectDestination[] = [
       {
@@ -388,7 +715,9 @@ describe("Settings page", () => {
     ];
     const getIntegrations = vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
     const listDestinations = vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);
-    vi.spyOn(api, "listRepos").mockResolvedValue([{ owner: "acme", name: "web-app", fullName: "acme/web-app", private: false }]);
+    vi.spyOn(api, "listRepos").mockResolvedValue([
+      { owner: "acme", name: "web-app", fullName: "acme/web-app", private: false },
+    ]);
 
     const { host } = mountSettings({ initialEntry: "/projects/p1/settings?tab=destinations" });
     await flush();
@@ -400,7 +729,7 @@ describe("Settings page", () => {
 
     // Expand GitHub
     const configureButtons = [...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure");
-    expect(configureButtons.length).toBe(12);
+    expect(configureButtons.length).toBe(DESTINATION_PROVIDERS.length);
     await act(async () => {
       configureButtons[0]?.click();
     });
@@ -411,7 +740,9 @@ describe("Settings page", () => {
 
     // Expand Slack collapses GitHub so only one is expanded at a time
     const slackRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.includes("Slack"));
-    const slackConfigure = [...(slackRow?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.trim() === "Configure");
+    const slackConfigure = [...(slackRow?.querySelectorAll("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Configure",
+    );
     await act(async () => {
       slackConfigure?.click();
     });
@@ -473,7 +804,9 @@ describe("Settings page", () => {
     await click("Try again");
     await flush();
     expect(host.textContent).not.toContain("Network down");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(
+      DESTINATION_PROVIDERS.length,
+    );
 
     // Open Webhook, then Hide: the reload after it fails.
     const webhookRow = [...host.querySelectorAll("div.rounded-xl")].find((el) => el.textContent?.startsWith("Webhook"));
@@ -490,15 +823,33 @@ describe("Settings page", () => {
 
     expect(host.textContent).toContain("Reload failed");
     expect(host.querySelector('[role="alert"] button')?.textContent).toBe("Try again");
-    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(12);
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent?.trim() === "Configure")).toHaveLength(
+      DESTINATION_PROVIDERS.length,
+    );
   });
 
   it("renders read-only summaries on General, Destinations, and Tools for non-admin members without exposing secrets", async () => {
     const connections: IntegrationConnection[] = [
-      { id: "c-wh", provider: "webhook", externalId: "1", label: "hooks.zapier.com", auth: "secret", status: "active", createdAt: "2026-01-01T00:00:00.000Z" },
+      {
+        id: "c-wh",
+        provider: "webhook",
+        externalId: "1",
+        label: "hooks.zapier.com",
+        auth: "secret",
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
     const destinations: ProjectDestination[] = [
-      { id: "d-wh", projectId: "p1", connectionId: "c-wh", provider: "webhook", config: {}, enabled: true, createdAt: "2026-01-01T00:00:00.000Z" },
+      {
+        id: "d-wh",
+        projectId: "p1",
+        connectionId: "c-wh",
+        provider: "webhook",
+        config: {},
+        enabled: true,
+        createdAt: "2026-01-01T00:00:00.000Z",
+      },
     ];
     vi.spyOn(api, "getIntegrations").mockResolvedValue(makeIntegrationsState(connections));
     vi.spyOn(api, "listDestinations").mockResolvedValue(destinations);

@@ -115,7 +115,8 @@ type TurbopackRules = Record<string, unknown>;
 function ownRules(own: unknown): unknown[] {
   if (own === undefined) return [];
   if (!Array.isArray(own)) return [own];
-  const isLoader = (item: unknown) => typeof item === "string" || (typeof item === "object" && item !== null && "loader" in item);
+  const isLoader = (item: unknown) =>
+    typeof item === "string" || (typeof item === "object" && item !== null && "loader" in item);
   return own.length > 0 && own.every(isLoader) ? [{ loaders: own }] : own;
 }
 
@@ -144,7 +145,10 @@ export function withTellfixNames<T extends NextConfigLike>(
   };
   const rules: TurbopackRules = { ...config.turbopack?.rules };
   for (const glob of ["*.jsx", "*.tsx"]) rules[glob] = [...ownRules(rules[glob]), rule];
-  const userWebpack = config.webpack as ((config: WebpackConfig, context: WebpackContext) => WebpackConfig) | null | undefined;
+  const userWebpack = config.webpack as
+    | ((config: WebpackConfig, context: WebpackContext) => WebpackConfig)
+    | null
+    | undefined;
   return {
     ...config,
     turbopack: { ...config.turbopack, rules },
@@ -152,7 +156,12 @@ export function withTellfixNames<T extends NextConfigLike>(
       if (!context.dev && !context.isServer) {
         webpackConfig.module ??= {};
         webpackConfig.module.rules ??= [];
-        const added: WebpackRule = { test: COMPONENT_FILE, exclude: DEPENDENCY, enforce: "pre", use: [{ loader: NAMES_LOADER }] };
+        const added: WebpackRule = {
+          test: COMPONENT_FILE,
+          exclude: DEPENDENCY,
+          enforce: "pre",
+          use: [{ loader: NAMES_LOADER }],
+        };
         webpackConfig.module.rules.push(added);
       }
       return userWebpack ? userWebpack(webpackConfig, context) : webpackConfig;

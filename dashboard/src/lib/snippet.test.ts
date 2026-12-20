@@ -93,7 +93,9 @@ describe("installTabs", () => {
 
 describe("EARLY_TAG", () => {
   it("is one inline classic script, whose text is what the CSP hash allows", async () => {
-    const scripts = new DOMParser().parseFromString(`<head>${EARLY_TAG}</head>`, "text/html").querySelectorAll("script");
+    const scripts = new DOMParser()
+      .parseFromString(`<head>${EARLY_TAG}</head>`, "text/html")
+      .querySelectorAll("script");
     expect(scripts).toHaveLength(1);
     const script = scripts[0]!;
     expect(script.getAttributeNames()).toEqual([]);

@@ -41,11 +41,7 @@ type LoginAction =
   /** Back from Google into the page the browser kept, still mid-click. */
   | { type: "restored" };
 
-export function initialLogin(opts: {
-  retrying: boolean;
-  sentElsewhere: boolean;
-  error: boolean;
-}): LoginState {
+export function initialLogin(opts: { retrying: boolean; sentElsewhere: boolean; error: boolean }): LoginState {
   return {
     // a retry is a code step already; the options can only confirm it
     mode: opts.retrying ? "code" : null,

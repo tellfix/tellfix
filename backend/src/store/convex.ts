@@ -410,9 +410,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async listDeliveriesForIssues(issueIds) {
         if (issueIds.length === 0) return [];
-        return (
-          await convex.query(api.integrations.listDeliveriesForIssues, { issueIds: [...issueIds] })
-        ).map(toDelivery);
+        return (await convex.query(api.integrations.listDeliveriesForIssues, { issueIds: [...issueIds] })).map(
+          toDelivery,
+        );
       },
       async findSentDelivery(provider, externalUrl) {
         return maybe(await convex.query(api.integrations.findSentDelivery, { provider, externalUrl }), toDelivery);
@@ -438,7 +438,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
       },
       async finishDelivery({ id, attempts }, outcome) {
         const sent = outcome.ok ? outcome : { ...outcome, retryAt: millis(outcome.retryAt ?? null) };
-        return maybe(await convex.mutation(api.integrations.finishDelivery, { id, attempts, outcome: sent }), toDelivery);
+        return maybe(
+          await convex.mutation(api.integrations.finishDelivery, { id, attempts, outcome: sent }),
+          toDelivery,
+        );
       },
       async recordWebhookOutcome(destinationId, outcome, { pauseAfter, now }) {
         const row = await convex.mutation(api.integrations.recordWebhookOutcome, {
@@ -575,7 +578,10 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return maybe(row, toDeviceGrant);
       },
       async pollGrant(deviceCodeHash, now) {
-        return maybe(await convex.mutation(api.tokens.pollGrant, { deviceCodeHash, now: now.getTime() }), toDeviceGrant);
+        return maybe(
+          await convex.mutation(api.tokens.pollGrant, { deviceCodeHash, now: now.getTime() }),
+          toDeviceGrant,
+        );
       },
       async redeemGrant(deviceCodeHash, { expiresAt, ...token }) {
         const row = await convex.mutation(api.tokens.redeemGrant, {
@@ -592,7 +598,9 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
         return maybe(await convex.query(api.shopify.get, { shop }), toShopifyShop);
       },
       async install({ installedAt, ...input }) {
-        return toShopifyShop(await convex.mutation(api.shopify.install, { ...input, installedAt: installedAt.getTime() }));
+        return toShopifyShop(
+          await convex.mutation(api.shopify.install, { ...input, installedAt: installedAt.getTime() }),
+        );
       },
       async update(shop, { uninstalledAt, ...patch }) {
         const row = await convex.mutation(api.shopify.update, {
@@ -691,7 +699,17 @@ export function createConvexStore(convex: ConvexCaller): FullStore {
 
 /** The filter's own keys only: Convex rejects an argument it has no
  *  validator for, where the other stores ignore what they don't read. */
-function issueFilterArgs({ status, kind, forAgent, q, duplicateOf, featureId, assigneeId, tagId, unresolved }: IssueFilter = {}) {
+function issueFilterArgs({
+  status,
+  kind,
+  forAgent,
+  q,
+  duplicateOf,
+  featureId,
+  assigneeId,
+  tagId,
+  unresolved,
+}: IssueFilter = {}) {
   return {
     ...(status && { status: [...status] }),
     ...(kind && { kind }),
@@ -710,7 +728,9 @@ function maybe<T, R>(row: T | null, convert: (row: T) => R): R | null {
 }
 
 function toShopifyShop(
-  row: Omit<Stamped<ShopifyShopRecord, "installedAt" | "uninstalledAt">, "credentials"> & { credentials: string | null },
+  row: Omit<Stamped<ShopifyShopRecord, "installedAt" | "uninstalledAt">, "credentials"> & {
+    credentials: string | null;
+  },
 ): ShopifyShopRecord {
   return {
     ...row,
@@ -829,7 +849,9 @@ type IssueDoc = Omit<
   | "receiptEmailSentAt"
   | "resolutionEmailSentAt"
 > &
-  Partial<Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">> & {
+  Partial<
+    Pick<IssueRecord, "kind" | "importance" | "featureId" | "status" | "priority" | "importSource" | "importId">
+  > & {
     duplicateOf?: string | null;
     assigneeId?: string | null;
     embedding?: number[] | null;
@@ -1020,9 +1042,7 @@ function toApiToken(row: Stamped<ApiTokenRecord, "createdAt" | "lastUsedAt" | "e
   };
 }
 
-function toDeviceGrant(
-  row: Stamped<DeviceGrantRecord, "createdAt" | "expiresAt" | "lastPolledAt">,
-): DeviceGrantRecord {
+function toDeviceGrant(row: Stamped<DeviceGrantRecord, "createdAt" | "expiresAt" | "lastPolledAt">): DeviceGrantRecord {
   return {
     ...row,
     createdAt: new Date(row.createdAt),

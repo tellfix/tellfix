@@ -144,9 +144,7 @@ export function readSentry(source: SentrySource): SentryContext | undefined {
   } else {
     return undefined;
   }
-  const out = Object.fromEntries(
-    Object.entries(found).filter(([, v]) => v !== undefined),
-  ) as SentryContext;
+  const out = Object.fromEntries(Object.entries(found).filter(([, v]) => v !== undefined)) as SentryContext;
   // Where the ids would point, with no id, says nothing about this report.
   return out.eventId || out.replayId || out.traceId ? out : undefined;
 }

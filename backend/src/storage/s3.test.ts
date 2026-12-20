@@ -34,7 +34,7 @@ describe("S3Storage", () => {
     expect(url.pathname).toBe("/feedback/p/i/audio.webm");
   });
 
-  it("signs for the region it is given, such as R2's \"auto\"", async () => {
+  it('signs for the region it is given, such as R2\'s "auto"', async () => {
     const storage = new S3Storage({
       bucket: "feedback",
       region: "auto",
@@ -97,11 +97,7 @@ describe("S3Storage", () => {
       await storage.put("p/i/screenshot.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47]), "image/png");
       await storage.put("p/i/bad.svg", new Uint8Array([60, 115, 118, 103]), "image/svg+xml");
       await storage.put("p/i/bad.html", new Uint8Array([60, 104, 116, 109]), "text/html; charset=utf-8");
-      expect(contentTypes).toEqual([
-        "image/png",
-        "application/octet-stream",
-        "application/octet-stream",
-      ]);
+      expect(contentTypes).toEqual(["image/png", "application/octet-stream", "application/octet-stream"]);
     } finally {
       server.close();
     }

@@ -16,9 +16,7 @@ export function EmptyState({
 }) {
   return (
     <div className={cn("flex flex-col items-center text-center", className)}>
-      <div className="grid h-12 w-12 place-items-center rounded-xl bg-elevated text-muted [&_svg]:size-5">
-        {icon}
-      </div>
+      <div className="grid h-12 w-12 place-items-center rounded-xl bg-elevated text-muted [&_svg]:size-5">{icon}</div>
       <p className="mt-5 text-sm text-emphasis">{title}</p>
       {children}
     </div>

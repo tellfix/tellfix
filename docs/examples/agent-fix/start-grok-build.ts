@@ -35,7 +35,8 @@ interface Report {
   projectId: string;
 }
 
-const promptFor = (report: Report) => PROMPT.replace(/\{(id|projectId)\}/g, (_, key: "id" | "projectId") => report[key]);
+const promptFor = (report: Report) =>
+  PROMPT.replace(/\{(id|projectId)\}/g, (_, key: "id" | "projectId") => report[key]);
 
 /** Starts your agent on one report: one cloud agent, on the repository's
  *  default branch. Only the prompt goes on, with the report's two ids in it. */

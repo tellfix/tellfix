@@ -60,7 +60,12 @@ async function buildScript(entry: string, name: string, dir: string, browser: Br
       emptyOutDir: false,
       // Readable as shipped: the stores' reviewers read these files.
       minify: false,
-      lib: { entry: join(ROOT, "src", entry), name: `tellfix_${name}`, formats: ["iife"], fileName: () => `${name}.js` },
+      lib: {
+        entry: join(ROOT, "src", entry),
+        name: `tellfix_${name}`,
+        formats: ["iife"],
+        fileName: () => `${name}.js`,
+      },
     },
   });
 }
@@ -83,12 +88,16 @@ for (const browser of ["chrome", "firefox"] as const) {
   await buildScript("content.ts", "content", dir, browser);
   await buildScript("popup.ts", "popup", dir, browser);
   for (const file of ["popup.html", "popup.css"]) copyFileSync(join(ROOT, "src", file), join(dir, file));
-  for (const icon of readdirSync(join(ROOT, "icons"))) copyFileSync(join(ROOT, "icons", icon), join(dir, "icons", icon));
+  for (const icon of readdirSync(join(ROOT, "icons")))
+    copyFileSync(join(ROOT, "icons", icon), join(dir, "icons", icon));
   for (const script of ["background.js", "content.js", "popup.js"]) {
     writeFileSync(join(dir, script), asciiOnly(readFileSync(join(dir, script), "utf8")));
   }
   writeFileSync(join(dir, "widget-ext.js"), asciiOnly(readFileSync(widget, "utf8")));
-  writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(manifest({ browser, version, apiUrl, extraHosts }), null, 2)}\n`);
+  writeFileSync(
+    join(dir, "manifest.json"),
+    `${JSON.stringify(manifest({ browser, version, apiUrl, extraHosts }), null, 2)}\n`,
+  );
 
   writeFileSync(join(out, `${browser}.zip`), zip(filesOf(dir)));
   console.log(`built ${join(out, browser)} and ${browser}.zip, for ${apiUrl}`);

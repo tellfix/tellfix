@@ -1,12 +1,15 @@
 import {
   captureErrors,
+  captureShortcut,
   captureTrail,
   optInChoice,
+  shortcutModePreference,
   takeOptInLink,
   tellfixTransport,
   type ErrorLog,
   type FixedReports,
   type OptInChoice,
+  type ShortcutModePreference,
   type Identity,
   type ProjectKey,
   type ReportField,
@@ -18,12 +21,7 @@ import { readConfig, SCRIPT_SELECTOR, triggerAction, type WidgetConfig } from ".
 import { keepOnPage } from "./lib/keep-on-page.ts";
 import { loadApp } from "./lib/load-app.ts";
 import { siblingScriptLoader } from "./lib/load-capture.ts";
-import {
-  createShadowHost,
-  isTellfixEvent,
-  TELLFIX_HOST_ID,
-  type ShadowHost,
-} from "./lib/shadow-host.ts";
+import { createShadowHost, isTellfixEvent, TELLFIX_HOST_ID, type ShadowHost } from "./lib/shadow-host.ts";
 import { applyTheme } from "./lib/theme.ts";
 import { createVanillaLauncher, type VanillaLauncherHandle } from "./lib/vanilla-launcher.ts";
 import type { StartMode } from "./lib/widget-store.ts";
@@ -53,6 +51,9 @@ interface BootState {
   transport: Transport;
   host: ShadowHost;
   optIn: OptInChoice;
+  /** The user's keyboard shortcut mode for the project, read before the UI
+   *  loads and handed to it. */
+  shortcuts: ShortcutModePreference;
   launcher: VanillaLauncherHandle | null;
   /** Whether this page view gets the widget, as the access check says. */
   shown: boolean;
@@ -62,6 +63,7 @@ interface BootState {
   releaseHost: () => void;
   stopTheme: () => void;
   stopOptIn: () => void;
+  stopShortcuts: () => void;
 }
 let booted: BootState | null = null;
 
@@ -86,7 +88,7 @@ function ensureApp(): void {
   appLoading = loadApp()
     .then(({ mount }) => {
       if (widget) return;
-      const { config, transport, host, optIn, launcher } = state;
+      const { config, transport, host, optIn, shortcuts, launcher } = state;
       // Mounted first and only then is our own launcher taken down, so a
       // mount that throws leaves the page as it was, launcher and all, for
       // the next click to try again.
@@ -102,6 +104,7 @@ function ensureApp(): void {
           optInLink: config.optInLink,
           optInScope: config.projectKey,
           draggable: config.draggable,
+          shortcuts: config.shortcuts,
           emailCapture: config.emailCapture,
           consoleErrors: listening?.errors ?? true,
           trail: listening?.trail ?? { network: config.network, console: config.console },
@@ -113,17 +116,18 @@ function ensureApp(): void {
           fields: earlyFields,
           // A call to setSentry() before the widget mounted wins over the tag.
           sentry: earlySentry ?? config.sentry,
-          onSubmitted: ({ id }) =>
-            window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
+          onSubmitted: ({ id }) => window.dispatchEvent(new CustomEvent("tellfix:submitted", { detail: { id } })),
         },
         // widget-app.js has its own copy of core and of our modules: the
-        // host, the opt-in choice (held in memory where storage is blocked)
-        // and a dragged launcher's corner are handed over, not looked up again.
-        { host, optIn, corner: launcher?.corner() ?? null, fixed: state.fixed },
+        // host, the opt-in choice and shortcut mode (held in memory where
+        // storage is blocked) and a dragged launcher's corner are handed
+        // over, not looked up again.
+        { host, optIn, shortcuts, corner: launcher?.corner() ?? null, fixed: state.fixed },
       );
 
       // The UI owns the host from here.
       launcher?.destroy();
+      state.stopShortcuts();
       state.stopOptIn();
       state.stopTheme();
       state.releaseHost();
@@ -277,6 +281,7 @@ function boot() {
 
   const optIn = optInChoice(config.projectKey);
   if (config.optIn && config.optInLink) takeOptInLink(optIn);
+  const shortcuts = shortcutModePreference(config.projectKey);
 
   const launcher =
     config.trigger === "floating"
@@ -305,11 +310,29 @@ function boot() {
     syncLauncher();
   });
 
+  // Alt+Shift+F, S and R before the UI has loaded (it listens itself once
+  // it has), as long as the user can see the widget at all and hasn't turned
+  // shortcuts off: off from the tag or from the user is off.
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (widget || !booted?.shown || (config.optIn && !optIn.isEnabled())) return;
+    const action = captureShortcut(e, shortcuts.get());
+    if (!action || (action === "record" && typeof MutationObserver === "undefined")) return;
+    e.preventDefault();
+    if (action === "open") api.open();
+    else api.start(action);
+  };
+  let stopShortcuts = () => {};
+  if (config.shortcuts) {
+    window.addEventListener("keydown", onKeyDown);
+    stopShortcuts = () => window.removeEventListener("keydown", onKeyDown);
+  }
+
   const state: BootState = {
     config,
     transport,
     host,
     optIn,
+    shortcuts,
     launcher,
     // Until the access check answers, shown unless the transport says to hold
     // it back (a project that hid it last time), as TellfixWidget does.
@@ -317,6 +340,7 @@ function boot() {
     releaseHost,
     stopTheme,
     stopOptIn,
+    stopShortcuts,
   };
   booted = state;
   syncLauncher();

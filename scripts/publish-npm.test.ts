@@ -102,7 +102,11 @@ describe("what a packed package may hold", () => {
 
   it("refuses the workspace's ./src exports, source files, missing builds and workspace: versions", () => {
     const problems = packProblems(
-      { ...web, exports: { ".": { types: "./src/index.ts", default: "./dist/index.js" } }, dependencies: { "@tellfix/shared": "workspace:*" } },
+      {
+        ...web,
+        exports: { ".": { types: "./src/index.ts", default: "./dist/index.js" } },
+        dependencies: { "@tellfix/shared": "workspace:*" },
+      },
       ["package.json", "dist/index.js", "src/index.ts"],
     );
     expect(problems).toEqual([

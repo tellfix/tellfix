@@ -19,11 +19,12 @@ function stubLocation(pathname: string): { href: string; pathname: string } {
 }
 
 function respondWith(status: number) {
-  return vi.fn(async () =>
-    new Response(JSON.stringify({ error: "nope" }), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    }),
+  return vi.fn(
+    async () =>
+      new Response(JSON.stringify({ error: "nope" }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
   );
 }
 
@@ -145,11 +146,12 @@ describe("ordinary failures", () => {
     stubLocation("/projects/all");
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        new Response(JSON.stringify({ error: "Project not found" }), {
-          status: 404,
-          headers: { "Content-Type": "application/json" },
-        }),
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ error: "Project not found" }), {
+            status: 404,
+            headers: { "Content-Type": "application/json" },
+          }),
       ),
     );
     const { api, isAuthRedirect } = await freshApi();
@@ -163,8 +165,8 @@ describe("ordinary failures", () => {
 
 describe("integration requests", () => {
   function recordingFetch(body: unknown) {
-    return vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () =>
-      new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }),
+    return vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }),
     );
   }
 
@@ -232,7 +234,11 @@ describe("listIssues", () => {
   }
 
   it("reads every page, a page at a time, showing each but the last as it arrives", async () => {
-    const fetch = pagedFetch({ "": { ids: ["a", "b"], next: "c1" }, c1: { ids: ["c", "d"], next: "c2" }, c2: { ids: ["e"] } });
+    const fetch = pagedFetch({
+      "": { ids: ["a", "b"], next: "c1" },
+      c1: { ids: ["c", "d"], next: "c2" },
+      c2: { ids: ["e"] },
+    });
     vi.stubGlobal("fetch", fetch);
     const { api, ISSUE_PAGE_SIZE } = await freshApi();
     const shown: string[][] = [];
@@ -240,7 +246,10 @@ describe("listIssues", () => {
     const issues = await api.listIssues("p1", { kind: "bug", onPage: (sofar) => shown.push(sofar.map((i) => i.id)) });
 
     expect(issues.map((i) => i.id)).toEqual(["a", "b", "c", "d", "e"]);
-    expect(shown).toEqual([["a", "b"], ["a", "b", "c", "d"]]);
+    expect(shown).toEqual([
+      ["a", "b"],
+      ["a", "b", "c", "d"],
+    ]);
     const urls = fetch.mock.calls.map(([url]) => new URL(url));
     expect(urls.map((u) => u.pathname)).toEqual(Array.from({ length: 3 }, () => "/api/projects/p1/issues"));
     expect(urls.map((u) => u.searchParams.get("cursor"))).toEqual([null, "c1", "c2"]);
@@ -265,15 +274,16 @@ describe("listIssues", () => {
 
 describe("listIssuesPage", () => {
   it("sends kind, status, q, cursor, limit, and signal and returns issues, next cursor, and total count", async () => {
-    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () =>
-      new Response(JSON.stringify([{ id: "i1" }, { id: "i2" }]), {
-        status: 200,
-        headers: {
-          "Content-Type": "application/json",
-          "X-Next-Cursor": "cur_2",
-          "X-Total-Count": "250",
-        },
-      }),
+    const fetch = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify([{ id: "i1" }, { id: "i2" }]), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "X-Next-Cursor": "cur_2",
+            "X-Total-Count": "250",
+          },
+        }),
     );
     vi.stubGlobal("fetch", fetch);
     const { api } = await freshApi();
@@ -304,11 +314,12 @@ describe("listIssuesPage", () => {
   });
 
   it("returns null total and next on cursor pages when headers are omitted", async () => {
-    const fetch = vi.fn<(url: string) => Promise<Response>>(async () =>
-      new Response(JSON.stringify([{ id: "i3" }]), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
+    const fetch = vi.fn<(url: string) => Promise<Response>>(
+      async () =>
+        new Response(JSON.stringify([{ id: "i3" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
     );
     vi.stubGlobal("fetch", fetch);
     const { api, ISSUE_PAGE_SIZE } = await freshApi();
