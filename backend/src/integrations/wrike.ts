@@ -135,7 +135,7 @@ export async function wrikeGrant(
   store: CredentialStore,
   publicUrl: string,
   conn: ConnectionRecord,
-): Promise<WrikeGrant> {
+): Promise<Required<WrikeGrant>> {
   const app = wrikeAppFor(settings, publicUrl);
   const access = await freshAccess<StoredWrikeTokens>({
     key: settings.encryptionKey,

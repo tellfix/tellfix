@@ -105,6 +105,23 @@ describe("freshAccess", () => {
     ]);
   });
 
+  it("pairs an unsaved access token with its own credentials when a reconnect wins the swap", async () => {
+    const m = await memory({ accessToken: "a1", refreshToken: "r1", expiresAt: 0 });
+    const conn = m.conn();
+    const refresh = async () => {
+      const reconnected = await sealStoredTokens(KEY, conn, { accessToken: "reconnected" });
+      await m.store.replaceCredentials(conn.id, conn.credentials, reconnected);
+      return { accessToken: "a2" };
+    };
+
+    const access = await freshAccess({ key: KEY, store: m.store, conn, refresh });
+    expect(access.token).toBe("a2");
+    expect(await openStoredTokens(KEY, { ...conn, credentials: access.credentials })).toMatchObject({
+      accessToken: "a2",
+    });
+    expect(await m.stored()).toMatchObject({ accessToken: "reconnected" });
+  });
+
   it("takes the pair another process saved when its own refresh is refused for the used token", async () => {
     const m = await memory({ accessToken: "a1", refreshToken: "r1", expiresAt: 0 });
     const stale = m.conn();
