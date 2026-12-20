@@ -8,5 +8,5 @@ export default defineConfig({
   clean: true,
   // The workspace packages resolve to TS source inside the monorepo, so they
   // must be bundled in rather than left as external imports.
-  noExternal: ["@tellfix/shared", "@tellfix/server", "@tellfix/integrations", "@tellfix/cli"],
+  noExternal: ["@tellfix/shared", "@tellfix/pricing", "@tellfix/server", "@tellfix/integrations", "@tellfix/cli"],
 });
