@@ -55,6 +55,10 @@ export function toIssueComment(row: IssueCommentRecord, users: ReadonlyMap<strin
     ...(row.resolvedAt && { resolvedAt: row.resolvedAt.toISOString() }),
     ...(row.resolvedBy && { resolvedBy: row.resolvedBy }),
     ...(resolvedByUser && { resolvedByUser }),
+    ...(row.externalProvider && { externalProvider: row.externalProvider }),
+    ...(row.externalDestinationId && { externalDestinationId: row.externalDestinationId }),
+    ...(row.externalCommentId && { externalCommentId: row.externalCommentId }),
+    ...(row.externalAuthorName && { externalAuthorName: row.externalAuthorName }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

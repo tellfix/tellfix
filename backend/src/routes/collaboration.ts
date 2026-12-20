@@ -2,6 +2,7 @@ import type { CommentUser } from "@tellfix/shared";
 import { Hono } from "hono";
 import { z } from "zod";
 
+import { pushCommentEverywhere } from "../integrations/comment-sync.ts";
 import { issueAccess, projectAccess } from "../lib/access.ts";
 import {
   resolveMentionedUserIds,
@@ -215,6 +216,7 @@ export const issueCommentsRoute = new Hono<AppEnv>()
         }),
       );
     }
+    runInBackground(c, pushCommentEverywhere(deps, access.issue, created, authorName));
 
     return c.json(toIssueComment(created, users), 201);
   })

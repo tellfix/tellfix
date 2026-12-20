@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, RotateCw } from "lucide-react";
+import { ExternalLink, MessageSquare, RotateCw } from "lucide-react";
 import type { Delivery, IntegrationProvider, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
 
-import { deliveryLabel, isDeliveryInFlight, PROVIDER_NAME, unsentDestinations } from "../lib/integrations";
+import {
+  deliveryLabel,
+  isDeliveryInFlight,
+  PROVIDER_NAME,
+  syncsComments,
+  unsentDestinations,
+} from "../lib/integrations";
 import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 
@@ -86,6 +92,9 @@ export function IssueDeliveries({
     <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
       {deliveries.map((d) => {
         const label = deliveryLabel(d, endpointOf(d));
+        const dest = d.destinationId ? destinations.find((x) => x.id === d.destinationId) : undefined;
+        const commentsSynced =
+          d.status === "sent" && dest !== undefined && "syncComments" in dest.config && syncsComments(dest.config);
         return (
           <span key={d.id} className={`flex min-w-0 items-center gap-1.5 ${TONE[label.tone]}`}>
             <ProviderMark provider={d.provider} className="size-3.5 shrink-0" />
@@ -100,6 +109,15 @@ export function IssueDeliveries({
               </a>
             ) : (
               <span className="truncate">{label.text}</span>
+            )}
+            {commentsSynced && (
+              <span
+                className="inline-flex items-center gap-1 text-muted"
+                title={`Comments synced with ${PROVIDER_NAME[d.provider]}`}
+              >
+                <MessageSquare className="size-3 shrink-0" aria-hidden />
+                <span>Comments synced</span>
+              </span>
             )}
             {/* One whose destination was removed has nowhere to go again. */}
             {d.status === "failed" && d.destinationId && (

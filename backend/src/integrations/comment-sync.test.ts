@@ -1,0 +1,692 @@
+import { createHmac } from "node:crypto";
+import { readdirSync } from "node:fs";
+import { join, relative } from "node:path";
+import { convexTest } from "convex-test";
+import { Hono } from "hono";
+import { signJiraWebhookJwt } from "@tellfix/integrations";
+import type { CommentSyncProvider, JiraDestinationConfig, LinearDestinationConfig } from "@tellfix/shared";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import schema from "../../convex/schema.ts";
+import type { ConvexCaller } from "../convex-caller.ts";
+import { resolveDeps, type Deps } from "../deps.ts";
+import { githubWebhook, jiraWebhook, linearWebhook } from "../routes/webhooks.ts";
+import { createConvexStore } from "../store/convex.ts";
+import { connectionContext, sealCredentials } from "../store/credentials.ts";
+import type { IntegrationStore, Store } from "../store/types.ts";
+import type { AppEnv } from "../types.ts";
+import { pushCommentEverywhere } from "./comment-sync.ts";
+
+const ENC_KEY = Buffer.alloc(32, 7).toString("base64");
+const GH_SECRET = "gh-webhook-secret";
+const LINEAR_SECRET = "linear-webhook-secret";
+const JIRA_CLIENT_ID = "jira-client-id";
+const JIRA_CLIENT_SECRET = "jira-client-secret";
+const CONVEX_SECRET = "convex-test-server-secret";
+
+const convexDir = join(import.meta.dirname, "../../convex");
+const convexModules: Record<string, () => Promise<unknown>> = Object.fromEntries(
+  readdirSync(convexDir, { recursive: true, encoding: "utf8" })
+    .filter((file) => /\.(ts|js)$/.test(file) && !file.endsWith(".d.ts"))
+    .map((file) => [`./${relative(import.meta.dirname, join(convexDir, file))}`, () => import(join(convexDir, file))]),
+);
+
+function convexCaller(): ConvexCaller {
+  const t = convexTest(schema, convexModules) as unknown as {
+    query(fn: unknown, args: object): Promise<never>;
+    mutation(fn: unknown, args: object): Promise<never>;
+  };
+  return {
+    query: (fn, args) => t.query(fn, { ...args, secret: CONVEX_SECRET }),
+    mutation: (fn, args) => t.mutation(fn, { ...args, secret: CONVEX_SECRET }),
+  };
+}
+
+beforeAll(() => {
+  vi.stubEnv("TELLFIX_SERVER_SECRET", CONVEX_SECRET);
+});
+
+function hmacHex(secret: string, body: string): string {
+  return createHmac("sha256", secret).update(body).digest("hex");
+}
+
+function makeLinearConfig(syncComments?: boolean): LinearDestinationConfig {
+  return {
+    team: { id: "team-1", name: "Eng", key: "ENG" },
+    bug: { labels: [] },
+    feature: { labels: [] },
+    ...(syncComments !== undefined && { syncComments }),
+  };
+}
+
+function makeJiraConfig(syncComments?: boolean): JiraDestinationConfig {
+  return {
+    siteUrl: "https://acme.atlassian.net",
+    project: { id: "10001", key: "WEB", name: "Web" },
+    bug: { issueType: { id: "10004", name: "Bug" }, labels: [], fields: [], environment: false },
+    feature: { issueType: { id: "10006", name: "Story" }, labels: [], fields: [], environment: false },
+    ...(syncComments !== undefined && { syncComments }),
+  };
+}
+
+function makeTestEnv() {
+  const store = createConvexStore(convexCaller());
+  const deps: Deps = resolveDeps({
+    store,
+    storage: {
+      put: async () => {},
+      presignGet: async () => "",
+    },
+    options: {
+      secret: "test-secret-test-secret-test-secret-test-secret",
+      publicUrl: "https://api.tellfix.test",
+      dashboardOrigin: "https://app.tellfix.test",
+    },
+    integrations: {
+      github: {
+        appId: "12345",
+        privateKey: "unused-in-mock",
+        slug: "tellfix-test",
+        clientId: "gh-client",
+        clientSecret: "gh-secret",
+        webhookSecret: GH_SECRET,
+      },
+      linear: {
+        clientId: "lin-client",
+        clientSecret: "lin-secret",
+        webhookSecret: LINEAR_SECRET,
+        encryptionKey: ENC_KEY,
+        apiUrl: "https://linear.test",
+      },
+      jira: {
+        clientId: JIRA_CLIENT_ID,
+        clientSecret: JIRA_CLIENT_SECRET,
+        encryptionKey: ENC_KEY,
+        apiUrl: "https://jira.test",
+      },
+    },
+  });
+
+  // Override githubApp() to avoid RSA key signing in unit tests.
+  const ghAppMock = {
+    installationToken: vi.fn(async () => "gh-inst-token"),
+  };
+  deps.integrations.githubApp = () => ghAppMock as unknown as ReturnType<Deps["integrations"]["githubApp"]>;
+
+  const webhookApp = new Hono<AppEnv>();
+  webhookApp.use("*", async (c, next) => {
+    c.set("deps", deps);
+    c.set("store", store);
+    await next();
+  });
+  webhookApp.route("/webhooks", githubWebhook);
+  webhookApp.route("/webhooks", linearWebhook);
+  webhookApp.route("/webhooks", jiraWebhook);
+
+  return { store, deps, webhookApp, ghAppMock };
+}
+
+async function seedProjectAndIssue(store: Store) {
+  const user = await store.auth!.adapter().createUser!({
+    id: crypto.randomUUID(),
+    email: "owner@tellfix.test",
+    emailVerified: null,
+    name: "Owner",
+  });
+  const team = await store.teams!.create({ name: "Acme", ownerId: user.id });
+  const project = await store.projects.create({
+    name: "App",
+    key: `pk_${crypto.randomUUID().slice(0, 12)}`,
+    allowedOrigins: [],
+    teamId: team.id,
+  });
+  const issueId = await store.issues.create({
+    id: crypto.randomUUID(),
+    projectId: project.id,
+    kind: "bug",
+    importance: null,
+    text: "Button broken",
+    screenshotKey: null,
+    cropKey: null,
+    videoKey: null,
+    videoMime: null,
+    videoTranscriptStatus: null,
+    sessionKey: null,
+    eventsKey: null,
+    crashKey: null,
+    crash: null,
+    audioKey: null,
+    audioMime: null,
+    audioTranscriptStatus: null,
+    region: null,
+    metadata: {
+      url: "https://app.example.com",
+      title: "App",
+      viewport: { width: 1280, height: 800 },
+      devicePixelRatio: 1,
+      userAgent: "UA",
+      language: "en",
+      timezone: "UTC",
+      consoleErrors: [],
+    },
+  });
+  const issue = await store.issues.get(issueId);
+  if (!issue) throw new Error("seeded issue missing");
+  return { team, project, issue };
+}
+
+async function markSent(
+  integrations: IntegrationStore,
+  input: {
+    issueId: string;
+    destinationId: string;
+    provider: CommentSyncProvider;
+    externalId: string;
+    externalUrl: string;
+  },
+) {
+  const now = new Date();
+  const claim = await integrations.claimDelivery({
+    issueId: input.issueId,
+    destinationId: input.destinationId,
+    provider: input.provider,
+    retry: false,
+    now,
+  });
+  if (!claim) throw new Error("could not claim delivery");
+  await integrations.finishDelivery(claim, { ok: true, externalId: input.externalId, url: input.externalUrl });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("bidirectional comment sync", () => {
+  it("dispatches outbound comments to opt-in GitHub, Linear, and Jira destinations and records external comment IDs", async () => {
+    const { store, deps } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const ghConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "github",
+      auth: "app",
+      externalId: "inst-1",
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+    });
+
+    const linCreds = await sealCredentials(
+      JSON.stringify({ accessToken: "lin-access", refreshToken: "lin-refresh", expiresAt: Date.now() + 3_600_000 }),
+      { key: ENC_KEY, context: connectionContext({ teamId: team.id, provider: "linear", externalId: "org-lin-1" }) },
+    );
+    const linConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "linear",
+      auth: "oauth",
+      externalId: "org-lin-1",
+      label: "Acme",
+      credentials: linCreds,
+    });
+    const linDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: linConn.id,
+      provider: "linear",
+      enabled: true,
+      config: makeLinearConfig(true),
+    });
+
+    const jiraCreds = await sealCredentials(
+      JSON.stringify({
+        accessToken: "jira-access",
+        refreshToken: "jira-refresh",
+        expiresAt: Date.now() + 3_600_000,
+        siteUrl: "https://acme.atlassian.net",
+      }),
+      { key: ENC_KEY, context: connectionContext({ teamId: team.id, provider: "jira", externalId: "cloud-1" }) },
+    );
+    const jiraConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "jira",
+      auth: "oauth",
+      externalId: "cloud-1",
+      label: "acme.atlassian.net",
+      credentials: jiraCreds,
+    });
+    // Jira destination with syncComments omitted -> defaults to false, should NOT receive outbound comments
+    const jiraDestOff = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: jiraConn.id,
+      provider: "jira",
+      enabled: true,
+      config: makeJiraConfig(),
+    });
+
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      externalId: "42",
+      externalUrl: "https://github.com/acme/web/issues/42",
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      externalId: "lin-issue-1",
+      externalUrl: "https://linear.app/acme/issue/ENG-1",
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: jiraDestOff.id,
+      provider: "jira",
+      externalId: "WEB-7",
+      externalUrl: "https://acme.atlassian.net/browse/WEB-7",
+    });
+
+    const calls: { url: string; method: string; body: unknown }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : init?.body;
+      calls.push({ url, method: init?.method ?? "GET", body });
+      if (url.includes("api.github.com")) {
+        return new Response(JSON.stringify({ id: 5001 }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("linear.test")) {
+        return new Response(
+          JSON.stringify({ data: { commentCreate: { success: true, comment: { id: "lin-cmt-1" } } } }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.includes("jira.test")) {
+        return new Response(JSON.stringify({ id: "jira-cmt-1" }), {
+          status: 201,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const comment = await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Investigating now",
+      mentionedUserIds: [],
+    });
+
+    await pushCommentEverywhere(deps, issue, comment, "Jane");
+
+    // 2 outbound requests: ghDest and linDest (jiraDestOff skipped because syncComments is absent)
+    expect(calls).toHaveLength(2);
+    expect(calls.map((c) => c.url)).toEqual([
+      "https://api.github.com/repos/acme/web/issues/42/comments",
+      "https://linear.test/graphql",
+    ]);
+    expect(await collab.hasExternalComment("github", "5001")).toBe(true);
+    expect(await collab.hasExternalComment("linear", "lin-cmt-1")).toBe(true);
+
+    // Enable syncComments on Jira and push another comment -> now all 3 trackers receive it
+    await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: jiraConn.id,
+      provider: "jira",
+      enabled: true,
+      config: makeJiraConfig(true),
+    });
+    calls.length = 0;
+    const comment2 = await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Fix ready",
+      mentionedUserIds: [],
+    });
+    await pushCommentEverywhere(deps, issue, comment2, "Jane");
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.url).toBe("https://jira.test/ex/jira/cloud-1/rest/api/3/issue/WEB-7/comment");
+    expect(await collab.hasExternalComment("jira", "jira-cmt-1")).toBe(true);
+  });
+
+  it("ingests inbound GitHub issue_comment webhooks, filters bots, and deduplicates replays and echoes", async () => {
+    const { store, webhookApp } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const ghConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "github",
+      auth: "app",
+      externalId: "99",
+      label: "acme",
+      credentials: null,
+    });
+    const ghDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: true },
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: ghDest.id,
+      provider: "github",
+      externalId: "42",
+      externalUrl: "https://github.com/acme/web/issues/42",
+    });
+
+    const postGh = (payload: unknown, delivery = "del-1") => {
+      const raw = JSON.stringify(payload);
+      return webhookApp.request("/webhooks/github", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-github-event": "issue_comment",
+          "x-github-delivery": delivery,
+          "x-hub-signature-256": `sha256=${hmacHex(GH_SECRET, raw)}`,
+        },
+        body: raw,
+      });
+    };
+
+    const humanPayload = {
+      action: "created",
+      installation: { id: 99 },
+      issue: { html_url: "https://github.com/acme/web/issues/42" },
+      comment: { id: 7001, body: "Reproduced on Safari", user: { login: "octocat", type: "User" } },
+      sender: { login: "octocat", type: "User" },
+    };
+
+    // 1. Fresh human comment -> inserted as root comment with external attribution
+    const res1 = await postGh(humanPayload, "del-1");
+    expect(res1.status).toBe(200);
+    const after1 = await collab.listComments(issue.id);
+    expect(after1).toHaveLength(1);
+    expect(after1[0]).toMatchObject({
+      parentCommentId: null,
+      authorId: null,
+      body: "Reproduced on Safari",
+      externalProvider: "github",
+      externalDestinationId: ghDest.id,
+      externalCommentId: "7001",
+      externalAuthorName: "octocat",
+    });
+
+    // 2. Replayed delivery -> 200, no duplicate row
+    const res2 = await postGh(humanPayload, "del-2");
+    expect(res2.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+
+    // 3. Bot-authored comment -> 200, ignored
+    const botRes = await postGh(
+      {
+        ...humanPayload,
+        comment: { id: 7002, body: "Tellfix bot echo", user: { login: "tellfix[bot]", type: "Bot" } },
+        sender: { login: "tellfix[bot]", type: "Bot" },
+      },
+      "del-3",
+    );
+    expect(botRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+
+    // 4. Outbound-originated comment echoed back -> 200, deduplicated via issue_comment_links
+    const local = await collab.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Fix deployed",
+      mentionedUserIds: [],
+    });
+    await collab.recordExternalCommentLink({
+      commentId: local.id,
+      provider: "github",
+      destinationId: ghDest.id,
+      externalCommentId: "7003",
+    });
+    const echoRes = await postGh(
+      {
+        ...humanPayload,
+        comment: { id: 7003, body: "**Jane** (via Tellfix):\n\nFix deployed", user: { login: "jane", type: "User" } },
+      },
+      "del-4",
+    );
+    expect(echoRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(2);
+
+    // 5. Disabling syncComments stops inbound comment sync
+    await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: ghConn.id,
+      provider: "github",
+      enabled: true,
+      config: { owner: "acme", repo: "web", labels: [], syncComments: false },
+    });
+    const disabledRes = await postGh(
+      {
+        ...humanPayload,
+        comment: { id: 7004, body: "Should be ignored", user: { login: "octocat", type: "User" } },
+      },
+      "del-5",
+    );
+    expect(disabledRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(2);
+  });
+
+  it("ingests inbound Linear Comment webhooks, filters bots, and deduplicates echoes", async () => {
+    const { store, webhookApp } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const linConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "linear",
+      auth: "oauth",
+      externalId: "org-lin-1",
+      label: "Acme",
+      credentials: null,
+    });
+    const linDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: linConn.id,
+      provider: "linear",
+      enabled: true,
+      config: makeLinearConfig(true),
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: linDest.id,
+      provider: "linear",
+      externalId: "lin-issue-1",
+      externalUrl: "https://linear.app/acme/issue/ENG-1",
+    });
+
+    const postLinear = (payload: Record<string, unknown>) => {
+      const raw = JSON.stringify({ webhookTimestamp: Date.now(), ...payload });
+      return webhookApp.request("/webhooks/linear", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "linear-signature": hmacHex(LINEAR_SECRET, raw),
+        },
+        body: raw,
+      });
+    };
+
+    const res = await postLinear({
+      type: "Comment",
+      action: "create",
+      organizationId: "org-lin-1",
+      data: {
+        id: "lin-cmt-42",
+        issueId: "lin-issue-1",
+        body: "Triaged in Linear",
+        user: { name: "Alex", displayName: "Alex Chen" },
+      },
+    });
+    expect(res.status).toBe(200);
+    const comments = await collab.listComments(issue.id);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({
+      parentCommentId: null,
+      body: "Triaged in Linear",
+      externalProvider: "linear",
+      externalDestinationId: linDest.id,
+      externalCommentId: "lin-cmt-42",
+      externalAuthorName: "Alex",
+    });
+
+    // Bot actor ignored
+    const botRes = await postLinear({
+      type: "Comment",
+      action: "create",
+      organizationId: "org-lin-1",
+      data: {
+        id: "lin-cmt-43",
+        issueId: "lin-issue-1",
+        body: "Automated note",
+        botActor: { name: "Bot" },
+      },
+    });
+    expect(botRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+
+    // Replay deduplicated
+    const replayRes = await postLinear({
+      type: "Comment",
+      action: "create",
+      organizationId: "org-lin-1",
+      data: {
+        id: "lin-cmt-42",
+        issueId: "lin-issue-1",
+        body: "Triaged in Linear",
+        user: { name: "Alex" },
+      },
+    });
+    expect(replayRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+  });
+
+  it("ingests inbound Jira comment_created webhooks (ADF and plain text), filters app bots, and deduplicates", async () => {
+    const { store, webhookApp } = makeTestEnv();
+    const { team, project, issue } = await seedProjectAndIssue(store);
+    const integrations = store.integrations!;
+    const collab = store.collaboration!;
+
+    const jiraConn = await integrations.saveConnection({
+      teamId: team.id,
+      provider: "jira",
+      auth: "oauth",
+      externalId: "cloud-1",
+      label: "acme.atlassian.net",
+      credentials: null,
+    });
+    const jiraDest = await integrations.saveDestination({
+      projectId: project.id,
+      connectionId: jiraConn.id,
+      provider: "jira",
+      enabled: true,
+      config: makeJiraConfig(true),
+    });
+    await markSent(integrations, {
+      issueId: issue.id,
+      destinationId: jiraDest.id,
+      provider: "jira",
+      externalId: "WEB-7",
+      externalUrl: "https://acme.atlassian.net/browse/WEB-7",
+    });
+
+    const postJira = async (payload: unknown) => {
+      const now = Math.floor(Date.now() / 1000);
+      const token = await signJiraWebhookJwt(
+        { iss: "jira", aud: JIRA_CLIENT_ID, iat: now, exp: now + 300 },
+        JIRA_CLIENT_SECRET,
+      );
+      return webhookApp.request("/webhooks/jira", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+      });
+    };
+
+    // ADF comment body
+    const adfRes = await postJira({
+      webhookEvent: "comment_created",
+      issue: {
+        key: "WEB-7",
+        self: "https://acme.atlassian.net/rest/api/3/issue/20001",
+        fields: { project: { id: "10001" } },
+      },
+      comment: {
+        id: "jira-cmt-10",
+        body: {
+          type: "doc",
+          version: 1,
+          content: [{ type: "paragraph", content: [{ type: "text", text: "Fixed in PR #12" }] }],
+        },
+        author: { displayName: "Priya", accountType: "atlassian" },
+      },
+    });
+    expect(adfRes.status).toBe(200);
+    const comments = await collab.listComments(issue.id);
+    expect(comments).toHaveLength(1);
+    expect(comments[0]).toMatchObject({
+      parentCommentId: null,
+      body: "Fixed in PR #12",
+      externalProvider: "jira",
+      externalDestinationId: jiraDest.id,
+      externalCommentId: "jira-cmt-10",
+      externalAuthorName: "Priya",
+    });
+
+    // App/bot comment ignored
+    const botRes = await postJira({
+      webhookEvent: "comment_created",
+      issue: {
+        key: "WEB-7",
+        self: "https://acme.atlassian.net/rest/api/3/issue/20001",
+        fields: { project: { id: "10001" } },
+      },
+      comment: {
+        id: "jira-cmt-11",
+        body: "Automated comment",
+        author: { displayName: "Jira Automation", accountType: "app" },
+      },
+    });
+    expect(botRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+
+    // Replay deduplicated
+    const replayRes = await postJira({
+      webhookEvent: "comment_created",
+      issue: {
+        key: "WEB-7",
+        self: "https://acme.atlassian.net/rest/api/3/issue/20001",
+        fields: { project: { id: "10001" } },
+      },
+      comment: {
+        id: "jira-cmt-10",
+        body: "Fixed in PR #12",
+        author: { displayName: "Priya", accountType: "atlassian" },
+      },
+    });
+    expect(replayRes.status).toBe(200);
+    expect(await collab.listComments(issue.id)).toHaveLength(1);
+  });
+});

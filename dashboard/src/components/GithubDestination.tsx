@@ -2,7 +2,13 @@ import { useEffect, useState } from "react";
 import type { IntegrationRepo, ProjectDestination } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
-import { installResult, parseLabels, stopSendingConfirmationText, syncsStatus } from "../lib/integrations";
+import {
+  installResult,
+  parseLabels,
+  stopSendingConfirmationText,
+  syncsComments,
+  syncsStatus,
+} from "../lib/integrations";
 import type { DestinationAction } from "../lib/use-destination-action";
 import {
   Checkbox,
@@ -117,10 +123,11 @@ function RepoSettings({
   const [featureLabels, setFeatureLabels] = useState((destination?.config.featureLabels ?? ["enhancement"]).join(", "));
   const [enabled, setEnabled] = useState(destination?.enabled ?? true);
   const [syncStatus, setSyncStatus] = useState(syncsStatus(destination?.config));
+  const [syncComments, setSyncComments] = useState(syncsComments(destination?.config));
   // The test report, with the form as it stood when sent: once any field is
   // edited or the account is switched, the confirmation link clears.
   const [sent, setSent] = useState<{ externalId: string; url: string; draft: string } | null>(null);
-  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus]);
+  const draftKey = JSON.stringify([repo, labels, featureLabels, enabled, syncStatus, syncComments]);
 
   useEffect(() => {
     let cancelled = false;
@@ -153,6 +160,7 @@ function RepoSettings({
           labels: parseLabels(labels),
           featureLabels: parseLabels(featureLabels),
           syncStatus,
+          syncComments,
         },
         enabled,
       }),
@@ -219,6 +227,9 @@ function RepoSettings({
           <SendToggle enabled={enabled} onChange={setEnabled} disabled={busy} />
           <Checkbox checked={syncStatus} onChange={setSyncStatus} disabled={busy}>
             Close and reopen issues on both sides
+          </Checkbox>
+          <Checkbox checked={syncComments} onChange={setSyncComments} disabled={busy}>
+            Sync comments both ways
           </Checkbox>
         </div>
         <div className="flex items-center gap-2">

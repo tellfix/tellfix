@@ -1,6 +1,8 @@
+import type { IntegrationProvider } from "@tellfix/shared";
 import { index, pgTable, primaryKey, text, timestamp, uniqueIndex, type AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { users } from "./auth-schema.ts";
+import { projectDestinations } from "./integrations.ts";
 import { issues } from "./issues.ts";
 import { projects } from "./projects.ts";
 
@@ -58,12 +60,36 @@ export const issueComments = pgTable(
     body: text("body").notNull(),
     resolvedAt: timestamp("resolved_at", { mode: "date", withTimezone: true }),
     resolvedBy: text("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    externalProvider: text("external_provider").$type<IntegrationProvider>(),
+    externalDestinationId: text("external_destination_id").references(() => projectDestinations.id, {
+      onDelete: "set null",
+    }),
+    externalCommentId: text("external_comment_id"),
+    externalAuthorName: text("external_author_name"),
     createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("issue_comments_issue_created_idx").on(t.issueId, t.createdAt),
     index("issue_comments_parent_idx").on(t.parentCommentId),
+  ],
+);
+
+// Deduplication and mapping between Tellfix comments and external tracker comments.
+export const issueCommentLinks = pgTable(
+  "issue_comment_links",
+  {
+    commentId: text("comment_id")
+      .notNull()
+      .references(() => issueComments.id, { onDelete: "cascade" }),
+    provider: text("provider").$type<IntegrationProvider>().notNull(),
+    destinationId: text("destination_id").references(() => projectDestinations.id, { onDelete: "set null" }),
+    externalCommentId: text("external_comment_id").notNull(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("issue_comment_links_provider_external_id_idx").on(t.provider, t.externalCommentId),
+    index("issue_comment_links_comment_idx").on(t.commentId),
   ],
 );
 

@@ -1,3 +1,5 @@
+import type { IntegrationProvider } from "./integrations.ts";
+
 /** A normalized, project-scoped tag governed by team admins. */
 export interface ProjectTag {
   id: string;
@@ -37,6 +39,10 @@ export interface IssueComment {
   resolvedAt?: string;
   resolvedBy?: string;
   resolvedByUser?: CommentUser;
+  externalProvider?: IntegrationProvider;
+  externalDestinationId?: string;
+  externalCommentId?: string;
+  externalAuthorName?: string;
   createdAt: string;
   updatedAt: string;
 }

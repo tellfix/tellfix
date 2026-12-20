@@ -216,6 +216,10 @@ export default defineSchema({
     body: v.string(),
     resolvedAt: nullable(v.number()),
     resolvedBy: nullable(v.string()),
+    externalProvider: v.optional(nullable(provider)),
+    externalDestinationId: v.optional(nullable(v.string())),
+    externalCommentId: v.optional(nullable(v.string())),
+    externalAuthorName: v.optional(nullable(v.string())),
     createdAt: v.number(),
     updatedAt: v.number(),
   })
@@ -223,6 +227,17 @@ export default defineSchema({
     .index("by_issue", ["issueId", "createdAt"])
     .index("by_parent", ["parentCommentId"])
     .index("by_project_open_root", ["projectId", "parentCommentId", "resolvedAt"]),
+
+  // Deduplication and mapping between Tellfix comments and external tracker comments.
+  issueCommentLinks: defineTable({
+    commentId: v.string(),
+    provider,
+    destinationId: nullable(v.string()),
+    externalCommentId: v.string(),
+    createdAt: v.number(),
+  })
+    .index("by_provider_external_id", ["provider", "externalCommentId"])
+    .index("by_comment", ["commentId"]),
 
   // Teammates @mentioned in comments.
   commentMentions: defineTable({

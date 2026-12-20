@@ -1,3 +1,5 @@
+import type { IntegrationProvider } from "@tellfix/shared";
+
 import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
 import { TagConflictError } from "./tag-conflict.ts";
 import type {
@@ -28,6 +30,13 @@ export function createMemoryStore(): Store {
   const projectTags: ProjectTagRecord[] = [];
   const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
   const issueComments: IssueCommentRecord[] = [];
+  const issueCommentLinks: Array<{
+    commentId: string;
+    provider: IntegrationProvider;
+    destinationId: string | null;
+    externalCommentId: string;
+    createdAt: Date;
+  }> = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
   // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
@@ -148,6 +157,8 @@ export function createMemoryStore(): Store {
         remove(projectTags, (t) => t.projectId === id);
         remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
         remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
+        const survivingComments = new Set(issueComments.map((c) => c.id));
+        remove(issueCommentLinks, (l) => !survivingComments.has(l.commentId));
         remove(shares, (s) => deletedIssueIds.has(s.issueId));
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
         for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
@@ -540,11 +551,50 @@ export function createMemoryStore(): Store {
           mentionedUserIds: [...new Set(mentionedUserIds)],
           resolvedAt: null,
           resolvedBy: null,
+          externalProvider: null,
+          externalDestinationId: null,
+          externalCommentId: null,
+          externalAuthorName: null,
           createdAt: now,
           updatedAt: now,
         };
         issueComments.push(row);
         return copyComment(row);
+      },
+      async createSyncedComment({ issueId, body, provider, destinationId, externalCommentId, externalAuthorName }) {
+        if (issueCommentLinks.some((l) => l.provider === provider && l.externalCommentId === externalCommentId)) {
+          return null;
+        }
+        const now = new Date();
+        const row: IssueCommentRecord = {
+          id: crypto.randomUUID(),
+          issueId,
+          authorId: null,
+          parentCommentId: null,
+          body,
+          mentionedUserIds: [],
+          resolvedAt: null,
+          resolvedBy: null,
+          externalProvider: provider,
+          externalDestinationId: destinationId,
+          externalCommentId,
+          externalAuthorName,
+          createdAt: now,
+          updatedAt: now,
+        };
+        issueComments.push(row);
+        issueCommentLinks.push({ commentId: row.id, provider, destinationId, externalCommentId, createdAt: now });
+        return copyComment(row);
+      },
+      async recordExternalCommentLink({ commentId, provider, destinationId, externalCommentId }) {
+        if (issueCommentLinks.some((l) => l.provider === provider && l.externalCommentId === externalCommentId)) {
+          return false;
+        }
+        issueCommentLinks.push({ commentId, provider, destinationId, externalCommentId, createdAt: new Date() });
+        return true;
+      },
+      async hasExternalComment(provider, externalCommentId) {
+        return issueCommentLinks.some((l) => l.provider === provider && l.externalCommentId === externalCommentId);
       },
       async updateComment(id, body, mentionedUserIds) {
         const row = issueComments.find((c) => c.id === id);
@@ -558,7 +608,12 @@ export function createMemoryStore(): Store {
         const idx = issueComments.findIndex((c) => c.id === id);
         if (idx === -1) return false;
         issueComments.splice(idx, 1);
+        const removedIds = new Set([id]);
+        for (const c of issueComments) {
+          if (c.parentCommentId === id) removedIds.add(c.id);
+        }
         remove(issueComments, (c) => c.parentCommentId === id);
+        remove(issueCommentLinks, (l) => removedIds.has(l.commentId));
         return true;
       },
       async setCommentResolved(id, resolved, actorId) {

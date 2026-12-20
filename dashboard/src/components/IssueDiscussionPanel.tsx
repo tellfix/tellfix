@@ -3,9 +3,11 @@ import { Check, CheckCircle2, MessageSquare, Pencil, RotateCcw, Send, Trash2 } f
 import type { Issue, IssueComment, IssueEvent, TeamMember } from "@tellfix/shared";
 
 import { api, isAuthRedirect } from "../lib/api";
+import { PROVIDER_NAME } from "../lib/integrations";
 import { mentionHandle, mentionsInBody } from "../lib/mentions";
 import { describeEvent } from "../lib/triage";
 import { cn, timeAgo } from "../lib/utils";
+import { ProviderMark } from "./ProviderMark";
 import { Button } from "./ui/button";
 
 function initials(name?: string, email?: string): string {
@@ -250,7 +252,7 @@ export function IssueDiscussionPanel({
             <div className="space-y-3">
               {threads.map(({ root, replies }) => {
                 const resolved = Boolean(root.resolvedAt);
-                const authorLabel = root.author?.name ?? root.author?.email ?? "Teammate";
+                const authorLabel = root.externalAuthorName ?? root.author?.name ?? root.author?.email ?? "Teammate";
                 const isAuthor = currentUserId !== undefined && root.authorId === currentUserId;
                 return (
                   <div
@@ -263,10 +265,21 @@ export function IssueDiscussionPanel({
                           aria-hidden
                           className="grid size-6 shrink-0 place-items-center rounded-md bg-background text-xs font-bold text-emphasis"
                         >
-                          {initials(root.author?.name, root.author?.email)}
+                          {initials(root.externalAuthorName ?? root.author?.name, root.author?.email)}
                         </span>
                         <div className="min-w-0">
-                          <span className="block truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs font-bold text-emphasis">{authorLabel}</span>
+                            {root.externalProvider && (
+                              <span
+                                title={`Synced from ${PROVIDER_NAME[root.externalProvider]}`}
+                                className="inline-flex items-center gap-1 rounded-sm bg-background px-1.5 py-0.5 text-xs text-muted"
+                              >
+                                <ProviderMark provider={root.externalProvider} className="size-3 shrink-0" />
+                                <span>{PROVIDER_NAME[root.externalProvider]}</span>
+                              </span>
+                            )}
+                          </div>
                           <span className="block text-xs text-muted">{timeAgo(root.createdAt)}</span>
                         </div>
                       </div>
@@ -462,8 +475,17 @@ export function IssueDiscussionPanel({
             ) : (
               <li key={`comment-${entry.id}`} className="space-y-1 rounded-lg bg-elevated p-2.5">
                 <div className="flex items-baseline justify-between gap-3 text-muted">
-                  <span className="wrap-anywhere">
-                    Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}
+                  <span className="inline-flex flex-wrap items-center gap-1.5 wrap-anywhere">
+                    {entry.externalProvider ? (
+                      <>
+                        <ProviderMark provider={entry.externalProvider} className="size-3 shrink-0" />
+                        <span>
+                          {PROVIDER_NAME[entry.externalProvider]} · {entry.externalAuthorName ?? "External user"}
+                        </span>
+                      </>
+                    ) : (
+                      <span>Internal only · {entry.author?.name ?? entry.author?.email ?? "Teammate"}</span>
+                    )}
                   </span>
                   <time dateTime={entry.createdAt} className="shrink-0">
                     {timeAgo(entry.createdAt)}
