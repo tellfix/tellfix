@@ -1,4 +1,13 @@
-import type { Identity, Importance, IssueKind, PageComment, Region, ReportField, SentryContext } from "@tellfix/shared";
+import type {
+  Identity,
+  Importance,
+  IssueKind,
+  PageComment,
+  Region,
+  ReportField,
+  SentryContext,
+  SlowInteraction,
+} from "@tellfix/shared";
 import { createAnnotations, type Annotations } from "./annotate.ts";
 import { pointAt, type CommentTarget, type Pointed } from "./comment.ts";
 import { bakeMarks, captureViewport, pickScreenshot, type ScreenshotOptions } from "./capture.ts";
@@ -6,7 +15,7 @@ import type { CaptureLoader } from "./loader.ts";
 import { DEFAULT_COLOR, unionBounds, type Mark } from "./marks.ts";
 import { captureMetadata } from "./metadata.ts";
 import type { PrivacyOptions } from "./privacy.ts";
-import { componentPath, cssPath, elementAt } from "./selector.ts";
+import { componentPath, cssPath, elementIn } from "./selector.ts";
 import {
   startSessionRecording,
   type RecordingOptions,
@@ -23,6 +32,8 @@ const MAX_SESSION_BYTES = 15 * 1024 * 1024;
 export interface DraftState {
   /** Object URL of the latest screenshot (plain or baked), for previews. */
   screenshotUrl: string | null;
+  /** Object URL of the unmarked base screenshot, for re-editing marks. */
+  baseScreenshotUrl: string | null;
   /** A screenshot, or the bake of the user's marks onto it, is still rendering. */
   screenshotPending: boolean;
   /** The screenshot could not be taken. The report can still go out without it. */
@@ -35,6 +46,7 @@ export interface DraftState {
 
 const EMPTY: DraftState = {
   screenshotUrl: null,
+  baseScreenshotUrl: null,
   screenshotPending: false,
   screenshotFailed: false,
   hasSession: false,
@@ -43,6 +55,8 @@ const EMPTY: DraftState = {
 
 /** A session recording in progress. */
 export interface Recording {
+  /** Maximum duration of this recording in milliseconds. */
+  maxMs: number;
   /** Settles once the page is being recorded, and rejects if the recorder
    *  could not be loaded, so the UI can say so straight away instead of
    *  ticking a clock over nothing until Stop. Ignoring it is fine. */
@@ -55,6 +69,12 @@ export interface Recording {
   /** Whether the mic came up (the permission prompt can take a while). */
   micActive(): boolean;
   setMicMuted(muted: boolean): void;
+  /** Pause the recording (countdown, DOM events, and mic). */
+  pause(): void;
+  /** Resume a paused recording. */
+  resume(): void;
+  /** Whether the recording is currently paused. */
+  isPaused(): boolean;
   /** Finish the recording: attach the session and its voice to the draft and
    *  take a last-frame thumbnail. Rejects if the recording is too large or
    *  rrweb never loaded. Safe to call more than once (the cap firing as the
@@ -127,6 +147,9 @@ export interface SubmitInput {
   /** The user asked for a coding agent to take this report: sent as
    *  `metadata.forAgent`, which the CLI and MCP tools filter on. */
   forAgent?: boolean;
+  /** Reporter email captured by the widget when the host app did not identify
+   *  the visitor with an email. Never overwrites a host identity email. */
+  email?: string;
 }
 
 /** What a draft borrows from its `Tellfix` instance. */
@@ -139,6 +162,10 @@ interface DraftContext {
    *  default now) and gives a reader for them, or undefined when the
    *  instance keeps no trail. */
   trail?(until?: number): (() => TrailSnapshot) | undefined;
+  /** Holds the interactions the page was slow to answer that were over by
+   *  `until` (epoch ms, default now) and gives a reader for them, or
+   *  undefined when the instance keeps none. */
+  slowInteractions?(until?: number): (() => SlowInteraction[] | undefined) | undefined;
   /** The page's Sentry ids right now, if it runs Sentry. */
   sentry?(): SentryContext | undefined;
   /** Called with each report the transport accepted, to file it in Sentry's
@@ -182,6 +209,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  this, never onto an earlier bake, so marking up twice doesn't stack the
    *  first set of marks under the second. */
   let base: Promise<Blob> | null = null;
+  /** The settled unmarked screenshot blob, kept so `baseScreenshotUrl` can
+   *  stay alive independently of baked `screenshotUrl` replacements. */
+  let baseShot: Blob | null = null;
   let session: Blob | null = null;
   let voice: Blob | null = null;
   let region: Region | null = null;
@@ -207,10 +237,14 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
    *  Sentry saw before the user started reporting, not one the composer
    *  itself causes. Null until then. */
   let heldSentry: SentryContext | undefined | null = null;
-  /** Hold the trail and the Sentry ids as they are now. */
+  /** The slow interactions held at `until`, like the trail: the user's
+   *  clicks on a janky page while they write can't push the bug's out. */
+  let heldSlow: (() => SlowInteraction[] | undefined) | undefined | null = null;
+  /** Hold the trail, the slow interactions and the Sentry ids as they are now. */
   const holdPage = () => {
     until = Date.now();
     held = ctx.trail?.(until);
+    heldSlow = ctx.slowInteractions?.(until);
     heldSentry = readSentryIds();
   };
   const readSentryIds = (): SentryContext | undefined => {
@@ -221,39 +255,59 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
     }
   };
 
-  /** The area `marks` cover (viewport coordinates) and the element under
-   *  its middle, with its React component on a React page, or null when
-   *  there are none. Blur marks are ignored when any non-blur annotation mark
-   *  exists so the region centres on the bug rather than redacted content. */
+  /** The area `marks` cover (viewport coordinates) and the element they
+   *  are drawn around (`elementIn`), with its React component on a React
+   *  page, or null when there are none. Blur marks are ignored when any
+   *  non-blur annotation mark exists so the region centres on the bug rather
+   *  than redacted content. */
   const regionOf = (marks: Mark[]): Region | null => {
     const focus = marks.filter((m) => m.kind !== "blur");
     const bounds = unionBounds(focus.length > 0 ? focus : marks);
     if (!bounds) return null;
-    const cx = bounds.x + bounds.width / 2;
-    const cy = bounds.y + bounds.height / 2;
-    const el = elementAt(cx, cy, exclude);
+    const el = elementIn(bounds, exclude);
     const component = componentPath(el);
     return { ...bounds, selector: cssPath(el), ...(component && { component }) };
   };
 
-  const setShot = (blob: Blob) => {
+  const setShot = (blob: Blob, isBase = false) => {
     shot = blob;
-    if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
-    set({ screenshotUrl: URL.createObjectURL(blob) });
+    if (isBase) {
+      baseShot = blob;
+      const oldShot = state.screenshotUrl;
+      const oldBase = state.baseScreenshotUrl;
+      if (oldShot) URL.revokeObjectURL(oldShot);
+      if (oldBase && oldBase !== oldShot) URL.revokeObjectURL(oldBase);
+      const url = URL.createObjectURL(blob);
+      set({ screenshotUrl: url, baseScreenshotUrl: url });
+      return;
+    }
+    if (blob === baseShot && state.baseScreenshotUrl) {
+      if (state.screenshotUrl && state.screenshotUrl !== state.baseScreenshotUrl) {
+        URL.revokeObjectURL(state.screenshotUrl);
+      }
+      set({ screenshotUrl: state.baseScreenshotUrl });
+      return;
+    }
+    const oldShot = state.screenshotUrl;
+    const sharedWithBase = oldShot !== null && oldShot === state.baseScreenshotUrl;
+    if (oldShot) URL.revokeObjectURL(oldShot);
+    const nextUrl = URL.createObjectURL(blob);
+    const nextBaseUrl = sharedWithBase && baseShot ? URL.createObjectURL(baseShot) : state.baseScreenshotUrl;
+    set({ screenshotUrl: nextUrl, baseScreenshotUrl: nextBaseUrl });
   };
 
   /** Adopt `next` as the screenshot to send. Its result only counts while it
    *  is still the freshest promise of this run: an older capture or bake that
    *  settles late must neither replace a newer shot nor flag a failure beside
    *  one. Pending clears with the freshest promise, too. */
-  const track = (next: Promise<Blob>, onFail: () => void) => {
+  const track = (next: Promise<Blob>, onFail: () => void, isBase = false) => {
     const r = run;
     const current = () => run === r && pending === next;
     pending = next;
     set({ screenshotPending: true });
     next
       .then((blob) => {
-        if (current()) setShot(blob);
+        if (current()) setShot(blob, isBase);
       })
       .catch(() => {
         if (current()) onFail();
@@ -272,7 +326,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
 
   /** Build the report and hand it to the transport, for the run `r`. */
   const send = async (
-    { text, audio, kind = "bug", importance, forAgent }: SubmitInput,
+    { text, audio, kind = "bug", importance, forAgent, email }: SubmitInput,
     r: number,
   ): Promise<SubmitResult> => {
     const screenshot = await pickScreenshot(pending, shot);
@@ -288,6 +342,10 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
           : "Nothing to send - record a note or add a description",
       );
     }
+    const hostIdentity = ctx.identity();
+    const hostEmail = hostIdentity?.email?.trim();
+    const capturedEmail = email?.trim();
+    const identity = !hostEmail && capturedEmail ? { ...hostIdentity, email: capturedEmail } : hostIdentity;
     const report: Report = {
       ...(feature && { kind, importance }),
       text: body,
@@ -296,7 +354,8 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         // Errors on the page say nothing about an idea, and would read as a bug.
         consoleErrors: feature ? [] : ctx.consoleErrors(),
         trail: feature ? undefined : (held === null ? ctx.trail?.() : held)?.(),
-        identity: ctx.identity(),
+        slowInteractions: feature ? undefined : (heldSlow === null ? ctx.slowInteractions?.() : heldSlow)?.(),
+        identity,
         fields: ctx.fields(),
         selector: region?.selector,
         comment: comment ?? undefined,
@@ -338,22 +397,38 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       base = shoot();
       // A failed screenshot must not sink the report - the text and voice
       // note are still worth filing.
-      track(base, failShot);
+      track(base, failShot, true);
     },
 
     markUp(marks) {
+      const plain = base;
+      if (marks.length === 0) {
+        region = null;
+        if (!plain) return;
+        set({ screenshotFailed: false });
+        if (baseShot) {
+          pending = plain;
+          setShot(baseShot);
+          set({ screenshotPending: false });
+        } else {
+          track(plain, failShot);
+        }
+        return;
+      }
       // What the user drew *is* the region, so the issue still records where
       // on the page it happened.
       region = regionOf(marks) ?? region;
-      const plain = base;
-      if (!plain || marks.length === 0) return;
+      if (!plain) return;
       const hasBlur = marks.some((m) => m.kind === "blur");
       if (hasBlur) {
         // Fail closed for redaction: drop any settled unredacted shot so a
         // failed bake can never fall back to uploading it.
         shot = null;
-        if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
-        set({ screenshotUrl: null, screenshotFailed: false });
+        const oldShot = state.screenshotUrl;
+        const sharedWithBase = oldShot !== null && oldShot === state.baseScreenshotUrl;
+        if (oldShot) URL.revokeObjectURL(oldShot);
+        const nextBaseUrl = sharedWithBase && baseShot ? URL.createObjectURL(baseShot) : state.baseScreenshotUrl;
+        set({ screenshotUrl: null, baseScreenshotUrl: nextBaseUrl, screenshotFailed: false });
       }
       // Without redaction marks, a failed bake falls back to the plain shot.
       // With blur marks, reject so the unredacted base screenshot is never sent.
@@ -446,10 +521,14 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       };
       let stopping: Promise<void> | null = null;
       const handle: Recording = {
+        maxMs: rec.maxMs,
         ready: rec.ready,
         annotations,
         micActive: rec.micActive,
         setMicMuted: rec.setMicMuted,
+        pause: rec.pause,
+        resume: rec.resume,
+        isPaused: rec.isPaused,
         stop() {
           if (!stopping && run === r) holdPage();
           stopping ??= finish();
@@ -486,6 +565,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       run += 1;
       pending = null;
       base = null;
+      baseShot = null;
       shot = null;
       session = null;
       voice = null;
@@ -495,6 +575,7 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
       sent = null;
       until = null;
       held = null;
+      heldSlow = null;
       heldSentry = null;
       // an abandoned recording must release the mic and the DOM observers
       const rec = recording;
@@ -504,6 +585,9 @@ export function createDraft(ctx: DraftContext, { exclude }: DraftOptions = {}): 
         void rec.raw.stop().catch(() => {});
       }
       if (state.screenshotUrl) URL.revokeObjectURL(state.screenshotUrl);
+      if (state.baseScreenshotUrl && state.baseScreenshotUrl !== state.screenshotUrl) {
+        URL.revokeObjectURL(state.baseScreenshotUrl);
+      }
       set(EMPTY);
     },
   };

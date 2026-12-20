@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router-dom";
-import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
+import { Link, Outlet, useLocation, useParams } from "react-router";
+import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
-import { logout } from "../lib/logout";
+import { isAuthRedirect } from "../lib/api";
+import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
@@ -67,14 +68,18 @@ function MobileTab({ to, active, label }: { to: string; active: boolean; label: 
 export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .listProjects()
+    // Joins the loader's prefetch, or reuses a list that already landed, so
+    // this costs no second request. Not skipped when the first render found
+    // nothing cached: the prefetch can land between that render and this
+    // effect, and skipping then would leave the spinner up for good.
+    loadProjects()
       .then((next) => {
         if (!cancelled) setProjects(next);
       })
@@ -86,7 +91,12 @@ export function ProjectLayout() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   // `/` forwards here next session
   useEffect(() => {
@@ -95,14 +105,13 @@ export function ProjectLayout() {
 
   if (error) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="text-center">
-          <p className="text-sm text-error">{error}</p>
-          <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
+      <LoadError variant="page" message={error} onRetry={retry}>
+        <div className="mt-4">
+          <Link to="/" className="text-sm text-emphasis underline underline-offset-4">
             Back to projects
           </Link>
         </div>
-      </div>
+      </LoadError>
     );
   }
   if (!projects) {
@@ -130,8 +139,15 @@ export function ProjectLayout() {
     );
   }
 
+  const syncProjects = (updater: (prev: Project[] | null) => Project[] | null) =>
+    setProjects((prev) => {
+      const next = updater(prev);
+      if (next) setCachedProjects(next);
+      return next;
+    });
+
   const onCreated = (next: Project) =>
-    setProjects((prev) => (prev ? [next, ...prev] : [next]));
+    syncProjects((prev) => (prev ? [next, ...prev] : [next]));
 
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
@@ -145,11 +161,11 @@ export function ProjectLayout() {
     project: project ?? null,
     projects,
     setProject: (next) =>
-      setProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
+      syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
     removeProject: (id) =>
-      setProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
+      syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
     setTeamName: (teamId, name) =>
-      setProjects(
+      syncProjects(
         (prev) =>
           prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
       ),
@@ -213,14 +229,7 @@ export function ProjectLayout() {
                 <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />
               )}
             </nav>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              aria-label="Sign out"
-              className="shrink-0 rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-emphasis"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <UserMenu compact />
           </div>
         </header>
         <main className="flex min-h-0 flex-1 flex-col">

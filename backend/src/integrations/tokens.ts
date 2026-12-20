@@ -28,6 +28,8 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
   asana: "Asana",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
   notion: "Notion",
   monday: "Monday.com",
   basecamp: "Basecamp",
@@ -68,4 +70,27 @@ export function reportUnreadableToken(conn: Pick<ConnectionRecord, "id" | "provi
       "Check INTEGRATIONS_ENCRYPTION_KEY: it must be the key the token was sealed with.",
     err instanceof Error ? err.message : err,
   );
+}
+
+/** Result of validating and completing a destination's configuration against its provider. */
+export type PreparedDestination<TConfig> =
+  | { ok: true; config: TConfig }
+  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
+  | {
+      ok: false;
+      rejected: boolean;
+      unreadable?: false;
+      status: 422 | 502;
+      error: string;
+      /** The credentials the provider rejected, to mark only while they are the connection's. */
+      credentials?: SealedCredentials | null;
+    };
+
+/** Logs an unreadable token and returns the 409 prepared-destination failure. */
+export function unreadableDestination(
+  conn: Pick<ConnectionRecord, "id" | "provider">,
+  err: unknown,
+): { ok: false; rejected: false; unreadable: true; status: 409; error: string } {
+  reportUnreadableToken(conn, err);
+  return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
 }

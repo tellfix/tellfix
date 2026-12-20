@@ -43,7 +43,8 @@ export interface ConsoleEntry {
 }
 
 /** One request the page made with `fetch` or `XMLHttpRequest`: where it went
- *  and how it ended, never what it sent or got back. */
+ *  and how it ended. Headers and bodies are omitted by default and only
+ *  present (redacted and size-bounded) when the host explicitly opts in. */
 export interface RequestEntry {
   /** When it started, in epoch milliseconds. */
   at: number;
@@ -57,6 +58,27 @@ export interface RequestEntry {
   /** Why no response came. With no `status` and no `failed`, it was still
    *  running when the report was made. */
   failed?: "network" | "aborted" | "timeout";
+  /** Redacted request headers, when payload capture is opted in. */
+  requestHeaders?: Record<string, string>;
+  /** Redacted response headers, when payload capture is opted in. */
+  responseHeaders?: Record<string, string>;
+  /** Redacted, truncated text request body, when payload capture is opted in. */
+  requestBody?: string;
+  /** Redacted, truncated text response body, when payload capture is opted in. */
+  responseBody?: string;
+}
+
+/** One interaction (a click or tap, or a key press) the page was slow to
+ *  answer: from the input to the next frame painted, its worst moment. */
+export interface SlowInteraction {
+  /** When the input came, in epoch milliseconds. */
+  at: number;
+  type: "click" | "keypress";
+  /** CSS path of the element it was on, when that element was still on the
+   *  page to name. */
+  target?: string;
+  /** From the input to the next paint, in milliseconds. */
+  ms: number;
 }
 
 /** A comment left on the live page in the widget's Comment mode: what it was
@@ -168,6 +190,10 @@ export interface CapturedMetadata {
   /** Recent requests the page made, oldest first. Absent from widgets older
    *  than it, and when the host turned it off. */
   requests?: RequestEntry[];
+  /** Recent interactions the page took 200 ms or more to answer, oldest
+   *  first. Absent from widgets older than it, from browsers that can't time
+   *  them (Safari), and when the host turned it off. */
+  slowInteractions?: SlowInteraction[];
   identity?: Identity;
   /** The host app's own details, in the order it gave them. */
   fields?: ReportField[];

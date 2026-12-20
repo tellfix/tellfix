@@ -140,6 +140,10 @@ break. The fields:
   (`{at, level, text, repeats?}`) and requests
   (`{at, method, url, status?, ms?, failed?}`), `at` in epoch milliseconds.
   Empty from a widget older than them, or with them turned off.
+- `slowInteractions`: the clicks and key presses the page took 200 ms or
+  more to answer, `{at, type, target?, ms}` (`type` is `click` or
+  `keypress`, `target` the element's CSS path), oldest first. Empty from a
+  widget older than it, from Safari, or with it turned off.
 - `steps`: what the user did before the report, from a native app:
   `{at, text}`, oldest first, `at` in milliseconds from the first step,
   `text` worded as `tellfix issue view` words it (`tapped the "Pay now"
@@ -290,12 +294,14 @@ comments on reports, which Tellfix doesn't have yet.
 - `change` for a report is `{from, to, closeReason, actor}`: `closeReason` is
   null unless `to` is `closed`; `actor` is `{type: "user", id, name}` (name,
   else email, as the activity log shows it), `{type: "github", id: null,
-  name: "GitHub"}`, `{type: "linear", id: null, name: "Linear"}`,
+  name: "GitHub"}`, `{type: "azure-devops", id: null, name: "Azure
+  DevOps"}`, `{type: "linear", id: null, name: "Linear"}`,
   `{type: "shortcut", id: null, name: "Shortcut"}`, `{type: "gitlab", id:
   null, name: "GitLab"}`, `{type: "jira", id: null, name: "Jira"}`,
   `{type: "clickup", id: null, name: "ClickUp"}`, `{type: "trello", id:
   null, name: "Trello"}`, `{type: "asana", id: null, name: "Asana"}`,
-  `{type: "notion", id: null, name: "Notion"}`,
+  `{type: "notion", id: null, name: "Notion"}`, `{type: "zendesk", id: null,
+  name: "Zendesk"}`, `{type: "intercom", id: null, name: "Intercom"}`,
   `{type: "monday", id: null, name: "Monday.com"}` or
   `{type: "basecamp", id: null, name: "Basecamp"}`.
 - `change` for a feature is `{from, to, actor}`. The feature is `{id,

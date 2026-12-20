@@ -40,6 +40,8 @@
     "fake:trello": "tsx scripts/fake-trello.ts",
     "fake:asana": "tsx scripts/fake-asana.ts",
     "fake:notion": "tsx scripts/fake-notion.ts",
+    "fake:zendesk": "tsx scripts/fake-zendesk.ts",
+    "fake:intercom": "tsx scripts/fake-intercom.ts",
     "fake:monday": "tsx scripts/fake-monday.ts",
     "fake:basecamp": "tsx scripts/fake-basecamp.ts"
   },
@@ -63,6 +65,7 @@
     "convex-helpers": "^0.1.128",
     "drizzle-orm": "^0.45.2",
     "fast-png": "8.0.0",
+    "fflate": "0.8.3",
     "hono": "^4.12.27",
     "postgres": "^3.4.9",
     "resend": "^6.17.2",

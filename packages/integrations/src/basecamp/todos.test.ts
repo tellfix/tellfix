@@ -117,7 +117,7 @@ describe("basecampTodos", () => {
 
   it("returns network errors as data", async () => {
     const fetch = fakeFetch(new Error("ECONNRESET"));
-    expect(await basecampTodos({ ...base, fetch }).deliver(ticket)).toEqual({ ok: false, error: "ECONNRESET" });
+    expect(await basecampTodos({ ...base, fetch }).deliver(ticket)).toEqual({ ok: false, error: "Basecamp could not be reached: ECONNRESET" });
   });
 });
 

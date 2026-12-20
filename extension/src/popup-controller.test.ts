@@ -1,0 +1,263 @@
+import { describe, expect, it, vi } from "vitest";
+import type { PopupMessage, Status } from "./messages.ts";
+import { createPopupController } from "./popup-controller.ts";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const baseStatus: Status = {
+  account: { email: "ana@acme.test", name: "Ana" },
+  login: null,
+  loginError: null,
+  projects: [
+    { id: "p1", name: "Acme Staging", key: "pk_1", allowedOrigins: [] },
+    { id: "p2", name: "Acme Production", key: "pk_2", allowedOrigins: [] },
+  ],
+  projectId: "p1",
+  page: { ok: true, origin: "https://acme.test" },
+  hasPageWidget: true,
+  destination: null,
+  dashboardUrl: "https://app.tellfix.test",
+};
+
+describe("popup controller", () => {
+  it("disables controls while refresh-projects is pending and shows completion text", async () => {
+    const root = document.createElement("main");
+    const refreshDeferred = deferred<unknown>();
+    let statusCalls = 0;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") {
+        statusCalls += 1;
+        return baseStatus;
+      }
+      if (message.type === "refresh-projects") return refreshDeferred.promise;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      closeDelayMs: 0,
+    });
+
+    await controller.refresh();
+    const refreshBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Refresh projects")!;
+    refreshBtn.click();
+    // Duplicate click while pending is ignored
+    refreshBtn.click();
+
+    expect(send.mock.calls.filter(([m]) => m.type === "refresh-projects")).toHaveLength(1);
+    expect([...root.querySelectorAll("button")].every((b) => b.disabled)).toBe(true);
+    expect(root.querySelector("select")!.disabled).toBe(true);
+    expect(root.querySelector(".status-note")?.textContent).toBe("Refreshing...");
+
+    refreshDeferred.resolve(baseStatus.projects);
+    await vi.waitFor(() => {
+      expect(statusCalls).toBe(2);
+      expect(root.querySelector(".status-note")?.textContent).toBe("Projects updated");
+    });
+    expect([...root.querySelectorAll("button")].some((b) => !b.disabled)).toBe(true);
+    controller.dispose();
+  });
+
+  it("sends the selected destination target when opening a widget", async () => {
+    const root = document.createElement("main");
+    const close = vi.fn();
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return baseStatus;
+      if (message.type === "open") return { opened: message.target ?? "extension" };
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 7,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close,
+      closeDelayMs: 0,
+    });
+
+    await controller.refresh();
+    const siteRadio = root.querySelector<HTMLInputElement>('input[type="radio"][value="page"]')!;
+    siteRadio.checked = true;
+    siteRadio.dispatchEvent(new Event("change"));
+
+    const reportBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Report to this site's widget")!;
+    reportBtn.click();
+
+    await vi.waitFor(() => {
+      expect(send).toHaveBeenCalledWith({ type: "open", tabId: 7, target: "page" });
+      expect(root.querySelector(".status-note")?.textContent).toBe("Opened site widget");
+      expect(close).toHaveBeenCalledTimes(1);
+    });
+    controller.dispose();
+  });
+
+  it("opens the configured dashboardUrl when clicking Open Tellfix dashboard in the zero-project state", async () => {
+    const root = document.createElement("main");
+    const openTab = vi.fn(async () => undefined);
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, projects: [], projectId: null, hasPageWidget: false };
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab,
+      close: vi.fn(),
+      closeDelayMs: 0,
+    });
+
+    await controller.refresh();
+    const dashBtn = [...root.querySelectorAll("button")].find((b) => b.textContent === "Open Tellfix dashboard")!;
+    dashBtn.click();
+
+    await vi.waitFor(() => {
+      expect(openTab).toHaveBeenCalledWith("https://app.tellfix.test");
+      expect(root.querySelector(".status-note")?.textContent).toBe("Dashboard opened");
+    });
+    controller.dispose();
+  });
+
+  it("recovers from errors, re-enables controls, and shows the error message", async () => {
+    const root = document.createElement("main");
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return { ...baseStatus, destination: "extension" };
+      if (message.type === "choose-project") throw new Error("Network unavailable");
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      closeDelayMs: 0,
+    });
+
+    await controller.refresh();
+    const select = root.querySelector("select")!;
+    select.value = "p2";
+    select.dispatchEvent(new Event("change"));
+
+    await vi.waitFor(() => {
+      expect(root.querySelector(".error")?.textContent).toBe("Network unavailable");
+      expect(root.querySelector("select")!.disabled).toBe(false);
+    });
+    controller.dispose();
+  });
+
+  it("starts on the site's widget, saves a new choice for the site and keeps focus on it", async () => {
+    const root = document.createElement("main");
+    document.body.append(root);
+    const send = vi.fn(async (message: PopupMessage) => (message.type === "status" ? baseStatus : null));
+    const controller = createPopupController({
+      root,
+      tabId: 3,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+
+    await controller.refresh();
+    // a project is picked, but the page's own widget stays the default
+    expect(root.querySelector<HTMLInputElement>('input[value="page"]')!.checked).toBe(true);
+
+    const mine = root.querySelector<HTMLInputElement>('input[value="extension"]')!;
+    mine.checked = true;
+    mine.dispatchEvent(new Event("change"));
+    expect(send).toHaveBeenCalledWith({ type: "choose-destination", tabId: 3, target: "extension" });
+    const chosen = root.querySelector<HTMLInputElement>('input[value="extension"]')!;
+    expect(chosen.checked).toBe(true);
+    expect(document.activeElement).toBe(chosen);
+    controller.dispose();
+    root.remove();
+  });
+
+  it("starts on the destination remembered for the site", async () => {
+    const root = document.createElement("main");
+    const send = vi.fn(async (message: PopupMessage) =>
+      message.type === "status" ? { ...baseStatus, destination: "extension" } : null,
+    );
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+    await controller.refresh();
+    expect(root.querySelector<HTMLInputElement>('input[value="extension"]')!.checked).toBe(true);
+    expect(root.querySelector("button.primary")?.textContent).toBe("Report to Acme Staging");
+    controller.dispose();
+  });
+
+  it("drops a status answer that arrives after a newer one", async () => {
+    const root = document.createElement("main");
+    const answers = [deferred<Status>(), deferred<Status>()];
+    let calls = 0;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return answers[calls++]!.promise;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+    });
+    const older = controller.refresh();
+    const newer = controller.refresh();
+    answers[1]!.resolve({ ...baseStatus, account: null });
+    await newer;
+    answers[0]!.resolve(baseStatus);
+    await older;
+    // still the newer, signed-out answer
+    expect(root.textContent).toContain("Sign in to Tellfix");
+    expect(root.textContent).not.toContain("ana@acme.test");
+    controller.dispose();
+  });
+
+  it("clears an action's notice at the next sign-in check", async () => {
+    const root = document.createElement("main");
+    const waiting: Status = {
+      ...baseStatus,
+      account: null,
+      hasPageWidget: false,
+      login: { userCode: "BCDF-GHJK", verificationUrl: "https://app.tellfix.test/cli?code=BCDF-GHJK" },
+    };
+    let signedIn = false;
+    const send = vi.fn(async (message: PopupMessage) => {
+      if (message.type === "status") return signedIn ? baseStatus : waiting;
+      return null;
+    });
+    const controller = createPopupController({
+      root,
+      tabId: 1,
+      send: send as <T>(m: PopupMessage) => Promise<T>,
+      openTab: vi.fn(async () => undefined),
+      close: vi.fn(),
+      pollIntervalMs: 400,
+    });
+    await controller.refresh();
+    [...root.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click();
+    await vi.waitFor(() => expect(root.querySelector(".status-note")?.textContent).toBe("Sign-in cancelled"));
+    signedIn = true;
+    await vi.waitFor(() => {
+      expect(root.textContent).toContain("ana@acme.test");
+      expect(root.querySelector(".status-note")?.textContent ?? "").toBe("");
+    });
+    controller.dispose();
+  });
+});

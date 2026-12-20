@@ -1,6 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import type { EmailCaptureMode } from "@tellfix/shared";
 import { ImageOff, Pencil, Play, Send, X } from "./icons.tsx";
-import { VoiceNote, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { EmailField } from "./EmailField.tsx";
+import { VoiceNote, type VoiceNoteErrorKind, type VoiceNotePhase } from "./VoiceNote.tsx";
+import { loadStoredDraft, saveStoredDraft } from "../lib/draft-storage.ts";
+import { isEmailReady } from "../lib/email.ts";
 import { panelClass, type Position } from "../lib/position.ts";
 
 /** The bug report's last step: the capture, and what the user says about it. */
@@ -20,12 +24,29 @@ export interface ComposerProps {
   position: Position;
   /** Throw the report away and close. */
   onCancel: () => void;
-  /** Send the report with what the user typed and the voice note, if any.
-   *  Send is held while a voice note is still recording. */
-  onSubmit: (text: string, audio: Blob | null) => void;
+  /** Return to the markup overlay to adjust screenshot annotations. */
+  onEditMarkup?: () => void;
+  /** Send the report with what the user typed, the voice note, and their
+   *  optional email. Send is held while a voice note is still recording. */
+  onSubmit: (text: string, audio: Blob | null, email?: string) => void;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
+  /** Whether to collect the reporter's email address in this composer. */
+  emailMode?: EmailCaptureMode;
+  /** Prefilled email remembered from an earlier report in this session. */
+  defaultEmail?: string;
+  /** Whether the form holds something the user typed or said, each time
+   *  that changes. */
+  onDirtyChange?: (dirty: boolean) => void;
+  /** Keep what the user types in this tab's `sessionStorage` under this name
+   *  (the widget passes the project key), so a reload on the same page brings
+   *  it back. Unset, the default, keeps it in memory only. Only the words are
+   *  kept; whoever sends the report calls `clearStoredDraft(draftScope)`. */
+  draftScope?: string;
+  /** False while the form is put away with its draft: a voice note being
+   *  recorded stops and keeps its clip. */
+  active?: boolean;
 }
 
 export function Composer({
@@ -36,15 +57,36 @@ export function Composer({
   captureFailed,
   position,
   onCancel,
+  onEditMarkup,
   onSubmit,
   caption,
+  emailMode = "off",
+  defaultEmail = "",
+  onDirtyChange,
+  draftScope,
+  active = true,
 }: ComposerProps) {
-  const [text, setText] = useState("");
+  const [initialText] = useState(() =>
+    draftScope === undefined ? "" : (loadStoredDraft(draftScope, "bug")?.text ?? ""),
+  );
+  const [text, setText] = useState(initialText);
   const [audio, setAudio] = useState<Blob | null>(null);
+  const [email, setEmail] = useState(defaultEmail);
   // The record flow already captures voice, so the composer only offers a mic
   // when there isn't one attached already.
   const voiceDone = !!voiceCaptured;
-  const [typing, setTyping] = useState(voiceDone);
+  const [typing, setTyping] = useState(voiceDone || initialText.length > 0);
+  // Whether the textarea takes focus when it opens. Not when it opens beside
+  // a voice error the mic is worth retrying (focus stays on the mic), nor
+  // while the form is put away (focus belongs to the host page then).
+  const [focusTyping, setFocusTyping] = useState(true);
+  const openTyping = (focus: boolean) => {
+    if (typing) return;
+    setFocusTyping(focus);
+    setTyping(true);
+  };
+  const onVoiceError = (_message: string, kind: VoiceNoteErrorKind) =>
+    openTyping(kind === "mic" && active);
 
   // Held while a voice note is recording or handing over its clip: sending
   // then would leave out what the user is in the middle of saying. Not while
@@ -57,19 +99,44 @@ export function Composer({
     if (voicePhase === "requesting") setVoiceKey((k) => k + 1);
   };
 
+  const dirty = text.trim().length > 0 || audio !== null || voiceBusy;
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  const handleTextChange = (next: string) => {
+    setText(next);
+    if (draftScope !== undefined) saveStoredDraft(draftScope, { kind: "bug", text: next });
+  };
   const canSend =
-    !voiceBusy && (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady);
+    !voiceBusy &&
+    (!captureFailed || !!text.trim() || !!audio || voiceDone || !!sessionReady) &&
+    isEmailReady(emailMode, email);
+
+  const submit = () => {
+    if (!canSend) return;
+    dropMicRequest();
+    const trimmed = email.trim();
+    if (emailMode !== "off" && trimmed) onSubmit(text, audio, trimmed);
+    else onSubmit(text, audio);
+  };
 
   return (
     <div
       className={`${panelClass(position)} w-96 rounded-2xl bg-elevated p-4 shadow-3xl`}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          submit();
+        }
+      }}
     >
       <div className="mb-3 flex items-center justify-between">
         <span className="text-sm font-bold text-emphasis">Send feedback</span>
         <button
           onClick={onCancel}
           aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="rounded-md text-muted focus-ring hover:text-emphasis"
         >
           <X className="h-4 w-4" />
         </button>
@@ -109,11 +176,22 @@ export function Composer({
           <SessionNote voice={voiceCaptured} />
         </>
       ) : screenshotUrl ? (
-        <img
-          src={screenshotUrl}
-          alt="Captured screenshot"
-          className="mb-3 max-h-44 w-full rounded-lg bg-background object-contain"
-        />
+        <div className="relative mb-3 overflow-hidden rounded-lg">
+          <img
+            src={screenshotUrl}
+            alt="Captured screenshot"
+            className="max-h-44 w-full bg-background object-contain"
+          />
+          {onEditMarkup && (
+            <button
+              type="button"
+              onClick={onEditMarkup}
+              className="absolute bottom-2 right-2 flex items-center gap-1 rounded-md border border-default bg-elevated px-2 py-1 text-xs text-emphasis shadow-3xl focus-ring hover:bg-interactive-hover"
+            >
+              <Pencil className="h-3 w-3" /> Edit markup
+            </button>
+          )}
+        </div>
       ) : sessionReady ? (
         <SessionNote voice={voiceCaptured} />
       ) : null}
@@ -127,7 +205,9 @@ export function Composer({
             key={voiceKey}
             onChange={setAudio}
             onPhaseChange={setVoicePhase}
-            autoFocus={!typing}
+            onError={onVoiceError}
+            autoFocus={!typing || !focusTyping}
+            active={active}
           />
         )}
         {typing && (
@@ -135,11 +215,11 @@ export function Composer({
             <textarea
               value={text}
               maxLength={10000}
-              autoFocus
-              data-autofocus=""
-              onChange={(e) => setText(e.target.value)}
+              autoFocus={focusTyping}
+              data-autofocus={focusTyping ? "" : undefined}
+              onChange={(e) => handleTextChange(e.target.value)}
               placeholder={voiceDone ? "Anything to add?" : "Describe what went wrong"}
-              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] outline-none placeholder:text-muted"
+              className="h-20 w-full resize-none bg-transparent p-3 text-sm text-default pointer-coarse:text-[16px] forced-focus-ring focus-ring-inset placeholder:text-muted"
             />
           </div>
         )}
@@ -147,20 +227,19 @@ export function Composer({
 
       {!typing && (
         <button
-          onClick={() => setTyping(true)}
-          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+          onClick={() => openTyping(true)}
+          className="mt-2 flex items-center gap-1.5 rounded-md text-xs text-default focus-ring hover:text-emphasis"
         >
           <Pencil className="h-3 w-3" /> Prefer to type?
         </button>
       )}
 
+      {emailMode !== "off" && <EmailField mode={emailMode} value={email} onChange={setEmail} />}
+
       <button
-        onClick={() => {
-          dropMicRequest();
-          onSubmit(text, audio);
-        }}
+        onClick={submit}
         disabled={!canSend}
-        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button outline-none hover:bg-brand-hover focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-40"
+        className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-2 text-sm font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover disabled:opacity-40"
       >
         <Send className="h-4 w-4" /> Send
       </button>

@@ -1,5 +1,6 @@
-import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { errorMessage, type FetchLike } from "../destination.ts";
+import { jsonRequestWithHeaders, seg, UPLOAD_TIMEOUT_MS } from "../http.ts";
+import { isRecord, records as arrayOf, str } from "../json.ts";
 
 // Basecamp's API (https://github.com/basecamp/bc3-api), for Basecamp 4
 // accounts (Launchpad's product "bc3"). Each account has its own base:
@@ -7,18 +8,17 @@ import { isRecord } from "../github/client.ts";
 // Tellfix signs in with OAuth 2.0 through 37signals Launchpad (oauth.ts):
 // the access token goes as `Authorization: Bearer <token>`, and lasts two
 // weeks; the backend refreshes it. Every request must name the app and a way
-// to reach its makers in `User-Agent`, or Basecamp answers 400. A busy
-// account is answered 429 with `Retry-After` (seconds). Lists come a page at
-// a time, the next page's URL in a `Link: <…>; rel="next"` header.
+// to reach its makers in `User-Agent`, or Basecamp answers 400. An account
+// is allowed about 50 requests in 10 seconds; past that, Basecamp answers
+// 429 with `Retry-After` (seconds). Lists come a page at a time, the next
+// page's URL in a `Link: <…>; rel="next"` header.
 
 export const BASECAMP_API_URL = "https://3.basecampapi.com";
 /** Where people open to-dos: https://3.basecamp.com/<account id>/… */
 export const BASECAMP_APP_URL = "https://3.basecamp.com";
-/** Who is calling, as Basecamp asks every request to say. */
-export const BASECAMP_USER_AGENT = "Tellfix (https://tellfix.app/support)";
-const TIMEOUT_MS = 15_000;
-/** A screenshot on a slow link. */
-export const UPLOAD_TIMEOUT_MS = 120_000;
+/** Who is calling, as Basecamp asks every request to say: the app, and
+ *  where to reach its makers. Never a person's address. */
+export const BASECAMP_USER_AGENT = "Tellfix (https://tellfix.app)";
 /** A 429 asking for a wait up to this long is waited out; longer is a failure. */
 const RETRY_AFTER_MAX_S = 10;
 /** How many times one request waits out a 429. */
@@ -64,43 +64,40 @@ export function accountBase(accountId: string, apiUrl = BASECAMP_API_URL): strin
   return `${apiUrl}/${seg(accountId)}`;
 }
 
-/** Resolves on any status; throws only when fetch itself fails. A 429 with
- *  a short `Retry-After` is waited out and sent again, twice at most. */
+/** Resolves on any status. A 429 with a short `Retry-After` is waited out
+ *  and sent again, twice at most. Throws `BasecampApiError` (502) when
+ *  Basecamp can't be reached or doesn't answer in time. */
 export async function basecampRequest(req: BasecampRequest): Promise<BasecampResponse> {
-  const doFetch = req.fetch ?? fetch;
   const sleep = req.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const base = accountBase(req.accountId, req.apiUrl);
   const url = /^https?:\/\//.test(req.path) ? req.path : `${base}${req.path}`;
   // The token goes only to the account's own API.
   if (!url.startsWith(`${base}/`)) throw new Error(`Refusing to send a Basecamp token to ${new URL(url).origin}`);
-  const bytes = req.body instanceof Uint8Array;
   for (let attempt = 0; ; attempt++) {
-    const res = await doFetch(url, {
-      method: req.method,
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${req.token}`,
-        "user-agent": BASECAMP_USER_AGENT,
-        ...(bytes
-          ? { "content-type": req.contentType ?? "application/octet-stream", "content-length": String((req.body as Uint8Array).byteLength) }
-          : req.body !== undefined
-            ? { "content-type": "application/json; charset=utf-8" }
-            : {}),
-      },
-      body: req.body === undefined ? undefined : bytes ? (req.body as Uint8Array<ArrayBuffer>) : JSON.stringify(req.body),
-      signal: AbortSignal.timeout(req.timeoutMs ?? TIMEOUT_MS),
-    });
-    const text = await res.text();
-    let body: unknown = null;
-    if (text) {
-      try {
-        body = JSON.parse(text);
-      } catch {
-        body = text;
-      }
+    let res;
+    try {
+      res = await jsonRequestWithHeaders({
+        method: req.method,
+        url,
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${req.token}`,
+          "user-agent": BASECAMP_USER_AGENT,
+          // Basecamp wants an attachment's length said.
+          ...(req.body instanceof Uint8Array
+            ? { "content-length": String(req.body.byteLength) }
+            : req.body !== undefined && { "content-type": "application/json; charset=utf-8" }),
+        },
+        body: req.body,
+        ...(req.contentType && { contentType: req.contentType }),
+        ...(req.timeoutMs !== undefined && { timeoutMs: req.timeoutMs }),
+        ...(req.fetch && { fetch: req.fetch }),
+      });
+    } catch (err) {
+      throw new BasecampApiError(502, `Basecamp could not be reached: ${errorMessage(err)}`);
     }
     const wait = res.status === 429 ? retryAfter(res.headers.get("retry-after")) : null;
-    if (wait === null || attempt >= RETRIES) return { status: res.status, body, headers: res.headers };
+    if (wait === null || attempt >= RETRIES) return res;
     await sleep(wait * 1000);
   }
 }
@@ -158,10 +155,6 @@ export function basecampErrorMessage(status: number, body: unknown): string {
   return `Basecamp answered HTTP ${status}`;
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
-
 /** A Basecamp id, which the API gives as a number, as a string. */
 export function idOf(v: unknown): string | undefined {
   if (typeof v === "number" && Number.isSafeInteger(v) && v > 0) return String(v);
@@ -169,11 +162,4 @@ export function idOf(v: unknown): string | undefined {
   return undefined;
 }
 
-export function arrayOf(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? v.filter(isRecord) : [];
-}
-
-/** A path segment from an id someone else supplied. */
-export function seg(id: string): string {
-  return encodeURIComponent(id);
-}
+export { UPLOAD_TIMEOUT_MS, arrayOf, isRecord, seg, str };

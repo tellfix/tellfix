@@ -63,6 +63,8 @@ accounts let past the paywall without a subscription).
 | ClickUp destinations | `CLICKUP_CLIENT_ID`, `CLICKUP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Trello destinations | `TRELLO_CLIENT_ID`, `TRELLO_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Asana destinations | `ASANA_CLIENT_ID`, `ASANA_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Zendesk destinations | `ZENDESK_CLIENT_ID`, `ZENDESK_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
+| Intercom destinations | `INTERCOM_CLIENT_ID`, `INTERCOM_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Notion destinations | `NOTION_CLIENT_ID`, `NOTION_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below); `NOTION_WEBHOOK_TOKEN` for status synced back from Notion |
 | Monday.com destinations | `MONDAY_CLIENT_ID`, `MONDAY_CLIENT_SECRET`, `MONDAY_SIGNING_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
 | Basecamp destinations | `BASECAMP_CLIENT_ID`, `BASECAMP_CLIENT_SECRET` and `INTEGRATIONS_ENCRYPTION_KEY` (below) |
@@ -78,7 +80,8 @@ accounts let past the paywall without a subscription).
 | A Reply-To on the email Tellfix sends | `EMAIL_REPLY_TO` |
 | A waitlist form on your own site | `MARKETING_ORIGIN`, the comma-separated origins allowed to POST `/waitlist` |
 | Bigger or smaller uploads | `MAX_SCREENSHOT_BYTES` (5 MB), `MAX_AUDIO_BYTES` (10 MB), `MAX_VIDEO_BYTES` (50 MB), `MAX_SESSION_BYTES` (15 MB) |
-| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas. The client IP comes from `CF-Connecting-IP` or `X-Forwarded-For`, so put a proxy that sets it in front |
+| More or fewer reports before `/ingest` answers 429 | `INGEST_RATE_LIMIT_PER_IP` (default 60), `INGEST_RATE_LIMIT_PER_PROJECT` (default 1000), per `INGEST_RATE_LIMIT_WINDOW_SECONDS` (default 600, ten minutes; 1 or more); a max of 0 turns that limit off. Counted in the database (Postgres or Convex), so it holds across replicas |
+| Client IP extraction behind a reverse proxy | `TRUSTED_PROXY`: `none` (default, ignores proxy headers and uses the socket peer address), `cloudflare` (trusts `CF-Connecting-IP`, set automatically on Cloudflare Workers), or a positive whole number of trusted reverse proxies appending to `X-Forwarded-For`. `compose.yaml` sets `1` (Caddy in front) and `compose.behind-proxy.yaml` `2` (your proxy, then Caddy); change it in the root `.env`, since compose overrides `backend/.env`. Unset on Azure Functions (the host sets `FUNCTIONS_WORKER_RUNTIME`) means `1`. With Cloudflare's proxy in front of the bundled Caddy, add [Cloudflare's IP ranges](https://www.cloudflare.com/ips/) to `trusted_proxies` in `deploy/Caddyfile` and set `2`: Caddy drops `CF-Connecting-IP`, since anyone could send it. Before this setting existed the headers were always read; with `none`, everyone behind a proxy shares one IP, and the API logs a warning once |
 | Another port for the Node server | `PORT` (default 8787) |
 | Delete old reports | `RETENTION_DAYS` (below; default 0, which keeps every report) |
 | Delete old webhook de-duplication ids | `WEBHOOK_EVENTS_RETENTION_DAYS` (below; default 30; 0 keeps them forever) |
@@ -300,6 +303,134 @@ one Tellfix could not delete is answered `410 Gone`, and Asana deletes it.
 `http://localhost:8802/apps`, and `FAKE_ASANA_TOKEN_TTL=30` makes every call
 refresh the token first.
 
+## Zendesk
+
+A Team connects a Zendesk account by typing its address and allowing your
+Zendesk OAuth client on that account's own sign-in (Settings → Destinations →
+Connect Zendesk), and each project then files every new report as a ticket,
+assigned to the group it picks (or Zendesk's default) and tagged `tellfix`
+plus any tags it adds. The report goes in as an internal note in HTML, with
+the screenshot, the highlighted region and any recording uploaded and
+attached. The person who connected Zendesk is the requester, never the
+person the site says sent the report: nothing proves who that is (a visitor
+can call `Tellfix.identify()` with anyone's email), and Zendesk would add
+them as an end user and email them. Who the site said sent it is in the
+note. Tellfix asks for the `read` and `write` scopes and signs in with
+PKCE. Zendesk's tokens don't expire: Tellfix keeps the token sealed with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). Without `ZENDESK_CLIENT_ID` and
+`ZENDESK_CLIENT_SECRET` the dashboard says Zendesk isn't set up. When Zendesk
+rejects the token (the client was revoked in the account), deliveries stop
+and the dashboard asks to connect again.
+
+An OAuth client that other companies' Zendesk accounts sign in to has to be a
+**global** OAuth client, which Zendesk grants to Marketplace developers:
+
+1. Get a Zendesk developer account (a sponsored `d3v-` subdomain) through
+   the Zendesk Marketplace developer programme.
+2. In that account, open Admin Center → Apps and integrations → APIs → OAuth
+   Clients and add a client. Its **Identifier** must start with `zdg-` (for
+   example `zdg-tellfix`), its kind **Confidential**, and its redirect URL
+   `<PUBLIC_API_URL>/api/integrations/zendesk/callback`.
+3. Request global OAuth for it in the Zendesk Marketplace portal
+   (apps.zendesk.com). Until Zendesk approves it, only the developer account
+   itself can connect.
+4. Set `ZENDESK_CLIENT_ID` to the identifier and `ZENDESK_CLIENT_SECRET` to
+   the client's secret on the backend, and deploy.
+
+Status syncs both ways while "Solve tickets and resolve reports together" is
+on: resolving or closing a report solves its ticket (assigning it to the
+person who connected Zendesk when nobody is, since Zendesk won't solve an
+unassigned ticket), and reopening the report opens the ticket again. A ticket
+being solved or closed resolves the report; one reopened (new, open, pending
+or on hold) reopens it. A closed ticket can't change in Zendesk any more, so
+it stays closed. Saving the destination with sync on makes a webhook and a
+trigger in the account, which takes a Zendesk admin's sign-in (an agent's
+saves the destination without sync): the trigger fires when the status of a
+ticket tagged `tellfix` changes, and calls
+`<publicUrl>/webhooks/zendesk/<connection id>/<project id>` with the ticket's
+id. Zendesk signs each call (`X-Zendesk-Webhook-Signature`, over the
+timestamp and the body) with the webhook's own secret, which Tellfix keeps
+sealed in the destination; a call more than ten minutes old is refused, and
+one from an older webhook of the project (`X-Zendesk-Webhook-Id`) is taken
+and dropped. Tellfix reads the ticket from Zendesk before it changes the
+report. The webhook and trigger are removed when sync is turned off, the
+destination is removed, its project is deleted, or Zendesk is disconnected,
+each on its own, so one Zendesk refuses doesn't keep the rest. Connecting
+Zendesk again checks each syncing destination's webhook and trigger, and
+makes them again if an admin removed or turned them off meanwhile.
+
+`ZENDESK_URL` points the backend at another Zendesk for every account
+(default `https://<subdomain>.zendesk.com`). Development uses it for the
+local fake: `pnpm -F @tellfix/backend fake:zendesk`, then
+`ZENDESK_URL=http://localhost:8784`, `ZENDESK_CLIENT_ID=zdg-fake-client` and
+`ZENDESK_CLIENT_SECRET=fake-zendesk-secret`. Its "Revoke access" page is at
+`http://localhost:8784/admin/oauth`.
+
+## Intercom
+
+A Team connects an Intercom workspace by installing your Intercom app
+(Settings → Destinations → Connect Intercom), and each project then files
+every new report as a conversation, as though its sender had written in:
+the first message is what they typed (or said), from a new lead with the
+name the site passed `Tellfix.identify()`. It is never matched to a contact
+the workspace already has: nothing proves who a report is from (a visitor
+can call `identify()` with anyone's email), and a report mustn't read as a
+known customer's message. For the same reason the lead gets the reporter's
+email, so Intercom's auto-replies and a teammate's answer reach them, only
+while the project sends reporter emails (a receipt or a resolution email,
+Settings → General → Notifications), where a project already accepts
+emailing that address. Otherwise teammates still see the email in the note
+below, and nothing is sent to it.
+The whole report (the page, the browser,
+console errors, failed requests and links) follows as an internal note from
+the teammate who connected Intercom, with the screenshot and the highlighted
+region attached from their public links, so only teammates see it. The
+conversation is then assigned to the team inbox the project picks, if any.
+Intercom's tokens don't expire: Tellfix keeps the token sealed with
+`INTEGRATIONS_ENCRYPTION_KEY` (above). Without `INTERCOM_CLIENT_ID` and
+`INTERCOM_CLIENT_SECRET` the dashboard says Intercom isn't set up. When
+Intercom rejects the token (the app was uninstalled), deliveries stop and the
+dashboard asks to connect again. Only workspaces hosted in Intercom's US
+region are supported: EU and Australian workspaces have their own API
+address.
+
+To set it up:
+
+1. In the Intercom Developer Hub (<https://app.intercom.com/a/apps/_/developer-hub>),
+   create an app in your developer workspace.
+2. Under **Authentication**, turn on OAuth and add the redirect URL
+   `<PUBLIC_API_URL>/api/integrations/intercom/callback`. Under its
+   permissions, tick **Read and list users and companies**, **Write users and
+   companies**, **Read conversations**, **Write conversations** and **Read
+   admins** (Tellfix reads the teammate who connected, and the teams).
+3. Under **Webhooks**, set the endpoint URL to `<PUBLIC_API_URL>/webhooks/intercom`
+   and subscribe to `conversation.admin.closed`, `conversation.admin.opened`
+   and `conversation.user.replied`.
+4. Copy the **Client ID** and **Client secret** from Basic information into
+   `INTERCOM_CLIENT_ID` and `INTERCOM_CLIENT_SECRET` on the backend, and
+   deploy. Other workspaces can install the app once it is listed (or
+   shared) in the Intercom App Store.
+
+Status syncs both ways while "Close conversations and resolve reports
+together" is on: resolving or closing a report closes its conversation, as the
+teammate who connected Intercom, and reopening the report opens it again. A
+teammate closing the conversation resolves the report, and reopening it, or
+the customer replying (which reopens it), opens the report again; snoozed
+counts as still to do. Intercom sends every workspace's events to the one
+webhook address, signed with your client secret (`X-Hub-Signature`), and
+Tellfix reads the conversation from Intercom before it changes the report, so
+there is nothing to make or remove per destination. Intercom signs no
+timestamp, so a notification whose own `created_at` is over an hour old is
+dropped as a replay.
+
+`INTERCOM_URL` points the backend at another Intercom (default
+`https://app.intercom.com` for the install and `https://api.intercom.io` for
+the API). Development uses it for the local fake:
+`pnpm -F @tellfix/backend fake:intercom`, then
+`INTERCOM_URL=http://localhost:8785`, `INTERCOM_CLIENT_ID=fake-intercom-client`
+and `INTERCOM_CLIENT_SECRET=fake-intercom-secret`. Its "Uninstall" page is at
+`http://localhost:8785/apps`.
+
 ## Notion
 
 A Team connects Notion by approving your public integration (Settings →
@@ -319,7 +450,8 @@ it. Tellfix talks to Notion's API version `2026-12-01`, pinned in one constant
 
 Notion's tokens carry no expiry: Tellfix keeps the access and refresh tokens
 sealed together with `INTEGRATIONS_ENCRYPTION_KEY` (above), refreshes them
-daily, and stores the new pair each time (Notion rotates both). Without
+daily, and stores the new pair each time (Notion rotates both). A grant that
+comes with no refresh token is kept as it is, and used until Notion rejects it. Without
 `NOTION_CLIENT_ID` and `NOTION_CLIENT_SECRET` the dashboard says Notion isn't
 set up. When Notion rejects the token or the refresh (the connection was
 removed in Notion), deliveries stop and the dashboard asks to connect again.
@@ -342,9 +474,12 @@ To set it up:
    the backend's log (`Notion sent a webhook subscription's verification
    token`). Anyone can post to that address, so expect exactly one such line
    right after you add the subscription; if there are more, delete the
-   subscription and add it again. Set `NOTION_WEBHOOK_TOKEN` to the token,
-   deploy, then paste it into Notion's **Verify** dialog. To make a new
-   subscription later, unset `NOTION_WEBHOOK_TOKEN` first.
+   subscription and add it again. Paste the token into Notion's **Verify**
+   dialog first: Notion takes only the token it sent, so a token someone else
+   posted is caught there. Then set `NOTION_WEBHOOK_TOKEN` to it and deploy
+   (Notion retries the events it sent in between). Until it is set, the
+   Notion card in Settings says changes made in Notion don't come back yet.
+   To make a new subscription later, unset `NOTION_WEBHOOK_TOKEN` first.
 
 Status syncs both ways while "Mark pages and reports done, and not done, on
 both sides" is on and a status property is mapped: resolving or closing a
@@ -455,8 +590,9 @@ Access tokens last two weeks and are refreshed when they run out
 no longer recommends it). Refresh tokens can lapse or be revoked: when
 Launchpad refuses one, or Basecamp rejects the token, deliveries stop and the
 dashboard asks to connect again; reconnecting keeps what was picked. Every
-request sends `User-Agent: Tellfix (https://tellfix.app/support)`, as Basecamp
-requires, and a 429 with a short `Retry-After` is waited out and retried.
+request sends `User-Agent: Tellfix (https://tellfix.app)`, as Basecamp
+requires. Basecamp allows about 50 requests per 10 seconds per account; a 429
+with a short `Retry-After` is waited out and retried, twice at most.
 Without both `BASECAMP_CLIENT_ID` and `BASECAMP_CLIENT_SECRET` the dashboard
 says Basecamp isn't set up.
 
@@ -480,19 +616,20 @@ Basecamp before it changes a report, so a forged, late or repeated event
 changes nothing, and a change Tellfix made isn't bounced back. Basecamp only
 delivers to HTTPS addresses and follows no redirects, so `PUBLIC_API_URL` must
 be reachable from Basecamp over HTTPS; without that the destination still
-saves, without the webhook. Basecamp retries a failed delivery up to ten
-times, then turns the webhook off; saving the destination again makes a new
-one. Changing the project, turning sync off, removing the destination,
+saves, without the webhook, and its card says so. Basecamp retries a failed
+delivery up to ten times, then turns the webhook off; saving the destination
+again, or connecting Basecamp again, makes a new one. Pausing the destination
+keeps sync running. Changing the project, turning sync off, removing the destination,
 deleting the project or disconnecting Basecamp deletes the webhook.
 
 `BASECAMP_URL` points the backend at another Basecamp (default: Launchpad at
 `https://launchpad.37signals.com`, the API at `https://3.basecampapi.com` and
 to-dos at `https://3.basecamp.com`). Development uses it for the local fake:
 `pnpm -F @tellfix/backend fake:basecamp`, then
-`BASECAMP_URL=http://localhost:8805`, `BASECAMP_CLIENT_ID=fake-basecamp-client`
+`BASECAMP_URL=http://localhost:8807`, `BASECAMP_CLIENT_ID=fake-basecamp-client`
 and `BASECAMP_CLIENT_SECRET=fake-basecamp-secret`. Its to-do pages complete
 and uncomplete a to-do (and send the event), its "Revoke access" page is at
-`http://localhost:8805/apps`, and `FAKE_BASECAMP_TOKEN_TTL=30` makes every call
+`http://localhost:8807/apps`, and `FAKE_BASECAMP_TOKEN_TTL=30` makes every call
 refresh the token first.
 
 ## Slack
@@ -772,6 +909,27 @@ of the deploy, saving a destination can fail, because the old code's
 the partial one replaces it. Reports keep flowing, so save it again once the
 deploy has finished.
 
+## Telling reporters their bug was fixed
+
+A project's **Notifications** settings, all off until an admin turns them on,
+can tell the person who sent a report that it was resolved, whichever way it
+got there: the dashboard, `tellfix`, an agent over MCP, or a tracker with
+status sync.
+
+- **Email reporter when resolved** emails the address `identify()` gave or
+  the widget's email field asked for, once per report, through the
+  deployment's emailer (`EMAIL_DRIVER`). Each email ends with an unsubscribe
+  link to `/unsubscribe/...` on the API: a proxy of your own in front of it
+  must forward that path, as it does `/f/*`.
+- **Show fixed notice in the widget** shows "Fixed since you reported it" the
+  next time the browser that sent a bug report loads the widget. The widget
+  asks `POST /ingest/fixed` with the ids of the reports it sent, so it hears
+  nothing about anyone else's. It follows the bug reports sent while it is
+  on; a report closed for another reason (won't fix, a duplicate) shows
+  nothing.
+- **Message when resolved** is the project's own words, added to the email and
+  shown in the notice in place of its default.
+
 ## Keep the dashboard and the API on one site
 
 The dashboard signs in with a cookie the API sets, and browsers block that
@@ -1023,6 +1181,7 @@ modules your store has:
 | `waitlist` | The marketing site's early-access list | No `/waitlist` |
 | `tokens` | API tokens, `tellfix login` and the MCP server at `/mcp` (needs `auth`) | No CLI or MCP server, and the API takes the dashboard's session only |
 | `reviewLinks` | Review links and link-only widgets ([review-links.md](review-links.md)) | No review links; every widget shows |
+| `shares` | Revocable guest links to one report, at `/share/:token`; the guest's files come through the link too, so they stop when it is revoked or expires | No Share button on a report |
 | `retention` | Finding and deleting reports older than `RETENTION_DAYS`, and webhook ids older than `WEBHOOK_EVENTS_RETENTION_DAYS` | Reports and webhook ids are kept forever, whatever those say |
 
 So a store can start with the core alone and grow. Without `teams`, everyone

@@ -24,12 +24,16 @@ export const FAKE_CLICKUP_PORT = 8800;
 export const FAKE_TRELLO_PORT = 8801;
 /** The fake Asana (backend/scripts/fake-asana.ts). */
 export const FAKE_ASANA_PORT = 8802;
+/** The fake Zendesk (backend/scripts/fake-zendesk.ts). */
+export const FAKE_ZENDESK_PORT = 8805;
+/** The fake Intercom (backend/scripts/fake-intercom.ts). */
+export const FAKE_INTERCOM_PORT = 8806;
 /** The fake Notion (backend/scripts/fake-notion.ts). */
 export const FAKE_NOTION_PORT = 8803;
 /** The fake monday.com (backend/scripts/fake-monday.ts). */
 export const FAKE_MONDAY_PORT = 8804;
 /** The fake Basecamp (backend/scripts/fake-basecamp.ts). */
-export const FAKE_BASECAMP_PORT = 8805;
+export const FAKE_BASECAMP_PORT = 8807;
 /** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
  *  and a dashboard in front of it: tests/parts.spec.ts. */
 export const PARTS_API_PORT = 8796;
@@ -63,6 +67,8 @@ export const FAKE_SHORTCUT_URL = `http://localhost:${FAKE_SHORTCUT_PORT}`;
 export const FAKE_CLICKUP_URL = `http://localhost:${FAKE_CLICKUP_PORT}`;
 export const FAKE_TRELLO_URL = `http://localhost:${FAKE_TRELLO_PORT}`;
 export const FAKE_ASANA_URL = `http://localhost:${FAKE_ASANA_PORT}`;
+export const FAKE_ZENDESK_URL = `http://localhost:${FAKE_ZENDESK_PORT}`;
+export const FAKE_INTERCOM_URL = `http://localhost:${FAKE_INTERCOM_PORT}`;
 export const FAKE_NOTION_URL = `http://localhost:${FAKE_NOTION_PORT}`;
 export const FAKE_MONDAY_URL = `http://localhost:${FAKE_MONDAY_PORT}`;
 export const FAKE_BASECAMP_URL = `http://localhost:${FAKE_BASECAMP_PORT}`;
@@ -79,6 +85,13 @@ export const FAKE_TRELLO_APP = { clientId: "fake-trello-client", clientSecret: "
 
 /** The Asana OAuth app the fake Asana knows: the backend signs in as it. */
 export const FAKE_ASANA_APP = { clientId: "fake-asana-client", clientSecret: "fake-asana-secret" };
+
+/** The Zendesk OAuth client the fake Zendesk knows: the backend signs in as it. */
+export const FAKE_ZENDESK_APP = { clientId: "zdg-fake-client", clientSecret: "fake-zendesk-secret" };
+
+/** The Intercom app the fake Intercom knows: the backend installs it, and the
+ *  fake signs its webhooks with the secret. */
+export const FAKE_INTERCOM_APP = { clientId: "fake-intercom-client", clientSecret: "fake-intercom-secret" };
 
 /** The Notion public integration the fake Notion knows: the backend signs in
  *  as it, and the fake signs its webhook events with the subscription's
@@ -170,6 +183,15 @@ export const backendEnv: Record<string, string> = {
   ASANA_URL: FAKE_ASANA_URL,
   ASANA_CLIENT_ID: FAKE_ASANA_APP.clientId,
   ASANA_CLIENT_SECRET: FAKE_ASANA_APP.clientSecret,
+  // Zendesk goes to the fake, for every subdomain: its sign-in screen, API,
+  // ticket pages, webhooks and triggers.
+  ZENDESK_URL: FAKE_ZENDESK_URL,
+  ZENDESK_CLIENT_ID: FAKE_ZENDESK_APP.clientId,
+  ZENDESK_CLIENT_SECRET: FAKE_ZENDESK_APP.clientSecret,
+  // Intercom goes to the fake: its install screen, API, inbox and webhook.
+  INTERCOM_URL: FAKE_INTERCOM_URL,
+  INTERCOM_CLIENT_ID: FAKE_INTERCOM_APP.clientId,
+  INTERCOM_CLIENT_SECRET: FAKE_INTERCOM_APP.clientSecret,
   // Notion goes to the fake: its authorize page, token endpoint, API, pages
   // and the webhook subscription's events.
   NOTION_URL: FAKE_NOTION_URL,

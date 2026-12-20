@@ -71,6 +71,8 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
   let nextUpdate = 6001;
   let nextAsset = 7001;
   let nextHook = 8001;
+  /** Webhooks monday fails to delete (a 500), to check one doesn't stop the rest. */
+  const failDeletes = new Set<string>();
 
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -221,6 +223,7 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
       return data({ webhooks: [...hooks.values()].filter((h) => h.boardId === v.board).map((h) => ({ id: h.id, event: h.event, board_id: h.boardId })) });
     }
     if (query.includes("delete_webhook(")) {
+      if (failDeletes.has(String(v.id))) return fail("Internal server error", "InternalServerError", 500);
       return hooks.delete(String(v.id)) ? data({ delete_webhook: { id: v.id } }) : fail("Webhook not found", "ResourceNotFoundException", 404);
     }
     return fail(`No fake for ${query}`, "InternalServerError", 500);
@@ -242,6 +245,7 @@ export function fakeMonday(opts: { rejectAll?: boolean; deadGrant?: boolean; fai
     calls,
     items,
     hooks,
+    failDeletes,
     state,
     /** The variables of each item made. */
     created: () => graphqlCalls().filter((c) => c.query.includes("create_item(")).map((c) => c.variables),
@@ -267,7 +271,7 @@ export function mondayJwt(claims: Record<string, unknown> = {}, secret = testEnv
 export function sendMondayEvent(
   url: string,
   body: object,
-  authorization: string | null = mondayJwt(),
+  authorization: string | null = mondayJwt({ aud: url }),
   to: { request: typeof app.request } = app,
 ) {
   return to.request(url.slice(testEnv.PUBLIC_API_URL!.length), {

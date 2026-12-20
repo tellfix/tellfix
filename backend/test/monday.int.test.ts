@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { IssueStatus } from "@tellfix/shared";
 
 import { app } from "../src/app.ts";
+import type { EmailMessage } from "../src/email/types.ts";
 import { createApp } from "../src/create-app.ts";
 import { fromEnv } from "../src/from-env.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
@@ -22,6 +23,7 @@ import {
   makeMondayDestination,
   makeProject,
   makeUser,
+  REPORT_METADATA,
   settled,
 } from "./helpers.ts";
 import { MON_ACCOUNT, MON_TOKEN, fakeMonday, mondayJwt, sendMondayEvent, statusChanged } from "./monday-fake.ts";
@@ -69,7 +71,7 @@ function callback(cookie: string, params: Record<string, string>) {
   return app.request(`/api/integrations/monday/callback?${new URLSearchParams(params)}`, { headers: { cookie } });
 }
 
-describe("monday.com availability", () => {
+describe("Monday.com availability", () => {
   it("reports monday as available, and a connection without its tokens", async () => {
     const { me, project, cookie } = await setup();
     await makeMondayConnection(me.id);
@@ -170,6 +172,32 @@ describe("connecting monday.com", () => {
     expect(await stored.destinations()).toHaveLength(1);
   });
 
+  it("makes a syncing destination's webhook again on reconnect when monday has lost it, and keeps one it still has", async () => {
+    const mon = fakeMonday();
+    const { me, project, cookie, headers } = await setup();
+    const conn = await makeMondayConnection(me.id);
+    expect((await put(headers, project.id, conn.id, input)).status).toBe(200);
+    const [first] = [...mon.hooks.keys()];
+
+    // Still there: reconnecting keeps it.
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    // The check runs in the background: give it time to (not) act.
+    await vi.waitFor(() => expect(mon.calls.some((c) => (c.body as { query?: string }).query?.includes("webhooks(board_id"))).toBe(true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect([...mon.hooks.keys()]).toEqual([first]);
+
+    // The app was uninstalled, and its webhooks went with it.
+    mon.hooks.clear();
+    await callback(cookie, { code: "good-code", state: await stateFor(cookie, project.id) });
+    await vi.waitFor(() => expect(mon.hooks.size).toBe(1));
+    const [made] = [...mon.hooks.values()];
+    expect(made).toMatchObject({ url: `${testEnv.PUBLIC_API_URL}/webhooks/monday/${conn.id}/${project.id}`, config: { columnId: "status" } });
+    await vi.waitFor(async () => {
+      const [dest] = await stored.destinations();
+      expect(dest?.config).toMatchObject({ webhook: { id: made!.id } });
+    });
+  });
+
   it("goes back to Settings saying how it ended", async () => {
     const { project, cookie } = await setup();
     const back = async (params: Record<string, string>) => {
@@ -229,7 +257,7 @@ describe("refreshing monday.com tokens", () => {
   });
 });
 
-describe("monday.com pickers", () => {
+describe("Monday.com pickers", () => {
   it("lists boards without subitem boards, and a board's groups and status columns with their labels", async () => {
     fakeMonday();
     const { me, headers } = await setup();
@@ -385,6 +413,23 @@ describe("saving a monday.com destination", () => {
     expect([...mon.hooks.keys()]).toEqual(["8999"]);
   });
 
+  it("still removes the other webhooks on disconnect when monday won't delete one", async () => {
+    const mon = fakeMonday();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { me, project, headers } = await setup();
+    const conn = await makeMondayConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    const other = await makeProject(me.id);
+    await put(headers, other.id, conn.id, input);
+    const [stuck, rest] = [...mon.hooks.keys()];
+    mon.failDeletes.add(stuck!);
+    expect((await app.request(`/api/integrations/connections/${conn.id}`, { method: "DELETE", headers })).status).toBe(200);
+    expect([...mon.hooks.keys()]).toEqual([stuck]);
+    expect(mon.hooks.has(rest!)).toBe(false);
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(`could not remove monday.com webhook ${stuck}`), expect.any(String));
+    error.mockRestore();
+  });
+
   it("still saves when monday won't add the webhook, without one", async () => {
     fakeMonday({ failWebhooks: true });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -408,6 +453,15 @@ describe("saving a monday.com destination", () => {
     expect(await status({ ...input, status: { columnId: "status", doneLabelId: 9 } })).toBe(422);
     expect(await status({ ...input, status: { columnId: "status", doneLabelId: 1, openLabelId: 1 } })).toBe(422);
     expect(await status({ ...input, boardId: "not-a-board" })).toBe(400);
+    expect(await stored.destinations()).toEqual([]);
+  });
+
+  it("422s when the token now speaks for another Monday.com account than the connection's", async () => {
+    fakeMonday();
+    const { me, project, headers } = await setup();
+    const conn = await makeMondayConnection(me.id, {}, "1234");
+    const res = await put(headers, project.id, conn.id, input);
+    expect(res.status).toBe(422);
     expect(await stored.destinations()).toEqual([]);
   });
 
@@ -630,7 +684,7 @@ describe("Tellfix to monday.com", () => {
   });
 });
 
-describe("monday.com to Tellfix", () => {
+describe("Monday.com to Tellfix", () => {
   it("echoes the challenge only for one of its connections", async () => {
     const { url, project } = await filed();
     const res = await sendMondayEvent(url, { challenge: "abc123" }, null);
@@ -653,6 +707,74 @@ describe("monday.com to Tellfix", () => {
     expect(await statusOf(issue.id)).toEqual({ status: "open", closeReason: null });
   });
 
+  it("finds the item by its id after the account's subdomain changed", async () => {
+    const { issue, item, url, project, conn } = await filed();
+    // The account was renamed, and the destination saved since with the new slug.
+    await makeMondayDestination(project.id, conn, { config: { account: { ...MON_ACCOUNT, slug: "fabrikam-inc" } } });
+    item.status = 1;
+    expect((await sendMondayEvent(url, statusChanged(item.id, DONE))).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+  });
+
+  it("keeps syncing both ways while the destination is paused", async () => {
+    const { mon, issue, item, url, project, conn, cookie } = await filed();
+    const [dest] = await stored.destinations();
+    const paused = await getStore().integrations.saveDestination({
+      projectId: project.id,
+      connectionId: conn.id,
+      provider: "monday",
+      config: dest!.config as never,
+      enabled: false,
+    });
+    expect(paused.id).toBe(dest!.id);
+    item.status = 1;
+    await sendMondayEvent(url, statusChanged(item.id, DONE));
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    expect((await triage(issue.id, cookie, { status: "open" })).status).toBe(200);
+    await vi.waitFor(() => expect(mon.statusChanges().at(-1)).toEqual({ item: item.id, values: { status: { index: 0 } } }));
+  });
+
+  it("emails the reporter once when an item set to done resolves their report, as a dashboard Resolve does", async () => {
+    const sent: EmailMessage[] = [];
+    const withMail = createApp({
+      ...fromEnv(),
+      emailer: {
+        send: async (m) => {
+          sent.push(m);
+          return { id: "msg_1" };
+        },
+      },
+    });
+    const mon = fakeMonday();
+    const { me, project, headers } = await setup();
+    await getStore().projects.update(project.id, { sendResolutionEmail: true });
+    const conn = await makeMondayConnection(me.id);
+    await put(headers, project.id, conn.id, input);
+    const issue = await makeIssue(project.id, {
+      screenshotKey: null,
+      metadata: { ...REPORT_METADATA, identity: { id: "7", email: "reporter@example.com" } },
+    });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    const item = mon.items.get(delivery!.externalId!)!;
+    const url = `${testEnv.PUBLIC_API_URL}/webhooks/monday/${conn.id}/${project.id}`;
+
+    item.status = 1;
+    expect((await sendMondayEvent(url, statusChanged(item.id, DONE), undefined, withMail)).status).toBe(200);
+    expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
+    await vi.waitFor(() => expect(sent.map((m) => m.to)).toEqual(["reporter@example.com"]));
+    await vi.waitFor(async () => expect((await getStore().issues.get(issue.id))?.resolutionEmailSentAt).toBeTruthy());
+
+    // Moved off done and back in monday: no second email.
+    item.status = 2;
+    await sendMondayEvent(url, statusChanged(item.id, { index: 2, text: "Stuck" }), undefined, withMail);
+    expect((await statusOf(issue.id)).status).toBe("open");
+    item.status = 1;
+    await sendMondayEvent(url, statusChanged(item.id, DONE), undefined, withMail);
+    expect((await statusOf(issue.id)).status).toBe("resolved");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(sent).toHaveLength(1);
+  });
+
   it("goes by the item's status now, so a late or repeated event changes nothing", async () => {
     const { issue, item, url } = await filed();
     // The event says Done, but the item has moved on since.
@@ -670,11 +792,11 @@ describe("monday.com to Tellfix", () => {
     expect(mon.statusChanges()).toHaveLength(1);
   });
 
-  it("refuses an event without a JWT signed with the signing secret, or an expired one", async () => {
+  it("refuses an event without a JWT signed with the signing secret for its address, or an expired one", async () => {
     const { issue, item, url } = await filed();
     item.status = 1;
     expect((await sendMondayEvent(url, statusChanged(item.id, DONE), null)).status).toBe(401);
-    expect((await sendMondayEvent(url, statusChanged(item.id, DONE), mondayJwt({}, "another-secret"))).status).toBe(401);
+    expect((await sendMondayEvent(url, statusChanged(item.id, DONE), mondayJwt({ aud: url }, "another-secret"))).status).toBe(401);
     expect((await sendMondayEvent(url, statusChanged(item.id, DONE), mondayJwt({ exp: Math.floor(Date.now() / 1000) - 3600 }))).status).toBe(401);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
   });
@@ -682,12 +804,12 @@ describe("monday.com to Tellfix", () => {
   it("ignores another account's token, one naming no account, another board or column, items Tellfix didn't file, and other events", async () => {
     const { issue, item, url } = await filed();
     item.status = 1;
-    const ignored = async (body: object, jwt = mondayJwt()) => {
+    const ignored = async (body: object, jwt = mondayJwt({ aud: url })) => {
       const res = await sendMondayEvent(url, body, jwt);
       expect(res.status).toBe(200);
     };
-    await ignored(statusChanged(item.id, DONE), mondayJwt({ accountId: 1234 }));
-    await ignored(statusChanged(item.id, DONE), mondayJwt({ accountId: undefined }));
+    await ignored(statusChanged(item.id, DONE), mondayJwt({ aud: url, accountId: 1234 }));
+    await ignored(statusChanged(item.id, DONE), mondayJwt({ aud: url, accountId: undefined }));
     await ignored(statusChanged(item.id, DONE, { boardId: "4002" }));
     await ignored(statusChanged(item.id, DONE, { columnId: "status_1" }));
     await ignored(statusChanged("5999", DONE));

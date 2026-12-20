@@ -1,4 +1,4 @@
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import { isPosition, type Position } from "./position.ts";
 import type { StartMode } from "./widget-store.ts";
 
@@ -37,6 +37,13 @@ export interface WidgetConfig {
   /** Read the page's Sentry ids (`window.Sentry`) for bug reports.
    *  `data-sentry="off"` turns it off. */
   sentry: boolean;
+  /** Keyboard shortcuts: Alt+Shift+F, S and R on the page, and the markup
+   *  step's single keys. `data-shortcuts="off"` turns them all off, whatever
+   *  the user picked. */
+  shortcuts: boolean;
+  /** Optional embed-level override for reporter email capture (`data-email="off" | "optional" | "required"`).
+   *  When omitted, follows the project's setting returned by `/ingest/access`. */
+  emailCapture?: EmailCaptureMode;
 }
 
 export { POSITIONS } from "./position.ts";
@@ -93,6 +100,9 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
 
   const position = get("position");
   const theme = get("theme") as WidgetTheme | undefined;
+  const rawEmail = script.dataset.email;
+  const emailCapture: EmailCaptureMode | undefined =
+    rawEmail === "off" || rawEmail === "optional" || rawEmail === "required" ? rawEmail : undefined;
   return {
     projectKey,
     endpoint,
@@ -109,6 +119,8 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     optIn: script.dataset.optIn === "on",
     optInLink: script.dataset.optInLink !== "off",
     draggable: script.dataset.draggable !== "off",
+    shortcuts: script.dataset.shortcuts !== "off",
+    emailCapture,
   };
 }
 

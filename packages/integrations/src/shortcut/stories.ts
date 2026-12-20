@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
 import {
   SHORTCUT_APP_URL,

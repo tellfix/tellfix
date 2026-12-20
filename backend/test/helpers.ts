@@ -7,6 +7,8 @@ import type {
   AzureDevopsDestinationConfig,
   BasecampDestinationConfig,
   ClickupDestinationConfig,
+  IntercomDestinationConfig,
+  ZendeskDestinationConfig,
   TrelloDestinationConfig,
   MondayDestinationConfig,
   NotionDestinationConfig,
@@ -21,6 +23,7 @@ import { hashToken, newToken } from "../src/auth/tokens.ts";
 import { sealWebhookSecret as sealAsanaWebhookSecret } from "../src/integrations/asana.ts";
 import { patExternalId } from "../src/integrations/azure-devops.ts";
 import { sealWebhookSecret } from "../src/integrations/clickup.ts";
+import { sealWebhookSecret as sealZendeskSecret } from "../src/integrations/zendesk.ts";
 import { gitlabExternalId, gitlabLabel, sealGitlabCredentials } from "../src/integrations/gitlab.ts";
 import { sealLinearTokens } from "../src/integrations/linear.ts";
 import { sealShortcut, type ShortcutCredentials } from "../src/integrations/shortcut.ts";
@@ -503,6 +506,86 @@ export async function makeClickupDestination(
     connectionId: conn.id,
     provider: "clickup",
     config: { ...CLICKUP_CONFIG, ...over.config, ...(webhook && { webhook }) },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** A Zendesk connection to the `acme` account for the Team `userId` owns,
+ *  its token sealed as the callback seals it. The defaults are the token
+ *  the fake accepts (test/zendesk-fake.ts). */
+export async function makeZendeskConnection(userId: string, token = "zd-fake-token", subdomain = "acme") {
+  const teamId = await teamOf(userId);
+  return getStore().integrations.saveConnection({
+    teamId,
+    provider: "zendesk",
+    externalId: subdomain,
+    label: `${subdomain}.zendesk.com`,
+    auth: "oauth",
+    credentials: await sealToken(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, { teamId, provider: "zendesk", externalId: subdomain }, token),
+  });
+}
+
+export const ZENDESK_CONFIG: ZendeskDestinationConfig = { subdomain: "acme", tags: [] };
+
+/** A Zendesk destination; with `webhook`, its webhook's and trigger's ids
+ *  and its secret, sealed as the route seals it. */
+export async function makeZendeskDestination(
+  projectId: string,
+  conn: { id: string; teamId: string; externalId: string },
+  over: {
+    config?: Partial<ZendeskDestinationConfig>;
+    enabled?: boolean;
+    webhook?: { id: string; triggerId: string; secret: string };
+  } = {},
+) {
+  const webhook = over.webhook && {
+    id: over.webhook.id,
+    triggerId: over.webhook.triggerId,
+    secret: await sealZendeskSecret(
+      { clientId: "", clientSecret: "", encryptionKey: testEnv.INTEGRATIONS_ENCRYPTION_KEY! },
+      { teamId: conn.teamId, provider: "zendesk", externalId: conn.externalId },
+      projectId,
+      over.webhook.secret,
+    ),
+  };
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId: conn.id,
+    provider: "zendesk",
+    config: { ...ZENDESK_CONFIG, subdomain: conn.externalId, ...over.config, ...(webhook && { webhook }) },
+    enabled: over.enabled ?? true,
+  });
+}
+
+/** An Intercom connection to the fake's workspace (`ws1`) for the Team
+ *  `userId` owns, its token sealed as the callback seals it. */
+export async function makeIntercomConnection(userId: string, token = "ic-fake-token", workspaceId = "ws1") {
+  const teamId = await teamOf(userId);
+  return getStore().integrations.saveConnection({
+    teamId,
+    provider: "intercom",
+    externalId: workspaceId,
+    label: "Acme",
+    auth: "oauth",
+    credentials: await sealToken(testEnv.INTEGRATIONS_ENCRYPTION_KEY!, { teamId, provider: "intercom", externalId: workspaceId }, token),
+  });
+}
+
+export const INTERCOM_CONFIG: IntercomDestinationConfig = {
+  workspace: { id: "ws1", name: "Acme" },
+  admin: { id: "991", name: "Grace Hopper" },
+};
+
+export async function makeIntercomDestination(
+  projectId: string,
+  connectionId: string,
+  over: { config?: Partial<IntercomDestinationConfig>; enabled?: boolean } = {},
+) {
+  return getStore().integrations.saveDestination({
+    projectId,
+    connectionId,
+    provider: "intercom",
+    config: { ...INTERCOM_CONFIG, ...over.config },
     enabled: over.enabled ?? true,
   });
 }

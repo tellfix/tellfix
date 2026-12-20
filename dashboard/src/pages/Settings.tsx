@@ -1,37 +1,82 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Navigate, useNavigate, useSearchParams } from "react-router";
 import type { Project } from "@tellfix/shared";
 
 import { AiKeyEditor } from "../components/AiKeyEditor";
-import { CopyButton } from "../components/CopyButton";
 import { AppsEditor } from "../components/AppsEditor";
+import { CopyButton } from "../components/CopyButton";
+import { DestinationsList } from "../components/DestinationsList";
 import { DomainsEditor } from "../components/DomainsEditor";
-import { SentryOrgEditor } from "../components/SentryOrgEditor";
-import { AzureDevopsDestination } from "../components/AzureDevopsDestination";
-import { ClickupDestination } from "../components/ClickupDestination";
-import { TrelloDestination } from "../components/TrelloDestination";
-import { AsanaDestination } from "../components/AsanaDestination";
-import { NotionDestination } from "../components/NotionDestination";
-import { MondayDestination } from "../components/MondayDestination";
-import { BasecampDestination } from "../components/BasecampDestination";
-import { GithubDestination } from "../components/GithubDestination";
-import { GitlabDestination } from "../components/GitlabDestination";
-import { JiraDestination } from "../components/JiraDestination";
-import { LinearDestination } from "../components/LinearDestination";
-import { ShortcutDestination } from "../components/ShortcutDestination";
-import { SlackDestination } from "../components/SlackDestination";
-import { WebhookDestination } from "../components/WebhookDestination";
-import { DiscordDestination, TeamsDestination } from "../components/ChatDestination";
 import { InstallSnippet } from "../components/InstallSnippet";
-import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
+import { NotificationsEditor } from "../components/NotificationsEditor";
+import { ProjectTagsSettings } from "../components/ProjectTagsSettings";
 import { ReviewLinks } from "../components/ReviewLinks";
-import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
+import { SentryOrgEditor } from "../components/SentryOrgEditor";
+import { SettingsPage, SettingsSection } from "../components/SettingsLayout";
+import { VerifyInstallPanel } from "../components/VerifyInstallPanel";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { api, isAuthRedirect } from "../lib/api";
+import { oauthCallbackProvider, withoutOauthParams } from "../lib/destinations";
+import { useModules } from "../lib/modules";
+import { FEATURE_BUTTON_SNIPPET, nativeSdkShipped } from "../lib/snippet";
 import { canAdmin } from "../lib/team";
 import { LAST_PROJECT_KEY, useProject } from "../lib/useProject";
-import { useModules } from "../lib/modules";
+import { cn } from "../lib/utils";
+
+type SettingsTab = "general" | "install" | "destinations" | "tools";
+
+function ProjectName({
+  project,
+  editable,
+  onRenamed,
+}: {
+  project: Project;
+  editable: boolean;
+  onRenamed: (updated: Project) => void;
+}) {
+  const [value, setValue] = useState(project.name);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!editable) {
+    return <div className="rounded-xl bg-elevated px-4 py-3 text-sm text-emphasis">{project.name}</div>;
+  }
+
+  async function save(e: React.SubmitEvent) {
+    e.preventDefault();
+    const trimmed = value.trim();
+    if (!trimmed || trimmed === project.name) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await api.updateProject(project.id, { name: trimmed });
+      onRenamed(updated);
+    } catch (err) {
+      if (!isAuthRedirect(err)) setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <form onSubmit={save} className="flex items-center gap-2">
+        <Input
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          maxLength={100}
+          disabled={busy}
+          aria-label="Project name"
+        />
+        <Button type="submit" variant="secondary" disabled={busy || !value.trim() || value.trim() === project.name}>
+          {busy ? "Saving…" : "Save"}
+        </Button>
+      </form>
+      {error && <p className="mt-2 text-xs text-error">{error}</p>}
+    </div>
+  );
+}
 
 function DangerZone({
   project,
@@ -48,7 +93,7 @@ function DangerZone({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function destroy(e: React.FormEvent) {
+  async function destroy(e: React.SubmitEvent) {
     e.preventDefault();
     if (name !== project.name) return;
     setBusy(true);
@@ -128,7 +173,6 @@ function DangerZone({
 function ReviewLinksSection({ project, admin }: { project: Project; admin: boolean }) {
   return (
     <SettingsSection
-      variant="heading"
       label="Review links"
       hint={
         <>
@@ -151,260 +195,304 @@ function ReviewLinksSection({ project, admin }: { project: Project; admin: boole
 export function Settings() {
   const { project, projects, setProject, removeProject } = useProject();
   const { has } = useModules();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const integrationsOn = has("integrations");
+  // Back from a tool's OAuth screen (`?github=connected`): read once, when
+  // the list mounts, to open that tool's form. The card clears the param.
+  const oauthFromUrl = integrationsOn ? oauthCallbackProvider(searchParams) : null;
 
   // Settings are per-project; there's nothing to configure in the all view.
   if (!project) return <Navigate to="/projects/all" replace />;
   const admin = canAdmin(project.team.role);
 
+  const tabs: Array<{ key: SettingsTab; label: string }> = [
+    { key: "general", label: "General" },
+    { key: "install", label: "Install" },
+    ...(integrationsOn ? [{ key: "destinations" as const, label: "Destinations" }] : []),
+    { key: "tools", label: "Tools" },
+  ];
+
+  const paramTab = searchParams.get("tab");
+  // The OAuth return carries no tab: put Destinations in the address before
+  // the card mounts and clears its param, so the tab outlives that cleanup
+  // and back/forward come back to it.
+  if (oauthFromUrl && paramTab === null) {
+    const next = new URLSearchParams(searchParams);
+    next.set("tab", "destinations");
+    return <Navigate to={{ search: `?${next.toString()}` }} replace />;
+  }
+  const activeTab: SettingsTab = tabs.find((t) => t.key === paramTab)?.key ?? "general";
+
+  function selectTab(next: SettingsTab) {
+    if (next === activeTab) return;
+    // An OAuth outcome belongs to the Destinations visit it came back to.
+    const updated = withoutOauthParams(searchParams);
+    if (next === "general") updated.delete("tab");
+    else updated.set("tab", next);
+    // A history entry per tab, so back and forward move between them.
+    setSearchParams(updated);
+  }
+
   return (
     <SettingsPage
       title="Settings"
-      subtitle={`Install, key, domains, apps and integrations for ${project.name}.`}
+      subtitle={
+        integrationsOn
+          ? `Project basics, install code, and report destinations for ${project.name}.`
+          : `Project basics, install code, and tools for ${project.name}.`
+      }
     >
-      <SettingsSection
-        variant="heading"
-        label="Install"
-        hint="Paste before </body> on every page you want feedback from."
-      >
-        <InstallSnippet projectKey={project.key} />
-      </SettingsSection>
+      <nav aria-label="Settings sections" className="mb-8 flex flex-wrap items-center gap-1">
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => selectTab(t.key)}
+            aria-current={activeTab === t.key ? "page" : undefined}
+            className={cn(
+              "border-b-2 px-3 py-2 text-sm",
+              activeTab === t.key
+                ? "border-current text-emphasis"
+                : "border-transparent text-muted hover:text-emphasis",
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
 
-      <SettingsSection
-        variant="heading"
-        label="Feature requests"
-        hint={
-          <>
-            Put a button anywhere in your app. A click opens the widget's feature-request form. From
-            script: <code>window.Tellfix.start("feature")</code>. In React:{" "}
-            <code>useTellfix().start("feature")</code>. The widget's own chooser offers it too.
-          </>
-        }
-      >
-        <div className="overflow-hidden rounded-xl bg-elevated">
-          <div className="flex items-center justify-between px-3 pt-2">
-            <span className="text-xs text-muted">Your app</span>
-            <CopyButton text={FEATURE_BUTTON_SNIPPET} label="Copy button" />
-          </div>
-          <code className="block overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-relaxed text-default">
-            {FEATURE_BUTTON_SNIPPET}
-          </code>
-        </div>
-      </SettingsSection>
+      {activeTab === "general" && (
+        <div>
+          <SettingsSection
+            label="Name"
+            hint={admin ? "Shown in the sidebar and across reports." : "Shown in the sidebar and across reports. Team admins change settings."}
+          >
+            <ProjectName
+              key={`${project.id}:${project.name}`}
+              project={project}
+              editable={admin}
+              onRenamed={(updated) => setProject(updated)}
+            />
+          </SettingsSection>
 
-      <SettingsSection variant="heading" label="Project key" hint="Identifies this project in the snippet.">
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
-          <code className="truncate text-xs text-default sm:text-sm">
-            {project.key}
-          </code>
-          <CopyButton text={project.key} />
-        </div>
-      </SettingsSection>
-
-      {admin ? (
-        <>
-          <SettingsSection variant="heading" label="Domains" hint="Only these sites can send feedback.">
-            <div className="rounded-xl bg-elevated px-4 py-3.5">
-              <DomainsEditor
-                key={`domains:${project.id}`}
-                projectId={project.id}
-                origins={project.allowedOrigins}
-                onChange={(allowedOrigins) => setProject({ ...project, allowedOrigins })}
-              />
+          <SettingsSection label="Project key" hint="Identifies this project in the snippet.">
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-elevated px-4 py-3">
+              <code className="truncate text-xs text-default sm:text-sm">{project.key}</code>
+              <CopyButton text={project.key} />
             </div>
           </SettingsSection>
+
+          {has("collaboration") && (
+            <SettingsSection
+              label="Tags"
+              hint="Governed labels shared across this project's reports. Renaming or deleting a tag updates every report immediately."
+            >
+              <ProjectTagsSettings key={`tags:${project.id}`} projectId={project.id} canManage={admin} />
+            </SettingsSection>
+          )}
+
+          {admin ? (
+            <SettingsSection label="Domains" hint="Only these sites can send feedback.">
+              <div className="rounded-xl bg-elevated px-4 py-3.5">
+                <DomainsEditor
+                  key={`domains:${project.id}`}
+                  projectId={project.id}
+                  origins={project.allowedOrigins}
+                  onChange={(allowedOrigins) => setProject({ ...project, allowedOrigins })}
+                />
+              </div>
+            </SettingsSection>
+          ) : (
+            <SettingsSection
+              label="Domains"
+              hint="Only these sites can send feedback. Team admins change domains and integrations."
+            >
+              <div className="rounded-xl bg-elevated px-4 py-3.5 text-sm text-default">
+                {project.allowedOrigins.length > 0 ? (
+                  <span className="text-xs">{project.allowedOrigins.join(", ")}</span>
+                ) : (
+                  "Any site."
+                )}
+              </div>
+            </SettingsSection>
+          )}
 
           {/* Hidden, like the install tabs, until an SDK can send an app
               report; shown anyway once a project has apps listed (set
               through the API), so a filter is never out of sight. */}
           {(nativeSdkShipped() || project.allowedApps.length > 0) && (
-            <SettingsSection variant="heading" label="Apps" hint="Only these iOS and Android apps can send reports.">
-              <div className="rounded-xl bg-elevated px-4 py-3.5">
-                <AppsEditor
-                  key={`apps:${project.id}`}
-                  projectId={project.id}
-                  apps={project.allowedApps}
-                  onChange={(allowedApps) => setProject({ ...project, allowedApps })}
-                />
-              </div>
+            <SettingsSection
+              label="Apps"
+              hint={
+                admin
+                  ? "Only these iOS and Android apps can send reports."
+                  : "Only these iOS and Android apps can send reports. Team admins change settings."
+              }
+            >
+              {admin ? (
+                <div className="rounded-xl bg-elevated px-4 py-3.5">
+                  <AppsEditor
+                    key={`apps:${project.id}`}
+                    projectId={project.id}
+                    apps={project.allowedApps}
+                    onChange={(allowedApps) => setProject({ ...project, allowedApps })}
+                  />
+                </div>
+              ) : (
+                <div className="rounded-xl bg-elevated px-4 py-3.5 text-sm text-default">
+                  {project.allowedApps.length > 0 ? (
+                    <span className="text-xs">{project.allowedApps.join(", ")}</span>
+                  ) : (
+                    "Any app."
+                  )}
+                </div>
+              )}
             </SettingsSection>
           )}
 
           <SettingsSection
-            variant="heading"
-            label="Sentry"
-            hint="Your Sentry organization, so a report links to the Sentry error, replay and trace the page had."
+            label="Notifications"
+            hint={
+              admin
+                ? "Capture visitor emails in the widget and send automated updates."
+                : "Capture visitor emails in the widget and send automated updates. Team admins change settings."
+            }
           >
-            <div className="rounded-xl bg-elevated px-4 py-3.5">
-              <SentryOrgEditor
-                key={`sentry:${project.id}`}
-                projectId={project.id}
-                sentryOrg={project.sentryOrg}
-                onChange={(sentryOrg) => setProject({ ...project, sentryOrg })}
+            <NotificationsEditor
+              key={`notifications:${project.id}`}
+              project={project}
+              admin={admin}
+              onChange={setProject}
+            />
+          </SettingsSection>
+
+          {admin && (
+            <SettingsSection label="Danger zone" hint="This can't be undone.">
+              <DangerZone
+                key={`danger:${project.id}`}
+                project={project}
+                projects={projects}
+                onDeleted={removeProject}
               />
+            </SettingsSection>
+          )}
+        </div>
+      )}
+
+      {activeTab === "install" && (
+        <div>
+          <SettingsSection
+            label="Install"
+            hint="Pick where your app runs, add Tellfix there, then check the connection below."
+          >
+            <div className="space-y-4">
+              <InstallSnippet projectKey={project.key} projectId={project.id} />
+              <VerifyInstallPanel project={project} onProjectChange={setProject} />
             </div>
+          </SettingsSection>
+
+          {has("features") && (
+            <SettingsSection
+              label="Feature requests"
+              hint={
+                <>
+                  Put a button anywhere in your app. A click opens the widget's feature-request form. From
+                  script: <code>window.Tellfix.start("feature")</code>. In React:{" "}
+                  <code>useTellfix().start("feature")</code>. The widget's own chooser offers it too.
+                </>
+              }
+            >
+              <div className="overflow-hidden rounded-xl bg-elevated">
+                <div className="flex items-center justify-between px-3 pt-2">
+                  <span className="text-xs text-muted">Your app</span>
+                  <CopyButton text={FEATURE_BUTTON_SNIPPET} label="Copy button" />
+                </div>
+                <code className="block overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-relaxed text-default">
+                  {FEATURE_BUTTON_SNIPPET}
+                </code>
+              </div>
+            </SettingsSection>
+          )}
+
+          {has("reviewLinks") && <ReviewLinksSection project={project} admin={admin} />}
+        </div>
+      )}
+
+      {activeTab === "destinations" && integrationsOn && (
+        <div>
+          <SettingsSection
+            label="Destinations"
+            hint={
+              admin
+                ? "Where every new report is filed, as soon as it arrives."
+                : "Where every new report is filed, as soon as it arrives. Team admins change settings."
+            }
+          >
+            <DestinationsList
+              key={`destinations:${project.id}`}
+              project={project}
+              admin={admin}
+              initialExpanded={oauthFromUrl}
+            />
+          </SettingsSection>
+        </div>
+      )}
+
+      {activeTab === "tools" && (
+        <div>
+          <SettingsSection
+            label="Sentry"
+            hint={
+              admin
+                ? "Your Sentry organization, so a report links to the Sentry error, replay and trace the page had."
+                : "Your Sentry organization, so a report links to the Sentry error, replay and trace the page had. Team admins change settings."
+            }
+          >
+            {admin ? (
+              <div className="rounded-xl bg-elevated px-4 py-3.5">
+                <SentryOrgEditor
+                  key={`sentry:${project.id}`}
+                  projectId={project.id}
+                  sentryOrg={project.sentryOrg}
+                  onChange={(sentryOrg) => setProject({ ...project, sentryOrg })}
+                />
+              </div>
+            ) : (
+              <div className="rounded-xl bg-elevated px-4 py-3.5 text-sm text-default">
+                {project.sentryOrg ? `${project.sentryOrg}.sentry.io` : "Not configured."}
+              </div>
+            )}
           </SettingsSection>
 
           {has("triage") && (
             <SettingsSection
-              variant="heading"
               label="Duplicate detection"
-              hint="Optional. Without a key, it still works on plain heuristics."
+              hint={
+                admin
+                  ? "Optional. Without a key, it still works on plain heuristics."
+                  : "Optional. Without a key, it still works on plain heuristics. Team admins change settings."
+              }
             >
-              <div className="rounded-xl bg-elevated px-4 py-3.5">
-                <AiKeyEditor
-                  key={`ai:${project.id}`}
-                  projectId={project.id}
-                  hasKey={project.aiKey}
-                  onChange={(aiKey) => setProject({ ...project, aiKey })}
-                />
-              </div>
+              {admin ? (
+                <div className="rounded-xl bg-elevated px-4 py-3.5">
+                  <AiKeyEditor
+                    key={`ai:${project.id}`}
+                    projectId={project.id}
+                    hasKey={project.aiKey}
+                    onChange={(aiKey) => setProject({ ...project, aiKey })}
+                  />
+                </div>
+              ) : (
+                <div className="rounded-xl bg-elevated px-4 py-3.5 text-sm text-default">
+                  {project.aiKey
+                    ? "Using an OpenAI key along with heuristics."
+                    : "Using heuristics (no OpenAI key configured)."}
+                </div>
+              )}
             </SettingsSection>
           )}
-
-          {has("reviewLinks") && <ReviewLinksSection project={project} admin />}
-
-          {has("integrations") && (
-            <SettingsSection variant="heading" label="Destinations" hint="Where every new report is filed, as soon as it arrives.">
-              <div className="space-y-2.5">
-                {/* keyed: one project's loaded state, notice or half-filled
-                    form must not carry over to the next. Distinct per
-                    sibling, or React sees duplicate keys. */}
-                <GithubDestination
-                  key={`github:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <AzureDevopsDestination
-                  key={`azure:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <GitlabDestination
-                  key={`gitlab:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <JiraDestination
-                  key={`jira:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <LinearDestination
-                  key={`linear:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <ShortcutDestination
-                  key={`shortcut:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <ClickupDestination
-                  key={`clickup:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <TrelloDestination
-                  key={`trello:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <AsanaDestination
-                  key={`asana:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <NotionDestination
-                  key={`notion:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <MondayDestination
-                  key={`monday:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <BasecampDestination
-                  key={`basecamp:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <SlackDestination
-                  key={`slack:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                  teamName={project.team.name}
-                />
-                <TeamsDestination
-                  key={`teams:${project.id}`}
-                  projectId={project.id}
-                  teamId={project.team.id}
-                />
-                <DiscordDestination
-                  key={`discord:${project.id}`}
-                  projectId={project.id}
-                  teamId={project.team.id}
-                />
-                <WebhookDestination
-                  key={`webhook:${project.id}`}
-                  projectId={project.id}
-                  projectName={project.name}
-                  teamId={project.team.id}
-                />
-              </div>
-            </SettingsSection>
-          )}
-
-          <SettingsSection variant="heading" label="Danger zone" hint="This can't be undone.">
-            <DangerZone
-              key={`danger:${project.id}`}
-              project={project}
-              projects={projects}
-              onDeleted={removeProject}
-            />
-          </SettingsSection>
-        </>
-      ) : (
-        <SettingsSection
-          variant="heading"
-          label="Domains"
-          hint="Only these sites can send feedback. Team admins change domains and integrations."
-        >
-          <div className="rounded-xl bg-elevated px-4 py-3.5 text-sm text-default">
-            {project.allowedOrigins.length > 0 ? (
-              <span className="text-xs">{project.allowedOrigins.join(", ")}</span>
-            ) : (
-              "Any site."
-            )}
-          </div>
-        </SettingsSection>
+        </div>
       )}
-      {!admin && has("reviewLinks") && <ReviewLinksSection project={project} admin={false} />}
     </SettingsPage>
   );
 }

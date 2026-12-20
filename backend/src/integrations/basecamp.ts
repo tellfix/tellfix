@@ -20,7 +20,7 @@ import type { BasecampDestinationConfig, DestinationInputs } from "@tellfix/shar
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord, DestinationRecord, IntegrationStore, Store } from "../store/types.ts";
 import { freshAccess, sealStoredTokens, type FreshAccess, type OAuthTokenSet } from "./oauth-tokens.ts";
-import { reportUnreadableToken, unreadableToken } from "./tokens.ts";
+import { unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Basecamp: our Launchpad app's settings, a
 // connection's tokens (sealed at rest, and refreshed when the two-week
@@ -176,10 +176,10 @@ export function todosOptions(settings: BasecampSettings, config: BasecampDestina
   };
 }
 
+/** As other tools', with the token it used: adding the webhook needs it next. */
 export type PreparedBasecampDestination =
   | { ok: true; config: BasecampDestinationConfig; token: string }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 409 | 422 | 502; error: string };
+  | Extract<PreparedDestination<BasecampDestinationConfig>, { ok: false }>;
 
 /** Why a token couldn't be had, as `prepareBasecampDestination` answers. A
  *  refresh token Launchpad refused marks the connection. */
@@ -188,10 +188,7 @@ async function tokenFailure(
   conn: ConnectionRecord,
   err: unknown,
 ): Promise<Exclude<PreparedBasecampDestination, { ok: true }>> {
-  if (err instanceof UnreadableCredentialsError) {
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
-  }
+  if (err instanceof UnreadableCredentialsError) return unreadableDestination(conn, err);
   if (err instanceof OAuth2Error) return { ok: false, rejected: false, status: 502, error: err.message };
   if (!(err instanceof BasecampApiError)) throw err;
   if (err.status === 401) await store.setConnectionStatus(conn.id, "needs_reauth", { credentials: conn.credentials });
@@ -199,10 +196,11 @@ async function tokenFailure(
 }
 
 /**
- * What the dashboard picked, by id, as a destination to save: the account
- * checked to be one the connection reaches (a Basecamp 4 one), the project
- * looked up in it, checked active and with a To-dos tool, and the to-do
- * lists the project's. `rejected`: Basecamp no longer takes the connection
+ * What the dashboard picked, by id, as a destination to save: the token
+ * checked to still be the connection's 37signals identity, the account to
+ * be one of the Basecamp 4 accounts Launchpad says it reaches, the project
+ * looked up in that account, checked active and with a To-dos tool, and
+ * each to-do list read to be the project's. `rejected`: Basecamp no longer takes the connection
  * (it is already marked). `unreadable`: the stored token can't be opened.
  * The config has no webhook yet: `syncWebhook` adds it.
  */
@@ -222,7 +220,13 @@ export async function prepareBasecampDestination(
   const { token, credentials } = access;
   const invalid = (error: string) => ({ ok: false as const, rejected: false, status: 422 as const, error });
   try {
-    const account = (await basecampAuthorizationFor(settings, token)).accounts.find((a) => a.id === input.accountId);
+    const who = await basecampAuthorizationFor(settings, token);
+    // The token now speaks for someone else (another person approved the
+    // app since): their accounts aren't this connection's.
+    if (who.identity.id !== conn.externalId) {
+      return invalid(`This connection is for another Basecamp person than ${who.identity.name}. Connect Basecamp again.`);
+    }
+    const account = who.accounts.find((a) => a.id === input.accountId);
     if (!account) return invalid("Tellfix can't reach that Basecamp account any more. Pick another.");
     const catalog = basecampCatalogFor(settings, token, account.id);
     let project;
@@ -236,9 +240,14 @@ export async function prepareBasecampDestination(
     }
     if (!project.active) return invalid(`${project.name} is archived or in the trash in Basecamp. Pick another project.`);
     if (!project.todosetId) return invalid(`${project.name} has its To-dos turned off in Basecamp. Turn them on, or pick another project.`);
-    const lists = await catalog.todolists(project.id);
-    const todolist = lists.find((l) => l.id === input.todolistId);
-    const featureTodolist = input.featureTodolistId ? lists.find((l) => l.id === input.featureTodolistId) : undefined;
+    // Each list read on its own: one past the pages the picker reads still counts.
+    const todolist = await catalog.todolist(project.id, input.todolistId);
+    const featureTodolist =
+      input.featureTodolistId && input.featureTodolistId !== input.todolistId
+        ? await catalog.todolist(project.id, input.featureTodolistId)
+        : input.featureTodolistId
+          ? todolist
+          : undefined;
     if (!todolist || (input.featureTodolistId && !featureTodolist)) {
       return invalid(`A to-do list you picked isn't in ${project.name} any more. Pick it again.`);
     }
@@ -263,6 +272,11 @@ export async function prepareBasecampDestination(
 
 type BasecampDestination = Extract<DestinationRecord, { provider: "basecamp" }>;
 
+/** Whether a destination's status syncs: on unless turned off. */
+export function syncsStatus(config: BasecampDestinationConfig): boolean {
+  return config.syncStatus !== false;
+}
+
 /**
  * The webhook a destination about to be saved needs, given what it replaces
  * (`previous`, the project's Basecamp destination and its connection, if
@@ -284,7 +298,7 @@ export async function syncWebhook(
   const config: BasecampDestinationConfig = { ...target.config };
   delete config.webhook;
   const before = previous?.destination.config.webhook;
-  const syncing = config.syncStatus !== false;
+  const syncing = syncsStatus(config);
   const catalog = basecampCatalogFor(settings, token, config.account.id);
   const keep =
     syncing &&
@@ -365,34 +379,74 @@ export async function projectWebhookRemover(
   return () => removeWebhook(settings, integrations, publicUrl, target.connection, config.account.id, webhookId);
 }
 
-/** Removes the webhooks of every destination a connection serves, before
- *  it is disconnected. Never throws. */
-export async function removeConnectionWebhooks(
+/**
+ * After a connection is connected again: each of its destinations that syncs
+ * gets its webhook checked, and made again when Basecamp no longer has it or
+ * has turned it off (a grant revoked can take its webhooks with it, and ten
+ * failed deliveries turn one off). A webhook Basecamp still delivers to is
+ * kept, and one it won't make leaves the destination as it was, for a save
+ * to try again. Never throws.
+ */
+export async function resyncConnectionWebhooks(
   settings: BasecampSettings,
-  store: Store,
+  store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection" | "saveDestination">,
   publicUrl: string,
   conn: ConnectionRecord,
 ): Promise<void> {
-  const integrations = store.integrations;
-  if (!integrations) return;
   try {
-    const webhooks: { accountId: string; id: string }[] = [];
-    for (const project of await store.projects.listForTeams([conn.teamId])) {
-      for (const dest of await integrations.listDestinations(project.id)) {
-        if (dest.provider === "basecamp" && dest.connectionId === conn.id && dest.config.webhook) {
-          webhooks.push({ accountId: dest.config.account.id, id: dest.config.webhook.id });
-        }
+    const syncing = (await store.listDestinationsByConnection(conn.id)).filter(
+      (d): d is BasecampDestination => d.provider === "basecamp" && syncsStatus(d.config),
+    );
+    if (syncing.length === 0) return;
+    const { token } = await basecampAccess(settings, store, publicUrl, conn);
+    for (const destination of syncing) {
+      try {
+        const { config, obsolete } = await syncWebhook(
+          settings,
+          publicUrl,
+          { projectId: destination.projectId, conn, config: destination.config, token },
+          { destination, connection: conn },
+        );
+        // Kept, or none made: nothing to save.
+        if (config.webhook?.id === destination.config.webhook?.id) continue;
+        await store.saveDestination({
+          projectId: destination.projectId,
+          connectionId: conn.id,
+          provider: "basecamp",
+          config,
+          enabled: destination.enabled,
+        });
+        if (obsolete) await removeWebhook(settings, store, publicUrl, obsolete.conn, obsolete.accountId, obsolete.webhookId);
+      } catch (err) {
+        console.error(`[integrations] could not check Basecamp webhook of destination ${destination.id}:`, errorText(err));
       }
     }
+  } catch (err) {
+    console.error(`[integrations] could not check Basecamp connection ${conn.id}'s webhooks:`, errorText(err));
+  }
+}
+
+/** Removes the webhook of every destination a connection serves, in every
+ *  project of its Team, before it is disconnected. Never throws: one that
+ *  won't go is logged and the rest still go. */
+export async function removeConnectionWebhooks(
+  settings: BasecampSettings,
+  store: CredentialStore & Pick<IntegrationStore, "listDestinationsByConnection">,
+  publicUrl: string,
+  conn: ConnectionRecord,
+): Promise<void> {
+  try {
+    const webhooks = (await store.listDestinationsByConnection(conn.id)).flatMap((d) =>
+      d.provider === "basecamp" && d.config.webhook ? [{ accountId: d.config.account.id, id: d.config.webhook.id }] : [],
+    );
     if (webhooks.length === 0) return;
-    const { token } = await basecampAccess(settings, integrations, publicUrl, conn);
-    // One that won't go must not keep the rest.
+    const { token } = await basecampAccess(settings, store, publicUrl, conn);
     for (const hook of webhooks) {
-      await basecampCatalogFor(settings, token, hook.accountId)
-        .deleteWebhook(hook.id)
-        .catch((err: unknown) => {
-          console.error(`[integrations] could not remove Basecamp webhook ${hook.id} of connection ${conn.id}:`, errorText(err));
-        });
+      try {
+        await basecampCatalogFor(settings, token, hook.accountId).deleteWebhook(hook.id);
+      } catch (err) {
+        console.error(`[integrations] could not remove Basecamp webhook ${hook.id} of connection ${conn.id}:`, errorText(err));
+      }
     }
   } catch (err) {
     console.error(`[integrations] could not remove Basecamp connection ${conn.id}'s webhooks:`, errorText(err));

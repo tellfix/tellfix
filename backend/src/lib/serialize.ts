@@ -3,24 +3,28 @@ import type {
   ApiToken,
   Delivery,
   DeviceGrant,
+  DuplicateTarget,
   Feature,
   IntegrationConnection,
   Issue,
   IssueEvent,
+  IssueShare,
   Project,
   ProjectDestination,
   ProjectTeam,
   ReviewLink,
+  SharedIssue,
   Team,
   TeamInvite,
   TeamMember,
   TeamRole,
 } from "@tellfix/shared";
 
+import { issueTitle as sharedIssueTitle } from "@tellfix/cli/src/title.ts";
 import { issueSentry } from "@tellfix/cli/src/sentry.ts";
 
 import { formatUserCode } from "../auth/tokens.ts";
-import type { Storage } from "../storage/types.ts";
+import { presignGetMany, type Storage } from "../storage/types.ts";
 import { mimeForKey } from "../storage/mime.ts";
 import type {
   ApiTokenRecord as ApiTokenRow,
@@ -31,53 +35,83 @@ import type {
   IssueEventRecord as IssueEventRow,
   FeatureRecord as FeatureRow,
   IssueRecord as IssueRow,
+  IssueShareRecord as IssueShareRow,
   ProjectRecord as ProjectRow,
   ReviewLinkRecord as ReviewLinkRow,
   TeamInviteRecord as TeamInviteRow,
   TeamMemberProfile,
   TeamRecord as TeamRow,
 } from "../store/types.ts";
+import type { SharedFileKind } from "./shares.ts";
 import { inviteUrl } from "./teams.ts";
 
-/** Map a DB issue row → the shared Issue, minting file URLs via storage.
- *  `sentryOrg` is the project's Sentry organization, for links to the
- *  report's Sentry ids. */
-export async function toIssue(
+export interface ToIssuesOptions {
+  /** The project's Sentry organization (or a per-row lookup for cross-project
+   *  batches), for links to each report's Sentry ids. */
+  sentryOrg?: string | null | ((row: IssueRow) => string | null | undefined);
+  /** Optional deliveries keyed by issue id. */
+  deliveries?: ReadonlyMap<string, DeliveryRow[]>;
+  /** Optional duplicate target lookup for each row. */
+  duplicateTarget?: (row: IssueRow) => DuplicateTarget | undefined;
+}
+
+/** One-line label for a report, as the dashboard titles it. */
+export function issueTitle(row: Pick<IssueRow, "text" | "metadata" | "crash">): string {
+  return sharedIssueTitle(row);
+}
+
+export function toDuplicateTarget(
+  row: Pick<IssueRow, "id" | "text" | "metadata" | "crash" | "status">,
+): DuplicateTarget {
+  return { id: row.id, title: issueTitle(row), status: row.status };
+}
+
+/** Collect every storage key that `buildIssue` will turn into a signed URL. */
+function issueAttachmentKeys(row: IssueRow): string[] {
+  const keys: string[] = [];
+  if (row.screenshotKey) keys.push(row.screenshotKey);
+  if (row.cropKey) keys.push(row.cropKey);
+  if (row.videoKey) keys.push(row.videoKey);
+  if (row.sessionKey) keys.push(row.sessionKey);
+  if (row.eventsKey) keys.push(row.eventsKey);
+  if (row.crash && row.crashKey) keys.push(row.crashKey);
+  if (row.audioKey) keys.push(row.audioKey);
+  return keys;
+}
+
+/** Pure mapping from a DB issue row + pre-resolved attachment URLs → Issue.
+ *  A key with no URL (nothing stored under it) leaves that attachment out. */
+function buildIssue(
   row: IssueRow,
-  storage: Storage,
+  urls: ReadonlyMap<string, string>,
   deliveryRows?: DeliveryRow[],
   sentryOrg?: string | null,
-): Promise<Issue> {
+  duplicateTarget?: DuplicateTarget,
+): Issue {
+  const file = (key: string | null) => {
+    const url = key ? urls.get(key) : undefined;
+    return key && url !== undefined ? { key, url } : undefined;
+  };
   const sentry = issueSentry(row.metadata, sentryOrg);
-  const screenshot = row.screenshotKey
-    ? { key: row.screenshotKey, url: await storage.presignGet(row.screenshotKey) }
-    : undefined;
-  const crop = row.cropKey
-    ? { key: row.cropKey, url: await storage.presignGet(row.cropKey) }
-    : undefined;
-  const video = row.videoKey
+  const screenshot = file(row.screenshotKey);
+  const crop = file(row.cropKey);
+  const videoFile = file(row.videoKey);
+  const video = videoFile
     ? {
-        key: row.videoKey,
-        url: await storage.presignGet(row.videoKey),
+        ...videoFile,
         mime: row.videoMime ?? "video/webm",
         transcript: row.videoTranscript ?? undefined,
         transcriptStatus: row.videoTranscriptStatus ?? undefined,
       }
     : undefined;
-  const session = row.sessionKey
-    ? { key: row.sessionKey, url: await storage.presignGet(row.sessionKey) }
-    : undefined;
-  const events = row.eventsKey
-    ? { key: row.eventsKey, url: await storage.presignGet(row.eventsKey) }
-    : undefined;
-  const crash =
-    row.crash && row.crashKey
-      ? { ...row.crash, key: row.crashKey, url: await storage.presignGet(row.crashKey) }
-      : undefined;
-  const audio = row.audioKey
+  const session = file(row.sessionKey);
+  const events = file(row.eventsKey);
+  const crashFile = row.crash ? file(row.crashKey) : undefined;
+  const crash = row.crash && crashFile ? { ...row.crash, ...crashFile } : undefined;
+  const audioFile = file(row.audioKey);
+  const audio = audioFile
     ? {
-        key: row.audioKey,
-        url: await storage.presignGet(row.audioKey),
+        ...audioFile,
         mime: row.audioMime ?? "application/octet-stream",
         transcript: row.audioTranscript ?? undefined,
         transcriptStatus: row.audioTranscriptStatus ?? undefined,
@@ -91,6 +125,8 @@ export async function toIssue(
     priority: row.priority,
     closeReason: row.closeReason ?? undefined,
     duplicateOf: row.duplicateOf ?? undefined,
+    ...(duplicateTarget && { duplicateTarget }),
+    assigneeId: row.assigneeId ?? undefined,
     statusChangedAt: row.statusChangedAt?.toISOString(),
     kind: row.kind,
     importance: row.importance ?? undefined,
@@ -109,19 +145,68 @@ export async function toIssue(
     ...(row.importSource !== null &&
       row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
     ...(deliveryRows && { deliveries: deliveryRows.map(toDelivery) }),
+    ...((row.receiptEmailSentAt || row.resolutionEmailSentAt) && {
+      emails: {
+        ...(row.receiptEmailSentAt && { receiptSentAt: row.receiptEmailSentAt.toISOString() }),
+        ...(row.resolutionEmailSentAt && { resolutionSentAt: row.resolutionEmailSentAt.toISOString() }),
+      },
+    }),
   };
 }
 
+/** Map a DB issue row → the shared Issue, minting file URLs in one batch.
+ *  `sentryOrg` is the project's Sentry organization, for links to the
+ *  report's Sentry ids. */
+export async function toIssue(
+  row: IssueRow,
+  storage: Storage,
+  deliveryRows?: DeliveryRow[],
+  sentryOrg?: string | null,
+  duplicateTarget?: DuplicateTarget,
+): Promise<Issue> {
+  const urls = await presignGetMany(storage, issueAttachmentKeys(row));
+  return buildIssue(row, urls, deliveryRows, sentryOrg, duplicateTarget);
+}
+
+/** Map many DB issue rows → shared Issues, resolving all attachment URLs in a
+ *  single batched pass through storage. */
+export async function toIssues(
+  rows: readonly IssueRow[],
+  storage: Storage,
+  options?: ToIssuesOptions,
+): Promise<Issue[]> {
+  if (rows.length === 0) return [];
+  const keys = rows.flatMap(issueAttachmentKeys);
+  const urls = await presignGetMany(storage, keys);
+  const orgOption = options?.sentryOrg;
+  return rows.map((row) => {
+    const org = typeof orgOption === "function" ? orgOption(row) : orgOption;
+    return buildIssue(
+      row,
+      urls,
+      options?.deliveries?.get(row.id),
+      org,
+      options?.duplicateTarget?.(row),
+    );
+  });
+}
+
 /** `names` maps actor ids to display names; an actor missing from it shows
- *  by id alone. */
-export function toIssueEvent(row: IssueEventRow, names: ReadonlyMap<string, string>): IssueEvent {
+ *  by id alone. `targetTitles` maps merged-target report ids to their titles. */
+export function toIssueEvent(
+  row: IssueEventRow,
+  names: ReadonlyMap<string, string>,
+  targetTitles?: ReadonlyMap<string, string>,
+): IssueEvent {
   const name = row.actorId ? names.get(row.actorId) : undefined;
+  const targetTitle = row.kind === "duplicate_of" && row.to ? targetTitles?.get(row.to) : undefined;
   return {
     id: row.id,
     issueId: row.issueId,
     kind: row.kind,
     from: row.from,
     to: row.to,
+    ...(targetTitle && { targetTitle }),
     ...(row.actorId && { actor: { id: row.actorId, ...(name && { name }) } }),
     createdAt: row.createdAt.toISOString(),
   };
@@ -150,6 +235,12 @@ export function toProject(row: ProjectRow, team: ProjectTeam): Project {
     allowedOrigins: row.allowedOrigins,
     allowedApps: row.allowedApps,
     ...(row.sentryOrg && { sentryOrg: row.sentryOrg }),
+    emailCapture: row.emailCapture,
+    sendReceiptEmail: row.sendReceiptEmail,
+    sendResolutionEmail: row.sendResolutionEmail,
+    showFixedNotice: row.showFixedNotice,
+    resolutionMessage: row.resolutionMessage,
+    teamAlertEmails: row.teamAlertEmails,
     aiKey: row.aiKey !== null,
     team,
     createdAt: row.createdAt.toISOString(),
@@ -209,6 +300,13 @@ export function toDestination(row: DestinationRow): ProjectDestination {
     ...(autoPaused && { autoPaused: { ...autoPaused, at: autoPaused.at.toISOString() } }),
     createdAt: row.createdAt.toISOString(),
   } as ProjectDestination;
+  // An Azure DevOps hook's secret, sealed or not, stays in the backend.
+  if (out.provider === "azure-devops" && out.config.hook) {
+    return {
+      ...out,
+      config: { ...out.config, hook: out.config.hook.id ? { id: out.config.hook.id } : {} },
+    };
+  }
   // A ClickUp or Asana webhook's secret, sealed or not, stays in the backend
   // (and the key in an Asana webhook's address with it).
   if (out.provider === "clickup" && out.config.webhook) {
@@ -216,6 +314,11 @@ export function toDestination(row: DestinationRow): ProjectDestination {
   }
   if (out.provider === "asana" && out.config.webhook) {
     return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
+  // A Zendesk webhook's signing secret too; its trigger's id is no secret.
+  if (out.provider === "zendesk" && out.config.webhook) {
+    const { id, triggerId } = out.config.webhook;
+    return { ...out, config: { ...out.config, webhook: { id, ...(triggerId && { triggerId }) } } };
   }
   // A Basecamp webhook's key hash stays in the backend too.
   if (out.provider === "basecamp" && out.config.webhook) {
@@ -253,7 +356,7 @@ interface TicketLinkOptions {
 export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: string | null): Ticket {
   const sentry = issueSentry(row.metadata, sentryOrg);
   const { loadFile } = links;
-  // Named as stored: screenshot.png, crop.png, recording.webm, audio.webm.
+  // Named as stored: screenshot.png (or .jpg, .webp), crop.png, recording.webm, audio.webm.
   const file = (key: string | null, contentType: string | null): TicketFile | undefined =>
     key && loadFile
       ? { name: key.split("/").pop() ?? key, contentType: contentType ?? mimeForKey(key), load: () => loadFile(key) }
@@ -278,7 +381,8 @@ export function toTicket(row: IssueRow, links: TicketLinkOptions, sentryOrg?: st
       video: row.videoKey ? links.fileUrl(row.videoKey) : undefined,
     },
     files: {
-      screenshot: file(row.screenshotKey, "image/png"),
+      // png, jpg or webp, as ingest read it from the bytes: the key says which.
+      screenshot: file(row.screenshotKey, null),
       crop: file(row.cropKey, "image/png"),
       audio: file(row.audioKey, row.audioMime),
       video: file(row.videoKey, row.videoMime),
@@ -322,5 +426,86 @@ export function toReviewLink(row: ReviewLinkRow): ReviewLink {
     ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
     ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
     ...(row.lastUsedAt && { lastUsedAt: row.lastUsedAt.toISOString() }),
+  };
+}
+
+/** A report share link as the team sees it: never its token hash. */
+export function toIssueShare(row: IssueShareRow): IssueShare {
+  return {
+    id: row.id,
+    issueId: row.issueId,
+    includeReporter: row.includeReporter,
+    createdAt: row.createdAt.toISOString(),
+    ...(row.expiresAt && { expiresAt: row.expiresAt.toISOString() }),
+    ...(row.revokedAt && { revokedAt: row.revokedAt.toISOString() }),
+  };
+}
+
+/** A report as a guest sees it through a share link (`SharedIssue`): no
+ *  triage internals, team discussion, assignee, tags or deliveries, and file
+ *  URLs from `fileUrl` (the share's own, see lib/shares.ts) with the file's
+ *  kind for its key, so no storage key or project id reaches the guest.
+ *  Without `includeReporter`, the reporter's identity, custom fields and
+ *  review link go, and so do captured request headers and bodies. */
+export function toSharedIssue(
+  row: IssueRow,
+  project: Pick<ProjectRow, "name" | "sentryOrg">,
+  fileUrl: (kind: SharedFileKind) => string,
+  includeReporter: boolean,
+): SharedIssue {
+  const file = (kind: SharedFileKind) => ({ key: kind, url: fileUrl(kind) });
+  const sentry = issueSentry(row.metadata, project.sentryOrg);
+
+  const metadata = includeReporter
+    ? row.metadata
+    : (() => {
+        const { identity: _id, fields: _fields, reviewLink: _review, requests, ...rest } = row.metadata;
+        return {
+          ...rest,
+          ...(requests && {
+            requests: requests.map(
+              ({ requestHeaders: _qh, responseHeaders: _sh, requestBody: _qb, responseBody: _sb, ...entry }) => entry,
+            ),
+          }),
+        };
+      })();
+
+  return {
+    id: row.id,
+    projectName: project.name,
+    createdAt: row.createdAt.toISOString(),
+    status: row.status,
+    priority: row.priority,
+    closeReason: row.closeReason ?? undefined,
+    statusChangedAt: row.statusChangedAt?.toISOString(),
+    kind: row.kind,
+    importance: row.importance ?? undefined,
+    text: row.text ?? undefined,
+    screenshot: row.screenshotKey ? file("screenshot") : undefined,
+    crop: row.cropKey ? file("crop") : undefined,
+    video: row.videoKey
+      ? {
+          ...file("video"),
+          mime: row.videoMime ?? "video/webm",
+          transcript: row.videoTranscript ?? undefined,
+          transcriptStatus: row.videoTranscriptStatus ?? undefined,
+        }
+      : undefined,
+    session: row.sessionKey ? file("session") : undefined,
+    events: row.eventsKey ? file("events") : undefined,
+    crash: row.crash && row.crashKey ? { ...row.crash, ...file("crash") } : undefined,
+    audio: row.audioKey
+      ? {
+          ...file("audio"),
+          mime: row.audioMime ?? "application/octet-stream",
+          transcript: row.audioTranscript ?? undefined,
+          transcriptStatus: row.audioTranscriptStatus ?? undefined,
+        }
+      : undefined,
+    region: row.region ?? undefined,
+    metadata,
+    ...(sentry && { sentry }),
+    ...(row.importSource !== null &&
+      row.importId !== null && { imported: { source: row.importSource, originalId: row.importId } }),
   };
 }

@@ -36,7 +36,7 @@ interface DeliveryLabel {
   href?: string;
 }
 
-const PROVIDER_NAME: Record<IntegrationProvider, string> = {
+export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   github: "GitHub",
   "azure-devops": "Azure DevOps",
   slack: "Slack",
@@ -50,10 +50,29 @@ const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   clickup: "ClickUp",
   trello: "Trello",
   asana: "Asana",
+  zendesk: "Zendesk",
+  intercom: "Intercom",
   notion: "Notion",
   monday: "Monday.com",
   basecamp: "Basecamp",
 };
+
+/** The destinations a report can still be sent to by hand: each one set up
+ *  that takes new reports (a webhook only if it picked `issue.created`, as the
+ *  backend sends) and has no delivery of this report yet. Matched by
+ *  destination, not provider, so a second webhook, or a repository added after
+ *  the first was removed, still gets its button. */
+export function unsentDestinations<D extends ProjectDestination>(
+  destinations: readonly D[],
+  deliveries: readonly Pick<Delivery, "destinationId">[],
+): D[] {
+  const sent = new Set(deliveries.map((d) => d.destinationId));
+  return destinations.filter(
+    (d) =>
+      !sent.has(d.id) &&
+      (d.provider !== "webhook" || webhookEventsOf(d.config).includes("issue.created")),
+  );
+}
 
 /** "GitHub", "GitHub and Slack", "GitHub, Azure DevOps and Slack". */
 export function providerList(providers: readonly IntegrationProvider[]): string {
@@ -63,7 +82,7 @@ export function providerList(providers: readonly IntegrationProvider[]): string 
 }
 
 /** "in under a minute", "in 4 min", "in 2 h": when a retry is due. */
-export function retryIn(at: string, now: Date): string {
+function retryIn(at: string, now: Date): string {
   const minutes = Math.round((new Date(at).getTime() - now.getTime()) / 60_000);
   if (minutes < 1) return "in under a minute";
   if (minutes < 90) return `in ${minutes} min`;
@@ -106,6 +125,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "trello") return { text: "Sent to Trello", tone: "ok", href: d.url };
       // So is an Asana task's.
       if (d.provider === "asana") return { text: "Sent to Asana", tone: "ok", href: d.url };
+      // An Intercom conversation's id is a long number nobody cites.
+      if (d.provider === "intercom") return { text: "Sent to Intercom", tone: "ok", href: d.url };
       // So is a Notion page's.
       if (d.provider === "notion") return { text: "Sent to Notion", tone: "ok", href: d.url };
       // And a monday item's: its board is in the link.
@@ -270,6 +291,55 @@ export function mondaySuggestedStatus(column: MondayStatusColumn | undefined): {
   return { doneId: done?.id ?? null, openId: open?.id ?? null };
 }
 
+export type ZendeskInstallResult = "connected" | "cancelled" | "error";
+export type IntercomInstallResult = ZendeskInstallResult;
+
+const SUPPORT_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
+
+/** Outcome of the Zendesk sign-in round-trip, from the `?zendesk=` the backend redirects with. */
+export function zendeskInstallResult(search: URLSearchParams): ZendeskInstallResult | null {
+  const v = search.get("zendesk");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as ZendeskInstallResult) : null;
+}
+
+/** What to tell someone who came back from Zendesk. */
+export const ZENDESK_INSTALL_NOTICE: Record<ZendeskInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Zendesk connected. Pick where tickets go below.", error: false },
+  cancelled: { text: "Zendesk wasn't connected: the request was cancelled in Zendesk.", error: false },
+  error: { text: "Zendesk didn't connect. Check the subdomain and try again.", error: true },
+};
+
+/** Outcome of the Intercom install round-trip, from the `?intercom=` the backend redirects with. */
+export function intercomInstallResult(search: URLSearchParams): IntercomInstallResult | null {
+  const v = search.get("intercom");
+  return v !== null && SUPPORT_INSTALL_RESULTS.includes(v) ? (v as IntercomInstallResult) : null;
+}
+
+/** What to tell someone who came back from Intercom. */
+export const INTERCOM_INSTALL_NOTICE: Record<IntercomInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Intercom connected. Pick a team inbox below, or leave conversations unassigned.", error: false },
+  cancelled: { text: "Intercom wasn't connected: the install was cancelled in Intercom.", error: false },
+  error: { text: "Intercom didn't connect. Try again.", error: true },
+};
+
+/** What someone typed for their Zendesk account, as its subdomain: `acme`,
+ *  `acme.zendesk.com` and `https://acme.zendesk.com/agent` are all `acme`.
+ *  Null for anything that can't be one; the backend checks it the same way. */
+export function zendeskSubdomain(input: string): string | null {
+  const host = input
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/[/?#].*$/, "");
+  const s = host.endsWith(".zendesk.com") ? host.slice(0, -".zendesk.com".length) : host;
+  return /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s) ? s : null;
+}
+
+/** Zendesk tags as typed: split on spaces and commas (a tag is one word), lower-cased, once each. */
+export function zendeskTags(input: string): string[] {
+  return [...new Set(input.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
+}
+
 export type BasecampInstallResult = "connected" | "cancelled" | "no_account" | "error";
 
 const BASECAMP_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "no_account", "error"];
@@ -405,7 +475,7 @@ export function linearIdentifier(url: string): string | null {
   return /^https:\/\/linear\.app\/[^/]+\/issue\/([A-Za-z0-9]+-\d+)(?:[/?#]|$)/.exec(url)?.[1] ?? null;
 }
 
-export type LinearInstallResult = "connected" | "cancelled" | "error";
+type LinearInstallResult = "connected" | "cancelled" | "error";
 
 const LINEAR_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "error"];
 

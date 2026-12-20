@@ -129,6 +129,15 @@ describe("mondayItems", () => {
     const down = fakeFetch(new TypeError("fetch failed"));
     expect(await mondayItems({ ...base, fetch: down }).deliver(ticket)).toEqual({ ok: false, error: "fetch failed" });
   });
+
+  it("reads an error's status_code of 200 by its code: a bad request is a 400, a spent budget a 429", async () => {
+    const bad = fakeFetch({ status: 200, body: { errors: [{ message: "Column value invalid", extensions: { code: "ColumnValueException", status_code: 200 } }] } });
+    expect(await mondayItems({ ...base, fetch: bad }).deliver(ticket)).toEqual({ ok: false, status: 400, error: "Column value invalid" });
+    const spent = fakeFetch({ status: 200, body: { errors: [{ message: "Complexity budget exhausted", extensions: { code: "ComplexityException", status_code: 200 } }] } });
+    expect(await mondayItems({ ...base, fetch: spent }).deliver(ticket)).toMatchObject({ ok: false, status: 429 });
+    const limited = fakeFetch({ status: 429, body: { errors: [{ message: "Rate limit exceeded", extensions: { code: "RATE_LIMIT_EXCEEDED" } }] } });
+    expect(await mondayItems({ ...base, fetch: limited }).deliver(ticket)).toMatchObject({ ok: false, status: 429 });
+  });
 });
 
 describe("monday item links", () => {

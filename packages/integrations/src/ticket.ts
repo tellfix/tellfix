@@ -10,7 +10,7 @@ import type {
 import { environmentRows, isAppReport, placeName } from "@tellfix/cli/src/environment.ts";
 import { agoText, crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
 import { frameLine, sentryRows } from "@tellfix/cli/src/sentry.ts";
-import { componentText, failedRequests, requestLine, timelineLines } from "@tellfix/cli/src/timeline.ts";
+import { componentText, failedRequests, requestLine, slowInteractionLine, timelineLines } from "@tellfix/cli/src/timeline.ts";
 
 /** A report as a destination needs it. `links` must work without a session. */
 export interface Ticket {
@@ -238,6 +238,8 @@ const FAILED_REQUESTS_MAX = 10;
 export const TICKET_STEPS_MAX = 10;
 /** Stack lines a ticket shows: enough for the frames that crashed. */
 export const TICKET_STACK_MAX = 10;
+/** The widget keeps 10; a host could send more. */
+const SLOW_INTERACTIONS_MAX = 10;
 
 /** Title and Markdown body, shared by every ticket-shaped destination. With
  *  `uploaded`, the tracker's own copies of the files in place of the public
@@ -356,6 +358,9 @@ interface Content {
   stack?: { label: string; lines: string[] };
   /** The last steps before the report, as timeline lines. */
   steps: { shown: string[]; total: number; dashboard: string };
+  /** The clicks and key presses the page was slow to answer, one line each:
+   *  the evidence for "it froze when I clicked". */
+  slowInteractions: { shown: string[]; total: number };
   /** The error Sentry recorded: what threw, then the app's own frames. */
   sentryEvent?: { title: string; where?: string; frames: string[] };
   links: Array<{ label: string; url: string }>;
@@ -404,6 +409,7 @@ function contentOf(t: Ticket): Content {
     failedRequests: failedRequestsOf(t.metadata),
     stack: stackOf(t.crash),
     steps: stepsOf(t),
+    slowInteractions: slowInteractionsOf(t),
     sentryEvent: sentryEventOf(t.sentry),
     links: footerLinks(t),
   };
@@ -446,6 +452,25 @@ function sentryEventOf(sentry: IssueSentry | undefined): Content["sentryEvent"] 
 function failedRequestsOf(m: CapturedMetadata): Content["failedRequests"] {
   const failed = failedRequests(m);
   return { shown: failed.slice(0, FAILED_REQUESTS_MAX).map((r) => requestLine(r, m.url)), total: failed.length };
+}
+
+/** Newest first, said against the time of the report. */
+function slowInteractionsOf(t: Ticket): Content["slowInteractions"] {
+  const slow = [...(t.metadata.slowInteractions ?? [])].reverse();
+  const reportedAt = Date.parse(t.createdAt);
+  const at = Number.isNaN(reportedAt) ? undefined : reportedAt;
+  return {
+    shown: slow.slice(0, SLOW_INTERACTIONS_MAX).map((s) => upperFirst(slowInteractionLine(s, at))),
+    total: slow.length,
+  };
+}
+
+function slowInteractionsLabel({ total }: Content["slowInteractions"]): string {
+  return `${total} slow interaction${total === 1 ? "" : "s"}`;
+}
+
+function upperFirst(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function failedRequestsLabel({ total }: Content["failedRequests"]): string {
@@ -543,6 +568,7 @@ function markdownBody(c: Content): string {
     const rest = c.steps.shown.length < c.steps.total ? [`[All ${c.steps.total} steps in Tellfix](${c.steps.dashboard})`] : [];
     parts.push([markdownBlock(stepsLabel(c.steps), c.steps.shown, true), ...rest].join("\n\n"));
   }
+  if (c.slowInteractions.total > 0) parts.push(markdownSlowInteractions(c.slowInteractions));
   parts.push(c.links.map((l) => `[${l.label}](${l.url})`).join(" · "));
   return `${parts.join("\n\n")}\n`;
 }
@@ -576,6 +602,22 @@ function markdownConsoleErrors(errors: Content["consoleErrors"]): string {
     "",
     "```",
     ...shown,
+    ...(more > 0 ? [`… and ${more} more`] : []),
+    "```",
+    "",
+    "</details>",
+  ].join("\n");
+}
+
+/** Folded like the console errors: evidence, seldom the bug on its own. */
+function markdownSlowInteractions(slow: Content["slowInteractions"]): string {
+  const more = slow.total - slow.shown.length;
+  return [
+    "<details>",
+    `<summary>${slowInteractionsLabel(slow)}</summary>`,
+    "",
+    "```",
+    ...slow.shown.map((line) => line.replace(/```/g, "``​`")),
     ...(more > 0 ? [`… and ${more} more`] : []),
     "```",
     "",
@@ -662,6 +704,11 @@ function htmlBody(c: Content): string {
     const rest =
       c.steps.shown.length < c.steps.total ? `\n<p>${link(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</p>` : "";
     parts.push(`<p><strong>${escapeHtml(stepsLabel(c.steps))}</strong></p>\n<pre>${escapeHtml(c.steps.shown.join("\n"))}</pre>${rest}`);
+  }
+  if (c.slowInteractions.total > 0) {
+    const more = c.slowInteractions.total - c.slowInteractions.shown.length;
+    const text = [...c.slowInteractions.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+    parts.push(`<p><strong>${slowInteractionsLabel(c.slowInteractions)}</strong></p>\n<pre>${escapeHtml(text)}</pre>`);
   }
   parts.push(`<p>${c.links.map((l) => link(l.url, l.label)).join(" · ")}</p>`);
   return `${parts.join("\n")}\n`;
@@ -887,10 +934,15 @@ function asanaLink(href: string, text: string): string {
   return `<a href="${xml(href)}">${xml(text)}</a>`;
 }
 
-/** Escaped for XML, without the characters XML 1.0 can't hold. */
+/** Escaped for XML, without the characters XML 1.0 can't hold: control
+ *  characters, and half an emoji (a lone surrogate, which a cut can leave). */
 function xml(s: string): string {
-  // eslint-disable-next-line no-control-regex -- these are exactly the control characters XML 1.0 forbids
-  return escapeHtml(s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, ""));
+  return escapeHtml(
+    s
+      // eslint-disable-next-line no-control-regex -- these are exactly the control characters XML 1.0 forbids
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ""),
+  );
 }
 
 // Notion blocks
@@ -1007,7 +1059,25 @@ export function renderTicketNotion(
     footer.push(notionLink(l.url, l.label));
   }
   blocks.push(notionBlock("paragraph", footer));
-  return { title: titleFor(ticket), blocks };
+  return { title: notionClean(titleFor(ticket)), blocks };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut can leave): Notion refuses
+ *  both. */
+function notionClean(raw: string): string {
+  return (
+    raw
+      // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  );
+}
+
+/** At most `max` characters, never between the two halves of a surrogate pair. */
+function notionCut(s: string, max: number): string {
+  if (s.length <= max) return s;
+  return s.slice(0, /[\uD800-\uDBFF]/.test(s.charAt(max - 1)) ? max - 1 : max);
 }
 
 function notionBlock(type: "paragraph" | "heading_3" | "quote" | "bulleted_list_item", richText: NotionRichText[]): NotionBlock {
@@ -1021,23 +1091,20 @@ function notionCode(text: string): NotionBlock {
 /** Text as rich text items of at most 2000 characters each, and at most 100
  *  of them; what doesn't fit is cut. Characters Notion can't hold are dropped. */
 function notionText(raw: string, annotations?: NotionRichText["annotations"]): NotionRichText[] {
-  // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
-  const s = raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "");
+  const s = notionClean(raw);
   const items: NotionRichText[] = [];
   let at = 0;
   while (at < s.length && items.length < NOTION_RICH_TEXT_ITEMS) {
-    let end = Math.min(at + NOTION_TEXT_MAX, s.length);
-    // Not between the two halves of a surrogate pair.
-    if (end < s.length && /[\uD800-\uDBFF]/.test(s.charAt(end - 1))) end--;
-    items.push({ type: "text", text: { content: s.slice(at, end) }, ...(annotations && { annotations }) });
-    at = end;
+    const content = notionCut(s.slice(at), NOTION_TEXT_MAX);
+    items.push({ type: "text", text: { content }, ...(annotations && { annotations }) });
+    at += content.length;
   }
   return items.length > 0 ? items : [{ type: "text", text: { content: "" } }];
 }
 
 /** A link, or its text alone for anything but a web link Notion will take. */
 function notionLink(href: string, text: string): NotionRichText {
-  const content = text.slice(0, NOTION_TEXT_MAX);
+  const content = notionCut(notionClean(text), NOTION_TEXT_MAX);
   if (!isWebUrl(href) || href.length > NOTION_URL_MAX) return { type: "text", text: { content } };
   return { type: "text", text: { content, link: { url: href } } };
 }
@@ -1086,7 +1153,18 @@ export function renderTicketMonday(
     parts.push(`${mondayList(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
   }
   parts.push(`<p>${c.links.map((l) => a(l.url, l.label)).join(" · ")}</p>`);
-  return { title: titleFor(ticket), body: parts.join("\n") };
+  return { title: mondayClean(titleFor(ticket)), body: mondayClean(parts.join("\n")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut can leave). */
+function mondayClean(raw: string): string {
+  return (
+    raw
+      // eslint-disable-next-line no-control-regex -- control characters other than tab and line breaks
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+      .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+  );
 }
 
 /** What a report's own words may take of the update, as Asana's description. */
@@ -1156,8 +1234,13 @@ export function renderTicketBasecamp(ticket: Ticket, options: { imageSgid?: stri
     parts.push(`${basecampPre(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
   }
   parts.push(`<div>${c.links.map((l) => basecampLink(l.url, l.label)).join(" · ")}</div>`);
-  return { title: titleFor(ticket), body: parts.join("\n") };
+  return { title: basecampClean(titleFor(ticket)), body: basecampClean(parts.join("\n")) };
 }
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut at 72 or 20,000 characters
+ *  can leave), as monday.com's are. */
+const basecampClean = mondayClean;
 
 /** What a report's own words may take of a to-do's description. */
 const BASECAMP_TEXT_MAX = 20_000;
@@ -1226,6 +1309,7 @@ function slackBlocks(title: string, c: Content, dashboard: string): SlackBlock[]
   if (c.failedRequests.total > 0) context(slackFailedRequests(c.failedRequests));
   if (c.consoleErrors.total > 0) context(slackConsoleErrors(c.consoleErrors));
   if (c.steps.total > 0) context(slackSteps(c.steps));
+  if (c.slowInteractions.total > 0) context(slackSlowInteractions(c.slowInteractions));
   context(slackFooter(c.links));
   return blocks;
 }
@@ -1307,6 +1391,14 @@ function slackFailedRequests(failed: Content["failedRequests"]): string {
   const first = failed.shown[0];
   if (!first) return label;
   return `${label} · \`${slackCut(first.replace(/`/g, "'"), SLACK_ERROR_PREVIEW_MAX)}\``;
+}
+
+/** How many, and the latest. */
+function slackSlowInteractions(slow: Content["slowInteractions"]): string {
+  const label = `*${slowInteractionsLabel(slow)}*`;
+  const latest = slow.shown[0];
+  if (!latest) return label;
+  return `${label} · \`${slackCut(latest.replace(/`/g, "'"), SLACK_ERROR_PREVIEW_MAX)}\``;
 }
 
 function slackQuote(s: string): string {

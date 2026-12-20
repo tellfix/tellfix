@@ -1,5 +1,5 @@
 import { fromBase64, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { str } from "./client.ts";
 
 /**

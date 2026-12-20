@@ -50,6 +50,12 @@ describe("notionApp", () => {
     expect(call.body).toEqual({ grant_type: "authorization_code", code: "code", redirect_uri: options.redirectUri });
   });
 
+  it("takes a grant that came with no refresh token", async () => {
+    const fetch = fakeFetch({ status: 200, body: { access_token: "at", refresh_token: null, workspace_id: "w1" } });
+    const tokens = await notionApp({ ...options, fetch, now: () => 0 }).exchangeCode("code");
+    expect(tokens).toMatchObject({ accessToken: "at", refreshToken: "" });
+  });
+
   it("refreshes with the refresh token, storing the new pair Notion rotates to", async () => {
     const fetch = fakeFetch({ status: 200, body: { access_token: "at2", refresh_token: "rt2", workspace_id: "w1" } });
     expect(await notionApp({ ...options, fetch, now: () => 0 }).refresh("rt")).toMatchObject({ accessToken: "at2", refreshToken: "rt2" });

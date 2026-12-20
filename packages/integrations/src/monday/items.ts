@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicketMonday, type Ticket, type TicketFiles } from "../ticket.ts";
 import { arrayOf, failure, idOf, mondayErrorMessage, mondayRequest, mondayUpload, unreachable } from "./client.ts";
 
@@ -54,12 +54,13 @@ export function mondayItems(options: MondayItemsOptions): Destination {
         const failed = failure(res);
         if (failed) return { ok: false, status: failed.status, error: failed.error };
         const id = isRecord(res.data?.create_item) ? idOf(res.data.create_item.id) : undefined;
-        if (!id) return { ok: false, status: res.status, error: "monday.com returned an unexpected item" };
+        if (!id) return { ok: false, status: res.status, error: "Monday.com returned an unexpected item" };
 
         const update = await addUpdate(options, id, rendered.body);
         if (update) {
           const missing = await attach(options, update, ticket, files);
-          if (missing.length > 0) await reply(options, id, update, linksFor(ticket, missing));
+          const links = missing.length > 0 ? linksFor(ticket, missing) : null;
+          if (links) await reply(options, id, update, links);
         } else {
           await reply(options, id, undefined, `<p>The report is in Tellfix: <a href="${attr(ticket.links.dashboard)}">open it there</a>.</p>`);
         }
@@ -131,12 +132,14 @@ const FILE_LABEL: Record<keyof TicketFiles, string> = {
   audio: "Voice note",
 };
 
-/** The public links of files that wouldn't upload, as an update's body. */
-function linksFor(ticket: Ticket, keys: ReadonlyArray<keyof TicketFiles>): string {
+/** The public links of files that wouldn't upload, as an update's body;
+ *  null when none has a web link to give. */
+function linksFor(ticket: Ticket, keys: ReadonlyArray<keyof TicketFiles>): string | null {
   const links = keys.flatMap((k) => {
     const href = ticket.links[k];
     return href && /^https?:\/\//i.test(href) ? [`<li><a href="${attr(href)}">${FILE_LABEL[k]}</a></li>`] : [];
   });
+  if (links.length === 0) return null;
   return `<p>These files couldn't be uploaded to monday.com:</p>\n<ul>${links.join("")}</ul>`;
 }
 

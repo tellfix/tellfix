@@ -77,15 +77,39 @@ describe("tellfixTransport", () => {
     });
 
     const body = sent();
-    expect((body!.get("session") as File).name).toBe("session.json.gz");
-    expect(body?.get("audio")).toBeInstanceOf(File);
+    expect((body?.get("session") as File | null)?.name).toBe("session.json.gz");
+    expect((body?.get("audio") as File | null)?.name).toBe("voice.webm");
+  });
+
+  it("derives the audio filename from normalized MIME type and skips 0-byte clips", async () => {
+    const mp4Sent = stubFetch(new Response(JSON.stringify({ id: "m1" }), { status: 201 }));
+    await transport.send({
+      ...report,
+      audio: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/mp4;codecs=mp4a.40.2" }),
+    });
+    expect((mp4Sent()?.get("audio") as File | null)?.name).toBe("voice.m4a");
+
+    const oggSent = stubFetch(new Response(JSON.stringify({ id: "o1" }), { status: 201 }));
+    await transport.send({
+      ...report,
+      audio: new Blob([new Uint8Array([1, 2, 3])], { type: "audio/ogg;codecs=opus" }),
+    });
+    expect((oggSent()?.get("audio") as File | null)?.name).toBe("voice.ogg");
+
+    const emptySent = stubFetch(new Response(JSON.stringify({ id: "e1" }), { status: 201 }));
+    await transport.send({
+      ...report,
+      audio: new Blob([], { type: "audio/mp4" }),
+    });
+    expect(emptySent()?.get("audio")).toBeNull();
   });
 
   it("sends no cookies and no context or headers unless asked", async () => {
     const sent = stubFetch(new Response(JSON.stringify({ id: "a" }), { status: 201 }));
     await transport.send(report);
     expect(sent.init()?.credentials).toBe("same-origin");
-    expect(sent.init()?.headers).toBeUndefined();
+    const sentHeaders = [...new Headers(sent.init()?.headers).keys()];
+    expect(sentHeaders).toEqual(["idempotency-key"]);
     expect(sent()?.get("context")).toBeNull();
   });
 
@@ -105,7 +129,9 @@ describe("tellfixTransport", () => {
     clinic = "c2";
     await own.send(report);
 
-    expect(sent.init()?.headers).toEqual({ Authorization: "Bearer t2" });
+    const sentHeaders = new Headers(sent.init()?.headers);
+    expect(sentHeaders.get("authorization")).toBe("Bearer t2");
+    expect(sentHeaders.get("idempotency-key")).toBeTruthy();
     expect(sent.init()?.credentials).toBe("include");
     expect(JSON.parse(String(sent()?.get("context")))).toEqual({ clinicId: "c2" });
   });
@@ -148,5 +174,167 @@ describe("tellfixTransport", () => {
   it("rejects a 2xx without an id", async () => {
     stubFetch(new Response("{}", { status: 201 }));
     await expect(transport.send(report)).rejects.toThrow("Malformed response");
+  });
+
+  it("retries HTTP 5xx responses up to 2 times with exponential backoff and succeeds on retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }))
+        .mockResolvedValueOnce(new Response("unavailable", { status: 503 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "recovered" }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(299);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(599);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+
+      await expect(pending).resolves.toEqual({ id: "recovered" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying after 2 retries on persistent HTTP 5xx responses", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => new Response("server error", { status: 500 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const err = await pending;
+      expect(err).toBeInstanceOf(Error);
+      expect((err as Error).message).toContain("500");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries network errors up to 2 times with exponential backoff", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "after-net" }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report);
+      await vi.advanceTimersByTimeAsync(300);
+
+      await expect(pending).resolves.toEqual({ id: "after-net" });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops retrying after 2 retries on persistent network errors", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn(async () => {
+        throw new TypeError("Network down");
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report).catch((e: unknown) => e);
+      await vi.advanceTimersByTimeAsync(1000);
+
+      const err = await pending;
+      expect(err).toBeInstanceOf(TypeError);
+      expect((err as Error).message).toBe("Network down");
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("fails fast without retrying on HTTP 429 and other 4xx responses", async () => {
+    const rateLimitedFetch = vi.fn(async () => new Response(JSON.stringify({ retryAfter: 60 }), { status: 429 }));
+    vi.stubGlobal("fetch", rateLimitedFetch);
+    await expect(transport.send(report)).rejects.toBeInstanceOf(RateLimitedError);
+    expect(rateLimitedFetch).toHaveBeenCalledTimes(1);
+
+    const clientErrorFetch = vi.fn(async () => new Response(JSON.stringify({ error: "Bad request" }), { status: 400 }));
+    vi.stubGlobal("fetch", clientErrorFetch);
+    await expect(transport.send(report)).rejects.toThrow("Bad request");
+    expect(clientErrorFetch).toHaveBeenCalledTimes(1);
+  });
+  it("sends one Idempotency-Key with every attempt of an upload, and a new one per upload", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi
+        .fn()
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(new Response("bad gateway", { status: 502 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "once" }), { status: 201 }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "next" }), { status: 201 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = transport.send(report);
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(pending).resolves.toEqual({ id: "once" });
+      await transport.send(report);
+
+      const keys = fetchMock.mock.calls.map(([, init]) =>
+        new Headers((init as RequestInit).headers).get("idempotency-key"),
+      );
+      expect(keys[0]).toMatch(/^[!-~]{1,255}$/);
+      expect(keys.slice(0, 3)).toEqual([keys[0], keys[0], keys[0]]);
+      expect(keys[3]).not.toBe(keys[0]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't retry a 5xx that won't change, nor an error that isn't the network's", async () => {
+    const notImplemented = vi.fn(async () => new Response("nope", { status: 501 }));
+    vi.stubGlobal("fetch", notImplemented);
+    await expect(transport.send(report)).rejects.toThrow("501");
+    expect(notImplemented).toHaveBeenCalledTimes(1);
+
+    const aborted = vi.fn(async () => {
+      throw new DOMException("The user aborted a request.", "AbortError");
+    });
+    vi.stubGlobal("fetch", aborted);
+    await expect(transport.send(report)).rejects.toThrow("aborted");
+    expect(aborted).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits out a short Retry-After on a 503, and shows the error for a long one", async () => {
+    vi.useFakeTimers();
+    try {
+      const short = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("busy", { status: 503, headers: { "Retry-After": "2" } }))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ id: "later" }), { status: 201 }));
+      vi.stubGlobal("fetch", short);
+      const pending = transport.send(report);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(short).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(pending).resolves.toEqual({ id: "later" });
+
+      const long = vi.fn(async () => new Response("maintenance", { status: 503, headers: { "Retry-After": "30" } }));
+      vi.stubGlobal("fetch", long);
+      await expect(transport.send(report)).rejects.toThrow("503");
+      expect(long).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

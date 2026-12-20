@@ -12,6 +12,7 @@ import type {
   ReportPlatform,
   RequestEntry,
   SentryEventSummary,
+  SlowInteraction,
   WebhookEventType,
 } from "@tellfix/shared";
 
@@ -51,11 +52,11 @@ export interface WebhookPayload {
 }
 
 /** Who made a change. `user`: a member of the Team, in the dashboard, the
- *  CLI or through MCP. A tracker (`github`, `linear`, `shortcut`, `gitlab`,
- *  `jira`, `clickup`, `trello`, `asana`, `notion`, `monday`, `basecamp`): the item the report was filed as was closed or reopened there,
+ *  CLI or through MCP. A tracker (`github`, `azure-devops`, `linear`, `shortcut`, `gitlab`,
+ *  `jira`, `clickup`, `trello`, `asana`, `notion`, `zendesk`, `intercom`, `monday`, `basecamp`): the item the report was filed as was closed or reopened there,
  *  and two-way sync followed it. */
 export interface WebhookActor {
-  type: "user" | "github" | "linear" | "shortcut" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "monday" | "basecamp";
+  type: "user" | "github" | "azure-devops" | "linear" | "shortcut" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp";
   /** The member's Tellfix id; null for a tracker, or an Account since deleted. */
   id: string | null;
   name: string | null;
@@ -162,6 +163,11 @@ export interface WebhookIssue {
    *  first. Empty for a report from a widget older than it, or with request
    *  capture turned off. */
   requests: RequestEntry[];
+  /** The clicks and key presses the page took 200 ms or more to answer
+   *  (kind, element's CSS path, ms, epoch `at`), oldest first. Empty for a
+   *  report from a widget older than it, a browser that can't time them
+   *  (Safari), or with it turned off. */
+  slowInteractions: SlowInteraction[];
   /** What the user did before the report, from a native app, oldest first:
    *  `at` in ms from the first step, `text` as `tellfix issue view` says it.
    *  Empty on a web report. */
@@ -404,6 +410,7 @@ export function webhookPayload(ticket: Ticket, projectId: string, sentAt: Date):
       consoleErrors: m.consoleErrors,
       console: m.console ?? [],
       requests: m.requests ?? [],
+      slowInteractions: m.slowInteractions ?? [],
       steps: ticket.steps ?? [],
       crash: ticket.crash ?? null,
       sentry: webhookSentry(ticket),
