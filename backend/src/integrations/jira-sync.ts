@@ -129,7 +129,7 @@ export const jiraSync: StatusSync = {
 
 /** What a webhook delivery says about the issue: its key, and where it
  *  came from (`issue.self`). */
-export interface JiraIssueEvent {
+interface JiraIssueEvent {
   key: string;
   /** The issue's REST address: on the site (`https://acme.atlassian.net/rest/...`)
    *  or through the API gateway (`https://api.atlassian.com/ex/jira/<cloudId>/rest/...`). */

@@ -3,8 +3,8 @@ import { App } from "./App.tsx";
 import { widgetCss } from "./lib/stylesheet.ts";
 
 // Everything the user sees, as one chunk that `<TellfixWidget />` loads when
-// it is first needed: the panels, the overlays and the inlined stylesheet. A
-// host page that never opens the widget never downloads it.
+// the visitor hovers over, focuses or opens the launcher. It contains the
+// panels, the overlays and the inlined stylesheet.
 
 /** The widget's screens with their stylesheet, rendered inside the shadow root. */
 export default function WidgetUi(props: ComponentProps<typeof App>) {
