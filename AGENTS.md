@@ -15,7 +15,8 @@ pre-push runs `pnpm typecheck`.
 
 A change to the self-hosted images (`Dockerfile`, `compose*.yaml`,
 `deploy/Caddyfile`) must pass `docker compose build migrate api web`; CI's
-`docker` job builds and smoke-tests them.
+`docker` job (scoped by the `docker` filter in `.github/workflows/ci.yml`)
+builds and smoke-tests them.
 
 CI checks only what a pull request touched. A test that reads another
 package's files without depending on it needs those paths in the `scope`
