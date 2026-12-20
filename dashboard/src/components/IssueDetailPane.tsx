@@ -11,6 +11,7 @@ import {
   Inbox,
   Lightbulb,
   RotateCcw,
+  Sparkles,
   Trash2,
   ZoomIn,
 } from "lucide-react";
@@ -34,7 +35,9 @@ import "@tellfix/replay/styles.css";
 import { requestAddress, requestFailed } from "@tellfix/cli/src/timeline.ts";
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
+import { cachedShareUrl, formatAiHandoff, rememberShare } from "../lib/ai-handoff";
 import { consumeBootIssue, forgetIssueLists } from "../lib/boot-cache";
+import { useFlash } from "../lib/flash";
 import { cachedIssue, forgetIssue, prefetchIssue } from "../lib/issue-cache";
 import { formatAriaKeyShortcuts, formatShortcutHint, notForShortcuts, shortcutKey, useShortcutMode } from "../lib/keys";
 import { trailCursor, trailTimes } from "../lib/trail";
@@ -271,6 +274,7 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
   const [muteReporterFor, setMuteReporterFor] = useState<string | null>(null);
   const notifyReporter = muteReporterFor !== issueId;
   const setNotifyReporter = (next: boolean) => setMuteReporterFor(next ? null : issueId);
+  const [copiedForAi, flashCopiedForAi] = useFlash(1500);
   // Orders the answers that write `issue` and `events`: a poll that left before
   // a local change must not land after it and put the old values back.
   const [issueGate] = useState(requestGate);
@@ -948,41 +952,73 @@ export function IssueDetailPane({ issueId, projectId }: { issueId: string; proje
           <span>{new Date(issue.createdAt).toLocaleString()}</span>
           {pageLink}
         </div>
-        {(triageOn || has("shares")) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-            {triageOn ? (
-              <TriageBar
-                issue={issue}
-                busy={triage.busy}
-                error={triage.error}
-                notifyReporter={notifyReporter}
-                onNotifyReporterChange={setNotifyReporter}
-                onChange={(patch) => void changeTriage(patch)}
-                onQuick={quickTriage}
-              />
-            ) : (
-              <div />
-            )}
-            <div className="flex items-center gap-2">
-              {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
-              {triageOn && teamAdmin && (
-                <button
-                  type="button"
-                  disabled={triage.busy || deleting}
-                  onClick={() => {
-                    setDeleteError(null);
-                    setConfirmDelete(true);
-                  }}
-                  aria-label="Delete report"
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
-                >
-                  <Trash2 className="size-3.5" aria-hidden />
-                  Delete
-                </button>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          {triageOn ? (
+            <TriageBar
+              issue={issue}
+              busy={triage.busy}
+              error={triage.error}
+              notifyReporter={notifyReporter}
+              onNotifyReporterChange={setNotifyReporter}
+              onChange={(patch) => void changeTriage(patch)}
+              onQuick={quickTriage}
+            />
+          ) : (
+            <div />
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={async () => {
+                let url = has("shares") ? cachedShareUrl(issue.id) : null;
+                if (url) {
+                  try {
+                    const { share } = await api.getIssueShare(issue.id);
+                    url = rememberShare(issue.id, share);
+                  } catch {
+                    toast.error("Couldn't check the guest link. Try again.");
+                    return;
+                  }
+                }
+                try {
+                  await navigator.clipboard.writeText(formatAiHandoff(issue, url));
+                  flashCopiedForAi();
+                } catch {
+                  toast.error("Couldn't copy to the clipboard");
+                }
+              }}
+            >
+              {copiedForAi ? (
+                <>
+                  <Check className="size-3.5" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Sparkles className="size-3.5" />
+                  Copy for AI
+                </>
               )}
-            </div>
+            </Button>
+            {has("shares") && <ShareLinkPopover key={issue.id} issueId={issue.id} />}
+            {triageOn && teamAdmin && (
+              <button
+                type="button"
+                disabled={triage.busy || deleting}
+                onClick={() => {
+                  setDeleteError(null);
+                  setConfirmDelete(true);
+                }}
+                aria-label="Delete report"
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-error bg-error px-2.5 text-xs text-error focus-ring hover:bg-error-hover disabled:opacity-50"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+                Delete
+              </button>
+            )}
           </div>
-        )}
+        </div>
         {issue.duplicateOf && (
           <div
             className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-elevated px-3.5 py-2.5"

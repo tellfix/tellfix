@@ -3,7 +3,8 @@ import type { OpenTarget, Status } from "./messages.ts";
 // The popup, drawn from the background's `Status`: sign in, choose whether to
 // report to a page's embedded widget or your own Tellfix project, and open the
 // widget. Plain DOM, built with textContent only, so no name from the API is
-// ever read as markup.
+// ever read as markup. Updates patch existing nodes in place so keyboard focus
+// and live-region announcements stay stable across polls and project changes.
 
 export type PendingAction =
   | "sign-in"
@@ -30,9 +31,83 @@ export interface PopupViewState {
   pending?: PendingAction | null;
   notice?: string | null;
   destination?: OpenTarget;
+  /** Monotonic sequence number for action/retry errors so repeated identical
+   *  errors clear and re-populate the alert region on the next microtask. */
+  errorSeq?: number;
 }
 
+type ViewMode = "pending-login" | "signed-out" | "no-projects" | "ready";
 type Child = Node | string | null | false | undefined;
+
+interface RadioRefs {
+  label: HTMLLabelElement;
+  input: HTMLInputElement;
+}
+
+interface PendingLoginRefs {
+  mode: "pending-login";
+  code: HTMLParagraphElement;
+  cancelBtn: HTMLButtonElement;
+}
+
+interface SignedOutRefs {
+  mode: "signed-out";
+  notice: HTMLParagraphElement;
+  openSiteBtn: HTMLButtonElement;
+  signInBtn: HTMLButtonElement;
+}
+
+interface NoProjectsRefs {
+  mode: "no-projects";
+  dashboardBtn: HTMLButtonElement;
+  openSiteBtn: HTMLButtonElement;
+  checkAgainBtn: HTMLButtonElement;
+  signOutBtn: HTMLButtonElement;
+}
+
+interface ReadyRefs {
+  mode: "ready";
+  destNotice: HTMLParagraphElement;
+  destGroup: HTMLDivElement;
+  pageRadio: RadioRefs;
+  extRadio: RadioRefs;
+  field: HTMLDivElement;
+  select: HTMLSelectElement;
+  reason: HTMLParagraphElement;
+  reportBtn: HTMLButtonElement;
+  refreshBtn: HTMLButtonElement;
+  signOutBtn: HTMLButtonElement;
+}
+
+type ModeRefs = PendingLoginRefs | SignedOutRefs | NoProjectsRefs | ReadyRefs;
+
+interface PopupInstance {
+  root: HTMLElement;
+  heading: HTMLHeadingElement;
+  email: HTMLSpanElement;
+  view: HTMLDivElement;
+  alert: HTMLParagraphElement;
+  footer: HTMLElement;
+  footerActions: HTMLDivElement;
+  statusNote: HTMLSpanElement;
+  actions: PopupActions;
+  destination: OpenTarget;
+  refs: ModeRefs | null;
+  focusBeforeBusy: HTMLElement | null;
+  alertTicket: number;
+  lastErrorSeq: number | undefined;
+}
+
+const instances = new WeakMap<HTMLElement, PopupInstance>();
+
+const noopActions: PopupActions = {
+  signIn: () => {},
+  cancelSignIn: () => {},
+  signOut: () => {},
+  refreshProjects: () => {},
+  chooseProject: () => {},
+  open: () => {},
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(
   doc: Document,
@@ -87,18 +162,21 @@ function defaultDestination(status: Status): OpenTarget {
   return status.destination ?? "page";
 }
 
-function destinationOption(
+function viewModeFor(status: Status): ViewMode {
+  if (!status.account && status.login) return "pending-login";
+  if (!status.account) return "signed-out";
+  if (status.projects.length === 0) return "no-projects";
+  return "ready";
+}
+
+function createRadioOption(
   doc: Document,
   value: OpenTarget,
   title: string,
   caption: string,
-  selected: boolean,
-  disabled: boolean,
   onSelect: (target: OpenTarget) => void,
-): HTMLLabelElement {
+): RadioRefs {
   const input = el(doc, "input", { className: "sr-only", type: "radio", name: "destination", value });
-  input.checked = selected;
-  input.disabled = disabled;
   input.addEventListener("change", () => {
     if (input.checked) onSelect(value);
   });
@@ -115,20 +193,285 @@ function destinationOption(
     el(doc, "span", { className: "radio-caption" }, caption),
   );
 
-  const label = el(
-    doc,
-    "label",
-    { className: `radio-option${selected ? " is-selected" : ""}${disabled ? " is-disabled" : ""}` },
-    input,
-    circle,
-    copy,
-  );
+  const label = el(doc, "label", { className: "radio-option" }, input, circle, copy);
   label.dataset.destination = value;
-  return label;
+  return { label, input };
 }
 
-/** Replace `root`'s contents with the popup for `status`. `state` holds the
- *  last action's error, pending action, inline notice, or selected destination. */
+function patchRadioOption(refs: RadioRefs, selected: boolean, disabled: boolean): void {
+  if (refs.input.checked !== selected) refs.input.checked = selected;
+  if (refs.input.disabled !== disabled) refs.input.disabled = disabled;
+  const nextClass = `radio-option${selected ? " is-selected" : ""}${disabled ? " is-disabled" : ""}`;
+  if (refs.label.className !== nextClass) refs.label.className = nextClass;
+}
+
+function setText(node: Node, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function getInstance(root: HTMLElement): PopupInstance {
+  const existing = instances.get(root);
+  if (existing) return existing;
+
+  const doc = root.ownerDocument;
+  const existingHeader = root.querySelector<HTMLElement>(":scope > header");
+  const existingHeading = existingHeader?.querySelector<HTMLHeadingElement>("h1") ?? null;
+  const existingEmail = existingHeader?.querySelector<HTMLSpanElement>(".email") ?? null;
+  const existingContent = root.querySelector<HTMLDivElement>(":scope > .content");
+  const existingView = existingContent?.querySelector<HTMLDivElement>(":scope > .view") ?? null;
+  const existingAlert = existingContent?.querySelector<HTMLParagraphElement>(':scope > .error[role="alert"]') ?? null;
+  const existingFooter = root.querySelector<HTMLElement>(":scope > footer");
+  const existingFooterActions = existingFooter?.querySelector<HTMLDivElement>(":scope > .footer-actions") ?? null;
+  const existingStatusNote = existingFooter?.querySelector<HTMLSpanElement>(":scope > .status-note") ?? null;
+
+  let heading: HTMLHeadingElement;
+  let email: HTMLSpanElement;
+  let view: HTMLDivElement;
+  let alert: HTMLParagraphElement;
+  let footer: HTMLElement;
+  let footerActions: HTMLDivElement;
+  let statusNote: HTMLSpanElement;
+
+  if (
+    existingHeader &&
+    existingHeading &&
+    existingEmail &&
+    existingContent &&
+    existingView &&
+    existingAlert &&
+    existingFooter &&
+    existingFooterActions &&
+    existingStatusNote
+  ) {
+    heading = existingHeading;
+    email = existingEmail;
+    view = existingView;
+    alert = existingAlert;
+    footer = existingFooter;
+    footerActions = existingFooterActions;
+    statusNote = existingStatusNote;
+  } else {
+    heading = el(doc, "h1", {}, "Tellfix");
+    email = el(doc, "span", { className: "muted email" });
+    email.hidden = true;
+    const header = el(doc, "header", {}, heading, email);
+
+    view = el(doc, "div", { className: "view" });
+    alert = el(doc, "p", { className: "error" });
+    const content = el(doc, "div", { className: "content" }, view, alert);
+
+    footerActions = el(doc, "div", { className: "footer-actions" });
+    statusNote = el(doc, "span", { className: "status-note" });
+    footer = el(doc, "footer", { className: "is-empty" }, footerActions, statusNote);
+
+    root.replaceChildren(header, content, footer);
+  }
+
+  heading.tabIndex = -1;
+  alert.setAttribute("role", "alert");
+  statusNote.setAttribute("role", "status");
+  statusNote.setAttribute("aria-live", "polite");
+
+  const inst: PopupInstance = {
+    root,
+    heading,
+    email,
+    view,
+    alert,
+    footer,
+    footerActions,
+    statusNote,
+    actions: noopActions,
+    destination: "extension",
+    refs: null,
+    focusBeforeBusy: null,
+    alertTicket: 0,
+    lastErrorSeq: undefined,
+  };
+  instances.set(root, inst);
+  return inst;
+}
+
+function setAlert(inst: PopupInstance, text: string, forceReannounce: boolean): void {
+  const ticket = ++inst.alertTicket;
+  if (!text) {
+    setText(inst.alert, "");
+    return;
+  }
+  if (forceReannounce && inst.alert.textContent === text) {
+    inst.alert.textContent = "";
+    queueMicrotask(() => {
+      if (inst.alertTicket === ticket) inst.alert.textContent = text;
+    });
+    return;
+  }
+  setText(inst.alert, text);
+}
+
+function mountPendingLogin(inst: PopupInstance): PendingLoginRefs {
+  const doc = inst.root.ownerDocument;
+  const notice = el(
+    doc,
+    "p",
+    { className: "notice" },
+    "Approve the sign-in in the Tellfix tab that just opened. It should show this code:",
+  );
+  const code = el(doc, "p", { className: "code" });
+  const muted = el(doc, "p", { className: "muted" }, "Never approve a code you didn't ask for.");
+  const cancelBtn = button(doc, "Cancel", "link", () => inst.actions.cancelSignIn());
+
+  inst.view.replaceChildren(notice, code, muted);
+  inst.footerActions.replaceChildren(cancelBtn);
+  return { mode: "pending-login", code, cancelBtn };
+}
+
+function mountSignedOut(inst: PopupInstance): SignedOutRefs {
+  const doc = inst.root.ownerDocument;
+  const notice = el(doc, "p", { className: "notice" });
+  const openSiteBtn = button(doc, "Open this site's widget", "primary", () => inst.actions.open("page"));
+  const signInBtn = button(doc, "Sign in to Tellfix", "primary", () => inst.actions.signIn());
+
+  inst.view.replaceChildren(notice, signInBtn);
+  inst.footerActions.replaceChildren();
+  return { mode: "signed-out", notice, openSiteBtn, signInBtn };
+}
+
+function mountNoProjects(inst: PopupInstance): NoProjectsRefs {
+  const doc = inst.root.ownerDocument;
+  const notice = el(
+    doc,
+    "p",
+    { className: "notice" },
+    "You don't have a project yet. Create one in the Tellfix dashboard, then come back.",
+  );
+  const dashboardBtn = button(doc, "Open Tellfix dashboard", "primary", () => inst.actions.openDashboard?.());
+  const openSiteBtn = button(doc, "Open this site's widget", "secondary", () => inst.actions.open("page"));
+  const checkAgainBtn = button(doc, "Check again", "link", () => inst.actions.refreshProjects());
+  const signOutBtn = button(doc, "Sign out", "link", () => inst.actions.signOut());
+
+  inst.view.replaceChildren(notice, dashboardBtn);
+  inst.footerActions.replaceChildren(checkAgainBtn, signOutBtn);
+  return { mode: "no-projects", dashboardBtn, openSiteBtn, checkAgainBtn, signOutBtn };
+}
+
+function mountReady(inst: PopupInstance): ReadyRefs {
+  const doc = inst.root.ownerDocument;
+  const destNotice = el(
+    doc,
+    "p",
+    { className: "notice" },
+    "This page already has a Tellfix widget. Choose where reports go.",
+  );
+  const destGroup = el(doc, "div", { className: "destination-group" });
+  destGroup.setAttribute("role", "radiogroup");
+  destGroup.setAttribute("aria-label", "Report destination");
+  const pick = (next: OpenTarget) => inst.actions.chooseDestination?.(next);
+  const pageRadio = createRadioOption(doc, "page", "This site's widget", "Send to this page's Tellfix project", pick);
+  const extRadio = createRadioOption(doc, "extension", "My Tellfix project", "Use your own Tellfix project", pick);
+  destGroup.append(pageRadio.label, extRadio.label);
+
+  const select = el(doc, "select", { id: "project" });
+  select.addEventListener("change", () => {
+    if (select.value) inst.actions.chooseProject(select.value);
+  });
+  const chevron = el(doc, "span", { className: "select-chevron" });
+  chevron.setAttribute("aria-hidden", "true");
+  const field = el(
+    doc,
+    "div",
+    { className: "field" },
+    el(doc, "label", { htmlFor: "project" }, "Reports go to"),
+    el(doc, "div", { className: "select-wrap" }, select, chevron),
+  );
+
+  const reason = el(doc, "p", { className: "muted" });
+  const reportBtn = button(doc, "Report a bug on this page", "primary", () => inst.actions.open(inst.destination));
+  const refreshBtn = button(doc, "Refresh projects", "link", () => inst.actions.refreshProjects());
+  const signOutBtn = button(doc, "Sign out", "link", () => inst.actions.signOut());
+
+  inst.view.replaceChildren(field, reportBtn);
+  inst.footerActions.replaceChildren(refreshBtn, signOutBtn);
+  return {
+    mode: "ready",
+    destNotice,
+    destGroup,
+    pageRadio,
+    extRadio,
+    field,
+    select,
+    reason,
+    reportBtn,
+    refreshBtn,
+    signOutBtn,
+  };
+}
+
+function patchSelectOptions(
+  select: HTMLSelectElement,
+  projects: Status["projects"],
+  activeProjectId: string | null,
+): void {
+  const doc = select.ownerDocument;
+  const desired: { value: string; label: string; disabled: boolean }[] = [];
+  if (!activeProjectId) {
+    desired.push({ value: "", label: "Choose a project", disabled: true });
+  }
+  for (const project of projects) {
+    desired.push({ value: project.id, label: project.name, disabled: false });
+  }
+
+  for (let i = 0; i < desired.length; i++) {
+    const item = desired[i]!;
+    let option = select.options[i];
+    if (!option) {
+      option = el(doc, "option");
+      select.append(option);
+    }
+    if (option.getAttribute("value") !== item.value) option.value = item.value;
+    setText(option, item.label);
+    if (option.disabled !== item.disabled) option.disabled = item.disabled;
+  }
+  while (select.options.length > desired.length) {
+    select.options[select.options.length - 1]!.remove();
+  }
+  const targetValue = activeProjectId ?? "";
+  if (select.value !== targetValue) select.value = targetValue;
+}
+
+function focusPrimaryControl(inst: PopupInstance): void {
+  const candidate =
+    inst.view.querySelector<HTMLElement>('input[type="radio"]:checked:not(:disabled)') ??
+    inst.view.querySelector<HTMLElement>(
+      'select:not(:disabled), button:not(:disabled), input[type="radio"]:not(:disabled)',
+    ) ??
+    inst.footerActions.querySelector<HTMLElement>("button:not(:disabled)") ??
+    inst.heading;
+  candidate.focus();
+}
+
+/** Display a fallback error in the popup's alert region without overwriting
+ *  the persistent header or live-region containers. */
+export function showPopupError(root: HTMLElement, message: string, retry?: () => void): void {
+  const inst = getInstance(root);
+  const doc = root.ownerDocument;
+  const restoreFocus =
+    root.contains(doc.activeElement) || (doc.activeElement === doc.body && inst.focusBeforeBusy !== null);
+  inst.focusBeforeBusy = null;
+  inst.refs = null;
+  inst.actions = noopActions;
+  inst.email.hidden = true;
+  setText(inst.email, "");
+  inst.view.replaceChildren();
+  inst.footerActions.replaceChildren();
+  setText(inst.statusNote, "");
+  inst.footer.classList.add("is-empty");
+  if (retry) inst.view.append(button(doc, "Try again", "primary", retry));
+  setAlert(inst, message, true);
+  if (restoreFocus) focusPrimaryControl(inst);
+}
+
+/** Update `root`'s contents for `status`, patching existing DOM nodes in place
+ *  whenever the view mode stays the same so keyboard focus is preserved. */
 export function drawPopup(
   root: HTMLElement,
   status: Status,
@@ -143,161 +486,106 @@ export function drawPopup(
   const canUsePageWidget = status.hasPageWidget && status.page.ok;
   const destination: OpenTarget = canUsePageWidget ? (view.destination ?? defaultDestination(status)) : "extension";
 
+  const inst = getInstance(root);
   const doc = root.ownerDocument;
-  const header = el(
-    doc,
-    "header",
-    {},
-    el(doc, "h1", {}, "Tellfix"),
-    status.account && el(doc, "span", { className: "muted email" }, status.account.email),
-  );
+  const active = doc.activeElement;
+  const hadFocusInPopup = active instanceof HTMLElement && root.contains(active);
 
-  const body: Child[] = [];
-  const footerActions: Child[] = [];
+  if (busy && hadFocusInPopup) inst.focusBeforeBusy = active;
+  inst.actions = actions;
+  inst.destination = destination;
 
-  if (!status.account && status.login) {
-    body.push(
-      el(
-        doc,
-        "p",
-        { className: "notice" },
-        "Approve the sign-in in the Tellfix tab that just opened. It should show this code:",
-      ),
-      el(doc, "p", { className: "code" }, status.login.userCode),
-      el(doc, "p", { className: "muted" }, "Never approve a code you didn't ask for."),
-    );
-    footerActions.push(
-      button(doc, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel", "link", actions.cancelSignIn, busy),
-    );
-  } else if (!status.account) {
-    if (canUsePageWidget) {
-      body.push(
-        el(
-          doc,
-          "p",
-          { className: "notice" },
-          "This page already has a Tellfix widget. Open it to report a bug directly, or sign in to use your own Tellfix projects.",
-        ),
-        status.loginError && el(doc, "p", { className: "error" }, status.loginError),
-        button(
-          doc,
-          pending === "open" ? "Opening..." : "Open this site's widget",
-          "primary",
-          () => actions.open("page"),
-          busy,
-        ),
-        button(doc, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix", "secondary", actions.signIn, busy),
-      );
-    } else {
-      body.push(
-        el(
-          doc,
-          "p",
-          { className: "notice" },
-          "Report bugs on any page, with a screenshot of what you see, to a project in your Tellfix account.",
-        ),
-        status.loginError && el(doc, "p", { className: "error" }, status.loginError),
-        button(doc, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix", "primary", actions.signIn, busy),
-      );
-    }
-  } else if (status.projects.length === 0) {
-    body.push(
-      status.loginError && el(doc, "p", { className: "error" }, status.loginError),
-      el(
-        doc,
-        "p",
-        { className: "notice" },
-        "You don't have a project yet. Create one in the Tellfix dashboard, then come back.",
-      ),
-      button(
-        doc,
-        pending === "open-dashboard" ? "Opening dashboard..." : "Open Tellfix dashboard",
-        "primary",
-        () => actions.openDashboard?.(),
-        busy,
-      ),
-      canUsePageWidget &&
-        button(
-          doc,
-          pending === "open" ? "Opening..." : "Open this site's widget",
-          "secondary",
-          () => actions.open("page"),
-          busy,
-        ),
-    );
-    footerActions.push(
-      button(
-        doc,
-        pending === "refresh-projects" ? "Checking..." : "Check again",
-        "link",
-        actions.refreshProjects,
-        busy,
-      ),
-      button(doc, pending === "sign-out" ? "Signing out..." : "Sign out", "link", actions.signOut, busy),
-    );
+  // Header email
+  if (status.account) {
+    setText(inst.email, status.account.email);
+    inst.email.hidden = false;
   } else {
-    if (status.loginError) body.push(el(doc, "p", { className: "error" }, status.loginError));
+    setText(inst.email, "");
+    inst.email.hidden = true;
+  }
 
+  const mode = viewModeFor(status);
+  if (inst.refs?.mode !== mode) {
+    switch (mode) {
+      case "pending-login":
+        inst.refs = mountPendingLogin(inst);
+        break;
+      case "signed-out":
+        inst.refs = mountSignedOut(inst);
+        break;
+      case "no-projects":
+        inst.refs = mountNoProjects(inst);
+        break;
+      case "ready":
+        inst.refs = mountReady(inst);
+        break;
+    }
+  }
+
+  const refs = inst.refs;
+  if (refs.mode === "pending-login") {
+    setText(refs.code, status.login?.userCode ?? "");
+    setText(refs.cancelBtn, pending === "cancel-sign-in" ? "Cancelling..." : "Cancel");
+    refs.cancelBtn.disabled = busy;
+  } else if (refs.mode === "signed-out") {
     if (canUsePageWidget) {
-      const group = el(doc, "div", { className: "destination-group" });
-      group.setAttribute("role", "radiogroup");
-      group.setAttribute("aria-label", "Report destination");
-      const pick = (next: OpenTarget) => actions.chooseDestination?.(next);
-      group.append(
-        destinationOption(
-          doc,
-          "page",
-          "This site's widget",
-          "Send to this page's Tellfix project",
-          destination === "page",
-          busy,
-          pick,
-        ),
-        destinationOption(
-          doc,
-          "extension",
-          "My Tellfix project",
-          "Use your own Tellfix project",
-          destination === "extension",
-          busy,
-          pick,
-        ),
+      setText(
+        refs.notice,
+        "This page already has a Tellfix widget. Open it to report a bug directly, or sign in to use your own Tellfix projects.",
       );
-      body.push(
-        el(doc, "p", { className: "notice" }, "This page already has a Tellfix widget. Choose where reports go."),
-        group,
+      if (!refs.openSiteBtn.isConnected) inst.view.insertBefore(refs.openSiteBtn, refs.signInBtn);
+      setText(refs.openSiteBtn, pending === "open" ? "Opening..." : "Open this site's widget");
+      refs.openSiteBtn.disabled = busy;
+      if (refs.signInBtn.className !== "secondary") refs.signInBtn.className = "secondary";
+    } else {
+      setText(
+        refs.notice,
+        "Report bugs on any page, with a screenshot of what you see, to a project in your Tellfix account.",
       );
+      if (refs.openSiteBtn.isConnected) refs.openSiteBtn.remove();
+      if (refs.signInBtn.className !== "primary") refs.signInBtn.className = "primary";
     }
-
-    const select = el(doc, "select", { id: "project" });
-    if (!status.projectId) {
-      const placeholder = el(doc, "option", { value: "" }, "Choose a project");
-      placeholder.disabled = true;
-      placeholder.selected = true;
-      select.append(placeholder);
+    setText(refs.signInBtn, pending === "sign-in" ? "Signing in..." : "Sign in to Tellfix");
+    refs.signInBtn.disabled = busy;
+  } else if (refs.mode === "no-projects") {
+    setText(refs.dashboardBtn, pending === "open-dashboard" ? "Opening dashboard..." : "Open Tellfix dashboard");
+    refs.dashboardBtn.disabled = busy;
+    if (canUsePageWidget) {
+      if (!refs.openSiteBtn.isConnected) inst.view.append(refs.openSiteBtn);
+      setText(refs.openSiteBtn, pending === "open" ? "Opening..." : "Open this site's widget");
+      refs.openSiteBtn.disabled = busy;
+    } else if (refs.openSiteBtn.isConnected) {
+      refs.openSiteBtn.remove();
     }
-    for (const project of status.projects) {
-      const option = el(doc, "option", {}, project.name);
-      option.value = project.id;
-      option.selected = project.id === status.projectId;
-      select.append(option);
+    setText(refs.checkAgainBtn, pending === "refresh-projects" ? "Checking..." : "Check again");
+    refs.checkAgainBtn.disabled = busy;
+    setText(refs.signOutBtn, pending === "sign-out" ? "Signing out..." : "Sign out");
+    refs.signOutBtn.disabled = busy;
+  } else {
+    if (canUsePageWidget) {
+      if (!refs.destNotice.isConnected) inst.view.insertBefore(refs.destNotice, refs.field);
+      if (!refs.destGroup.isConnected) inst.view.insertBefore(refs.destGroup, refs.field);
+      patchRadioOption(refs.pageRadio, destination === "page", busy);
+      patchRadioOption(refs.extRadio, destination === "extension", busy);
+    } else {
+      if (refs.destNotice.isConnected) refs.destNotice.remove();
+      if (refs.destGroup.isConnected) refs.destGroup.remove();
     }
-    select.disabled = busy || destination === "page";
-    select.addEventListener("change", () => {
-      if (select.value) actions.chooseProject(select.value);
-    });
-
-    const chevron = el(doc, "span", { className: "select-chevron" });
-    chevron.setAttribute("aria-hidden", "true");
-    const field = el(
-      doc,
-      "div",
-      { className: `field${destination === "page" ? " is-dimmed" : ""}` },
-      el(doc, "label", { htmlFor: "project" }, "Reports go to"),
-      el(doc, "div", { className: "select-wrap" }, select, chevron),
-    );
 
     const selectedProject = status.projects.find((p) => p.id === status.projectId) ?? null;
+    const activeProjectId = selectedProject?.id ?? null;
+    patchSelectOptions(refs.select, status.projects, activeProjectId);
+    refs.select.disabled = busy || destination === "page";
+    const fieldClass = `field${destination === "page" ? " is-dimmed" : ""}`;
+    if (refs.field.className !== fieldClass) refs.field.className = fieldClass;
+
+    if (!status.page.ok) {
+      setText(refs.reason, status.page.reason);
+      if (!refs.reason.isConnected) inst.view.insertBefore(refs.reason, refs.reportBtn);
+    } else if (refs.reason.isConnected) {
+      refs.reason.remove();
+    }
+
     let reportLabel = "Report a bug on this page";
     if (pending === "open") {
       reportLabel = "Opening...";
@@ -309,34 +597,35 @@ export function drawPopup(
             ? `Report to ${selectedProject.name}`
             : "Report a bug on this page";
     }
+    setText(refs.reportBtn, reportLabel);
+    refs.reportBtn.disabled = busy || !status.page.ok || (destination === "extension" && !activeProjectId);
 
-    const reportDisabled = busy || !status.page.ok || (destination === "extension" && !status.projectId);
-    const report = button(doc, reportLabel, "primary", () => actions.open(destination), reportDisabled);
-
-    body.push(field, !status.page.ok && el(doc, "p", { className: "muted" }, status.page.reason), report);
-
-    footerActions.push(
-      button(
-        doc,
-        pending === "refresh-projects" ? "Refreshing..." : "Refresh projects",
-        "link",
-        actions.refreshProjects,
-        busy,
-      ),
-      button(doc, pending === "sign-out" ? "Signing out..." : "Sign out", "link", actions.signOut, busy),
-    );
+    setText(refs.refreshBtn, pending === "refresh-projects" ? "Refreshing..." : "Refresh projects");
+    refs.refreshBtn.disabled = busy;
+    setText(refs.signOutBtn, pending === "sign-out" ? "Signing out..." : "Sign out");
+    refs.signOutBtn.disabled = busy;
   }
 
-  if (error) body.push(el(doc, "p", { className: "error" }, error));
+  // Persistent alert region for loginError and action errors
+  const alertText = [status.loginError, error].filter(Boolean).join(" ");
+  const isNewErrorSeq = view.errorSeq !== undefined && view.errorSeq !== inst.lastErrorSeq;
+  inst.lastErrorSeq = view.errorSeq;
+  setAlert(inst, alertText, isNewErrorSeq);
 
-  const content = el(doc, "div", { className: "content" }, ...body);
+  // Persistent status region in footer
+  setText(inst.statusNote, statusText ?? "");
+  const hasFooterContent = inst.footerActions.childElementCount > 0 || Boolean(statusText);
+  inst.footer.classList.toggle("is-empty", !hasFooterContent);
 
-  let footer: HTMLElement | null = null;
-  if (footerActions.length > 0 || statusText) {
-    const statusNote = el(doc, "span", { className: "status-note" }, statusText ?? "");
-    statusNote.setAttribute("role", "status");
-    footer = el(doc, "footer", {}, el(doc, "div", { className: "footer-actions" }, ...footerActions), statusNote);
+  // Disabling a focused control can move focus to body after the draw.
+  // Restore it on completion only if the user hasn't focused something else.
+  if (busy) return;
+  const previous = inst.focusBeforeBusy;
+  inst.focusBeforeBusy = null;
+  if (previous && doc.activeElement === doc.body) {
+    if (root.contains(previous) && !previous.matches(":disabled")) previous.focus();
+    else focusPrimaryControl(inst);
+  } else if (hadFocusInPopup && (!root.contains(active) || active.matches(":disabled"))) {
+    focusPrimaryControl(inst);
   }
-
-  root.replaceChildren(...[header, content, footer].filter((c): c is HTMLElement => Boolean(c)));
 }

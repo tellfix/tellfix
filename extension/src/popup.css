@@ -4,7 +4,7 @@
   --surface: #f2f4f8;
   --text: #1c2024;
   --muted: #60646c;
-  --line: #d4d7dc;
+  --line: #8b8d98;
   --accent: #1c1b1b;
   --accent-hover: #000000;
   --accent-text: #ffffff;
@@ -22,7 +22,7 @@
     --surface: #1b1c20;
     --text: #edeef0;
     --muted: #b0b4ba;
-    --line: #2e3135;
+    --line: #696e77;
     --accent: #edeef0;
     --accent-hover: #ffffff;
     --accent-text: #111113;
@@ -63,6 +63,16 @@ h1 {
   flex-shrink: 0;
 }
 
+h1:focus {
+  outline: none;
+}
+
+h1:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
 .email {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -72,6 +82,11 @@ h1 {
 
 .content {
   padding: 16px;
+  display: flex;
+  flex-direction: column;
+}
+
+.view {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -95,6 +110,12 @@ p {
 .error {
   color: var(--error);
   font-size: 13px;
+  margin-top: 12px;
+}
+
+.error:empty,
+.view:empty + .error {
+  margin-top: 0;
 }
 
 .code {
@@ -251,6 +272,18 @@ select:focus {
   border-color: var(--accent);
 }
 
+select:focus-visible,
+button.primary:focus-visible,
+button.secondary:focus-visible,
+button.link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+button.link:focus-visible {
+  border-radius: 3px;
+}
+
 select:disabled {
   cursor: default;
 }
@@ -340,6 +373,13 @@ footer {
   gap: 8px;
   padding: 11px 16px;
   border-top: 1px solid var(--line);
+}
+
+footer.is-empty {
+  height: 0;
+  padding: 0;
+  border-top: 0;
+  overflow: hidden;
 }
 
 .footer-actions {
