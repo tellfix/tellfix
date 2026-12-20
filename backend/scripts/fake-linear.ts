@@ -70,21 +70,14 @@ function grant() {
   const refresh = `lin_refresh_${randomBytes(12).toString("hex")}`;
   tokens.add(access);
   refreshTokens.add(refresh);
-  return {
-    access_token: access,
-    token_type: "Bearer",
-    expires_in: 86399,
-    scope: "read issues:create",
-    refresh_token: refresh,
-  };
+  return { access_token: access, token_type: "Bearer", expires_in: 86399, scope: "read issues:create", refresh_token: refresh };
 }
 
 const urlOf = (i: Issue) => `http://localhost:${PORT}/issues#${i.identifier}`;
 const nodes = (list: unknown[]) => ({ nodes: list });
 
 function graphql(query: string, vars: Record<string, unknown>): unknown {
-  const op =
-    /^\s*(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? (query.includes("organization") ? "Organization" : "");
+  const op = /^\s*(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? (query.includes("organization") ? "Organization" : "");
   switch (op) {
     case "Organization":
       return { data: { organization: ORG } };
@@ -122,11 +115,7 @@ function graphql(query: string, vars: Record<string, unknown>): unknown {
         stateId: input.stateId ?? "st-triage",
       };
       issues.push(issue);
-      return {
-        data: {
-          issueCreate: { success: true, issue: { id: issue.id, identifier: issue.identifier, url: urlOf(issue) } },
-        },
-      };
+      return { data: { issueCreate: { success: true, issue: { id: issue.id, identifier: issue.identifier, url: urlOf(issue) } } } };
     }
     case "Issue": {
       const issue = issues.find((i) => i.id === vars.id || i.identifier === vars.id);
@@ -171,9 +160,7 @@ async function webhook(payload: Record<string, unknown>): Promise<string> {
 function issuesPage(res: ServerResponse, said = "") {
   const rows = issues
     .map((i) => {
-      const options = STATES.map(
-        (s) => `<option value="${s.id}"${s.id === i.stateId ? " selected" : ""}>${esc(s.name)}</option>`,
-      ).join("");
+      const options = STATES.map((s) => `<option value="${s.id}"${s.id === i.stateId ? " selected" : ""}>${esc(s.name)}</option>`).join("");
       return `<tr id="${esc(i.identifier)}"><td>${esc(i.identifier)}</td><td>${esc(i.title)}</td><td>
         <form method="post" action="/issues/move"><input type="hidden" name="id" value="${i.id}">
         <select name="stateId">${options}</select> <button>Move</button></form></td></tr>`;
@@ -208,8 +195,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       return send(res, 401, { error: "invalid_client" });
     }
     const form = new URLSearchParams((await body(req)).toString());
-    if (form.get("grant_type") === "authorization_code" && codes.delete(form.get("code") ?? ""))
-      return send(res, 200, grant());
+    if (form.get("grant_type") === "authorization_code" && codes.delete(form.get("code") ?? "")) return send(res, 200, grant());
     if (form.get("grant_type") === "refresh_token" && refreshTokens.delete(form.get("refresh_token") ?? "")) {
       return send(res, 200, grant());
     }
@@ -217,14 +203,9 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (req.method === "POST" && url.pathname === "/graphql") {
     if (!tokens.has((req.headers.authorization ?? "").replace(/^Bearer /, ""))) {
-      return send(res, 400, {
-        errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }],
-      });
+      return send(res, 400, { errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }] });
     }
-    const { query, variables } = JSON.parse((await body(req)).toString()) as {
-      query: string;
-      variables?: Record<string, unknown>;
-    };
+    const { query, variables } = JSON.parse((await body(req)).toString()) as { query: string; variables?: Record<string, unknown> };
     return send(res, 200, graphql(query, variables ?? {}));
   }
   if (req.method === "GET" && url.pathname === "/issues") return issuesPage(res);
@@ -234,21 +215,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!issue) return redirect(res, "/issues");
     const from = issue.stateId;
     issue.stateId = form.get("stateId") ?? from;
-    const said = await webhook({
-      type: "Issue",
-      action: "update",
-      data: { id: issue.id, stateId: issue.stateId },
-      updatedFrom: { stateId: from },
-    });
+    const said = await webhook({ type: "Issue", action: "update", data: { id: issue.id, stateId: issue.stateId }, updatedFrom: { stateId: from } });
     return issuesPage(res, `${issue.identifier} moved. ${said}`);
   }
   if (req.method === "POST" && url.pathname === "/revoke") {
     tokens.clear();
     refreshTokens.clear();
-    return issuesPage(
-      res,
-      `Access revoked. ${await webhook({ type: "OAuthApp", action: "revoked", oauthClientId: CLIENT_ID })}`,
-    );
+    return issuesPage(res, `Access revoked. ${await webhook({ type: "OAuthApp", action: "revoked", oauthClientId: CLIENT_ID })}`);
   }
   send(res, 404, { error: "not found" });
 }

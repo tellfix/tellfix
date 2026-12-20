@@ -27,14 +27,13 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
   });
 
   await test.step("cancel on Atlassian's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await katherine.say("starts connecting Trello, then cancels on Atlassian's screen");
     await card.getByRole("button", { name: "Connect Trello" }).click();
-    await expect(
-      page.getByRole("heading", { name: "Tellfix is requesting access to your Atlassian account" }),
-    ).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Tellfix is requesting access to your Atlassian account" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Trello wasn't connected")).toBeVisible();
   });
 
@@ -73,11 +72,7 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await katherine.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, {
-      projectKey,
-      text: "Gift card balance is not applied",
-      site: "piedpiper",
-    });
+    issueId = await sendReport(request, page, { projectKey, text: "Gift card balance is not applied", site: "piedpiper" });
   });
 
   let cardUrl = "";
@@ -96,10 +91,7 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
     await katherine.say("opens the card: the screenshot is its cover, and linked in the description");
     await expect(page.getByRole("heading", { name: "Gift card balance is not applied" })).toBeVisible();
     await expect(page.getByText("Attachments (1)")).toBeVisible();
-    await expect(page.getByRole("img", { name: "Cover" })).toHaveAttribute(
-      "src",
-      new RegExp(`^${FAKE_TRELLO_URL}/files/`),
-    );
+    await expect(page.getByRole("img", { name: "Cover" })).toHaveAttribute("src", new RegExp(`^${FAKE_TRELLO_URL}/files/`));
     await expect(page.locator(".rich img").first()).toHaveAttribute("src", new RegExp(`^${FAKE_TRELLO_URL}/files/`));
     await expect(page.getByText("bug", { exact: true })).toBeVisible();
     await expect(page.getByTestId("list")).toHaveText("Inbox");
@@ -112,9 +104,7 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
 
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await katherine.say("the report in Tellfix is resolved");
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
-      "Tellfix changed status from New to Resolved",
-    );
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved");
   });
 
   await test.step("reopening the report moves the card back", async () => {
@@ -134,9 +124,7 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
     await page.getByRole("button", { name: "Archive" }).click();
     await expect(page.getByTestId("archived")).toHaveText("yes");
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
-      "Tellfix changed status from Open to Resolved",
-    );
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from Open to Resolved");
   });
 
   await test.step("revoking the app asks for a reconnect", async () => {
@@ -148,7 +136,8 @@ test("a report becomes a Trello card, and its status syncs both ways", async ({ 
     await katherine.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "piedpiper" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

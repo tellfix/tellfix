@@ -17,7 +17,9 @@ export interface Widget {
 
 export type Snippet = "component" | "init" | "tag";
 
-export type Change = { ok: true; after: string; snippet: Snippet } | { ok: false; why: string; snippet: Snippet };
+export type Change =
+  | { ok: true; after: string; snippet: Snippet }
+  | { ok: false; why: string; snippet: Snippet };
 
 function attr(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;");

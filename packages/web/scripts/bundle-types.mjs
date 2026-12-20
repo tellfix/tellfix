@@ -1,7 +1,7 @@
 // Folds the internal packages' type declarations into dist/, so the published
 // `@tellfix/web` names no other Tellfix package, and fails the build if any
 // file in dist still does (those packages are not on npm). Runs after `tsc` has written
-// dist/*.d.ts for this package, and after core, react, shared and widget have
+// dist/*.d.ts for this package, and after core, react, vue, svelte, angular, shared and widget have
 // built theirs (they are devDependencies, so pnpm builds them first).
 //
 // Each one is copied to dist/types/<name>/, and every `@tellfix/<name>` import
@@ -18,6 +18,9 @@ const types = join(dist, "types");
 const internal = {
   core: join(web, "../core/dist"),
   react: join(web, "../react/dist"),
+  vue: join(web, "../vue/dist"),
+  svelte: join(web, "../svelte/dist"),
+  angular: join(web, "../angular/dist"),
   shared: join(web, "../shared/dist"),
   widget: join(web, "../../widget/dist"),
 };
@@ -41,9 +44,7 @@ for (const file of declarations(dist)) {
       unknown.push(`${relative(web, file)}: ${match}`);
       return match;
     }
-    let path = relative(dirname(file), join(types, name, `${entry}.js`))
-      .split(sep)
-      .join("/");
+    let path = relative(dirname(file), join(types, name, `${entry}.js`)).split(sep).join("/");
     if (!path.startsWith(".")) path = `./${path}`;
     return `${lead}${quote}${path}${quote}`;
   });

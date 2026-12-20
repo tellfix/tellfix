@@ -33,15 +33,24 @@ import { noteWebhookReport } from "./webhook-health.ts";
 // failures, another's, or a person) is dropped.
 
 /** Who made a change, as the caller knows it. */
-export type ChangeActor =
+type ChangeActor =
   | { type: "user"; id: string | null }
   | { type: "github" }
+  | { type: "azure-devops" }
   | { type: "linear" }
   | { type: "shortcut" }
   | { type: "gitlab" }
   | { type: "jira" }
   | { type: "clickup" }
-  | { type: "trello" };
+  | { type: "trello" }
+  | { type: "asana" }
+  | { type: "notion" }
+  | { type: "zendesk" }
+  | { type: "intercom" }
+  | { type: "monday" }
+  | { type: "basecamp" }
+  | { type: "wrike" }
+  | { type: "teamwork" };
 
 /** A report's status as it was, and the report after the change. */
 export interface IssueStatusMove {
@@ -103,9 +112,7 @@ export async function sendIssueStatusEvents(
     }
     const skipped = await pool(sends, CONCURRENCY, Date.now() + START_WITHIN_MS);
     if (skipped > 0) {
-      console.error(
-        `[integrations] ${skipped} issue.status_changed webhooks were not sent: out of time after the change`,
-      );
+      console.error(`[integrations] ${skipped} issue.status_changed webhooks were not sent: out of time after the change`);
     }
   } catch (err) {
     console.error("[integrations] could not send issue.status_changed webhooks:", err);
@@ -229,9 +236,7 @@ async function send(
   if (paused.has(destination.id)) return;
   const result = await sendWebhookMessage(deps, destination, connection, id, message);
   if (!result.ok) {
-    console.error(
-      `[integrations] ${message.type} webhook ${id} for ${about} to ${connection.label} failed: ${result.error}`,
-    );
+    console.error(`[integrations] ${message.type} webhook ${id} for ${about} to ${connection.label} failed: ${result.error}`);
   }
   const outcome = result.ok ? ({ ok: true } as const) : ({ ok: false, error: result.error } as const);
   if (await noteWebhookReport(deps, destination, connection, outcome, new Date())) paused.add(destination.id);
@@ -241,12 +246,21 @@ async function send(
  *  own. Null for an Account that is gone. */
 async function resolveActor(deps: Deps, actor: ChangeActor): Promise<WebhookActor> {
   if (actor.type === "github") return { type: "github", id: null, name: "GitHub" };
+  if (actor.type === "azure-devops") return { type: "azure-devops", id: null, name: "Azure DevOps" };
   if (actor.type === "linear") return { type: "linear", id: null, name: "Linear" };
   if (actor.type === "shortcut") return { type: "shortcut", id: null, name: "Shortcut" };
   if (actor.type === "gitlab") return { type: "gitlab", id: null, name: "GitLab" };
   if (actor.type === "jira") return { type: "jira", id: null, name: "Jira" };
   if (actor.type === "clickup") return { type: "clickup", id: null, name: "ClickUp" };
   if (actor.type === "trello") return { type: "trello", id: null, name: "Trello" };
+  if (actor.type === "asana") return { type: "asana", id: null, name: "Asana" };
+  if (actor.type === "zendesk") return { type: "zendesk", id: null, name: "Zendesk" };
+  if (actor.type === "intercom") return { type: "intercom", id: null, name: "Intercom" };
+  if (actor.type === "notion") return { type: "notion", id: null, name: "Notion" };
+  if (actor.type === "monday") return { type: "monday", id: null, name: "Monday.com" };
+  if (actor.type === "basecamp") return { type: "basecamp", id: null, name: "Basecamp" };
+  if (actor.type === "wrike") return { type: "wrike", id: null, name: "Wrike" };
+  if (actor.type === "teamwork") return { type: "teamwork", id: null, name: "Teamwork" };
   if (!actor.id) return { type: "user", id: null, name: null };
   try {
     const user = await deps.store.auth?.adapter().getUser?.(actor.id);

@@ -6,6 +6,7 @@
   "type": "module",
   "packageManager": "pnpm@10.28.2",
   "scripts": {
+    "prepare": "sh scripts/install-githooks.sh",
     "build": "pnpm -r build",
     "format": "biome format --write .",
     "format:check": "biome format .",
@@ -14,7 +15,7 @@
     "test": "pnpm -r test && pnpm test:repo",
     "test:repo": "bun check -p scripts/tsconfig.json && bun test --preload ./scripts/test-reset.ts scripts",
     "verify": "pnpm format:check && pnpm lint && pnpm test:repo && pnpm -r typecheck && pnpm -r test && pnpm -r build",
-    "release": "node scripts/guards.mjs release && pnpm verify && pnpm -r publish"
+    "release": "node scripts/guards.mjs release && pnpm verify && node scripts/publish-npm.mjs"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

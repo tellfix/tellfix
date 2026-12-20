@@ -36,7 +36,7 @@ export interface TeamsOptions {
 const TEAMS_DOMAINS = ["powerplatform.com", "logic.azure.com"];
 
 export const TEAMS_URL_ERROR =
-  'That isn\'t a Teams Workflows URL. In the channel, open Workflows, pick "Send webhook alerts to a channel", and copy the URL it gives.';
+  "That isn't a Teams Workflows URL. In the channel, open Workflows, pick \"Send webhook alerts to a channel\", and copy the URL it gives.";
 
 const teamsRule: ChatUrlRule = (url) => (TEAMS_DOMAINS.some((d) => hostIs(url.hostname, d)) ? null : TEAMS_URL_ERROR);
 

@@ -24,7 +24,7 @@ const payload = {
 
 const json = (value: unknown, type = "application/json") =>
   new File([typeof value === "string" ? value : JSON.stringify(value)], "x.json", { type });
-const png = () => new File([new Uint8Array(4)], "s.png", { type: "image/png" });
+const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "s.png", { type: "image/png" });
 
 function upload(files: Record<string, File>, body: unknown = payload) {
   const fd = new FormData();
@@ -44,13 +44,7 @@ describe("the events and crash fixtures", () => {
 
 describe("parseIngest: events", () => {
   it("reads and keeps the event log, unknown types and fields included", async () => {
-    const log = {
-      v: 1,
-      events: [
-        { at: 10, type: "tap", label: "Pay" },
-        { at: 5, type: "pinch", scale: 2 },
-      ],
-    };
+    const log = { v: 1, events: [{ at: 10, type: "tap", label: "Pay" }, { at: 5, type: "pinch", scale: 2 }] };
     const result = await parseIngest(upload({ screenshot: png(), events: json(log) }), DEFAULT_INGEST_LIMITS);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -59,28 +53,18 @@ describe("parseIngest: events", () => {
   });
 
   it("rejects a log that isn't the format", async () => {
-    for (const bad of [
-      { events: [] },
-      { v: 2, events: [] },
-      { v: 1, events: [{ type: "tap" }] },
-      { v: 1, events: [{ at: -1, type: "tap" }] },
-    ]) {
+    for (const bad of [{ events: [] }, { v: 2, events: [] }, { v: 1, events: [{ type: "tap" }] }, { v: 1, events: [{ at: -1, type: "tap" }] }]) {
       expect(await parseIngest(upload({ screenshot: png(), events: json(bad) }), DEFAULT_INGEST_LIMITS)).toMatchObject({
         status: 400,
         body: { error: "Invalid events" },
       });
     }
-    expect(
-      await parseIngest(upload({ screenshot: png(), events: json("{nope") }), DEFAULT_INGEST_LIMITS),
-    ).toMatchObject({
+    expect(await parseIngest(upload({ screenshot: png(), events: json("{nope") }), DEFAULT_INGEST_LIMITS)).toMatchObject({
       status: 400,
       body: { error: "Invalid events json" },
     });
     expect(
-      await parseIngest(
-        upload({ screenshot: png(), events: json({ v: 1, events: [] }, "text/plain") }),
-        DEFAULT_INGEST_LIMITS,
-      ),
+      await parseIngest(upload({ screenshot: png(), events: json({ v: 1, events: [] }, "text/plain") }), DEFAULT_INGEST_LIMITS),
     ).toMatchObject({ status: 400, body: { error: "events must be application/json" } });
   });
 
@@ -118,9 +102,7 @@ describe("parseIngest: events", () => {
   it("is not a capture on its own: a wordless bug still needs something shown", async () => {
     const { text: _text, ...wordless } = payload;
     void _text;
-    expect(
-      await parseIngest(upload({ events: json({ v: 1, events: [] }) }, wordless), DEFAULT_INGEST_LIMITS),
-    ).toMatchObject({
+    expect(await parseIngest(upload({ events: json({ v: 1, events: [] }) }, wordless), DEFAULT_INGEST_LIMITS)).toMatchObject({
       status: 400,
       body: { error: "Missing screenshot, video, session, text or audio" },
     });
@@ -177,21 +159,12 @@ describe("crashSummary", () => {
   });
 
   it("cuts a head of very long lines to its character cap", () => {
-    const summary = crashSummary({
-      kind: "crash",
-      at: 1,
-      reason: "r",
-      stack: "x".repeat(10_000),
-      appVersion: "1",
-      build: "2",
-    });
+    const summary = crashSummary({ kind: "crash", at: 1, reason: "r", stack: "x".repeat(10_000), appVersion: "1", build: "2" });
     expect(summary.stackHead).toHaveLength(STACK_HEAD.chars);
     expect(summary.stackLines).toBe(1);
   });
 
   it("counts an empty stack as no lines", () => {
-    expect(crashSummary({ kind: "hang", at: 1, reason: "r", stack: "", appVersion: "1", build: "2" }).stackLines).toBe(
-      0,
-    );
+    expect(crashSummary({ kind: "hang", at: 1, reason: "r", stack: "", appVersion: "1", build: "2" }).stackLines).toBe(0);
   });
 });

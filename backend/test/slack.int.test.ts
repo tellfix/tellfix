@@ -140,13 +140,7 @@ describe("installing the Slack app", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?slack=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({
-      provider: "slack",
-      externalId: "T0ACME",
-      label: "Acme",
-      auth: "oauth",
-      status: "active",
-    });
+    expect(conn).toMatchObject({ provider: "slack", externalId: "T0ACME", label: "Acme", auth: "oauth", status: "active" });
     // Sealed at rest, and it opens to the token Slack gave.
     expect(JSON.stringify(conn?.credentials)).not.toContain(SLACK_TOKEN);
     expect(await openToken(KEY, conn!)).toBe(SLACK_TOKEN);
@@ -234,9 +228,7 @@ describe("installing the Slack app", () => {
     expect(await back({ code: "used-code" })).toBe("error");
 
     // An org-wide install names no workspace.
-    fakeSlack({
-      install: { team: null, enterprise: { id: "E0ACME", name: "Acme Corp" }, is_enterprise_install: true },
-    });
+    fakeSlack({ install: { team: null, enterprise: { id: "E0ACME", name: "Acme Corp" }, is_enterprise_install: true } });
     expect(await back({ code: "good-code" })).toBe("org_install");
 
     // Token rotation: the token would die in 12 hours with nothing to renew it.
@@ -314,11 +306,7 @@ describe("listing a Slack connection's channels", () => {
 
 describe("saving a Slack destination", () => {
   const save = (projectId: string, headers: Record<string, string>, body: unknown) =>
-    app.request(`/api/projects/${projectId}/destinations/slack`, {
-      method: "PUT",
-      headers,
-      body: JSON.stringify(body),
-    });
+    app.request(`/api/projects/${projectId}/destinations/slack`, { method: "PUT", headers, body: JSON.stringify(body) });
 
   it("looks each channel up in Slack and saves its id with the name Slack gives", async () => {
     const slack = fakeSlack();
@@ -346,10 +334,7 @@ describe("saving a Slack destination", () => {
       config: { channelId: "C0GENERAL", featureChannelId: "C0GENERAL" },
       enabled: false,
     });
-    expect(await one.json()).toMatchObject({
-      enabled: false,
-      config: { channel: { id: "C0GENERAL", name: "general" } },
-    });
+    expect(await one.json()).toMatchObject({ enabled: false, config: { channel: { id: "C0GENERAL", name: "general" } } });
     const [row] = await stored.destinations();
     expect(row?.config).toEqual({ channel: { id: "C0GENERAL", name: "general" } });
     expect(await stored.destinations()).toHaveLength(1);
@@ -521,10 +506,7 @@ describe("delivering to Slack", () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const [failed] = await deliverIssue(testDeps, first.id);
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: "Slack rejected the token. Connect Slack again in Settings.",
-    });
+    expect(failed).toMatchObject({ status: "failed", error: "Slack rejected the token. Connect Slack again in Settings." });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = slack.calls.length;
@@ -653,9 +635,7 @@ describe("POST /webhooks/slack", () => {
   function send(body: object, opts: { secret?: string; at?: number; target?: typeof app } = {}) {
     const raw = JSON.stringify(body);
     const timestamp = String(Math.floor((opts.at ?? Date.now()) / 1000));
-    const sig = createHmac("sha256", opts.secret ?? secret)
-      .update(`v0:${timestamp}:${raw}`)
-      .digest("hex");
+    const sig = createHmac("sha256", opts.secret ?? secret).update(`v0:${timestamp}:${raw}`).digest("hex");
     return (opts.target ?? app).request("/webhooks/slack", {
       method: "POST",
       headers: {
@@ -692,11 +672,7 @@ describe("POST /webhooks/slack", () => {
   });
 
   it("answers Slack's check of the URL with its challenge", async () => {
-    const res = await send({
-      type: "url_verification",
-      token: "legacy",
-      challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P",
-    });
+    const res = await send({ type: "url_verification", token: "legacy", challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P" });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ challenge: "3eZbrw1aBm2rZgRNFdxV2595E9CY3gmdALWMmHkvFXO7tYXAYM8P" });
   });

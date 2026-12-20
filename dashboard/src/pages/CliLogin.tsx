@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import { useSession } from "@hono/auth-js/react";
 import type { DeviceGrant } from "@tellfix/shared";
 
@@ -80,6 +80,7 @@ function CodeForm({ mistyped, onCode }: { mistyped: boolean; onCode: (code: stri
 function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
   const { data: session } = useSession();
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -98,7 +99,12 @@ function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [code]);
+  }, [code, attempt]);
+
+  const retry = () => {
+    setState({ kind: "loading" });
+    setAttempt((n) => n + 1);
+  };
 
   async function answer(decision: "approve" | "deny") {
     setBusy(decision);
@@ -125,8 +131,8 @@ function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
   if (state.kind === "gone") {
     return (
       <ConsentMessage title="This code isn't waiting for an answer">
-        <code className="text-default">{code}</code> was mistyped, already used, or older than ten minutes. Run{" "}
-        <code className="text-default">tellfix login</code> again for a new one.
+        <code className="text-default">{code}</code> was mistyped, already used, or older than ten
+        minutes. Run <code className="text-default">tellfix login</code> again for a new one.
         <Button variant="secondary" className="mt-6 w-full" onClick={onRetype}>
           Type another code
         </Button>
@@ -137,10 +143,17 @@ function Answer({ code, onRetype }: { code: string; onRetype: () => void }) {
   if (state.kind === "failed") {
     return (
       <ConsentMessage title="Couldn't check this code">
-        {state.message}.
-        <Button variant="secondary" className="mt-6 w-full" onClick={onRetype}>
-          Try again
-        </Button>
+        <p role="alert" className="text-sm text-error">
+          {state.message}.
+        </p>
+        <div className="mt-6 flex flex-col gap-2">
+          <Button type="button" variant="secondary" className="w-full" onClick={retry}>
+            Try again
+          </Button>
+          <Button type="button" variant="ghost" className="w-full" onClick={onRetype}>
+            Type another code
+          </Button>
+        </div>
       </ConsentMessage>
     );
   }

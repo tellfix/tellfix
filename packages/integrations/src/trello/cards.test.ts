@@ -2,15 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
 import type { Ticket, TicketFile } from "../ticket.ts";
-import {
-  DESC_MAX,
-  getTrelloCard,
-  moveTrelloCard,
-  parseTrelloCardUrl,
-  trelloCards,
-  trelloCardUrl,
-  type TrelloCardsOptions,
-} from "./cards.ts";
+import { DESC_MAX, getTrelloCard, moveTrelloCard, parseTrelloCardUrl, trelloCards, trelloCardUrl, type TrelloCardsOptions } from "./cards.ts";
 
 const ticket: Ticket = {
   id: "iss_1",
@@ -39,10 +31,7 @@ function file(name: string): TicketFile {
   return { name, contentType: "image/png", load: async () => new Uint8Array([1, 2, 3]) };
 }
 
-const created = {
-  status: 200,
-  body: { id: "card1", shortLink: "AbC123", shortUrl: "https://trello.com/c/AbC123", idList: "list1", closed: false },
-};
+const created = { status: 200, body: { id: "card1", shortLink: "AbC123", shortUrl: "https://trello.com/c/AbC123", idList: "list1", closed: false } };
 
 type Body = Record<string, unknown>;
 
@@ -77,10 +66,7 @@ describe("trelloCards", () => {
       { status: 200, body: { id: "a2", url: "https://trello.com/1/cards/card1/attachments/a2/download/shot.png" } },
       { status: 200, body: { id: "card1" } },
     );
-    const result = await trelloCards({ ...base, fetch }).deliver({
-      ...ticket,
-      files: { crop: file("crop.png"), screenshot: file("shot.png") },
-    });
+    const result = await trelloCards({ ...base, fetch }).deliver({ ...ticket, files: { crop: file("crop.png"), screenshot: file("shot.png") } });
     expect(result.ok).toBe(true);
     const [, crop, shot, update] = fetch.calls;
     expect(crop!.url).toBe("https://api.trello.com/1/cards/card1/attachments");
@@ -104,14 +90,9 @@ describe("trelloCards", () => {
 
   it("adds a webhook on the new card with sync on; a refused webhook leaves the card filed", async () => {
     const ok = fakeFetch(created, { status: 200, body: { id: "wh1" } });
-    await trelloCards({ ...base, webhookUrl: "https://api.tellfix.app/webhooks/trello/conn1", fetch: ok }).deliver(
-      ticket,
-    );
+    await trelloCards({ ...base, webhookUrl: "https://api.tellfix.app/webhooks/trello/conn1", fetch: ok }).deliver(ticket);
     expect(ok.calls[1]!.url).toBe("https://api.trello.com/1/webhooks");
-    expect(ok.calls[1]!.body).toMatchObject({
-      callbackURL: "https://api.tellfix.app/webhooks/trello/conn1",
-      idModel: "card1",
-    });
+    expect(ok.calls[1]!.body).toMatchObject({ callbackURL: "https://api.tellfix.app/webhooks/trello/conn1", idModel: "card1" });
 
     const refused = fakeFetch(created, { status: 400, body: "URL did not return 200 status code" });
     const result = await trelloCards({ ...base, webhookUrl: "https://x.test/w", fetch: refused }).deliver(ticket);
@@ -127,9 +108,7 @@ describe("trelloCards", () => {
   });
 
   it("returns Trello's status and message on failure", async () => {
-    expect(
-      await trelloCards({ ...base, fetch: fakeFetch({ status: 401, body: "invalid token" }) }).deliver(ticket),
-    ).toEqual({
+    expect(await trelloCards({ ...base, fetch: fakeFetch({ status: 401, body: "invalid token" }) }).deliver(ticket)).toEqual({
       ok: false,
       status: 401,
       error: "Trello rejected the token (invalid token)",
@@ -159,31 +138,18 @@ describe("getTrelloCard / moveTrelloCard", () => {
 
   it("moves a card and takes it out of the archive", async () => {
     const fetch = fakeFetch({ status: 200, body: {} });
-    expect(await moveTrelloCard({ card: "card1", token: "t", fetch }, { listId: "l1", closed: false })).toEqual({
-      ok: true,
-    });
+    expect(await moveTrelloCard({ card: "card1", token: "t", fetch }, { listId: "l1", closed: false })).toEqual({ ok: true });
     expect(fetch.calls[0]!.method).toBe("PUT");
     expect(fetch.calls[0]!.body).toEqual({ idList: "l1", closed: false });
   });
 
   it("says why it failed", async () => {
-    expect(
-      await getTrelloCard({
-        card: "x",
-        token: "t",
-        fetch: fakeFetch({ status: 404, body: "The requested resource was not found." }),
-      }),
-    ).toEqual({
+    expect(await getTrelloCard({ card: "x", token: "t", fetch: fakeFetch({ status: 404, body: "The requested resource was not found." }) })).toEqual({
       ok: false,
       status: 404,
       error: "The requested resource was not found.",
     });
-    expect(
-      await moveTrelloCard(
-        { card: "x", token: "t", fetch: fakeFetch({ status: 401, body: "invalid token" }) },
-        { closed: false },
-      ),
-    ).toMatchObject({
+    expect(await moveTrelloCard({ card: "x", token: "t", fetch: fakeFetch({ status: 401, body: "invalid token" }) }, { closed: false })).toMatchObject({
       ok: false,
       status: 401,
     });

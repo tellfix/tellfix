@@ -42,11 +42,7 @@ describe("slackApp", () => {
   });
 
   it("takes other scopes, a workspace hint and another authorize URL", () => {
-    const app = slackApp({
-      ...options,
-      scopes: ["chat:write"],
-      authorizeUrl: "http://localhost:8791/oauth/v2/authorize",
-    });
+    const app = slackApp({ ...options, scopes: ["chat:write"], authorizeUrl: "http://localhost:8791/oauth/v2/authorize" });
     const url = new URL(app.authorizeUrl({ state: "s", team: "T9TK3CUKW" }));
     expect(url.origin).toBe("http://localhost:8791");
     expect(url.searchParams.get("scope")).toBe("chat:write");

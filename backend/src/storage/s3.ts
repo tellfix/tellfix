@@ -1,6 +1,12 @@
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
+import { mimeForKey, safeStorageContentType } from "./mime.ts";
 import type { Storage } from "./types.ts";
 
 export interface S3Options {
@@ -41,13 +47,24 @@ export class S3Storage implements Storage {
         Bucket: this.bucket,
         Key: key,
         Body: body,
-        ContentType: contentType,
+        ContentType: safeStorageContentType(contentType),
       }),
     );
   }
 
   async presignGet(key: string): Promise<string> {
-    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: 3600 });
+    return getSignedUrl(
+      this.client,
+      // Served as its key says (screenshot.png is image/png), whatever type
+      // it was stored with: an object from before stored types were checked
+      // can't come back as SVG or HTML, and an image still opens in a tab.
+      new GetObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+        ResponseContentType: mimeForKey(key),
+      }),
+      { expiresIn: 3600 },
+    );
   }
 
   // One request per key: the batch DeleteObjects needs a checksum that R2

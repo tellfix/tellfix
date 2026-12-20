@@ -58,11 +58,7 @@ function tellfix(): Promise<{ server: Server; url: string }> {
   });
 }
 
-function run(
-  args: string[],
-  cwd: string,
-  env: Record<string, string>,
-): Promise<{ code: number | null; out: string; err: string }> {
+function run(args: string[], cwd: string, env: Record<string, string>): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve, reject) => {
     // Nothing of this machine's environment but where to find programs.
     const child = spawn(process.execPath, [BIN, ...args], { cwd, env: { PATH: process.env.PATH ?? "", ...env } });
@@ -90,13 +86,7 @@ describe("on a clean runner", () => {
     await Promise.all([home, work].map((path) => mkdir(path)));
     const started = await tellfix();
     ({ server } = started);
-    const env = {
-      HOME: home,
-      USERPROFILE: home,
-      APPDATA: join(home, "AppData"),
-      TELLFIX_URL: started.url,
-      TELLFIX_TOKEN: "tfx_ci",
-    };
+    const env = { HOME: home, USERPROFILE: home, APPDATA: join(home, "AppData"), TELLFIX_URL: started.url, TELLFIX_TOKEN: "tfx_ci" };
 
     const viewed = await run(["issue", "view", ID], work, env);
 
@@ -133,8 +123,7 @@ describe("on a clean runner", () => {
     };
     expect(pkg.bin).toEqual({ tellfix: "./dist/bin.js" });
     expect(pkg.files).toContain("dist");
-    for (const hook of ["preinstall", "install", "postinstall", "prepare"])
-      expect(pkg.scripts, hook).not.toHaveProperty(hook);
+    for (const hook of ["preinstall", "install", "postinstall", "prepare"]) expect(pkg.scripts, hook).not.toHaveProperty(hook);
     expect(pkg.dependencies ?? {}).toEqual({});
     // GitHub's runners have Node 20 or later; the first line is what lets npx run the file.
     expect(pkg.engines.node).toBe(">=20");

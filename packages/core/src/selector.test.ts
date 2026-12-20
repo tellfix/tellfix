@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { componentPath, cssPath, elementAt } from "./selector.ts";
+import { componentPath, cssPath, elementAt, elementIn } from "./selector.ts";
 
 describe("cssPath", () => {
   it("returns undefined for null", () => {
@@ -23,6 +23,128 @@ describe("cssPath", () => {
     const el = document.querySelector("span");
     const parts = cssPath(el)!.split(" > ");
     expect(parts.length).toBeLessThanOrEqual(5);
+  });
+});
+
+type Box = [x: number, y: number, w: number, h: number];
+
+/** jsdom does no layout: give elements the client rects a browser would, and
+ *  hit-test a point the way a browser would on a page where nothing overlaps:
+ *  the smallest laid-out element under it. */
+function layout(rects: Record<string, Box>) {
+  for (const el of document.querySelectorAll("*")) {
+    const [x, y, width, height] = (el.id && rects[el.id]) || [0, 0, 0, 0];
+    el.getBoundingClientRect = () =>
+      ({ x, y, left: x, top: y, width, height, right: x + width, bottom: y + height }) as DOMRect;
+  }
+  document.elementFromPoint = (px, py) => {
+    let best: Element | null = null;
+    let bestArea = Infinity;
+    for (const [id, [x, y, w, h]] of Object.entries(rects)) {
+      const el = document.getElementById(id);
+      if (el && px >= x && px < x + w && py >= y && py < y + h && w * h < bestArea) {
+        best = el;
+        bestArea = w * h;
+      }
+    }
+    return best ?? document.body;
+  };
+}
+
+describe("elementIn", () => {
+  afterEach(() => {
+    Reflect.deleteProperty(document, "elementFromPoint");
+    for (const el of [document.documentElement, document.body]) {
+      Reflect.deleteProperty(el, "getBoundingClientRect");
+    }
+  });
+
+  // #312: example.com's "Learn more" is an inline link straight in <body>. A
+  // box drawn around it has its middle just off the glyphs, on <body>.
+  it("names the link a box is drawn around, though its middle misses it", () => {
+    document.body.innerHTML = `<p id="p">Text</p><a id="link" href="#">Learn more</a>`;
+    layout({ p: [400, 300, 400, 80], link: [556, 429, 87, 22] });
+    // the box's middle (599, 458) is below the link, on <body>
+
+    const el = elementIn({ x: 532, y: 417, width: 135, height: 82 });
+    expect(el?.id).toBe("link");
+    expect(cssPath(el)).toBe("a#link");
+  });
+
+  it("takes the common ancestor of everything inside the box", () => {
+    document.body.innerHTML = `<div id="card"><h2 id="title">T</h2><button id="buy">Buy</button></div><p id="other">x</p>`;
+    layout({
+      card: [100, 100, 300, 200],
+      title: [120, 120, 200, 30],
+      buy: [120, 240, 80, 30],
+      other: [100, 400, 300, 40],
+    });
+
+    expect(elementIn({ x: 110, y: 110, width: 220, height: 170 })?.id).toBe("card");
+  });
+
+  it("ignores a neighbour the box only grazes", () => {
+    document.body.innerHTML = `<nav id="nav"><a id="a" href="#">A</a><a id="b" href="#">B</a></nav>`;
+    layout({ nav: [0, 0, 400, 40], a: [10, 10, 60, 20], b: [80, 10, 60, 20] });
+
+    // all of a, a quarter of b
+    expect(elementIn({ x: 5, y: 5, width: 90, height: 30 })?.id).toBe("a");
+  });
+
+  it("climbs from the middle to the smallest element covering a box that encloses nothing", () => {
+    document.body.innerHTML = `<section id="s"><p id="p">Some <em id="em">long</em> paragraph</p></section>`;
+    layout({ s: [0, 0, 1000, 500], p: [100, 100, 600, 60], em: [300, 100, 40, 20] });
+    document.elementFromPoint = () => document.getElementById("em");
+
+    // a third of the <em> is inside: not enclosed
+    expect(elementIn({ x: 320, y: 105, width: 140, height: 40 })?.id).toBe("p");
+  });
+
+  it("leaves out what a fixed header covers", () => {
+    document.body.innerHTML = `<header id="bar"><button id="signin">Sign in</button></header><main id="main"><a id="under" href="#">x</a></main>`;
+    const rects: Record<string, Box> = {
+      bar: [0, 0, 1000, 60],
+      signin: [880, 15, 90, 30],
+      main: [0, 0, 1000, 2000],
+      under: [940, 20, 20, 16],
+    };
+    layout(rects);
+    // the header is drawn over the content scrolled beneath it
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => {
+      const el = hit.call(document, x, y);
+      return el?.id === "under" ? document.getElementById("signin") : el;
+    };
+
+    expect(elementIn({ x: 870, y: 10, width: 110, height: 40 })?.id).toBe("signin");
+  });
+
+  it("leaves out what a collapsed panel clips away", () => {
+    document.body.innerHTML = `<div id="faq"><div id="panel"><p id="answer">a</p></div></div><div id="card"><h2 id="title">T</h2></div>`;
+    layout({
+      faq: [0, 0, 600, 40],
+      panel: [0, 40, 600, 0],
+      answer: [20, 120, 200, 30],
+      card: [0, 100, 600, 200],
+      title: [20, 110, 300, 60],
+    });
+    // the panel's overflow hides the answer: its centre shows the card's title
+    const hit = document.elementFromPoint;
+    document.elementFromPoint = (x, y) => {
+      const el = hit.call(document, x, y);
+      return el?.id === "answer" ? document.getElementById("title") : el;
+    };
+
+    expect(elementIn({ x: 10, y: 100, width: 340, height: 80 })?.id).toBe("title");
+  });
+
+  it("never answers with the widget, and stops at <body> on a blank page", () => {
+    document.body.innerHTML = `<div id="host"><div id="inner">ui</div></div>`;
+    layout({ host: [0, 0, 300, 300], inner: [10, 10, 50, 50] });
+    const host = document.getElementById("host")!;
+    document.elementFromPoint = () => (host.style.visibility === "hidden" ? document.body : host);
+
+    expect(elementIn({ x: 0, y: 0, width: 100, height: 100 }, host)).toBe(document.body);
   });
 });
 
@@ -91,29 +213,18 @@ describe("componentPath", () => {
       "jsxDEV@http://localhost:3000/_next/static/chunks/node_modules_react_jsx-dev-runtime.js:10:5",
       "Home@webpack-internal:///(app-pages-browser)/./app/page.tsx:12:9",
     ].join("\n");
-    attach(document.querySelector("p")!, {
-      type: "p",
-      _debugOwner: { type: named(() => null, "Home") },
-      _debugStack: { stack },
-    });
+    attach(document.querySelector("p")!, { type: "p", _debugOwner: { type: named(() => null, "Home") }, _debugStack: { stack } });
 
     expect(componentPath(document.querySelector("p"))?.source).toEqual({ file: "app/page.tsx", line: 12, column: 9 });
   });
 
   it("names memo and forwardRef components, and walks up from a node React didn't render", () => {
     document.body.innerHTML = `<div><span><i>icon</i></span></div>`;
-    const memoed = {
-      $$typeof: Symbol.for("react.memo"),
-      type: { $$typeof: Symbol.for("react.forward_ref"), render: SaveButton },
-    };
+    const memoed = { $$typeof: Symbol.for("react.memo"), type: { $$typeof: Symbol.for("react.forward_ref"), render: SaveButton } };
     const withDisplayName = { $$typeof: Symbol.for("react.memo"), type: BillingCard, displayName: "Billing" };
     const outer = { type: withDisplayName, _debugOwner: null };
     // React 16's key, on the parent: the <i> came from innerHTML.
-    attach(
-      document.querySelector("span")!,
-      { type: "span", _debugOwner: { type: memoed, _debugOwner: outer } },
-      "__reactInternalInstance$x",
-    );
+    attach(document.querySelector("span")!, { type: "span", _debugOwner: { type: memoed, _debugOwner: outer } }, "__reactInternalInstance$x");
 
     expect(componentPath(document.querySelector("i"))).toEqual({ stack: ["Billing", "SaveButton"] });
   });
@@ -134,20 +245,14 @@ describe("componentPath", () => {
   it("follows a React 19 server component's owner", () => {
     document.body.innerHTML = `<button>Save</button>`;
     const server = { name: "ServerPage", owner: null };
-    attach(document.querySelector("button")!, {
-      type: "button",
-      _debugOwner: { type: SaveButton, _debugOwner: server },
-    });
+    attach(document.querySelector("button")!, { type: "button", _debugOwner: { type: SaveButton, _debugOwner: server } });
 
     expect(componentPath(document.querySelector("button"))?.stack).toEqual(["ServerPage", "SaveButton"]);
   });
 
   it("keeps the innermost names, and survives a loop in the owner chain", () => {
     document.body.innerHTML = `<button>Save</button>`;
-    const fibers = Array.from({ length: 10 }, (_, i) => ({
-      type: named(() => null, `C${i}`),
-      _debugOwner: null as unknown,
-    }));
+    const fibers = Array.from({ length: 10 }, (_, i) => ({ type: named(() => null, `C${i}`), _debugOwner: null as unknown }));
     fibers.forEach((fiber, i) => (fiber._debugOwner = fibers[i + 1] ?? fibers[0]));
     attach(document.querySelector("button")!, { type: "button", _debugOwner: fibers[0] });
 
@@ -165,11 +270,7 @@ describe("componentPath", () => {
     attach(document.querySelector("button")!, hostile);
     expect(componentPath(document.querySelector("button"))).toBeUndefined();
 
-    attach(document.querySelector("button")!, {
-      type: "button",
-      _debugSource: { fileName: 1 },
-      _debugStack: { stack: 5 },
-    });
+    attach(document.querySelector("button")!, { type: "button", _debugSource: { fileName: 1 }, _debugStack: { stack: 5 } });
     expect(componentPath(document.querySelector("button"))).toBeUndefined();
   });
 });

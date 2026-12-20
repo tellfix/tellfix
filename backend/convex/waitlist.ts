@@ -42,7 +42,9 @@ export const setEmailStatus = serverMutation({
     if (!row) return;
     await ctx.db.patch(
       row._id,
-      outcome.status === "sent" ? { emailStatus: "sent" } : { emailStatus: "failed", emailError: outcome.error },
+      outcome.status === "sent"
+        ? { emailStatus: "sent" }
+        : { emailStatus: "failed", emailError: outcome.error },
     );
   },
 });

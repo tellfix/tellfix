@@ -32,9 +32,7 @@ describe("shortcut catalog", () => {
 
   it("throws Shortcut's status for a rejected token", async () => {
     const fetch = fakeFetch({ status: 401, body: { message: "Unauthorized" } });
-    const err = await shortcut({ token, fetch })
-      .workspace()
-      .catch((e: unknown) => e);
+    const err = await shortcut({ token, fetch }).workspace().catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ShortcutApiError);
     expect(err).toMatchObject({ status: 401, message: "Unauthorized" });
   });
@@ -116,11 +114,7 @@ describe("shortcut catalog", () => {
   });
 
   it("adds a webhook with an admin's token, and says when Shortcut won't", async () => {
-    const fetch = fakeFetch(
-      { status: 204 },
-      { status: 403, body: { message: "Forbidden" } },
-      { status: 401, body: {} },
-    );
+    const fetch = fakeFetch({ status: 204 }, { status: 403, body: { message: "Forbidden" } }, { status: 401, body: {} });
     const catalog = shortcut({ token, fetch });
     expect(await catalog.addWebhook("https://api.tellfix.app/webhooks/shortcut/c1", "s3cret")).toBe(true);
     expect(fetch.calls[0]).toMatchObject({

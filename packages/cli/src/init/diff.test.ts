@@ -8,13 +8,7 @@ describe("unifiedDiff", () => {
   });
 
   it("shows a new file as all added", () => {
-    expect(unifiedDiff("a.txt", null, "x\ny\n")).toEqual([
-      "--- /dev/null",
-      "+++ b/a.txt",
-      "@@ -0,0 +1,2 @@",
-      "+x",
-      "+y",
-    ]);
+    expect(unifiedDiff("a.txt", null, "x\ny\n")).toEqual(["--- /dev/null", "+++ b/a.txt", "@@ -0,0 +1,2 @@", "+x", "+y"]);
   });
 
   it("keeps changes far apart in hunks of their own, with context", () => {

@@ -19,9 +19,7 @@ const versions = (yaml: string) =>
 describe("the GTM template's folder", () => {
   it("holds what the gallery reads from the repository's root", () => {
     for (const file of [...FILES, "metadata.yaml"]) expect(existsSync(new URL(file, DIR)), file).toBe(true);
-    expect(readFileSync(new URL("LICENSE", DIR), "utf8")).toContain(
-      "Apache License\n                           Version 2.0",
-    );
+    expect(readFileSync(new URL("LICENSE", DIR), "utf8")).toContain("Apache License\n                           Version 2.0");
   });
 
   it("starts with a placeholder version, marked as one", () => {

@@ -19,13 +19,17 @@ import { pageWidget, type WidgetControls } from "./page-widget.ts";
  *  (`projectKey`, `endpoint`, `identity`, `fields`, `trigger`, ...); the
  *  functions and `components` need a client component of yours. */
 export type TellfixProps = Destination &
-  Omit<TellfixOptions, "transport" | "consoleErrors" | "trail"> & {
+  Omit<TellfixOptions, "transport" | "consoleErrors" | "trail" | "slowInteractions"> & {
     /** Collect console errors for bug reports. Default true. */
     consoleErrors?: boolean;
     /** Keep the page's recent console messages and requests, timed, for bug
      *  reports. Default true. */
     trail?: boolean | TrailOptions;
-  } & Omit<TellfixWidgetProps, "optInScope"> & {
+    /** Keep the last 10 clicks and key presses the page took 200 ms or more
+     *  to answer, for bug reports. Default true. */
+    slowInteractions?: boolean;
+  } &
+  Omit<TellfixWidgetProps, "optInScope"> & {
     /** Optional. Components under `<Tellfix>` can also use the engine
      *  (`useTellfixEngine()`, `useDraft()`); `useTellfix()` works anywhere. */
     children?: ReactNode;
@@ -52,6 +56,7 @@ export function Tellfix({
   optIn,
   optInLink,
   draggable,
+  shortcuts,
   components,
   children,
   ...engine
@@ -83,6 +88,7 @@ export function Tellfix({
             optInLink={optInLink}
             optInScope={optInScope}
             draggable={draggable}
+            shortcuts={shortcuts}
             components={components}
           />
         </>
@@ -127,12 +133,7 @@ export function useTellfix(): WidgetControls {
 }
 
 export type { WidgetControls } from "./page-widget.ts";
-export {
-  TELLFIX_CLOUD_ENDPOINT,
-  type CustomDestination,
-  type Destination,
-  type ProjectDestination,
-} from "./destination.ts";
+export { TELLFIX_CLOUD_ENDPOINT, type CustomDestination, type Destination, type ProjectDestination } from "./destination.ts";
 // A host's focus trap lets the widget's keys through with this (see the
 // widget's README, "Focus traps").
 export { TELLFIX_HOST_ID, isTellfixEvent } from "@tellfix/widget";

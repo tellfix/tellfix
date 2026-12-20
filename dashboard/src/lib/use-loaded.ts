@@ -7,7 +7,9 @@ import { isAuthRedirect } from "./api";
  * it in useCallback or useMemo); null while loading or when `load` is null.
  */
 export function useLoaded<T>(load: (() => Promise<T>) | null): { data: T | null; error: string | null } {
-  const [result, setResult] = useState<{ load: () => Promise<T>; data: T | null; error: string | null } | null>(null);
+  const [result, setResult] = useState<{ load: () => Promise<T>; data: T | null; error: string | null } | null>(
+    null,
+  );
   useEffect(() => {
     if (!load) return;
     let cancelled = false;

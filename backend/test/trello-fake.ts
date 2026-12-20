@@ -59,9 +59,7 @@ export interface Hook {
  * `deadGrant`: the token endpoint refuses refreshes with invalid_grant.
  * Webhooks are checked with a HEAD request to the app, as Trello does.
  */
-export function fakeTrello(
-  opts: { rejectAll?: boolean; deadGrant?: boolean; failUploads?: boolean; failWebhooks?: boolean } = {},
-) {
+export function fakeTrello(opts: { rejectAll?: boolean; deadGrant?: boolean; failUploads?: boolean; failWebhooks?: boolean } = {}) {
   const calls: TrelloCall[] = [];
   const cards = new Map<string, Card>();
   const hooks = new Map<string, Hook>();
@@ -87,13 +85,10 @@ export function fakeTrello(
       url.host === "auth.atlassian.com"
         ? token(method, url, body as Record<string, string>)
         : await api(method, url, body, new Headers(init?.headers).get("authorization"));
-    return new Response(
-      reply.body === undefined ? null : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body),
-      {
-        status: reply.status,
-        headers: { "content-type": typeof reply.body === "string" ? "text/plain" : "application/json" },
-      },
-    );
+    return new Response(reply.body === undefined ? null : typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: { "content-type": typeof reply.body === "string" ? "text/plain" : "application/json" },
+    });
   });
 
   function issue(): Reply {
@@ -101,15 +96,7 @@ export function fakeTrello(
     state.access = `tr-access-${state.issued}`;
     const refresh = `tr-refresh-${state.issued}`;
     state.refreshes.add(refresh);
-    return {
-      status: 200,
-      body: {
-        access_token: state.access,
-        refresh_token: refresh,
-        expires_in: state.expiresIn,
-        scope: "read:board:trello write:board:trello",
-      },
-    };
+    return { status: 200, body: { access_token: state.access, refresh_token: refresh, expires_in: state.expiresIn, scope: "read:board:trello write:board:trello" } };
   }
 
   function token(method: string, url: URL, b: Record<string, string>): Reply {
@@ -118,51 +105,32 @@ export function fakeTrello(
       return { status: 401, body: { error: "access_denied", error_description: "Unauthorized" } };
     }
     if (b.grant_type === "authorization_code") {
-      if (b.code !== "good-code" || !b.code_verifier)
-        return { status: 403, body: { error: "invalid_grant", error_description: "Invalid authorization code" } };
+      if (b.code !== "good-code" || !b.code_verifier) return { status: 403, body: { error: "invalid_grant", error_description: "Invalid authorization code" } };
       return issue();
     }
     if (b.grant_type === "refresh_token") {
       // Each refresh token works once.
       if (opts.deadGrant || !state.refreshes.delete(b.refresh_token ?? "")) {
-        return {
-          status: 403,
-          body: { error: "invalid_grant", error_description: "Unknown or invalid refresh token." },
-        };
+        return { status: 403, body: { error: "invalid_grant", error_description: "Unknown or invalid refresh token." } };
       }
       return issue();
     }
     return { status: 400, body: { error: "unsupported_grant_type" } };
   }
 
-  const cardBody = (c: Card) => ({
-    id: c.id,
-    shortLink: c.shortLink,
-    shortUrl: `https://trello.com/c/${c.shortLink}`,
-    idList: c.idList,
-    idBoard: c.idBoard,
-    closed: c.closed,
-  });
-  const findCard = (idOrShort: string) =>
-    cards.get(idOrShort) ?? [...cards.values()].find((c) => c.shortLink === idOrShort);
+  const cardBody = (c: Card) => ({ id: c.id, shortLink: c.shortLink, shortUrl: `https://trello.com/c/${c.shortLink}`, idList: c.idList, idBoard: c.idBoard, closed: c.closed });
+  const findCard = (idOrShort: string) => cards.get(idOrShort) ?? [...cards.values()].find((c) => c.shortLink === idOrShort);
 
   async function api(method: string, url: URL, body: unknown, authorization: string | null): Promise<Reply> {
     if (opts.rejectAll || authorization !== `Bearer ${state.access}`) return { status: 401, body: "invalid token" };
     const p = url.pathname;
     if (method === "GET" && p === "/1/members/me") return { status: 200, body: TR_MEMBER };
     if (method === "GET" && p === "/1/members/me/boards") {
-      return {
-        status: 200,
-        body: [
-          { ...TR_BOARD, closed: false },
-          { id: "b-old", name: "Old", closed: true },
-        ],
-      };
+      return { status: 200, body: [{ ...TR_BOARD, closed: false }, { id: "b-old", name: "Old", closed: true }] };
     }
     const board = /^\/1\/boards\/([\w-]+)(\/lists|\/labels)?$/.exec(p);
     if (method === "GET" && board) {
-      if (board[1] === "b-old")
-        return board[2] ? { status: 200, body: [] } : { status: 200, body: { id: "b-old", name: "Old", closed: true } };
+      if (board[1] === "b-old") return board[2] ? { status: 200, body: [] } : { status: 200, body: { id: "b-old", name: "Old", closed: true } };
       if (board[1] !== TR_BOARD.id) return { status: 404, body: "The requested resource was not found." };
       if (board[2] === "/lists") return { status: 200, body: TR_LISTS.map((l) => ({ ...l, closed: false })) };
       if (board[2] === "/labels") return { status: 200, body: TR_LABELS };
@@ -193,12 +161,7 @@ export function fakeTrello(
       const name = (body as { file: string }).file;
       card.attachments.push(name);
       const id = `att${nextFile++}`;
-      return {
-        status: 200,
-        body: [
-          { id, name, url: `https://trello.com/1/cards/${card.id}/attachments/${id}/download/${name}`, isUpload: true },
-        ],
-      };
+      return { status: 200, body: [{ id, name, url: `https://trello.com/1/cards/${card.id}/attachments/${id}/download/${name}`, isUpload: true }] };
     }
     const one = /^\/1\/cards\/(\w+)$/.exec(p);
     if (one) {
@@ -218,15 +181,13 @@ export function fakeTrello(
       // Trello's check: a HEAD to the callback, which must answer 200.
       const path = b.callbackURL.slice(testEnv.PUBLIC_API_URL!.length);
       const head = await app.request(path, { method: "HEAD" });
-      if (head.status !== 200)
-        return { status: 400, body: `URL (${b.callbackURL}) did not return 200 status code, got ${head.status}` };
+      if (head.status !== 200) return { status: 400, body: `URL (${b.callbackURL}) did not return 200 status code, got ${head.status}` };
       const hook = { id: `wh${nextHook++}`, idModel: b.idModel, callbackURL: b.callbackURL };
       hooks.set(hook.id, hook);
       return { status: 200, body: { ...hook, active: true } };
     }
     const hook = /^\/1\/webhooks\/(\w+)$/.exec(p);
-    if (hook && method === "DELETE")
-      return hooks.delete(hook[1]!) ? { status: 200, body: {} } : { status: 404, body: "webhook not found" };
+    if (hook && method === "DELETE") return hooks.delete(hook[1]!) ? { status: 200, body: {} } : { status: 404, body: "webhook not found" };
     return { status: 404, body: `No route for ${method} ${p}` };
   }
 
@@ -236,18 +197,14 @@ export function fakeTrello(
     hooks,
     state,
     /** The JSON body of each card made. */
-    created: () =>
-      calls.filter((c) => c.method === "POST" && c.path === "/1/cards").map((c) => c.body as Record<string, unknown>),
+    created: () => calls.filter((c) => c.method === "POST" && c.path === "/1/cards").map((c) => c.body as Record<string, unknown>),
     /** Each move or archive change to a card. */
     moves: () =>
       calls
         .filter((c) => c.method === "PUT" && c.body && !("desc" in (c.body as object)))
         .map((c) => ({ path: c.path, ...(c.body as object) })),
     /** Each refresh the token endpoint was asked for. */
-    refreshes: () =>
-      calls.filter(
-        (c) => c.host === "auth.atlassian.com" && (c.body as { grant_type?: string }).grant_type === "refresh_token",
-      ),
+    refreshes: () => calls.filter((c) => c.host === "auth.atlassian.com" && (c.body as { grant_type?: string }).grant_type === "refresh_token"),
   };
 }
 
@@ -262,12 +219,7 @@ export function sendTrelloEvent(
   const callback = `${testEnv.PUBLIC_API_URL}/webhooks/trello/${connectionId}`;
   return to.request(`/webhooks/trello/${connectionId}`, {
     method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-trello-webhook": createHmac("sha1", secret)
-        .update(raw + callback)
-        .digest("base64"),
-    },
+    headers: { "content-type": "application/json", "x-trello-webhook": createHmac("sha1", secret).update(raw + callback).digest("base64") },
     body: raw,
   });
 }

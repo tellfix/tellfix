@@ -4,7 +4,8 @@ import type { IssueStatus } from "@tellfix/shared";
 import { app } from "../src/app.ts";
 import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { openShortcut } from "../src/integrations/shortcut.ts";
-import { pushStatusToShortcut } from "../src/integrations/shortcut-sync.ts";
+import { shortcutSync } from "../src/integrations/shortcut-sync.ts";
+import { pushStatus } from "../src/integrations/status-sync.ts";
 import { asSealedCredentials } from "../src/store/credentials.ts";
 import { getStore } from "../src/store/index.ts";
 import { testEnv } from "./env.ts";
@@ -75,13 +76,7 @@ describe("connecting Shortcut with an API token", () => {
     const res = await connect(headers, project.teamId, SC_TOKEN);
     expect(res.status).toBe(201);
     const { connection, webhook } = (await res.json()) as Connected;
-    expect(connection).toMatchObject({
-      provider: "shortcut",
-      externalId: "ws-acme",
-      label: "Acme",
-      auth: "pat",
-      status: "active",
-    });
+    expect(connection).toMatchObject({ provider: "shortcut", externalId: "ws-acme", label: "Acme", auth: "pat", status: "active" });
     expect(connection).not.toHaveProperty("credentials");
     expect(webhook).toEqual({
       url: `${testEnv.PUBLIC_API_URL}/webhooks/shortcut/${connection.id}`,
@@ -104,9 +99,7 @@ describe("connecting Shortcut with an API token", () => {
     const first = (await (await connect(headers, project.teamId, SC_TOKEN)).json()) as Connected;
     expect(first.webhook.registered).toBe(false);
 
-    const shown = await app.request(`/api/integrations/connections/${first.connection.id}/shortcut-webhook`, {
-      headers,
-    });
+    const shown = await app.request(`/api/integrations/connections/${first.connection.id}/shortcut-webhook`, { headers });
     expect(await shown.json()).toEqual(first.webhook);
 
     // An admin's token, the same workspace: the same connection and secret,
@@ -131,10 +124,7 @@ describe("connecting Shortcut with an API token", () => {
     await getStore().integrations.setConnectionStatus(old.id, "needs_reauth");
     const res = await connect(headers, project.teamId, SC_TOKEN);
     expect(((await res.json()) as Connected).connection).toMatchObject({ id: old.id, status: "active" });
-    const creds = await openShortcut(
-      testDeps.integrations.shortcut!,
-      (await getStore().integrations.getConnection(old.id))!,
-    );
+    const creds = await openShortcut(testDeps.integrations.shortcut!, (await getStore().integrations.getConnection(old.id))!);
     expect(creds).toMatchObject({ token: SC_TOKEN, webhookSecret: old.creds.webhookSecret });
   });
 
@@ -215,20 +205,12 @@ describe("Shortcut setup lookups", () => {
     const { me, headers } = await setup();
     const github = await makeConnection(me.id);
     expect((await app.request(`/api/integrations/connections/${github.id}/workflows`, { headers })).status).toBe(404);
-    expect((await app.request(`/api/integrations/connections/${github.id}/shortcut-webhook`, { headers })).status).toBe(
-      404,
-    );
+    expect((await app.request(`/api/integrations/connections/${github.id}/shortcut-webhook`, { headers })).status).toBe(404);
   });
 });
 
 describe("saving a Shortcut destination", () => {
-  const input = {
-    workflowId: 500000010,
-    stateId: READY,
-    doneStateId: DONE,
-    groupId: "g-web",
-    labels: ["tellfix", " tellfix ", "bug"],
-  };
+  const input = { workflowId: 500000010, stateId: READY, doneStateId: DONE, groupId: "g-web", labels: ["tellfix", " tellfix ", "bug"] };
 
   function put(headers: Record<string, string>, projectId: string, connectionId: string, config: unknown) {
     return app.request(`/api/projects/${projectId}/destinations/shortcut`, {
@@ -340,12 +322,7 @@ describe("delivering to Shortcut", () => {
     const { me, project } = await setup();
     const conn = await makeShortcutConnection(me.id);
     await makeShortcutDestination(project.id, conn.id);
-    const issue = await makeIssue(project.id, {
-      kind: "feature",
-      importance: "important",
-      text: "Bulk export",
-      screenshotKey: null,
-    });
+    const issue = await makeIssue(project.id, { kind: "feature", importance: "important", text: "Bulk export", screenshotKey: null });
     const [delivery] = await deliverIssue(testDeps, issue.id);
     expect(delivery?.status).toBe("sent");
     expect(sc.created()[0]).toMatchObject({ story_type: "feature", name: "Bulk export" });
@@ -358,10 +335,7 @@ describe("delivering to Shortcut", () => {
     await makeShortcutDestination(project.id, conn.id);
 
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: "Shortcut rejected the token. Connect Shortcut again in Settings.",
-    });
+    expect(failed).toMatchObject({ status: "failed", error: "Shortcut rejected the token. Connect Shortcut again in Settings." });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = sc.calls.length;
@@ -375,10 +349,7 @@ describe("delivering to Shortcut", () => {
     const { me, project, headers } = await setup();
     const conn = await makeShortcutConnection(me.id);
     await makeShortcutDestination(project.id, conn.id);
-    const res = await app.request(`/api/projects/${project.id}/destinations/shortcut/test`, {
-      method: "POST",
-      headers,
-    });
+    const res = await app.request(`/api/projects/${project.id}/destinations/shortcut/test`, { method: "POST", headers });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ externalId: "100", url: "https://app.shortcut.com/acme/story/100" });
     expect(sc.created()[0]?.name).toBe("Test report from Tellfix");
@@ -425,11 +396,13 @@ describe("Tellfix to Shortcut", () => {
     expect(sc.moves()[1]?.state).toBe(READY);
   });
 
+  const pushToShortcut = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, shortcutSync, before, issue);
+
   it("leaves a story already on that side where it is", async () => {
     const { sc, issue, storyId } = await filed();
     sc.stories.get(storyId)!.workflow_state_id = DEPLOYED;
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToShortcut(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToShortcut("new", (await getStore().issues.get(issue.id))!);
     // Deployed is done already: not moved back to Done.
     expect(sc.moves()).toEqual([]);
   });
@@ -438,7 +411,7 @@ describe("Tellfix to Shortcut", () => {
     const { sc, issue, storyId } = await filed();
     Object.assign(sc.stories.get(storyId)!, { workflow_id: 500000020, workflow_state_id: 500000021 });
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToShortcut(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToShortcut("new", (await getStore().issues.get(issue.id))!);
     expect(sc.moves()).toEqual([{ path: `/api/v3/stories/${storyId}`, state: 500000023 }]);
   });
 
@@ -446,15 +419,12 @@ describe("Tellfix to Shortcut", () => {
     const { sc, issue } = await filed();
     const row = (await getStore().issues.get(issue.id))!;
     const at = (status: IssueStatus) => ({ ...row, status });
-    await pushStatusToShortcut(testDeps, "new", at("in_progress"));
-    await pushStatusToShortcut(testDeps, "resolved", at("closed"));
+    await pushToShortcut("new", at("in_progress"));
+    await pushToShortcut("resolved", at("closed"));
     expect(sc.calls.filter((c) => c.path.startsWith("/api/v3/stories/"))).toEqual([]);
 
     const off = await filed({ syncStatus: false });
-    await pushStatusToShortcut(testDeps, "new", {
-      ...(await getStore().issues.get(off.issue.id))!,
-      status: "resolved",
-    });
+    await pushToShortcut("new", { ...(await getStore().issues.get(off.issue.id))!, status: "resolved" });
     expect(off.sc.moves()).toEqual([]);
   });
 
@@ -464,7 +434,7 @@ describe("Tellfix to Shortcut", () => {
     fakeShortcut({ rejectAll: true });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     await getStore().triage.apply([issue.id], { status: "resolved" }, null);
-    await pushStatusToShortcut(testDeps, "new", (await getStore().issues.get(issue.id))!);
+    await pushToShortcut("new", (await getStore().issues.get(issue.id))!);
     expect(error).toHaveBeenCalledWith(expect.stringContaining("Unauthorized"));
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     error.mockRestore();
@@ -478,9 +448,7 @@ describe("Shortcut to Tellfix", () => {
     const res = await sendShortcutEvent(conn.id, storyMoved(storyId, READY, DEPLOYED), conn.creds.webhookSecret);
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
-      { kind: "status", from: "new", to: "resolved", actorId: null },
-    ]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
 
     sc.stories.get(storyId)!.workflow_state_id = IN_PROGRESS;
     await sendShortcutEvent(conn.id, storyMoved(storyId, DEPLOYED, IN_PROGRESS), conn.creds.webhookSecret);
@@ -498,10 +466,7 @@ describe("Shortcut to Tellfix", () => {
 
     // Reconnected after the rename: new stories link under the new slug.
     await connect(headers, project.teamId, SC_TOKEN);
-    const creds = await openShortcut(
-      testDeps.integrations.shortcut!,
-      (await getStore().integrations.getConnection(conn.id))!,
-    );
+    const creds = await openShortcut(testDeps.integrations.shortcut!, (await getStore().integrations.getConnection(conn.id))!);
     expect(creds).toMatchObject({ slug: "acme", pastSlugs: ["acme-old"] });
 
     const storyId = Number(delivery?.externalId);
@@ -546,11 +511,7 @@ describe("Shortcut to Tellfix", () => {
     const { sc, conn, issue, storyId } = await filed();
     sc.stories.get(storyId)!.workflow_state_id = DONE;
     const secret = conn.creds.webhookSecret;
-    await sendShortcutEvent(
-      conn.id,
-      { actions: [{ id: storyId, entity_type: "story", action: "update", changes: { name: {} } }] },
-      secret,
-    );
+    await sendShortcutEvent(conn.id, { actions: [{ id: storyId, entity_type: "story", action: "update", changes: { name: {} } }] }, secret);
     await sendShortcutEvent(conn.id, storyMoved(999999, READY, DONE), secret);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
     expect(sc.calls.filter((c) => c.method === "GET" && c.path.startsWith("/api/v3/stories/"))).toEqual([]);

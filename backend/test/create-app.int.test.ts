@@ -93,7 +93,17 @@ describe("optional modules", () => {
     const me = await makeUser();
     const res = await build({}).request("/api/me", { headers: { cookie: await authCookie(me.id) } });
     const body = (await res.json()) as Me;
-    expect(body.modules).toEqual(["teams", "triage", "features", "integrations", "billing", "tokens", "reviewLinks"]);
+    expect(body.modules).toEqual([
+      "teams",
+      "triage",
+      "collaboration",
+      "features",
+      "integrations",
+      "billing",
+      "tokens",
+      "reviewLinks",
+      "shares",
+    ]);
     expect(body.via).toBe("session");
   });
 
@@ -123,6 +133,7 @@ describe("optional modules", () => {
       ["GET", `/api/projects/${project.id}/destinations`],
       ["GET", `/api/integrations?teamId=${project.teamId}`],
       ["GET", `/api/projects/${project.id}/review-links`],
+      ["GET", `/api/issues/${issue.id}/share`],
     ];
     for (const [method, path] of gone) {
       const res = await app.request(path, { method, headers: json, body: method === "GET" ? undefined : "{}" });
@@ -158,11 +169,17 @@ function projectsInMemory(): Store["projects"] {
     listForTeams: async (teamIds) =>
       rows.filter((p) => teamIds.includes(p.teamId)).map((p) => ({ ...p, issueCount: 0, featureRequestCount: 0 })),
     create: async (input) => {
-      const row = {
+      const row: ProjectRecord = {
         ...input,
         allowedApps: input.allowedApps ?? [],
         sentryOrg: null,
         aiKey: null,
+        emailCapture: input.emailCapture ?? "off",
+        sendReceiptEmail: input.sendReceiptEmail ?? false,
+        sendResolutionEmail: input.sendResolutionEmail ?? false,
+        showFixedNotice: input.showFixedNotice ?? false,
+        resolutionMessage: input.resolutionMessage ?? null,
+        teamAlertEmails: input.teamAlertEmails ?? [],
         id: crypto.randomUUID(),
         createdAt: new Date(),
       };
@@ -172,7 +189,10 @@ function projectsInMemory(): Store["projects"] {
     get: async (id) => rows.find((p) => p.id === id) ?? null,
     getByKey: async (key) => rows.find((p) => p.key === key) ?? null,
     update: async () => null,
+    recordInstallSignal: async () => {},
     delete: async () => {},
+    isEmailUnsubscribed: async () => false,
+    unsubscribeEmail: async () => {},
   };
 }
 
@@ -202,12 +222,7 @@ describe("a store without teams", () => {
     expect(((await listed.json()) as Project[]).map((p) => p.id)).toEqual([project.id]);
 
     // A project of any other Team stays out of reach.
-    const other = await projects.create({
-      teamId: "t-elsewhere",
-      name: "Theirs",
-      key: "pk_theirs",
-      allowedOrigins: [],
-    });
+    const other = await projects.create({ teamId: "t-elsewhere", name: "Theirs", key: "pk_theirs", allowedOrigins: [] });
     const res = await app.request(`/api/projects/${other.id}`, {
       headers: { cookie: await authCookie(ben.id, "ben@acme.test") },
     });
@@ -288,9 +303,7 @@ describe("createApp", () => {
     const { shopify } = fromEnv();
     expect((await build({ shopify }).request("/shopify/auth?shop=demo.myshopify.com")).status).toBe(302);
     expect((await build({}).request("/shopify/auth?shop=demo.myshopify.com")).status).toBe(404);
-    expect(() => build({ shopify, store: storeWith("auth", "teams", "billing", "tokens") })).toThrow(
-      /shopify and retention modules/,
-    );
+    expect(() => build({ shopify, store: storeWith("auth", "teams", "billing", "tokens") })).toThrow(/shopify and retention modules/);
     // customers/redact deletes reports as retention does
     expect(() => build({ shopify, store: storeWith("auth", "teams", "billing", "tokens", "shopify") })).toThrow(
       /shopify and retention modules/,

@@ -84,7 +84,9 @@ describe("redirect callback", () => {
   });
 
   it("refuses an unrelated origin", () => {
-    expect(redirect({ url: "https://evil.example/steal", baseUrl: apiOrigin })).toBe(env.DASHBOARD_ORIGIN);
+    expect(redirect({ url: "https://evil.example/steal", baseUrl: apiOrigin })).toBe(
+      env.DASHBOARD_ORIGIN,
+    );
   });
 
   it("falls back safely on an unparseable url", () => {

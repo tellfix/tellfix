@@ -50,12 +50,10 @@ test("a Customer triages reports from the Inbox to Done", async ({ browser }, te
     await page.getByRole("link", { name: /Typo in the onboarding/ }).hover();
     await fetched;
     // the whole row lights, tick box and all: the row, not its link, takes the hover
-    const lit = await page
-      .locator("main li", { hasText: "Typo in the onboarding" })
-      .evaluate((li) => [
-        getComputedStyle(li).backgroundColor,
-        getComputedStyle(li.querySelector("a[data-row]") ?? li).backgroundColor,
-      ]);
+    const lit = await page.locator("main li", { hasText: "Typo in the onboarding" }).evaluate((li) => [
+      getComputedStyle(li).backgroundColor,
+      getComputedStyle(li.querySelector("a[data-row]") ?? li).backgroundColor,
+    ]);
     expect(lit[0]).not.toBe("rgba(0, 0, 0, 0)");
     expect(lit[1]).toBe("rgba(0, 0, 0, 0)");
     await page.mouse.move(0, 0);

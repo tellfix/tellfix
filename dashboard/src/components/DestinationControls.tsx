@@ -2,81 +2,40 @@ import type { ReactNode } from "react";
 import { ExternalLink } from "lucide-react";
 import type { IntegrationConnection } from "@tellfix/shared";
 
+import type { DestinationAction } from "../lib/use-destination-action";
 import { Button } from "./ui/button";
 import { Select } from "./ui/select";
 
 // Shared destination card primitives (GitHub, Azure DevOps, Linear, Shortcut, Slack, Webhook).
 
 export const DESTINATION_SELECT_CLASS =
-  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-10 w-full min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
-export function DestinationStatusBadge({
-  errorLabel,
-  active,
-  enabled = true,
-}: {
-  errorLabel?: string | null;
-  active: boolean;
-  enabled?: boolean;
-}) {
+export function DestinationStatusBadge({ errorLabel, active, enabled = true }: { errorLabel?: string | null; active: boolean; enabled?: boolean }) {
   if (errorLabel) return <span className="text-xs text-error">{errorLabel}</span>;
   return active ? <span className="text-xs text-default">{enabled ? "Sending" : "Paused"}</span> : null;
 }
 
 export function DisconnectButton({
-  disabled,
-  onDisconnect,
-  label = "Disconnect",
-  armed = false,
+  disabled, onDisconnect, label = "Disconnect", armed = false,
 }: {
-  disabled: boolean;
-  onDisconnect: () => void;
-  label?: string;
+  disabled: boolean; onDisconnect: () => void; label?: string;
   /** Its confirmation is open below. */
   armed?: boolean;
 }) {
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      disabled={disabled}
-      className={armed ? "bg-interactive-hover font-bold text-error hover:text-error" : "text-error hover:text-error"}
-      onClick={onDisconnect}
-    >
+    <Button type="button" variant="ghost" size="sm" disabled={disabled} className={armed ? "bg-interactive-hover font-bold text-error hover:text-error" : "text-error hover:text-error"} onClick={onDisconnect}>
       {label}
     </Button>
   );
 }
 
 export function OAuthConnectionHeader({
-  icon,
-  connections,
-  connectionId,
-  onSelectConnection,
-  selectLabel,
-  status,
-  addLabel,
-  showAdd = true,
-  busy,
-  connecting,
-  onConnect,
-  onDisconnect,
-  disconnectArmed = false,
-  wrap = true,
+  icon, connections, connectionId, onSelectConnection, selectLabel, status, addLabel, showAdd = true, busy, connecting, onConnect, onDisconnect, disconnectArmed = false, wrap = true,
 }: {
-  icon: ReactNode;
-  connections: IntegrationConnection[];
-  connectionId: string;
-  onSelectConnection: (id: string) => void;
-  selectLabel: string;
-  status?: ReactNode;
-  addLabel: string;
-  showAdd?: boolean;
-  busy: boolean;
-  connecting: boolean;
-  onConnect: () => void;
-  onDisconnect: () => void;
+  icon: ReactNode; connections: IntegrationConnection[]; connectionId: string; onSelectConnection: (id: string) => void;
+  selectLabel: string; status?: ReactNode; addLabel: string; showAdd?: boolean; busy: boolean; connecting: boolean;
+  onConnect: () => void; onDisconnect: () => void;
   /** Disconnect's confirmation is open. */
   disconnectArmed?: boolean;
   /** Whether the row may wrap; GitHub's header never did. */
@@ -87,14 +46,7 @@ export function OAuthConnectionHeader({
     <div className={wrap ? "flex flex-wrap items-center gap-2" : "flex items-center gap-2"}>
       {icon}
       {connections.length > 1 ? (
-        <Select
-          aria-label={selectLabel}
-          value={connectionId}
-          onValueChange={onSelectConnection}
-          disabled={busy}
-          className={DESTINATION_SELECT_CLASS}
-          options={connections.map((c) => ({ value: c.id, label: c.label }))}
-        />
+        <Select aria-label={selectLabel} value={connectionId} onValueChange={onSelectConnection} disabled={busy} className={DESTINATION_SELECT_CLASS} options={connections.map((c) => ({ value: c.id, label: c.label }))} />
       ) : (
         <span className="text-sm text-emphasis">{connection?.label}</span>
       )}
@@ -110,29 +62,12 @@ export function OAuthConnectionHeader({
   );
 }
 
-export function TestReportLink({
-  sent,
-  draftKey,
-  prefix,
-  linkText,
-  suffix,
-}: {
-  sent: { url: string; draft: string } | null;
-  draftKey: string;
-  prefix: string;
-  linkText: string;
-  suffix: string;
-}) {
+export function TestReportLink({ sent, draftKey, prefix, linkText, suffix }: { sent: { url: string; draft: string } | null; draftKey: string; prefix: string; linkText: string; suffix: string }) {
   if (!sent || sent.draft !== draftKey) return null;
   return (
     <p className="text-xs text-default">
       {prefix}{" "}
-      <a
-        href={sent.url}
-        target="_blank"
-        rel="noreferrer"
-        className="inline-flex items-center gap-1 text-emphasis underline underline-offset-4"
-      >
+      <a href={sent.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-emphasis underline underline-offset-4">
         {linkText} <ExternalLink className="h-3 w-3" />
       </a>
       {suffix}
@@ -244,5 +179,85 @@ export function InlineConfirm({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** Section heading inside a destination's settings form. */
+export function DestinationHeading({ children }: { children: ReactNode }) {
+  return <div className="pt-3 pb-1 text-xs font-bold text-default">{children}</div>;
+}
+
+/** Shared action row, stop confirmation, error display, and test report link for destination settings forms. */
+export function DestinationSettingsFooter({
+  saved,
+  ready,
+  busy,
+  pending,
+  createLabel,
+  onTest,
+  confirmingStop,
+  stopMessage,
+  onRequestStop,
+  onConfirmStop,
+  onCancelStop,
+  error,
+  sent,
+  draftKey,
+  testLinkPrefix = "Test report created:",
+  testLinkText,
+  testLinkSuffix = ". It's safe to close.",
+}: {
+  saved: boolean;
+  ready: boolean;
+  busy: boolean;
+  pending: DestinationAction | null;
+  createLabel: string;
+  onTest: () => void;
+  confirmingStop: boolean;
+  stopMessage: ReactNode;
+  onRequestStop: () => void;
+  onConfirmStop: () => void;
+  onCancelStop: () => void;
+  error: string | null;
+  sent: { url: string; draft: string } | null;
+  draftKey: string;
+  testLinkPrefix?: string;
+  testLinkText: string;
+  testLinkSuffix?: string;
+}) {
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+        {saved && (
+          <>
+            <StopSending disabled={busy} onStop={onRequestStop} />
+            <SendTest disabled={busy} pending={pending === "test"} onTest={onTest} />
+          </>
+        )}
+        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
+          {pending === "save" ? "Saving…" : saved ? "Save" : createLabel}
+        </Button>
+      </div>
+      {confirmingStop && saved && (
+        <div className="pt-2">
+          <InlineConfirm
+            message={stopMessage}
+            confirmLabel="Stop sending"
+            busyLabel="Stopping…"
+            busy={pending === "stop"}
+            onConfirm={onConfirmStop}
+            onCancel={onCancelStop}
+          />
+        </div>
+      )}
+      {error && <p className="text-xs text-error">{error}</p>}
+      <TestReportLink
+        sent={sent}
+        draftKey={draftKey}
+        prefix={testLinkPrefix}
+        linkText={testLinkText}
+        suffix={testLinkSuffix}
+      />
+    </>
   );
 }

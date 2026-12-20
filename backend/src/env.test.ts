@@ -33,18 +33,10 @@ describe("AUTH_EMAIL_MODE=off", () => {
 });
 
 describe("AUTH_REVIEWER_*", () => {
-  const REVIEWER = {
-    AUTH_REVIEWER_EMAIL: "reviewer@tellfix.app",
-    AUTH_REVIEWER_CODE: "314159",
-    AUTH_REVIEWER_UNTIL: "2027-01-31",
-  };
+  const REVIEWER = { AUTH_REVIEWER_EMAIL: "reviewer@tellfix.app", AUTH_REVIEWER_CODE: "314159", AUTH_REVIEWER_UNTIL: "2027-01-31" };
 
   it("takes the address lower-cased and the code trimmed, as a secret set from a shell often ends in a newline", async () => {
-    const env = await loadEnv({
-      ...REVIEWER,
-      AUTH_REVIEWER_EMAIL: " Reviewer@Tellfix.app ",
-      AUTH_REVIEWER_CODE: "314159\n",
-    });
+    const env = await loadEnv({ ...REVIEWER, AUTH_REVIEWER_EMAIL: " Reviewer@Tellfix.app ", AUTH_REVIEWER_CODE: "314159\n" });
     expect(env.AUTH_REVIEWER_EMAIL).toBe("reviewer@tellfix.app");
     expect(env.AUTH_REVIEWER_CODE).toBe("314159");
   });
@@ -55,12 +47,8 @@ describe("AUTH_REVIEWER_*", () => {
   });
 
   it("names the setting that is wrong, rather than failing later in every request", async () => {
-    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_CODE: "31415" })).rejects.toThrow(
-      /AUTH_REVIEWER_CODE must be 6 digits/,
-    );
-    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_UNTIL: "next month" })).rejects.toThrow(
-      /AUTH_REVIEWER_UNTIL must be a date/,
-    );
+    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_CODE: "31415" })).rejects.toThrow(/AUTH_REVIEWER_CODE must be 6 digits/);
+    await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_UNTIL: "next month" })).rejects.toThrow(/AUTH_REVIEWER_UNTIL must be a date/);
     await expect(loadEnv({ ...REVIEWER, AUTH_REVIEWER_EMAIL: "Reviewer <r@x.test>" })).rejects.toThrow(
       /AUTH_REVIEWER_EMAIL must be a plain address/,
     );
@@ -145,8 +133,37 @@ describe("INGEST_RATE_LIMIT_*", () => {
     vi.unstubAllEnvs();
     await expect(loadEnv({ INGEST_RATE_LIMIT_PER_IP: "-1" })).rejects.toThrow(/INGEST_RATE_LIMIT_PER_IP must be/);
     vi.unstubAllEnvs();
-    await expect(loadEnv({ INGEST_RATE_LIMIT_PER_PROJECT: "1.5" })).rejects.toThrow(
-      /INGEST_RATE_LIMIT_PER_PROJECT must be/,
-    );
+    await expect(loadEnv({ INGEST_RATE_LIMIT_PER_PROJECT: "1.5" })).rejects.toThrow(/INGEST_RATE_LIMIT_PER_PROJECT must be/);
+  });
+});
+
+describe("TRUSTED_PROXY", () => {
+  it("defaults to none when unset, none, or 0", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "" })).TRUSTED_PROXY).toEqual({ mode: "none" });
+    expect((await loadEnv({ TRUSTED_PROXY: "none" })).TRUSTED_PROXY).toEqual({ mode: "none" });
+    expect((await loadEnv({ TRUSTED_PROXY: "0" })).TRUSTED_PROXY).toEqual({ mode: "none" });
+  });
+
+  it("defaults to one forwarded hop on Azure Functions, unless set", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "", FUNCTIONS_WORKER_RUNTIME: "node" })).TRUSTED_PROXY).toEqual({
+      mode: "forwarded",
+      hops: 1,
+    });
+    vi.unstubAllEnvs();
+    expect((await loadEnv({ TRUSTED_PROXY: "none", FUNCTIONS_WORKER_RUNTIME: "node" })).TRUSTED_PROXY).toEqual({
+      mode: "none",
+    });
+  });
+
+  it("accepts cloudflare and positive hop counts", async () => {
+    expect((await loadEnv({ TRUSTED_PROXY: "cloudflare" })).TRUSTED_PROXY).toEqual({ mode: "cloudflare" });
+    expect((await loadEnv({ TRUSTED_PROXY: "1" })).TRUSTED_PROXY).toEqual({ mode: "forwarded", hops: 1 });
+    expect((await loadEnv({ TRUSTED_PROXY: "2" })).TRUSTED_PROXY).toEqual({ mode: "forwarded", hops: 2 });
+  });
+
+  it("refuses invalid values", async () => {
+    await expect(loadEnv({ TRUSTED_PROXY: "all" })).rejects.toThrow(/TRUSTED_PROXY must be/);
+    vi.unstubAllEnvs();
+    await expect(loadEnv({ TRUSTED_PROXY: "-1" })).rejects.toThrow(/TRUSTED_PROXY must be/);
   });
 });

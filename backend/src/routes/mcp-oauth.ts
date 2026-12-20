@@ -93,10 +93,7 @@ export async function register(c: Context<AppEnv>, limit: RateLimit) {
   return c.json(
     {
       client_id: clientId,
-      ...(client.authMethod !== "none" && {
-        client_secret: clientSecretFor(clientId, secret),
-        client_secret_expires_at: 0,
-      }),
+      ...(client.authMethod !== "none" && { client_secret: clientSecretFor(clientId, secret), client_secret_expires_at: 0 }),
       client_id_issued_at: Math.floor(Date.now() / 1000),
       client_name: client.name,
       redirect_uris: client.redirectUris,
@@ -120,7 +117,10 @@ export function authorize(c: Context<AppEnv>) {
   const clientId = q("client_id");
   const client = clientId ? clientFromId(clientId, secret) : null;
   if (!clientId || !client) {
-    return c.json({ error: "invalid_client", error_description: "Unknown client_id: register the client first" }, 400);
+    return c.json(
+      { error: "invalid_client", error_description: "Unknown client_id: register the client first" },
+      400,
+    );
   }
 
   const asked = q("redirect_uri");
@@ -245,12 +245,7 @@ export const connectRoute = new Hono<AppEnv>()
     const iss = issuerOf(c);
     if (parsed.data.decision === "deny") {
       return c.json<McpConnectAnswer>({
-        redirectTo: withParams(redirectUri, {
-          error: "access_denied",
-          error_description: "The request was denied",
-          state,
-          iss,
-        }),
+        redirectTo: withParams(redirectUri, { error: "access_denied", error_description: "The request was denied", state, iss }),
       });
     }
 

@@ -61,9 +61,7 @@ function fakeChat(...statuses: number[]) {
     const status = statuses.shift() ?? (discord ? 200 : 202);
     if (status === 200) return Response.json({ id: `msg-${received.length}`, channel_id: "888" });
     if (status === 202) return new Response(null, { status });
-    return Response.json(discord ? { message: "Unknown Webhook", code: 10015 } : { error: { message: "Gone" } }, {
-      status,
-    });
+    return Response.json(discord ? { message: "Unknown Webhook", code: 10015 } : { error: { message: "Gone" } }, { status });
   });
   return { received, posts: () => received.filter((r) => r.method === "POST") };
 }
@@ -195,12 +193,7 @@ describe("sending reports to Microsoft Teams", () => {
 
     const bug = await ingest(project.key);
     const [delivery] = await settled(bug);
-    expect(delivery).toMatchObject({
-      status: "sent",
-      provider: "teams",
-      externalId: `teams_${bug}`,
-      externalUrl: null,
-    });
+    expect(delivery).toMatchObject({ status: "sent", provider: "teams", externalId: `teams_${bug}`, externalUrl: null });
 
     const feature = await ingest(project.key, "feature");
     expect((await settled(feature))[0]).toMatchObject({ status: "sent" });

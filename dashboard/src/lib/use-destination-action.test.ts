@@ -49,15 +49,7 @@ function mountSingle() {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() =>
-    root.render(
-      createElement(SingleHarness, {
-        onValue: (v) => {
-          latest = v;
-        },
-      }),
-    ),
-  );
+  act(() => root.render(createElement(SingleHarness, { onValue: (v) => { latest = v; } })));
   return () => latest;
 }
 

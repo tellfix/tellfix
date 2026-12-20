@@ -38,10 +38,7 @@ function file(name: string): TicketFile {
   return { name, contentType: "image/png", load: async () => new Uint8Array([1, 2, 3]) };
 }
 
-const created = {
-  status: 200,
-  body: { id: "86abc", url: "https://app.clickup.com/t/86abc", status: { status: "to do" } },
-};
+const created = { status: 200, body: { id: "86abc", url: "https://app.clickup.com/t/86abc", status: { status: "to do" } } };
 
 type Body = Record<string, unknown>;
 
@@ -143,12 +140,9 @@ describe("clickupTasks", () => {
 
   it("links tasks on another app URL, such as the local fake", async () => {
     const fetch = fakeFetch(created);
-    const result = await clickupTasks({
-      ...base,
-      apiUrl: "http://localhost:8793",
-      appUrl: "http://localhost:8793",
-      fetch,
-    }).deliver(ticket);
+    const result = await clickupTasks({ ...base, apiUrl: "http://localhost:8793", appUrl: "http://localhost:8793", fetch }).deliver(
+      ticket,
+    );
     expect(fetch.calls[0]!.url).toBe("http://localhost:8793/api/v2/list/900100/task");
     expect(result).toMatchObject({ url: "http://localhost:8793/t/86abc" });
   });
@@ -186,10 +180,7 @@ describe("getClickupTask / setClickupTaskStatus", () => {
   it("passes ClickUp's status on failure", async () => {
     const fetch = fakeFetch({ status: 404, body: { err: "Task not found" } }, { status: 200, body: { id: "86abc" } });
     expect(await getClickupTask({ ...ref, fetch })).toEqual({ ok: false, status: 404, error: "Task not found" });
-    expect(await getClickupTask({ ...ref, fetch })).toMatchObject({
-      ok: false,
-      error: "ClickUp returned an unexpected task body",
-    });
+    expect(await getClickupTask({ ...ref, fetch })).toMatchObject({ ok: false, error: "ClickUp returned an unexpected task body" });
   });
 
   it("moves a task to a status by name", async () => {
@@ -197,10 +188,6 @@ describe("getClickupTask / setClickupTaskStatus", () => {
     expect(await setClickupTaskStatus({ ...ref, fetch }, "complete")).toEqual({ ok: true });
     expect(fetch.calls[0]!.method).toBe("PUT");
     expect(fetch.calls[0]!.body).toEqual({ status: "complete" });
-    expect(await setClickupTaskStatus({ ...ref, fetch }, "complete")).toEqual({
-      ok: false,
-      status: 401,
-      error: "Token invalid",
-    });
+    expect(await setClickupTaskStatus({ ...ref, fetch }, "complete")).toEqual({ ok: false, status: 401, error: "Token invalid" });
   });
 });

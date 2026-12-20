@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { generateProjectKey } from "../lib/projectKey.ts";
 import { asSealedCredentials } from "../store/credentials.ts";
 import { DELIVERY_LEASE_MS } from "../store/delivery-rules.ts";
+import { TagConflictError } from "../store/tag-conflict.ts";
 import type { NewIssue, Store, StoreModule, StoreWith } from "../store/types.ts";
 
 // What every Store must do, checked against the store itself rather than
@@ -41,7 +42,9 @@ export function describeStoreConformance(name: string, options: ConformanceOptio
       teamTests(options.store as () => StoreWith<"auth" | "teams">),
     );
     describe.skipIf(!has("triage"))("triage", () => triageTests(options.store as () => StoreWith<"triage">));
-    describe.skipIf(!has("features"))("features", () => featureTests(options.store as () => StoreWith<"features">));
+    describe.skipIf(!has("features"))("features", () =>
+      featureTests(options.store as () => StoreWith<"features">),
+    );
     describe.skipIf(!has("integrations"))("integrations", () =>
       integrationTests(options.store as () => StoreWith<"integrations">),
     );
@@ -55,11 +58,15 @@ export function describeStoreConformance(name: string, options: ConformanceOptio
     describe.skipIf(!has("reviewLinks"))("review links", () =>
       reviewLinkTests(options.store as () => StoreWith<"reviewLinks">),
     );
+    describe.skipIf(!has("shares"))("shares", () => shareTests(options.store as () => StoreWith<"shares">));
     describe.skipIf(!has("rateLimits"))("rateLimits", () =>
       rateLimitTests(options.store as () => StoreWith<"rateLimits">),
     );
     describe.skipIf(!has("retention"))("retention", () =>
       retentionTests(options.store as () => StoreWith<"retention">),
+    );
+    describe.skipIf(!has("collaboration"))("collaboration", () =>
+      collaborationTests(options.store as () => StoreWith<"collaboration">),
     );
   });
 }
@@ -209,8 +216,13 @@ function everyField(projectId: string): Complete<NewIssue> {
           status: 0,
           ms: 12.5,
           failed: "network",
+          requestHeaders: { "content-type": "application/json", authorization: "redacted" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"ok":true}',
+          responseBody: '{"error":"failed"}',
         },
       ],
+      slowInteractions: [{ at: 1_700_000_000_200, type: "click", target: "main > button", ms: 340 }],
       identity: { id: "u1", email: "ada@example.com", name: "Ada", phone: "+1 555 0100" },
       fields: [{ label: "Plan", value: "pro", type: "text", highlight: true }],
       source: "extension",
@@ -333,6 +345,22 @@ function projectTests(get: () => Store) {
     expect(await store.projects.update(project.id, { aiKey: null })).toMatchObject({ name: "Renamed", aiKey: null });
   });
 
+  it("starts with the fixed notice off and no message, and keeps them as set", async () => {
+    const store = get();
+    const project = await newProject(store);
+    expect(project).toMatchObject({ showFixedNotice: false, resolutionMessage: null });
+    const set = await store.projects.update(project.id, { showFixedNotice: true, resolutionMessage: "Fixed, thanks!" });
+    expect(set).toEqual({ ...project, showFixedNotice: true, resolutionMessage: "Fixed, thanks!" });
+    expect(await store.projects.update(project.id, { name: "Renamed" })).toMatchObject({
+      showFixedNotice: true,
+      resolutionMessage: "Fixed, thanks!",
+    });
+    expect(await store.projects.update(project.id, { resolutionMessage: null })).toMatchObject({
+      showFixedNotice: true,
+      resolutionMessage: null,
+    });
+  });
+
   it("lists a set of Teams' projects newest first, with their counts", async () => {
     const store = get();
     const [teamA, teamB, teamC] = [await newTeamId(store), await newTeamId(store), await newTeamId(store)];
@@ -365,11 +393,7 @@ function issueTests(get: () => Store) {
   it("stores an issue under the id the caller picks, exactly as given", async () => {
     const store = get();
     const project = await newProject(store);
-    const input = issueInput(project.id, {
-      audioKey: "a.webm",
-      audioMime: "audio/webm",
-      audioTranscriptStatus: "pending",
-    });
+    const input = issueInput(project.id, { audioKey: "a.webm", audioMime: "audio/webm", audioTranscriptStatus: "pending" });
     await store.issues.create(input);
     const row = await store.issues.get(input.id);
     const { createdAt: _createdAt, ...given } = input;
@@ -412,11 +436,7 @@ function issueTests(get: () => Store) {
       crashKey: `${project.id}/i/crash.json`,
       crash,
     });
-    expect(row).toMatchObject({
-      eventsKey: `${project.id}/i/events.json`,
-      crashKey: `${project.id}/i/crash.json`,
-      crash,
-    });
+    expect(row).toMatchObject({ eventsKey: `${project.id}/i/events.json`, crashKey: `${project.id}/i/crash.json`, crash });
 
     const { eventsKey: _e, crashKey: _c, crash: _crash, ...older } = issueInput(project.id);
     await store.issues.create(older);
@@ -477,11 +497,7 @@ function issueTests(get: () => Store) {
       importance: "nice",
       text: "Dark mode please",
     });
-    const spoken = await newIssue(store, project.id, {
-      createdAt: at(3),
-      text: null,
-      audioTranscriptStatus: "pending",
-    });
+    const spoken = await newIssue(store, project.id, { createdAt: at(3), text: null, audioTranscriptStatus: "pending" });
     await store.issues.setTranscript(spoken.id, "audio", { status: "done", text: "the CHECKOUT page froze" });
     const byPage = await newIssue(store, project.id, {
       createdAt: at(4),
@@ -513,6 +529,65 @@ function issueTests(get: () => Store) {
     expect(await ids({ q: "   " })).toHaveLength(4);
     expect(await ids({ q: "checkout", kind: "bug", limit: 2 })).toEqual([byPage.id, spoken.id]);
     expect(await count({ q: "checkout", kind: "bug" })).toBe(3);
+  });
+
+  it("counts the project's issues in each status, with the list's filters, in one read", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const other = await newProject(store);
+    await newIssue(store, project.id, { text: "checkout broken" });
+    await newIssue(store, project.id, { text: "checkout slow" });
+    await newIssue(store, project.id, { text: "idea", kind: "feature", importance: "nice" });
+    await newIssue(store, other.id, { text: "checkout elsewhere" });
+    const none = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+
+    // every status listed, those with none at 0
+    expect(await store.issues.countByStatus(project.id)).toEqual({ ...none, new: 3 });
+    expect(await store.issues.countByStatus(project.id, { kind: "bug" })).toEqual({ ...none, new: 2 });
+    expect(await store.issues.countByStatus(project.id, { q: "CHECKOUT slow" })).toEqual({ ...none, new: 1 });
+    expect(await store.issues.countByStatus(project.id, { status: ["resolved"] })).toEqual(none);
+    expect(await store.issues.countByStatus(crypto.randomUUID())).toEqual(none);
+  });
+
+  it("searches the reporter's phone, the host's fields, a crash and the app's name", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const base = issueInput(project.id).metadata;
+    const at = (day: number) => new Date(`2026-05-0${day}T00:00:00Z`);
+    const withFields = await newIssue(store, project.id, {
+      createdAt: at(1),
+      metadata: {
+        ...base,
+        identity: { ...base.identity, phone: "+1 555 201 8842" },
+        fields: [{ label: "Clinic", value: "Acme Vet" }],
+      },
+    });
+    const crashed = await newIssue(store, project.id, {
+      createdAt: at(2),
+      text: null,
+      crash: {
+        kind: "crash",
+        at: 1000,
+        reason: "REASON_CRASH",
+        exception: "java.lang.IllegalStateException",
+        signal: "SIGABRT",
+        appVersion: "2.3.0",
+        build: "45",
+        stackHead: "at Main",
+        stackLines: 1,
+      },
+      metadata: { ...base, app: { id: "com.acme.shop", name: "Acme Shop", version: "2.3.0", build: "45" } },
+    });
+    const ids = async (q: string) => (await store.issues.listForProject(project.id, { q })).map((r) => r.id);
+
+    expect(await ids("201 8842")).toEqual([withFields.id]);
+    expect(await ids("ACME VET")).toEqual([withFields.id]);
+    // a field's label is not what was entered
+    expect(await ids("clinic")).toEqual([]);
+    expect(await ids("IllegalStateException sigabrt")).toEqual([crashed.id]);
+    expect(await ids("reason_crash")).toEqual([crashed.id]);
+    expect(await ids("acme shop")).toEqual([crashed.id]);
+    expect(await store.issues.countForProject(project.id, { q: "acme" })).toBe(2);
   });
 
   it("lists only the issues sent to an agent, with forAgent", async () => {
@@ -842,14 +917,60 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     expect(team).toMatchObject({ name: "Acme" });
     expect(await store.teams.get(team.id)).toEqual(team);
     expect(await store.teams.listForUser(owner.id)).toEqual([{ ...team, role: "owner" }]);
-    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({
-      teamId: team.id,
-      userId: owner.id,
-      role: "owner",
-    });
+    expect(await store.teams.membership(team.id, owner.id)).toMatchObject({ teamId: team.id, userId: owner.id, role: "owner" });
     const [member] = await store.teams.members(team.id);
     expect(member).toMatchObject({ userId: owner.id, role: "owner", email: owner.email });
     expect((await store.teams.rename(team.id, "Acme Inc"))?.name).toBe("Acme Inc");
+  });
+
+  it("batches owner lookups across teams and excludes non-owners", async () => {
+    const store = get();
+    const ownerA = await newUser(store);
+    const ownerB = await newUser(store);
+    const admin = await newUser(store);
+    const member = await newUser(store);
+    const teamA = await store.teams.create({ name: "Team A", ownerId: ownerA.id });
+    const teamB = await store.teams.create({ name: "Team B", ownerId: ownerB.id });
+
+    const expiresAt = new Date(Date.now() + 60_000);
+    const invAdmin = await store.teams.createInvite({
+      teamId: teamA.id,
+      email: admin.email,
+      role: "admin",
+      invitedBy: ownerA.id,
+      expiresAt,
+    });
+    const invMember = await store.teams.createInvite({
+      teamId: teamA.id,
+      email: member.email,
+      role: "member",
+      invitedBy: ownerA.id,
+      expiresAt,
+    });
+    const invCoOwner = await store.teams.createInvite({
+      teamId: teamB.id,
+      email: ownerA.email,
+      role: "admin",
+      invitedBy: ownerB.id,
+      expiresAt,
+    });
+    await store.teams.acceptInvite(invAdmin.id, admin.id, new Date());
+    await store.teams.acceptInvite(invMember.id, member.id, new Date());
+    await store.teams.acceptInvite(invCoOwner.id, ownerA.id, new Date());
+    await store.teams.setRole(teamB.id, ownerA.id, "owner", ownerB.id);
+
+    expect(await store.teams.ownersForTeams([])).toEqual([]);
+    expect(await store.teams.ownersForTeams([crypto.randomUUID()])).toEqual([]);
+
+    const owners = await store.teams.ownersForTeams([teamA.id, teamB.id, teamA.id, crypto.randomUUID()]);
+    expect(owners).toHaveLength(3);
+    expect(owners).toEqual(
+      expect.arrayContaining([
+        { teamId: teamA.id, userId: ownerA.id, email: ownerA.email },
+        { teamId: teamB.id, userId: ownerB.id, email: ownerB.email },
+        { teamId: teamB.id, userId: ownerA.id, email: ownerA.email },
+      ]),
+    );
   });
 
   it("never leaves a Team without an Owner", async () => {
@@ -868,30 +989,15 @@ function teamTests(get: () => StoreWith<"auth" | "teams">) {
     const team = await store.teams.create({ name: "Acme", ownerId: owner.id });
     const email = `new-${unique()}@conformance.test`;
     const expiresAt = new Date(Date.now() + 60_000);
-    const first = await store.teams.createInvite({
-      teamId: team.id,
-      email,
-      role: "member",
-      invitedBy: owner.id,
-      expiresAt,
-    });
-    const second = await store.teams.createInvite({
-      teamId: team.id,
-      email,
-      role: "admin",
-      invitedBy: owner.id,
-      expiresAt,
-    });
+    const first = await store.teams.createInvite({ teamId: team.id, email, role: "member", invitedBy: owner.id, expiresAt });
+    const second = await store.teams.createInvite({ teamId: team.id, email, role: "admin", invitedBy: owner.id, expiresAt });
     expect(second.id).not.toBe(first.id);
     expect(await store.teams.getInvite(first.id)).toBeNull();
     expect((await store.teams.listInvites(team.id)).map((i) => i.id)).toEqual([second.id]);
     expect((await store.teams.invitesForEmail(email)).map((i) => i.id)).toEqual([second.id]);
 
     const joiner = await newUser(store, email);
-    expect(await store.teams.acceptInvite(second.id, joiner.id, new Date())).toEqual({
-      status: "accepted",
-      teamId: team.id,
-    });
+    expect(await store.teams.acceptInvite(second.id, joiner.id, new Date())).toEqual({ status: "accepted", teamId: team.id });
     expect(await store.teams.membership(team.id, joiner.id)).toMatchObject({ role: "admin" });
     expect(await store.teams.acceptInvite(second.id, joiner.id, new Date())).toEqual({ status: "not_found" });
   });
@@ -996,6 +1102,38 @@ function triageTests(get: () => StoreWith<"triage">) {
     expect(events[0]).toMatchObject({ issueId: issue.id, actorId: null });
   });
 
+  it("counts a project's triaged issues in each status in one read", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const a = await newIssue(store, project.id, { text: "checkout broken" });
+    const b = await newIssue(store, project.id, { text: "checkout slow" });
+    const c = await newIssue(store, project.id, { text: "idea", kind: "feature", importance: "nice" });
+    await newIssue(store, project.id, { text: "checkout gone" });
+    await store.triage.apply([a.id], { status: "resolved" }, null);
+    await store.triage.apply([b.id], { status: "in_progress" }, null);
+    await store.triage.apply([c.id], { status: "closed", closeReason: "wont_fix" }, null);
+    const none = { new: 0, open: 0, in_progress: 0, resolved: 0, closed: 0 };
+
+    expect(await store.issues.countByStatus(project.id)).toEqual({
+      ...none,
+      new: 1,
+      in_progress: 1,
+      resolved: 1,
+      closed: 1,
+    });
+    expect(await store.issues.countByStatus(project.id, { kind: "bug", q: "checkout" })).toEqual({
+      ...none,
+      new: 1,
+      in_progress: 1,
+      resolved: 1,
+    });
+    // what each status counts is what the list holds in it
+    for (const status of ["new", "in_progress", "resolved", "closed"] as const) {
+      const counted = (await store.issues.countByStatus(project.id))[status];
+      expect(counted).toBe(await store.issues.countForProject(project.id, { status: [status] }));
+    }
+  });
+
   it("lists and counts a project's issues by status", async () => {
     const store = get();
     const project = await newProject(store);
@@ -1090,10 +1228,13 @@ function triageTests(get: () => StoreWith<"triage">) {
       (await store.issues.listForProject(project.id, { duplicateOf: kept.id })).map((r) => r.id).sort();
     expect(await into()).toEqual([a.id, b.id].sort());
     expect(await store.issues.countForProject(project.id, { duplicateOf: kept.id })).toBe(2);
+    expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 2]]));
+    expect(await store.issues.mergedCounts(project.id, [])).toEqual(new Map());
 
     const [reopened] = await store.triage.apply([a.id], { status: "open" }, null);
     expect(reopened).toMatchObject({ status: "open", closeReason: null, duplicateOf: null });
     expect(await into()).toEqual([b.id]);
+    expect(await store.issues.mergedCounts(project.id, [kept.id, a.id])).toEqual(new Map([[kept.id, 1]]));
   });
 
   it("refuses to merge an issue into itself, changing nothing", async () => {
@@ -1121,12 +1262,7 @@ function featureTests(get: () => StoreWith<"features">) {
     const store = get();
     const project = await newProject(store);
     const feature = await store.features.create({ projectId: project.id, title: "Dark mode", description: null });
-    expect(feature).toMatchObject({
-      projectId: project.id,
-      title: "Dark mode",
-      description: null,
-      status: "under_review",
-    });
+    expect(feature).toMatchObject({ projectId: project.id, title: "Dark mode", description: null, status: "under_review" });
     expect(await store.features.get(feature.id)).toEqual(feature);
     const request = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
     await store.features.attach(request.id, feature.id);
@@ -1140,12 +1276,7 @@ function featureTests(get: () => StoreWith<"features">) {
   it("updates what it is given", async () => {
     const store = get();
     const project = await newProject(store);
-    const feature = await store.features.create({
-      projectId: project.id,
-      title: "A",
-      description: "x",
-      status: "planned",
-    });
+    const feature = await store.features.create({ projectId: project.id, title: "A", description: "x", status: "planned" });
     const updated = await store.features.update(feature.id, { status: "shipped", description: null });
     expect(updated).toMatchObject({ title: "A", description: null, status: "shipped" });
     expect(await store.features.update(crypto.randomUUID(), { title: "x" })).toBeNull();
@@ -1223,6 +1354,73 @@ function featureTests(get: () => StoreWith<"features">) {
     expect(await store.issues.listForProject(project.id, { featureId: crypto.randomUUID() })).toEqual([]);
     expect(await store.issues.countForProject(project.id, { featureId: crypto.randomUUID() })).toBe(0);
   });
+
+  it("attaches and detaches many requests in one call, skipping an empty list", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Batch attach", description: null });
+    const a = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const b = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const untouched = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+
+    await store.features.attachMany([], feature.id);
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
+
+    await store.features.attachMany([a.id, b.id, a.id, crypto.randomUUID()], feature.id);
+    expect((await store.issues.get(a.id))?.featureId).toBe(feature.id);
+    expect((await store.issues.get(b.id))?.featureId).toBe(feature.id);
+    expect((await store.issues.get(untouched.id))?.featureId).toBeNull();
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(2);
+
+    await store.features.attachMany([a.id, b.id], null);
+    expect((await store.issues.get(a.id))?.featureId).toBeNull();
+    expect((await store.issues.get(b.id))?.featureId).toBeNull();
+    expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(0);
+
+    await store.features.attachMany([], null);
+  });
+
+  it("counts a feature's requests by featureId as its listing does", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const busy = await store.features.create({ projectId: project.id, title: "Busy", description: null });
+    const quiet = await store.features.create({ projectId: project.id, title: "Quiet", description: null });
+    const empty = await store.features.create({ projectId: project.id, title: "Empty", description: null });
+    const busyRequests = await Promise.all(
+      [0, 1, 2].map(() => newIssue(store, project.id, { kind: "feature", screenshotKey: null })),
+    );
+    const quietRequest = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await newIssue(store, project.id);
+    await store.features.attachMany(
+      busyRequests.map((r) => r.id),
+      busy.id,
+    );
+    await store.features.attach(quietRequest.id, quiet.id);
+
+    const listed = await store.features.listForProject(project.id);
+    expect(Object.fromEntries(listed.map((f) => [f.id, f.requestCount]))).toEqual({
+      [busy.id]: 3,
+      [quiet.id]: 1,
+      [empty.id]: 0,
+    });
+    for (const feature of listed) {
+      expect(await store.issues.countForProject(project.id, { featureId: feature.id })).toBe(feature.requestCount);
+    }
+  });
+
+  it("refuses to attach many requests to a feature that is gone", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const feature = await store.features.create({ projectId: project.id, title: "Gone", description: null });
+    const a = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    const b = await newIssue(store, project.id, { kind: "feature", screenshotKey: null });
+    await store.features.delete(feature.id);
+
+    await expect(store.features.attachMany([a.id, b.id], feature.id)).rejects.toThrow();
+    expect((await store.issues.get(a.id))?.featureId).toBeNull();
+    expect((await store.issues.get(b.id))?.featureId).toBeNull();
+  });
 }
 
 function integrationTests(get: () => StoreWith<"integrations">) {
@@ -1247,14 +1445,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     await store.integrations.setConnectionStatus(conn.id, "needs_reauth");
     expect((await store.integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     const { teamId: team, provider, externalId, auth, credentials } = conn;
-    const again = await store.integrations.saveConnection({
-      teamId: team,
-      provider,
-      externalId,
-      auth,
-      credentials,
-      label: "acme-inc",
-    });
+    const again = await store.integrations.saveConnection({ teamId: team, provider, externalId, auth, credentials, label: "acme-inc" });
     expect(again).toMatchObject({ id: conn.id, label: "acme-inc", status: "active" });
     expect((await store.integrations.listConnections(teamId)).map((c) => c.id)).toEqual([conn.id]);
   });
@@ -1263,13 +1454,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     const store = get();
     const { conn, project } = await connected(store);
     const config = { owner: "acme", repo: "web", labels: [] };
-    await store.integrations.saveDestination({
-      projectId: project.id,
-      connectionId: conn.id,
-      provider: "github",
-      config,
-      enabled: true,
-    });
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
     const paused = await store.integrations.saveDestination({
       projectId: project.id,
       connectionId: conn.id,
@@ -1299,20 +1484,8 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect((await store.integrations.listConnections(teamId))[0]?.usedByProjects).toEqual([]);
 
     const config = { owner: "acme", repo: "web", labels: [] };
-    await store.integrations.saveDestination({
-      projectId: project.id,
-      connectionId: conn.id,
-      provider: "github",
-      config,
-      enabled: true,
-    });
-    await store.integrations.saveDestination({
-      projectId: second.id,
-      connectionId: conn.id,
-      provider: "github",
-      config,
-      enabled: false,
-    });
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
+    await store.integrations.saveDestination({ projectId: second.id, connectionId: conn.id, provider: "github", config, enabled: false });
 
     const expected = [
       { id: project.id, name: project.name },
@@ -1340,13 +1513,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
       });
     const [a, b] = [await endpoint(1), await endpoint(2)];
     const save = (connectionId: string, config: { events?: Array<"issue.created" | "issue.status_changed"> }) =>
-      store.integrations.saveDestination({
-        projectId: project.id,
-        connectionId,
-        provider: "webhook",
-        config,
-        enabled: true,
-      });
+      store.integrations.saveDestination({ projectId: project.id, connectionId, provider: "webhook", config, enabled: true });
 
     const first = await save(a.id, {});
     const second = await save(b.id, { events: ["issue.status_changed"] });
@@ -1356,9 +1523,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(again.id).toBe(first.id);
     const listed = await store.integrations.listDestinations(project.id);
     expect(listed.map((d) => d.connectionId).sort()).toEqual([a.id, b.id].sort());
-    expect(listed.find((d) => d.id === first.id)?.config).toEqual({
-      events: ["issue.created", "issue.status_changed"],
-    });
+    expect(listed.find((d) => d.id === first.id)?.config).toEqual({ events: ["issue.created", "issue.status_changed"] });
     expect(listed.find((d) => d.id === second.id)?.config).toEqual({ events: ["issue.status_changed"] });
 
     await store.integrations.deleteDestination(project.id, "webhook", second.id);
@@ -1379,21 +1544,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
       auth: "secret",
       credentials: null,
     });
-    await store.integrations.saveDestination({
-      projectId: project.id,
-      connectionId: hook.id,
-      provider: "webhook",
-      config: {},
-      enabled: true,
-    });
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: hook.id, provider: "webhook", config: {}, enabled: true });
     const config = { owner: "acme", repo: "web", labels: [] };
-    await store.integrations.saveDestination({
-      projectId: project.id,
-      connectionId: conn.id,
-      provider: "github",
-      config,
-      enabled: true,
-    });
+    await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
     const replaced = await store.integrations.saveDestination({
       projectId: project.id,
       connectionId: conn.id,
@@ -1418,13 +1571,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
       credentials: null,
     });
     const save = (enabled: boolean) =>
-      store.integrations.saveDestination({
-        projectId: project.id,
-        connectionId: hook.id,
-        provider: "webhook",
-        config: {},
-        enabled,
-      });
+      store.integrations.saveDestination({ projectId: project.id, connectionId: hook.id, provider: "webhook", config: {}, enabled });
     const dest = await save(true);
     expect(dest).toMatchObject({ failureStreak: 0, autoPaused: null, failureAlertAt: null });
 
@@ -1433,10 +1580,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
       store.integrations.recordWebhookOutcome(dest.id, { ok: false, error }, { pauseAfter: 3, now });
     expect(await fail("HTTP 500")).toMatchObject({ enabled: true, failureStreak: 1, paused: false });
     // Any report sent starts the count over.
-    expect(await store.integrations.recordWebhookOutcome(dest.id, { ok: true }, { pauseAfter: 3, now })).toMatchObject({
-      failureStreak: 0,
-      paused: false,
-    });
+    expect(
+      await store.integrations.recordWebhookOutcome(dest.id, { ok: true }, { pauseAfter: 3, now }),
+    ).toMatchObject({ failureStreak: 0, paused: false });
     await fail("HTTP 500");
     await fail("HTTP 502");
     const paused = await fail("HTTP 503");
@@ -1451,11 +1597,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await fail("HTTP 504")).toMatchObject({ failureStreak: 4, paused: false, autoPaused: { failures: 3 } });
 
     // Saved still paused (a change of events), the reason stays; Resume clears it.
-    expect(await save(false)).toMatchObject({
-      enabled: false,
-      failureStreak: 4,
-      autoPaused: { lastError: "HTTP 503" },
-    });
+    expect(await save(false)).toMatchObject({ enabled: false, failureStreak: 4, autoPaused: { lastError: "HTTP 503" } });
     expect(await save(true)).toMatchObject({ enabled: true, failureStreak: 0, autoPaused: null });
     expect(await store.integrations.recordWebhookOutcome("missing", { ok: true }, { pauseAfter: 3, now })).toBeNull();
   });
@@ -1530,6 +1672,33 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(await store.integrations.claimDelivery({ ...claim, retry: true, now })).toBeNull();
   });
 
+  it("batch-loads deliveries for multiple issues", async () => {
+    const store = get();
+    const { issue: first, claim: firstClaim } = await delivering(store);
+    const second = await newIssue(store, first.projectId);
+    const third = await newIssue(store, first.projectId);
+    const now = new Date();
+
+    expect(await store.integrations.listDeliveriesForIssues([])).toEqual([]);
+    expect(await store.integrations.listDeliveriesForIssues([first.id, second.id])).toEqual([]);
+
+    const d1 = must(await store.integrations.claimDelivery({ ...firstClaim, retry: false, now }));
+    const d1Sent = must(await store.integrations.finishDelivery(d1, { ok: true, externalId: "1", url: "https://gh/1" }));
+    const d2 = must(
+      await store.integrations.claimDelivery({
+        ...firstClaim,
+        issueId: second.id,
+        retry: false,
+        now,
+      }),
+    );
+    const d2Failed = must(await store.integrations.finishDelivery(d2, { ok: false, error: "boom" }));
+
+    const batch = await store.integrations.listDeliveriesForIssues([first.id, second.id, third.id, first.id]);
+    expect(batch).toHaveLength(2);
+    expect(batch).toEqual(expect.arrayContaining([d1Sent, d2Failed]));
+  });
+
   it("refuses a retry while the delivery is in flight, until its lease runs out", async () => {
     const store = get();
     const { claim } = await delivering(store);
@@ -1547,9 +1716,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(second).toMatchObject({ id: first.id, status: "pending", attempts: 2 });
     // The first attempt, should it finish after all, no longer owns it.
     expect(await store.integrations.finishDelivery(first, { ok: false, error: "slow" })).toBeNull();
-    expect(
-      await store.integrations.finishDelivery(second, { ok: true, externalId: "7", url: "https://gh/7" }),
-    ).toMatchObject({
+    expect(await store.integrations.finishDelivery(second, { ok: true, externalId: "7", url: "https://gh/7" })).toMatchObject({
       status: "sent",
       externalId: "7",
     });
@@ -1569,21 +1736,15 @@ function integrationTests(get: () => StoreWith<"integrations">) {
 
     const first = must(await store.integrations.claimDelivery({ ...claim, retry: false, now: t0 }));
     expect(first).toMatchObject({ nextAttemptAt: null, autoAttempts: 0 });
-    const failed = must(
-      await store.integrations.finishDelivery(first, { ok: false, error: "502", retryAt: at(60_000) }),
-    );
+    const failed = must(await store.integrations.finishDelivery(first, { ok: false, error: "502", retryAt: at(60_000) }));
     expect(failed).toMatchObject({ status: "failed", nextAttemptAt: at(60_000), autoAttempts: 0 });
 
     // Not due yet.
     expect(await mine(at(59_000))).toEqual([]);
-    expect(
-      await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(59_000) }),
-    ).toBeNull();
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(59_000) })).toBeNull();
     // Due.
     expect(await mine(at(60_000))).toEqual([{ issueId: issue.id, destinationId: claim.destinationId }]);
-    const second = must(
-      await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(61_000) }),
-    );
+    const second = must(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(61_000) }));
     expect(second).toMatchObject({ status: "pending", attempts: 2, autoAttempts: 1, nextAttemptAt: null });
     expect(await mine(at(62_000))).toEqual([]);
 
@@ -1592,14 +1753,10 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     const final = must(await store.integrations.finishDelivery(second, { ok: false, error: "404" }));
     expect(final).toMatchObject({ status: "failed", nextAttemptAt: null, autoAttempts: 1 });
     expect(await mine(at(365 * 24 * 3_600_000))).toEqual([]);
-    expect(
-      await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(120_000) }),
-    ).toBeNull();
+    expect(await store.integrations.claimDelivery({ ...claim, retry: true, scheduled: true, now: at(120_000) })).toBeNull();
     const manual = must(await store.integrations.claimDelivery({ ...claim, retry: true, now: at(120_000) }));
     expect(manual).toMatchObject({ attempts: 3, autoAttempts: 0 });
-    const sent = must(
-      await store.integrations.finishDelivery(manual, { ok: true, externalId: "9", url: "https://gh/9" }),
-    );
+    const sent = must(await store.integrations.finishDelivery(manual, { ok: true, externalId: "9", url: "https://gh/9" }));
     expect(sent).toMatchObject({ status: "sent", nextAttemptAt: null });
     expect(await mine(at(365 * 24 * 3_600_000))).toEqual([]);
   });
@@ -1632,9 +1789,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect(sent).toMatchObject({ status: "sent", attempts: 1 });
     // The same attempt reporting twice, or reporting a failure late.
     expect(await store.integrations.finishDelivery(row, { ok: false, error: "timeout" })).toBeNull();
-    expect(
-      await store.integrations.finishDelivery({ id: crypto.randomUUID(), attempts: 1 }, { ok: false, error: "x" }),
-    ).toBeNull();
+    expect(await store.integrations.finishDelivery({ id: crypto.randomUUID(), attempts: 1 }, { ok: false, error: "x" })).toBeNull();
     expect(await store.integrations.listDeliveries(issue.id)).toEqual([sent]);
   });
 
@@ -1658,25 +1813,20 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     const externalId = `linear-issue-${unique()}`;
     const row = must(await store.integrations.claimDelivery({ ...claim, retry: false, now: new Date() }));
     expect(await store.integrations.findSentDeliveryByExternalId("github", externalId)).toBeNull();
-    const sent = must(
-      await store.integrations.finishDelivery(row, { ok: true, externalId, url: "https://linear.app/a/issue/A-1/x" }),
-    );
+    const sent = must(await store.integrations.finishDelivery(row, { ok: true, externalId, url: "https://linear.app/a/issue/A-1/x" }));
     expect(await store.integrations.findSentDeliveryByExternalId("github", externalId)).toEqual(sent);
     expect(sent.issueId).toBe(issue.id);
     expect(await store.integrations.findSentDeliveryByExternalId("azure-devops", externalId)).toBeNull();
     expect(await store.integrations.findSentDeliveryByExternalId("github", `${externalId}0`)).toBeNull();
+    // Kept to one destination's when asked: the same id from another is not it.
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, claim.destinationId)).toEqual(sent);
+    expect(await store.integrations.findSentDeliveryByExternalId("github", externalId, crypto.randomUUID())).toBeNull();
   });
 
   it("swaps refreshed credentials in only over the ones they replace", async () => {
     const store = get();
     const teamId = await newTeamId(store);
-    const identity = {
-      teamId,
-      provider: "linear" as const,
-      externalId: `org-${unique()}`,
-      label: "Acme",
-      auth: "oauth" as const,
-    };
+    const identity = { teamId, provider: "linear" as const, externalId: `org-${unique()}`, label: "Acme", auth: "oauth" as const };
     const first = asSealedCredentials("v1.first.pair");
     const conn = await store.integrations.saveConnection({ ...identity, credentials: first });
     await store.integrations.setConnectionStatus(conn.id, "needs_reauth");
@@ -1684,14 +1834,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     const refreshed = asSealedCredentials("v1.refreshed.pair");
     expect(await store.integrations.replaceCredentials(conn.id, first, refreshed)).toBe(true);
     // Status stays as it was: a refresh isn't a reconnect.
-    expect(await store.integrations.getConnection(conn.id)).toMatchObject({
-      credentials: refreshed,
-      status: "needs_reauth",
-    });
+    expect(await store.integrations.getConnection(conn.id)).toMatchObject({ credentials: refreshed, status: "needs_reauth" });
     // A second refresh of the same pair, landing after: the first one's stays.
-    expect(await store.integrations.replaceCredentials(conn.id, first, asSealedCredentials("v1.late.pair"))).toBe(
-      false,
-    );
+    expect(await store.integrations.replaceCredentials(conn.id, first, asSealedCredentials("v1.late.pair"))).toBe(false);
     expect((await store.integrations.getConnection(conn.id))?.credentials).toBe(refreshed);
     expect(await store.integrations.replaceCredentials(crypto.randomUUID(), null, refreshed)).toBe(false);
   });
@@ -1699,13 +1844,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
   it("marks a connection only while it holds the credentials that were rejected", async () => {
     const store = get();
     const teamId = await newTeamId(store);
-    const identity = {
-      teamId,
-      provider: "azure-devops" as const,
-      externalId: `pat:org-${unique()}`,
-      label: "org",
-      auth: "pat" as const,
-    };
+    const identity = { teamId, provider: "azure-devops" as const, externalId: `pat:org-${unique()}`, label: "org", auth: "pat" as const };
     const old = asSealedCredentials("v1.old.token");
     const conn = await store.integrations.saveConnection({ ...identity, credentials: old });
     // Someone connects again while a call with the old token is in flight...
@@ -1715,9 +1854,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     expect((await store.integrations.getConnection(conn.id))?.status).toBe("active");
 
     const fresh = must(await store.integrations.getConnection(conn.id));
-    expect(
-      await store.integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: fresh.credentials }),
-    ).toBe(true);
+    expect(await store.integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials: fresh.credentials })).toBe(true);
     expect((await store.integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     expect(await store.integrations.setConnectionStatus(crypto.randomUUID(), "active")).toBe(false);
   });
@@ -1737,15 +1874,11 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     const first = asSealedCredentials("v1.first.pair");
     expect(await store.integrations.replaceCredentials(conn.id, old, first)).toBe(true);
     // A second refresh of the same old pair, landing after the first, is not kept.
-    expect(await store.integrations.replaceCredentials(conn.id, old, asSealedCredentials("v1.second.pair"))).toBe(
-      false,
-    );
+    expect(await store.integrations.replaceCredentials(conn.id, old, asSealedCredentials("v1.second.pair"))).toBe(false);
     expect(await store.integrations.getConnection(conn.id)).toMatchObject({ credentials: first, status: "active" });
     // The status is left as it is.
     await store.integrations.setConnectionStatus(conn.id, "needs_reauth");
-    expect(await store.integrations.replaceCredentials(conn.id, first, asSealedCredentials("v1.third.pair"))).toBe(
-      true,
-    );
+    expect(await store.integrations.replaceCredentials(conn.id, first, asSealedCredentials("v1.third.pair"))).toBe(true);
     expect((await store.integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     expect(await store.integrations.replaceCredentials(crypto.randomUUID(), null, first)).toBe(false);
   });
@@ -1761,27 +1894,9 @@ function integrationTests(get: () => StoreWith<"integrations">) {
 
     const second = await newProject(store, conn.teamId);
     const config = { owner: "acme", repo: "web", labels: [] };
-    const a = await store.integrations.saveDestination({
-      projectId: project.id,
-      connectionId: conn.id,
-      provider: "github",
-      config,
-      enabled: true,
-    });
-    const b = await store.integrations.saveDestination({
-      projectId: second.id,
-      connectionId: conn.id,
-      provider: "github",
-      config,
-      enabled: false,
-    });
-    await store.integrations.saveDestination({
-      projectId: other.project.id,
-      connectionId: other.conn.id,
-      provider: "github",
-      config,
-      enabled: true,
-    });
+    const a = await store.integrations.saveDestination({ projectId: project.id, connectionId: conn.id, provider: "github", config, enabled: true });
+    const b = await store.integrations.saveDestination({ projectId: second.id, connectionId: conn.id, provider: "github", config, enabled: false });
+    await store.integrations.saveDestination({ projectId: other.project.id, connectionId: other.conn.id, provider: "github", config, enabled: true });
     const mine = await store.integrations.listDestinationsByConnection(conn.id);
     expect(mine.map((d) => d.id).sort()).toEqual([a.id, b.id].sort());
     expect(await store.integrations.listDestinationsByConnection(crypto.randomUUID())).toEqual([]);
@@ -1809,9 +1924,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
     await store.integrations.deleteConnection(conn.id);
     expect(await store.integrations.getConnection(conn.id)).toBeNull();
     expect(await store.integrations.listDestinations(project.id)).toEqual([]);
-    expect(await store.integrations.listDeliveries(issue.id)).toMatchObject([
-      { destinationId: null, externalUrl: "https://gh/1" },
-    ]);
+    expect(await store.integrations.listDeliveries(issue.id)).toMatchObject([{ destinationId: null, externalUrl: "https://gh/1" }]);
   });
 
   it("applies a GitHub uninstall once", async () => {
@@ -1831,30 +1944,15 @@ function integrationTests(get: () => StoreWith<"integrations">) {
   it("removes a tool's connection from every Team that had it, and no other tool's", async () => {
     const store = get();
     const workspace = `T${unique()}`;
-    const slack = {
-      provider: "slack" as const,
-      externalId: workspace,
-      label: "Acme",
-      auth: "oauth" as const,
-      credentials: null,
-    };
+    const slack = { provider: "slack" as const, externalId: workspace, label: "Acme", auth: "oauth" as const, credentials: null };
     const [one, two] = [await newTeamId(store), await newTeamId(store)];
     const first = await store.integrations.saveConnection({ ...slack, teamId: one });
     const second = await store.integrations.saveConnection({ ...slack, teamId: two });
-    const otherWorkspace = await store.integrations.saveConnection({
-      ...slack,
-      teamId: one,
-      externalId: `T${unique()}`,
-    });
+    const otherWorkspace = await store.integrations.saveConnection({ ...slack, teamId: one, externalId: `T${unique()}` });
     // Another tool that happens to use the same id.
     const github = await store.integrations.saveConnection({ ...slack, teamId: one, provider: "github", auth: "app" });
 
-    const event = {
-      eventId: `slack:${unique()}`,
-      eventType: "app_uninstalled",
-      provider: "slack" as const,
-      removedExternalId: workspace,
-    };
+    const event = { eventId: `slack:${unique()}`, eventType: "app_uninstalled", provider: "slack" as const, removedExternalId: workspace };
     expect(await store.integrations.applyConnectionEvent(event)).toBe("applied");
     expect(await store.integrations.getConnection(first.id)).toBeNull();
     expect(await store.integrations.getConnection(second.id)).toBeNull();
@@ -1864,12 +1962,7 @@ function integrationTests(get: () => StoreWith<"integrations">) {
 
   it("records an event that removes nothing, so it isn't applied twice", async () => {
     const store = get();
-    const event = {
-      eventId: `slack:${unique()}`,
-      eventType: "tokens_revoked",
-      provider: "slack" as const,
-      removedExternalId: null,
-    };
+    const event = { eventId: `slack:${unique()}`, eventType: "tokens_revoked", provider: "slack" as const, removedExternalId: null };
     expect(await store.integrations.applyConnectionEvent(event)).toBe("applied");
     expect(await store.integrations.applyConnectionEvent(event)).toBe("duplicate");
   });
@@ -1887,36 +1980,68 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
         status: "active" as const,
         currentPeriodEnd: null,
         sentAt: new Date(),
-        create: {
-          userId: user.id,
-          dodoCustomerId: "cus",
-          dodoProductId: "pdt",
-          plan: "pro" as const,
-          period: "monthly" as const,
-        },
+        create: { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const },
       },
     };
     expect(await store.billing.subscriptionFor(user.id)).toBeNull();
     expect(await store.billing.applySubscriptionEvent(event)).toBe("applied");
-    expect(await store.billing.subscriptionFor(user.id)).toMatchObject({
-      userId: user.id,
-      status: "active",
-      plan: "pro",
-    });
+    expect(await store.billing.subscriptionFor(user.id)).toMatchObject({ userId: user.id, status: "active", plan: "pro" });
     expect(await store.billing.applySubscriptionEvent(event)).toBe("duplicate");
+  });
+
+  it("batches subscription lookups across users and omits unsubscribed accounts", async () => {
+    const store = get();
+    const paid = await newUser(store);
+    const unpaid = await newUser(store);
+    const lapsed = await newUser(store);
+
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.active",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "active",
+        currentPeriodEnd: null,
+        sentAt: new Date(),
+        create: { userId: paid.id, dodoCustomerId: "cus_paid", dodoProductId: "pdt_pro", plan: "pro", period: "monthly" },
+      },
+    });
+    await store.billing.applySubscriptionEvent({
+      eventId: `evt-${unique()}`,
+      eventType: "subscription.on_hold",
+      change: {
+        dodoSubscriptionId: `sub-${unique()}`,
+        status: "on_hold",
+        currentPeriodEnd: null,
+        sentAt: new Date(),
+        create: {
+          userId: lapsed.id,
+          dodoCustomerId: "cus_lapsed",
+          dodoProductId: "pdt_biz",
+          plan: "business",
+          period: "annual",
+        },
+      },
+    });
+
+    expect(await store.billing.subscriptionsForUsers([])).toEqual([]);
+    expect(await store.billing.subscriptionsForUsers([unpaid.id])).toEqual([]);
+
+    const rows = await store.billing.subscriptionsForUsers([paid.id, unpaid.id, lapsed.id, paid.id]);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => ({ userId: r.userId, status: r.status, plan: r.plan }))).toEqual(
+      expect.arrayContaining([
+        { userId: paid.id, status: "active", plan: "pro" },
+        { userId: lapsed.id, status: "on_hold", plan: "business" },
+      ]),
+    );
   });
 
   it("ignores an event older than the state it has", async () => {
     const store = get();
     const user = await newUser(store);
     const dodoSubscriptionId = `sub-${unique()}`;
-    const create = {
-      userId: user.id,
-      dodoCustomerId: "cus",
-      dodoProductId: "pdt",
-      plan: "pro" as const,
-      period: "monthly" as const,
-    };
+    const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const };
     const at = (s: number) => new Date(Date.now() + s * 1000);
     const change = (status: "active" | "on_hold", sentAt: Date) => ({
       eventId: `evt-${unique()}`,
@@ -1931,13 +2056,7 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
   it("keeps a re-subscribed Account's new subscription when the old one's ending arrives late", async () => {
     const store = get();
     const user = await newUser(store);
-    const create = {
-      userId: user.id,
-      dodoCustomerId: "cus",
-      dodoProductId: "pdt",
-      plan: "pro" as const,
-      period: "monthly" as const,
-    };
+    const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const };
     const at = (s: number) => new Date(Date.now() + s * 1000);
     const event = (dodoSubscriptionId: string, status: "active" | "cancelled" | "expired", sentAt: Date) => ({
       eventId: `evt-${unique()}`,
@@ -1963,13 +2082,7 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
     await Promise.all(
       users.flatMap((user) => {
         const dodoSubscriptionId = `sub-${unique()}`;
-        const create = {
-          userId: user.id,
-          dodoCustomerId: "cus",
-          dodoProductId: "pdt",
-          plan: "pro" as const,
-          period: "monthly" as const,
-        };
+        const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt", plan: "pro" as const, period: "monthly" as const };
         return (["on_hold", "active"] as const).map((status, i) =>
           store.billing.applySubscriptionEvent({
             eventId: `evt-${unique()}`,
@@ -1988,24 +2101,12 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
     const store = get();
     const user = await newUser(store);
     const dodoSubscriptionId = `sub-${unique()}`;
-    const create = {
-      userId: user.id,
-      dodoCustomerId: "cus",
-      dodoProductId: "pdt_pro",
-      plan: "pro" as const,
-      period: "monthly" as const,
-    };
+    const create = { userId: user.id, dodoCustomerId: "cus", dodoProductId: "pdt_pro", plan: "pro" as const, period: "monthly" as const };
     const periodEnd = new Date("2026-12-01T00:00:00Z");
     await store.billing.applySubscriptionEvent({
       eventId: `evt-${unique()}`,
       eventType: "subscription.active",
-      change: {
-        dodoSubscriptionId,
-        status: "active",
-        currentPeriodEnd: periodEnd,
-        sentAt: new Date(Date.now() - 1000),
-        create,
-      },
+      change: { dodoSubscriptionId, status: "active", currentPeriodEnd: periodEnd, sentAt: new Date(Date.now() - 1000), create },
     });
     await store.billing.applySubscriptionEvent({
       eventId: `evt-${unique()}`,
@@ -2075,7 +2176,11 @@ function billingTests(get: () => StoreWith<"auth" | "billing">) {
       timezone: "UTC",
       consoleErrors: [],
     };
-    const addIssue = (projectId: string, createdAt: Date, extra: { importSource?: string; importId?: string } = {}) =>
+    const addIssue = (
+      projectId: string,
+      createdAt: Date,
+      extra: { importSource?: string; importId?: string } = {},
+    ) =>
       store.issues.create({
         id: crypto.randomUUID(),
         projectId,
@@ -2177,13 +2282,7 @@ function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
     const store = get();
     const user = await newUser(store);
     const tokenHash = `hash-${unique()}`;
-    const made = await store.tokens.create({
-      userId: user.id,
-      kind: "cli",
-      name: "laptop",
-      tokenHash,
-      expiresAt: null,
-    });
+    const made = await store.tokens.create({ userId: user.id, kind: "cli", name: "laptop", tokenHash, expiresAt: null });
     const lastUsedAt = new Date("2026-01-02T03:04:05Z");
     const expiresAt = new Date("2026-04-02T03:04:05Z");
     await store.tokens.touch(made.id, { lastUsedAt, expiresAt });
@@ -2208,13 +2307,7 @@ function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
     const store = get();
     const [mine, theirs] = [await newUser(store), await newUser(store)];
     const tokenHash = `hash-${unique()}`;
-    const made = await store.tokens.create({
-      userId: mine.id,
-      kind: "cli",
-      name: "laptop",
-      tokenHash,
-      expiresAt: null,
-    });
+    const made = await store.tokens.create({ userId: mine.id, kind: "cli", name: "laptop", tokenHash, expiresAt: null });
 
     expect(await store.tokens.revoke(theirs.id, made.id)).toBe(false);
     expect(await store.tokens.find(tokenHash)).not.toBeNull();
@@ -2247,9 +2340,7 @@ function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
     expect(await tokens.grantByUserCode(stale.userCode)).not.toBeNull();
 
     // Its user code is free again, too.
-    expect(await tokens.createGrant(grantInput({ userCode: stale.userCode }), now)).toMatchObject({
-      status: "pending",
-    });
+    expect(await tokens.createGrant(grantInput({ userCode: stale.userCode }), now)).toMatchObject({ status: "pending" });
     expect((await tokens.grantByUserCode(stale.userCode))?.deviceCodeHash).not.toBe(stale.deviceCodeHash);
   });
 
@@ -2270,12 +2361,8 @@ function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
     const late = grantInput({ expiresAt: new Date(now.getTime() + 1000) });
     await store.tokens.createGrant(late, now);
     const afterExpiry = new Date(now.getTime() + 2000);
-    expect(
-      await store.tokens.decideGrant(late.userCode, { status: "approved", userId: user.id }, afterExpiry),
-    ).toBeNull();
-    expect(await store.tokens.decideGrant(late.userCode, { status: "denied" }, now)).toMatchObject({
-      status: "denied",
-    });
+    expect(await store.tokens.decideGrant(late.userCode, { status: "approved", userId: user.id }, afterExpiry)).toBeNull();
+    expect(await store.tokens.decideGrant(late.userCode, { status: "denied" }, now)).toMatchObject({ status: "denied" });
   });
 
   it("hands each poll the time of the one before", async () => {
@@ -2296,11 +2383,7 @@ function tokenTests(get: () => StoreWith<"auth" | "tokens">) {
     const now = new Date();
     const input = grantInput();
     await store.tokens.createGrant(input, now);
-    const token = () => ({
-      tokenHash: `hash-${unique()}`,
-      name: "laptop",
-      expiresAt: new Date(now.getTime() + 60_000),
-    });
+    const token = () => ({ tokenHash: `hash-${unique()}`, name: "laptop", expiresAt: new Date(now.getTime() + 60_000) });
 
     // Not while it is pending.
     expect(await store.tokens.redeemGrant(input.deviceCodeHash, token())).toBeNull();
@@ -2422,6 +2505,90 @@ function reviewLinkTests(get: () => StoreWith<"reviewLinks">) {
   });
 }
 
+// --- shares ---
+
+function shareTests(get: () => StoreWith<"shares">) {
+  const shareInput = (issueId: string, over: Partial<Parameters<StoreWith<"shares">["shares"]["create"]>[0]> = {}) => ({
+    issueId,
+    tokenHash: `share-hash-${unique()}`,
+    includeReporter: false,
+    createdBy: null,
+    expiresAt: new Date(Date.now() + 7 * 86_400_000),
+    ...over,
+  });
+
+  it("creates a share link and finds it by issue and token hash", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const input = shareInput(issue.id);
+    const made = await store.shares.create(input, new Date());
+
+    expect(made).toMatchObject({ ...input, revokedAt: null });
+    expect(await store.shares.getForIssue(issue.id)).toEqual(made);
+    expect(await store.shares.findByTokenHash(input.tokenHash)).toEqual(made);
+    expect(await store.shares.findByTokenHash(`share-hash-${unique()}`)).toBeNull();
+    expect(await store.shares.getForIssue(`issue-${unique()}`)).toBeNull();
+  });
+
+  it("revokes an existing active share when creating a new one for the same issue", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const first = await store.shares.create(shareInput(issue.id), new Date());
+    const replacedAt = new Date();
+    const second = await store.shares.create(shareInput(issue.id, { includeReporter: true }), replacedAt);
+
+    expect(second.id).not.toBe(first.id);
+    expect(await store.shares.getForIssue(issue.id)).toEqual(second);
+    expect((await store.shares.findByTokenHash(first.tokenHash))?.revokedAt?.getTime()).toBe(replacedAt.getTime());
+    expect((await store.shares.findByTokenHash(second.tokenHash))?.revokedAt).toBeNull();
+  });
+
+  it("updates includeReporter and expiresAt on the active share", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    expect(await store.shares.updateForIssue(issue.id, { includeReporter: true })).toBeNull();
+
+    const made = await store.shares.create(shareInput(issue.id, { includeReporter: false }), new Date());
+    const updated = await store.shares.updateForIssue(issue.id, { includeReporter: true, expiresAt: null });
+    expect(updated?.id).toBe(made.id);
+    expect(updated?.includeReporter).toBe(true);
+    expect(updated?.expiresAt).toBeNull();
+
+    const newExpiry = new Date(Date.now() + 30 * 86_400_000);
+    const updatedExpiry = await store.shares.updateForIssue(issue.id, { expiresAt: newExpiry });
+    expect(updatedExpiry?.includeReporter).toBe(true);
+    expect(updatedExpiry?.expiresAt?.getTime()).toBe(newExpiry.getTime());
+  });
+
+  it("revokes the active share and leaves it unfindable as active", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const made = await store.shares.create(shareInput(issue.id), new Date());
+    const at = new Date();
+
+    const revoked = await store.shares.revokeForIssue(issue.id, at);
+    expect(revoked?.id).toBe(made.id);
+    expect(revoked?.revokedAt?.getTime()).toBe(at.getTime());
+    expect(await store.shares.getForIssue(issue.id)).toBeNull();
+    expect(await store.shares.revokeForIssue(issue.id, new Date())).toBeNull();
+    expect(await store.shares.updateForIssue(issue.id, { includeReporter: true })).toBeNull();
+    expect((await store.shares.findByTokenHash(made.tokenHash))?.revokedAt?.getTime()).toBe(at.getTime());
+  });
+
+  it("deletes an issue's shares when its project is deleted", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const made = await store.shares.create(shareInput(issue.id), new Date());
+    await store.projects.delete(project.id);
+    expect(await store.shares.findByTokenHash(made.tokenHash)).toBeNull();
+  });
+}
+
 // --- retention ---
 
 function retentionTests(get: () => StoreWith<"retention">) {
@@ -2474,11 +2641,7 @@ function retentionTests(get: () => StoreWith<"retention">) {
     await must(store.triage).apply([merged.id], { duplicateOf: kept.id }, null);
 
     expect(await store.retention.deleteIssues([kept.id])).toBe(1);
-    expect(await store.issues.get(merged.id)).toMatchObject({
-      status: "closed",
-      closeReason: "duplicate",
-      duplicateOf: null,
-    });
+    expect(await store.issues.get(merged.id)).toMatchObject({ status: "closed", closeReason: "duplicate", duplicateOf: null });
   });
 
   it.skipIf(!get().integrations)("deletes an issue's deliveries with it", async () => {
@@ -2510,35 +2673,229 @@ function retentionTests(get: () => StoreWith<"retention">) {
     expect(await integrations.listDestinations(project.id)).toEqual([dest]);
   });
 
-  it.skipIf(!get().integrations)(
-    "deletes the webhook event ids received before a date, and keeps the newer ones",
-    async () => {
-      const store = get();
-      const integrations = must(store.integrations);
-      const hour = 60 * 60 * 1000;
-      // Stores stamp ids with their own clock; an hour either side allows for skew.
-      const anHourAgo = new Date(Date.now() - hour);
-      const event = {
-        eventId: `ret-${unique()}`,
-        eventType: "tokens_revoked",
-        provider: "slack" as const,
-        removedExternalId: null,
-      };
-      const counted = await store.retention.countWebhookEvents(anHourAgo);
-      expect(await integrations.applyConnectionEvent(event)).toBe("applied");
+  it.skipIf(!get().integrations)("deletes the webhook event ids received before a date, and keeps the newer ones", async () => {
+    const store = get();
+    const integrations = must(store.integrations);
+    const hour = 60 * 60 * 1000;
+    // Stores stamp ids with their own clock; an hour either side allows for skew.
+    const anHourAgo = new Date(Date.now() - hour);
+    const event = { eventId: `ret-${unique()}`, eventType: "tokens_revoked", provider: "slack" as const, removedExternalId: null };
+    const counted = await store.retention.countWebhookEvents(anHourAgo);
+    expect(await integrations.applyConnectionEvent(event)).toBe("applied");
 
-      // Recent: neither counted nor deleted, so a resend is still a duplicate.
-      expect(await store.retention.countWebhookEvents(anHourAgo)).toBe(counted);
-      while ((await store.retention.deleteWebhookEvents(anHourAgo, 100)) === 100);
-      expect(await integrations.applyConnectionEvent(event)).toBe("duplicate");
+    // Recent: neither counted nor deleted, so a resend is still a duplicate.
+    expect(await store.retention.countWebhookEvents(anHourAgo)).toBe(counted);
+    while ((await store.retention.deleteWebhookEvents(anHourAgo, 100)) === 100);
+    expect(await integrations.applyConnectionEvent(event)).toBe("duplicate");
 
-      // Old enough: counted, then deleted in batches, so the id is free again.
-      const inAnHour = new Date(Date.now() + hour);
-      expect(await store.retention.countWebhookEvents(inAnHour)).toBeGreaterThanOrEqual(1);
-      expect(await store.retention.deleteWebhookEvents(inAnHour, 1)).toBe(1);
-      while ((await store.retention.deleteWebhookEvents(inAnHour, 100)) === 100);
-      expect(await store.retention.countWebhookEvents(inAnHour)).toBe(0);
-      expect(await integrations.applyConnectionEvent(event)).toBe("applied");
-    },
-  );
+    // Old enough: counted, then deleted in batches, so the id is free again.
+    const inAnHour = new Date(Date.now() + hour);
+    expect(await store.retention.countWebhookEvents(inAnHour)).toBeGreaterThanOrEqual(1);
+    expect(await store.retention.deleteWebhookEvents(inAnHour, 1)).toBe(1);
+    while ((await store.retention.deleteWebhookEvents(inAnHour, 100)) === 100);
+    expect(await store.retention.countWebhookEvents(inAnHour)).toBe(0);
+    expect(await integrations.applyConnectionEvent(event)).toBe("applied");
+  });
+}
+
+function collaborationTests(get: () => StoreWith<"collaboration">) {
+  it("manages governed project tags, enforces slug uniqueness, and cascades tag deletes", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+
+    const t1 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Checkout Flow",
+      slug: "checkout-flow",
+      description: "Cart and payments",
+    });
+    expect(t1.name).toBe("Checkout Flow");
+    expect(t1.slug).toBe("checkout-flow");
+    expect(t1.description).toBe("Cart and payments");
+
+    // Duplicate slug within the same project fails
+    await expect(
+      store.collaboration.createTag({
+        projectId: project.id,
+        name: "Checkout Flow 2",
+        slug: "checkout-flow",
+        description: null,
+      }),
+    ).rejects.toBeInstanceOf(TagConflictError);
+    // and so does renaming another tag onto it (the route answers 409 for both)
+    const other = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Other",
+      slug: "other",
+      description: null,
+    });
+    await expect(
+      store.collaboration.updateTag(project.id, other.id, { name: "Checkout flow", slug: "checkout-flow" }),
+    ).rejects.toBeInstanceOf(TagConflictError);
+    await store.collaboration.deleteTag(project.id, other.id);
+    // the same slug in another project is fine
+    const elsewhere = await newProject(store);
+    await store.collaboration.createTag({
+      projectId: elsewhere.id,
+      name: "Checkout Flow",
+      slug: "checkout-flow",
+      description: null,
+    });
+
+    // Attach tag to issue and verify batched read
+    await store.collaboration.setIssueTags(issue.id, [t1.id], null);
+    const map1 = await store.collaboration.tagsForIssues([issue.id]);
+    expect(map1.get(issue.id)?.map((t) => t.name)).toEqual(["Checkout Flow"]);
+
+    // Rename propagates immediately via normalized FK
+    const renamed = must(
+      await store.collaboration.updateTag(project.id, t1.id, {
+        name: "Payments",
+        slug: "payments",
+        description: "Updated",
+      }),
+    );
+    expect(renamed.name).toBe("Payments");
+    const map2 = await store.collaboration.tagsForIssues([issue.id]);
+    expect(map2.get(issue.id)?.map((t) => t.name)).toEqual(["Payments"]);
+
+    // Filtering issues by tagId
+    const byTag = await store.issues.listForProject(project.id, { tagId: t1.id });
+    expect(byTag.map((i) => i.id)).toEqual([issue.id]);
+    expect(await store.issues.countForProject(project.id, { tagId: t1.id })).toBe(1);
+
+    // Deleting tag cascades issue_tags links
+    await store.collaboration.deleteTag(project.id, t1.id);
+    expect(await store.collaboration.listTags(project.id)).toEqual([]);
+    const map3 = await store.collaboration.tagsForIssues([issue.id]);
+    expect(map3.get(issue.id) ?? []).toEqual([]);
+  });
+
+  it("supports bulk attach/detach of tags and filters issues by assigneeId and unresolved threads", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const i1 = await newIssue(store, project.id);
+    const i2 = await newIssue(store, project.id);
+    const t1 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "iOS",
+      slug: "ios",
+      description: null,
+    });
+    const t2 = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Auth",
+      slug: "auth",
+      description: null,
+    });
+
+    await store.collaboration.bulkUpdateIssueTags([i1.id, i2.id], { addTagIds: [t1.id, t2.id] }, null);
+    let tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+    expect(tags.get(i2.id)?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+
+    await store.collaboration.bulkUpdateIssueTags([i1.id], { removeTagIds: [t1.id] }, null);
+    tags = await store.collaboration.tagsForIssues([i1.id, i2.id]);
+    expect(tags.get(i1.id)?.map((t) => t.id)).toEqual([t2.id]);
+    expect(tags.get(i2.id)?.map((t) => t.id).sort()).toEqual([t1.id, t2.id].sort());
+
+    // Unresolved thread counts & filtering
+    const root = await store.collaboration.createComment({
+      issueId: i1.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Can reproduce on Safari",
+      mentionedUserIds: [],
+    });
+    const reply = await store.collaboration.createComment({
+      issueId: i1.id,
+      authorId: null,
+      parentCommentId: root.id,
+      body: "Same here",
+      mentionedUserIds: [],
+    });
+    expect(reply.parentCommentId).toBe(root.id);
+
+    // Second-level reply is rejected
+    await expect(
+      store.collaboration.createComment({
+        issueId: i1.id,
+        authorId: null,
+        parentCommentId: reply.id,
+        body: "Too deep",
+        mentionedUserIds: [],
+      }),
+    ).rejects.toThrow();
+
+    const countsBefore = await store.collaboration.unresolvedThreadCounts([i1.id, i2.id]);
+    expect(countsBefore.get(i1.id)).toBe(1);
+    expect(countsBefore.get(i2.id) ?? 0).toBe(0);
+
+    // an open thread in another project doesn't count here
+    const otherProject = await newProject(store);
+    const otherIssue = await newIssue(store, otherProject.id);
+    const otherRoot = await store.collaboration.createComment({
+      issueId: otherIssue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Elsewhere",
+      mentionedUserIds: [],
+    });
+    expect(Object.keys(otherRoot).sort()).toEqual(
+      [
+        "authorId",
+        "body",
+        "createdAt",
+        "id",
+        "issueId",
+        "mentionedUserIds",
+        "parentCommentId",
+        "resolvedAt",
+        "resolvedBy",
+        "updatedAt",
+      ].sort(),
+    );
+
+    const unresolvedOnly = await store.issues.listForProject(project.id, { unresolved: true });
+    expect(unresolvedOnly.map((i) => i.id)).toEqual([i1.id]);
+    expect(await store.issues.countForProject(project.id, { unresolved: true })).toBe(1);
+
+    // Resolve thread
+    const resolved = must(await store.collaboration.setCommentResolved(root.id, true, null));
+    expect(resolved.resolvedAt).not.toBeNull();
+    const countsAfter = await store.collaboration.unresolvedThreadCounts([i1.id, i2.id]);
+    expect(countsAfter.get(i1.id) ?? 0).toBe(0);
+    expect(await store.issues.listForProject(project.id, { unresolved: true })).toEqual([]);
+
+    // Reopen & delete root cascades reply
+    const reopened = must(await store.collaboration.setCommentResolved(root.id, false, null));
+    expect(reopened.resolvedAt).toBeNull();
+    await store.collaboration.deleteComment(root.id);
+    expect(await store.collaboration.listComments(i1.id)).toEqual([]);
+  });
+
+  it("cascades project tags and comments when deleting a project", async () => {
+    const store = get();
+    const project = await newProject(store);
+    const issue = await newIssue(store, project.id);
+    const tag = await store.collaboration.createTag({
+      projectId: project.id,
+      name: "Legacy",
+      slug: "legacy",
+      description: null,
+    });
+    await store.collaboration.setIssueTags(issue.id, [tag.id], null);
+    await store.collaboration.createComment({
+      issueId: issue.id,
+      authorId: null,
+      parentCommentId: null,
+      body: "Will be deleted with project",
+      mentionedUserIds: [],
+    });
+
+    await store.projects.delete(project.id);
+    expect(await store.collaboration.listTags(project.id)).toEqual([]);
+    expect(await store.collaboration.listComments(issue.id)).toEqual([]);
+  });
 }

@@ -82,9 +82,7 @@ function unauthorized(c: Context<AppEnv>, sentOne: boolean) {
   c.header("WWW-Authenticate", challenge);
   return c.json(
     {
-      error: sentOne
-        ? "This token is not valid"
-        : "Connect with OAuth, or send Authorization: Bearer <Tellfix API token>",
+      error: sentOne ? "This token is not valid" : "Connect with OAuth, or send Authorization: Bearer <Tellfix API token>",
       code: "invalid_token",
     },
     401,

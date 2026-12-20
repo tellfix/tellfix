@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  DeviceFlowError,
-  revokeToken,
-  startDeviceLogin,
-  waitForDeviceToken,
-  type DeviceFlowDeps,
-} from "./device-flow.ts";
+import { DeviceFlowError, revokeToken, startDeviceLogin, waitForDeviceToken, type DeviceFlowDeps } from "./device-flow.ts";
 
 // The flow end to end, as `tellfix login` runs it, is in commands/login.test.ts.
 // These are what a client other than the CLI relies on: the reasons it words
@@ -66,10 +60,7 @@ describe("startDeviceLogin", () => {
   it("names the client and itself, and fills in what the server left out", async () => {
     const d = deps(() => json(200, { device_code: "d", user_code: "U", verification_uri: `${URL}/cli` }));
     const started = await startDeviceLogin(d, URL, "VS Code on dana-laptop");
-    expect(d.sent[0]).toMatchObject({
-      url: `${URL}/api/oauth/device`,
-      body: { client_name: "VS Code on dana-laptop" },
-    });
+    expect(d.sent[0]).toMatchObject({ url: `${URL}/api/oauth/device`, body: { client_name: "VS Code on dana-laptop" } });
     expect(d.sent[0]?.headers["user-agent"]).toBe("tellfix-vscode/1.2.3");
     expect(d.sent[0]?.headers.authorization).toBeUndefined();
     expect(started).toEqual({
@@ -89,51 +80,17 @@ describe("startDeviceLogin", () => {
   });
 
   it("gives a reason a client can word for itself", async () => {
-    expect(
-      await reason(
-        startDeviceLogin(
-          deps(() => json(404, {})),
-          URL,
-          "x",
-        ),
-      ),
-    ).toBe("unsupported");
-    expect(
-      await reason(
-        startDeviceLogin(
-          deps(() => json(429, {})),
-          URL,
-          "x",
-        ),
-      ),
-    ).toBe("rate_limited");
-    expect(
-      await reason(
-        startDeviceLogin(
-          deps(() => json(400, { error: "invalid_request" })),
-          URL,
-          "x",
-        ),
-      ),
-    ).toBe("refused");
-    expect(
-      await reason(
-        startDeviceLogin(
-          deps(() => new TypeError("fetch failed")),
-          URL,
-          "x",
-        ),
-      ),
-    ).toBe("unreachable");
+    expect(await reason(startDeviceLogin(deps(() => json(404, {})), URL, "x"))).toBe("unsupported");
+    expect(await reason(startDeviceLogin(deps(() => json(429, {})), URL, "x"))).toBe("rate_limited");
+    expect(await reason(startDeviceLogin(deps(() => json(400, { error: "invalid_request" })), URL, "x"))).toBe("refused");
+    expect(await reason(startDeviceLogin(deps(() => new TypeError("fetch failed")), URL, "x"))).toBe("unreachable");
   });
 });
 
 describe("waitForDeviceToken", () => {
   it("returns the token once approved", async () => {
     let polls = 0;
-    const d = deps(() =>
-      ++polls < 3 ? json(400, { error: "authorization_pending" }) : json(200, { access_token: "tfx_new" }),
-    );
+    const d = deps(() => (++polls < 3 ? json(400, { error: "authorization_pending" }) : json(200, { access_token: "tfx_new" })));
     expect(await waitForDeviceToken(d, URL, LOGIN)).toBe("tfx_new");
     expect(d.sent).toHaveLength(3);
   });
@@ -149,24 +106,8 @@ describe("waitForDeviceToken", () => {
   });
 
   it("says denied and expired apart", async () => {
-    expect(
-      await reason(
-        waitForDeviceToken(
-          deps(() => json(400, { error: "access_denied" })),
-          URL,
-          LOGIN,
-        ),
-      ),
-    ).toBe("denied");
-    expect(
-      await reason(
-        waitForDeviceToken(
-          deps(() => json(400, { error: "expired_token" })),
-          URL,
-          LOGIN,
-        ),
-      ),
-    ).toBe("expired");
+    expect(await reason(waitForDeviceToken(deps(() => json(400, { error: "access_denied" })), URL, LOGIN))).toBe("denied");
+    expect(await reason(waitForDeviceToken(deps(() => json(400, { error: "expired_token" })), URL, LOGIN))).toBe("expired");
   });
 });
 
@@ -176,19 +117,7 @@ describe("revokeToken", () => {
     expect(await revokeToken(d, URL, "tfx_old")).toBe(true);
     expect(d.sent[0]).toMatchObject({ url: `${URL}/api/oauth/revoke`, body: { token: "tfx_old" } });
 
-    expect(
-      await revokeToken(
-        deps(() => json(500, {})),
-        URL,
-        "tfx_old",
-      ),
-    ).toBe(false);
-    expect(
-      await revokeToken(
-        deps(() => new TypeError("fetch failed")),
-        URL,
-        "tfx_old",
-      ),
-    ).toBe(false);
+    expect(await revokeToken(deps(() => json(500, {})), URL, "tfx_old")).toBe(false);
+    expect(await revokeToken(deps(() => new TypeError("fetch failed")), URL, "tfx_old")).toBe(false);
   });
 });

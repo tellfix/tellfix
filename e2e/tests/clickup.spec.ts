@@ -25,12 +25,13 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
   });
 
   await test.step("cancel on ClickUp's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await grace.say("starts connecting ClickUp, then cancels on ClickUp's screen");
     await card.getByRole("button", { name: "Connect ClickUp" }).click();
     await expect(page.getByRole("heading", { name: "Tellfix wants to access your ClickUp account" })).toBeVisible();
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("ClickUp wasn't connected")).toBeVisible();
   });
 
@@ -69,11 +70,7 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await grace.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, {
-      projectKey,
-      text: "Coupon code is ignored at checkout",
-      site: "hooli",
-    });
+    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "hooli" });
   });
 
   let taskUrl = "";
@@ -104,9 +101,7 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
 
     await page.goto(`/projects/${projectId}/issues/${issueId}`);
     await grace.say("the report in Tellfix is resolved");
-    await expect(page.locator("ol", { hasText: "Reported" })).toContainText(
-      "Tellfix changed status from New to Resolved",
-    );
+    await expect(page.locator("ol", { hasText: "Reported" })).toContainText("Tellfix changed status from New to Resolved");
   });
 
   await test.step("reopening the report moves the task back", async () => {
@@ -130,7 +125,8 @@ test("a report becomes a ClickUp task, and its status syncs both ways", async ({
     await grace.say("the next report can't be sent, and Settings asks to reconnect");
     await sendReport(request, page, { projectKey, text: "Totals are rounded wrong", site: "hooli" });
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByText("Needs reconnecting")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
 

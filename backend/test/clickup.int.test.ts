@@ -74,9 +74,7 @@ describe("ClickUp availability", () => {
     const raw = await res.text();
     const body = JSON.parse(raw) as { clickup: unknown; connections: unknown[] };
     expect(body.clickup).toEqual({ available: true });
-    expect(body.connections).toMatchObject([
-      { provider: "clickup", externalId: "183", auth: "oauth", status: "active" },
-    ]);
+    expect(body.connections).toMatchObject([{ provider: "clickup", externalId: "183", auth: "oauth", status: "active" }]);
     expect(raw).not.toContain(CU_TOKEN);
   });
 
@@ -125,13 +123,7 @@ describe("connecting ClickUp", () => {
     expect(res.headers.get("location")).toBe(`${DASHBOARD}/projects/${project.id}/settings?clickup=connected`);
 
     const [conn] = await stored.connections(project.teamId);
-    expect(conn).toMatchObject({
-      provider: "clickup",
-      externalId: "183",
-      label: "Acme",
-      auth: "oauth",
-      status: "active",
-    });
+    expect(conn).toMatchObject({ provider: "clickup", externalId: "183", label: "Acme", auth: "oauth", status: "active" });
     expect(JSON.stringify(conn?.credentials)).not.toContain(CU_TOKEN);
     expect(await openToken(KEY, conn!)).toBe(CU_TOKEN);
     expect(cu.calls[0]).toEqual({
@@ -379,8 +371,7 @@ describe("saving a ClickUp destination", () => {
     await put(headers, project.id, mine.id, input);
     await put(headers, other.id, theirs.id, input);
     expect(cu.hooks.size).toBe(2);
-    const hookOf = (connectionId: string) =>
-      [...cu.hooks.values()].find((h) => h.endpoint.includes(`/${connectionId}/`));
+    const hookOf = (connectionId: string) => [...cu.hooks.values()].find((h) => h.endpoint.includes(`/${connectionId}/`));
 
     // Stopping the other connection's destination on this project: there is none, so nothing goes.
     const wrong = await app.request(`/api/projects/${project.id}/destinations/clickup?connectionId=${theirs.id}`, {
@@ -402,9 +393,7 @@ describe("saving a ClickUp destination", () => {
     // Disconnecting one connection leaves the other's webhook in place.
     await put(headers, project.id, mine.id, input);
     expect(cu.hooks.size).toBe(2);
-    expect((await app.request(`/api/integrations/connections/${mine.id}`, { method: "DELETE", headers })).status).toBe(
-      200,
-    );
+    expect((await app.request(`/api/integrations/connections/${mine.id}`, { method: "DELETE", headers })).status).toBe(200);
     expect(hookOf(mine.id)).toBeUndefined();
     expect(hookOf(theirs.id)).toBeDefined();
   });
@@ -413,12 +402,7 @@ describe("saving a ClickUp destination", () => {
     const cu = fakeClickup();
     const { me, project, headers } = await setup();
     const conn = await makeClickupConnection(me.id);
-    for (const bad of [
-      { listId: "../team/108" },
-      { spaceId: "s1/../../x" },
-      { workspaceId: "108?x=1" },
-      { folderId: "f1#" },
-    ]) {
+    for (const bad of [{ listId: "../team/108" }, { spaceId: "s1/../../x" }, { workspaceId: "108?x=1" }, { folderId: "f1#" }]) {
       expect((await put(headers, project.id, conn.id, { ...input, ...bad })).status, JSON.stringify(bad)).toBe(400);
     }
     expect(cu.calls).toEqual([]);
@@ -527,10 +511,7 @@ describe("delivering to ClickUp", () => {
     await makeClickupDestination(project.id, conn);
 
     const [failed] = await deliverIssue(testDeps, (await makeIssue(project.id, { screenshotKey: null })).id);
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: "ClickUp rejected the token. Connect ClickUp again in Settings.",
-    });
+    expect(failed).toMatchObject({ status: "failed", error: "ClickUp rejected the token. Connect ClickUp again in Settings." });
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
 
     const callsBefore = cu.calls.length;
@@ -582,8 +563,7 @@ function triage(issueId: string, cookie: string, body: unknown) {
   });
 }
 
-const pushToClickup = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) =>
-  pushStatus(testDeps, clickupSync, before, issue);
+const pushToClickup = (before: IssueStatus, issue: Parameters<typeof pushStatus>[3]) => pushStatus(testDeps, clickupSync, before, issue);
 
 describe("Tellfix to ClickUp", () => {
   it("moves the task to the done status when the report is resolved, and back when it is reopened", async () => {
@@ -643,17 +623,10 @@ describe("ClickUp to Tellfix", () => {
   it("resolves the report when its task moves to a closed status, and reopens it when it moves out", async () => {
     const { cu, conn, project, issue, taskId } = await filed();
     cu.tasks.get(taskId)!.status = "complete";
-    const res = await sendClickupEvent(
-      conn.id,
-      project.id,
-      statusUpdated(HOOK.id, taskId, "to do", "complete"),
-      HOOK.secret,
-    );
+    const res = await sendClickupEvent(conn.id, project.id, statusUpdated(HOOK.id, taskId, "to do", "complete"), HOOK.secret);
     expect(await res.json()).toEqual({ received: true });
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
-    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([
-      { kind: "status", from: "new", to: "resolved", actorId: null },
-    ]);
+    expect(await getStore().triage.listEvents(issue.id)).toMatchObject([{ kind: "status", from: "new", to: "resolved", actorId: null }]);
 
     cu.tasks.get(taskId)!.status = "in progress";
     await sendClickupEvent(conn.id, project.id, statusUpdated(HOOK.id, taskId, "complete", "in progress"), HOOK.secret);
@@ -695,30 +668,15 @@ describe("ClickUp to Tellfix", () => {
     const { cu, conn, project, issue, taskId } = await filed();
     cu.tasks.get(taskId)!.status = "complete";
     // An older webhook signs with its own secret: taken, so ClickUp doesn't count a failure.
-    const old = await sendClickupEvent(
-      conn.id,
-      project.id,
-      statusUpdated("wh-old", taskId, "to do", "complete"),
-      "whsec-old",
-    );
+    const old = await sendClickupEvent(conn.id, project.id, statusUpdated("wh-old", taskId, "to do", "complete"), "whsec-old");
     expect(old.status).toBe(200);
-    await sendClickupEvent(
-      conn.id,
-      project.id,
-      { event: "taskDeleted", task_id: taskId, webhook_id: HOOK.id },
-      HOOK.secret,
-    );
+    await sendClickupEvent(conn.id, project.id, { event: "taskDeleted", task_id: taskId, webhook_id: HOOK.id }, HOOK.secret);
     await sendClickupEvent(conn.id, project.id, statusUpdated(HOOK.id, "86zzz", "to do", "complete"), HOOK.secret);
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
 
     const off = await filed({ syncStatus: false });
     off.cu.tasks.get(off.taskId)!.status = "complete";
-    await sendClickupEvent(
-      off.conn.id,
-      off.project.id,
-      statusUpdated(HOOK.id, off.taskId, "to do", "complete"),
-      HOOK.secret,
-    );
+    await sendClickupEvent(off.conn.id, off.project.id, statusUpdated(HOOK.id, off.taskId, "to do", "complete"), HOOK.secret);
     expect(await statusOf(off.issue.id)).toEqual({ status: "new", closeReason: null });
   });
 
@@ -726,12 +684,7 @@ describe("ClickUp to Tellfix", () => {
     const { conn, project, issue, taskId } = await filed();
     vi.unstubAllGlobals();
     fakeClickup({ rejectAll: true });
-    const res = await sendClickupEvent(
-      conn.id,
-      project.id,
-      statusUpdated(HOOK.id, taskId, "to do", "complete"),
-      HOOK.secret,
-    );
+    const res = await sendClickupEvent(conn.id, project.id, statusUpdated(HOOK.id, taskId, "to do", "complete"), HOOK.secret);
     expect(res.status).toBe(200);
     expect((await getStore().integrations.getConnection(conn.id))?.status).toBe("needs_reauth");
     expect(await statusOf(issue.id)).toEqual({ status: "new", closeReason: null });
@@ -760,12 +713,7 @@ describe("ClickUp and Linear together", () => {
     // Closed in ClickUp: the report resolves and the Linear issue moves to
     // done. ClickUp is read once, for the event, and not pushed to.
     cu.tasks.get(taskId)!.status = "complete";
-    const res = await sendClickupEvent(
-      conn.id,
-      project.id,
-      statusUpdated(HOOK.id, taskId, "to do", "complete"),
-      HOOK.secret,
-    );
+    const res = await sendClickupEvent(conn.id, project.id, statusUpdated(HOOK.id, taskId, "to do", "complete"), HOOK.secret);
     expect(res.status).toBe(200);
     expect(await statusOf(issue.id)).toEqual({ status: "resolved", closeReason: null });
     await vi.waitFor(() => expect(linear.moves()).toEqual(["st-done"]));

@@ -9,7 +9,10 @@ type WithoutSecret<F extends FunctionReference<"query" | "mutation">> = Omit<Fun
 
 export interface ConvexCaller {
   query<F extends FunctionReference<"query">>(fn: F, args: WithoutSecret<F>): Promise<FunctionReturnType<F>>;
-  mutation<F extends FunctionReference<"mutation">>(fn: F, args: WithoutSecret<F>): Promise<FunctionReturnType<F>>;
+  mutation<F extends FunctionReference<"mutation">>(
+    fn: F,
+    args: WithoutSecret<F>,
+  ): Promise<FunctionReturnType<F>>;
 }
 
 export function createConvexCaller(url: string, secret: string): ConvexCaller {

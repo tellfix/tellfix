@@ -375,7 +375,10 @@ describe("TellfixProvider", () => {
 
       draft.captureScreenshot();
       await vi.waitFor(() => expect(domToCanvas).toHaveBeenCalled());
-      expect(domToCanvas).toHaveBeenCalledWith(document.documentElement, expect.objectContaining({ timeout: 1500 }));
+      expect(domToCanvas).toHaveBeenCalledWith(
+        document.documentElement,
+        expect.objectContaining({ timeout: 1500 }),
+      );
       draft.cancel();
     } finally {
       getContext.mockRestore();

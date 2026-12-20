@@ -12,7 +12,9 @@ const URL_UNDER_TEST = "https://api.tellfix.app/api/auth/callback/magic-link?tok
 /** The magic-link provider, sending through `emailer` when given. */
 function magicLinkProvider(emailer?: Emailer) {
   const deps = resolveDeps({ ...fromEnv(), ...(emailer && { emailer }) });
-  const provider = createAuthConfig(deps, deps.auth!)().providers.find((p) => "id" in p && p.id === "magic-link");
+  const provider = createAuthConfig(deps, deps.auth!)().providers.find(
+    (p) => "id" in p && p.id === "magic-link",
+  );
   if (!provider || !("sendVerificationRequest" in provider)) {
     throw new Error("magic-link provider is not registered");
   }
@@ -100,6 +102,16 @@ describe("magicLinkEmail", () => {
     const mail = magicLinkEmail(URL_UNDER_TEST, 15);
     expect(mail.html).toContain(`href="${URL_UNDER_TEST}"`);
     expect(mail.text).toContain(URL_UNDER_TEST);
+  });
+
+  it("escapes the url in the button href, once, and keeps it raw in the text", () => {
+    const url = "https://api.test/api/auth/callback/magic-link?callbackUrl=https%3A%2F%2Fapp.test&token=abc&email=a%40b.test";
+    const mail = magicLinkEmail(url, 15);
+    expect(mail.html).toContain(
+      'href="https://api.test/api/auth/callback/magic-link?callbackUrl=https%3A%2F%2Fapp.test&amp;token=abc&amp;email=a%40b.test"',
+    );
+    expect(mail.html).not.toContain("&amp;amp;");
+    expect(mail.text).toContain(url);
   });
 
   it("states the expiry so the link never looks broken when it lapses", () => {

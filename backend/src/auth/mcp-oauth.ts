@@ -95,17 +95,7 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Schemes a redirect may never use: they run or read something instead of
  *  handing the code to an app. */
-const BANNED_SCHEMES = new Set([
-  "javascript:",
-  "data:",
-  "vbscript:",
-  "file:",
-  "blob:",
-  "about:",
-  "ftp:",
-  "ws:",
-  "wss:",
-]);
+const BANNED_SCHEMES = new Set(["javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "ftp:", "ws:", "wss:"]);
 
 /**
  * Whether a client may register `raw` as a redirect URI: https anywhere,

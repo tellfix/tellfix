@@ -16,7 +16,9 @@ import type { CapturedMetadata, Importance, IssueKind, Region } from "@tellfix/s
 export const BRIDGE_CHANNEL = "tellfix-extension";
 
 /** What the page's widget asks the extension for. */
-export type BridgeRequest = { type: "capture" } | { type: "report"; report: BridgeReport };
+export type BridgeRequest =
+  | { type: "capture" }
+  | { type: "report"; report: BridgeReport };
 
 /** A finished report on its way out of the page: core's `Report`, files as
  *  they are. postMessage copies Blobs from the page to the content script. */
@@ -73,11 +75,7 @@ export function isBridgeAsk(data: unknown): data is BridgeAsk {
 export function isBridgeAnswer(data: unknown): data is BridgeAnswer {
   const d = data as Partial<BridgeAnswer> | null;
   return (
-    typeof d === "object" &&
-    d !== null &&
-    d.channel === BRIDGE_CHANNEL &&
-    d.dir === "answer" &&
-    typeof d.id === "string"
+    typeof d === "object" && d !== null && d.channel === BRIDGE_CHANNEL && d.dir === "answer" && typeof d.id === "string"
   );
 }
 

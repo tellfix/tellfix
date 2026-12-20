@@ -28,19 +28,9 @@ async function seed() {
   const store = getStore();
   const adapter = store.auth.adapter();
   if (!adapter.createUser) throw new Error("auth adapter cannot create users");
-  const user = await adapter.createUser({
-    id: crypto.randomUUID(),
-    email: PARTS_EMAIL,
-    emailVerified: null,
-    name: "Lin",
-  });
+  const user = await adapter.createUser({ id: crypto.randomUUID(), email: PARTS_EMAIL, emailVerified: null, name: "Lin" });
   const team = await store.teams.create({ name: "Acme", ownerId: user.id });
-  const project = await store.projects.create({
-    teamId: team.id,
-    name: "Acme Shop",
-    key: generateProjectKey(),
-    allowedOrigins: [],
-  });
+  const project = await store.projects.create({ teamId: team.id, name: "Acme Shop", key: generateProjectKey(), allowedOrigins: [] });
 
   const base = {
     projectId: project.id,

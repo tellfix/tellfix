@@ -2,14 +2,16 @@ import type {
   AzureDevopsField,
   AzureDevopsIterationInfo,
   AzureDevopsProject,
+  AzureDevopsStateCategory,
   AzureDevopsTeam,
   AzureDevopsTeamSettings,
+  AzureDevopsWorkItemState,
   AzureDevopsWorkItemType,
   AzureDevopsWorkItemTypeInfo,
 } from "@tellfix/shared";
 
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import {
   AZURE_DEVOPS_PROFILE_URL,
   AZURE_DEVOPS_URL,
@@ -39,6 +41,8 @@ export interface AzureDevopsCatalog {
   /** Types a person can create: disabled and hidden ones (Test Case, Code Review...) are left out. */
   workItemTypes(organization: string, project: string): Promise<AzureDevopsWorkItemType[]>;
   workItemType(organization: string, project: string, type: string): Promise<AzureDevopsWorkItemTypeInfo>;
+  /** Workflow states and categories for a work item type. */
+  workItemTypeStates(organization: string, project: string, type: string): Promise<AzureDevopsWorkItemState[]>;
 }
 
 const REPRO_STEPS = "Microsoft.VSTS.TCM.ReproSteps";
@@ -159,9 +163,7 @@ export function azureDevops(options: AzureDevopsCatalogOptions): AzureDevopsCata
 
     async workItemType(organization, project, type) {
       const body = await get(
-        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "fields"], {
-          $expand: "allowedValues",
-        }),
+        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "fields"], { $expand: "allowedValues" }),
       );
       const fields = listOf(body);
       const has = (ref: string) => fields.some((f) => f.referenceName === ref);
@@ -178,7 +180,31 @@ export function azureDevops(options: AzureDevopsCatalogOptions): AzureDevopsCata
         }),
       };
     },
+
+    async workItemTypeStates(organization, project, type) {
+      const body = await get(
+        adoUrl(base, [organization, project, { raw: "_apis/wit/workitemtypes" }, type, "states"]),
+      );
+      return listOf(body).flatMap((s): AzureDevopsWorkItemState[] => {
+        const name = str(s.name);
+        const category = str(s.category);
+        if (!name || !isStateCategory(category)) return [];
+        return [{ name, category }];
+      });
+    },
   };
+}
+
+const STATE_CATEGORIES = new Set<AzureDevopsStateCategory>([
+  "Proposed",
+  "InProgress",
+  "Resolved",
+  "Completed",
+  "Removed",
+]);
+
+function isStateCategory(value: string | undefined): value is AzureDevopsStateCategory {
+  return value !== undefined && STATE_CATEGORIES.has(value as AzureDevopsStateCategory);
 }
 
 /**

@@ -1,12 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  POSITIONS,
-  readConfig,
-  SETTINGS,
-  THEMES,
-  type Setting,
-  type WidgetConfig,
-} from "../../../widget/src/lib/config.ts";
+import { POSITIONS, readConfig, SETTINGS, THEMES, type Setting, type WidgetConfig } from "../../../widget/src/lib/config.ts";
 import type { Settings } from "../tellfix-web/src/generated-types.ts";
 import destination from "../tellfix-web/src/index.ts";
 import type { Tellfix } from "../tellfix-web/src/types.ts";
@@ -83,10 +76,7 @@ describe("the Segment destination's settings", () => {
 
     const own = segment();
     await destination.initialize(
-      {
-        settings: { projectKey: "pk_test", endpoint: "https://bugs.example.com/tellfix/ingest" },
-        analytics: analytics(),
-      },
+      { settings: { projectKey: "pk_test", endpoint: "https://bugs.example.com/tellfix/ingest" }, analytics: analytics() },
       own.deps,
     );
     expect(own.deps.loadScript.mock.calls[0]?.[0]).toBe("https://bugs.example.com/tellfix/widget.js");
@@ -95,22 +85,15 @@ describe("the Segment destination's settings", () => {
 
   it("each reach the widget, under the name it reads", async () => {
     expect(await configFor({ projectKey: " pk_live " })).toMatchObject({ projectKey: "pk_live" });
-    expect(await configFor({ mode: "mount", mount: "#report-bug" })).toMatchObject({
-      trigger: "manual",
-      mount: "#report-bug",
-    });
-    expect(await configFor({ mode: "float", mount: "#report-bug" })).toMatchObject({
-      trigger: "floating",
-      mount: undefined,
-    });
+    expect(await configFor({ mode: "mount", mount: "#report-bug" })).toMatchObject({ trigger: "manual", mount: "#report-bug" });
+    expect(await configFor({ mode: "float", mount: "#report-bug" })).toMatchObject({ trigger: "floating", mount: undefined });
     expect(await configFor({ featureRequests: false })).toMatchObject({ featureRequests: false });
     expect(await configFor({ featureRequests: true })).toMatchObject({ featureRequests: true });
     expect(await configFor({ network: false })).toMatchObject({ network: false });
     expect(await configFor({ network: true })).toMatchObject({ network: true });
     for (const position of choices("position")) expect(await configFor({ position })).toMatchObject({ position });
     for (const theme of choices("theme")) expect(await configFor({ theme })).toMatchObject({ theme });
-    for (const level of choices("console"))
-      expect(await configFor({ console: level })).toMatchObject({ console: level });
+    for (const level of choices("console")) expect(await configFor({ console: level })).toMatchObject({ console: level });
   });
 
   it("offer every value the widget takes, and only those", () => {
@@ -146,11 +129,7 @@ describe("the Segment destination's settings", () => {
       console: ["console", "console"],
     };
     expect(Object.keys(settingFor).toSorted()).toEqual([...SETTINGS].toSorted());
-    expect(Object.keys(settings).toSorted()).toEqual(
-      Object.values(settingFor)
-        .map(([name]) => name)
-        .toSorted(),
-    );
+    expect(Object.keys(settings).toSorted()).toEqual(Object.values(settingFor).map(([name]) => name).toSorted());
     const config = await configFor({ mode: "mount", mount: "#x" });
     for (const [, key] of Object.values(settingFor)) expect(config).toHaveProperty(key);
     expect(settings.projectKey?.required).toBe(true);

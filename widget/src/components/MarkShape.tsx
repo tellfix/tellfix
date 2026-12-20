@@ -62,7 +62,10 @@ export const MarkShape = memo(function MarkShape({ mark, blurLive = false }: Mar
             strokeWidth={STROKE_WIDTH}
             strokeLinecap="round"
           />
-          <polygon points={`${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`} fill={mark.color} />
+          <polygon
+            points={`${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`}
+            fill={mark.color}
+          />
         </g>
       );
     }
@@ -128,6 +131,7 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
     <input
       ref={ref}
       autoFocus
+      aria-label="Annotation note"
       value={at.value}
       onChange={(e) => onChange(e.target.value)}
       onPointerDown={(e) => e.stopPropagation()}
@@ -138,7 +142,7 @@ export function MarkTextInput({ at, color, onChange, onCommit, onCancel }: MarkT
         }
       }}
       placeholder="Type a note"
-      className="absolute bg-transparent font-bold outline-none placeholder:font-normal placeholder:opacity-60"
+      className="absolute bg-transparent font-bold focus-ring-none placeholder:font-normal placeholder:opacity-60"
       style={{
         left: at.x,
         top: at.y - TEXT_SIZE,

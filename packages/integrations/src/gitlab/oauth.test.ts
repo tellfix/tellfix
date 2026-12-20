@@ -10,13 +10,7 @@ const options = {
   now: () => 1_000_000,
 };
 
-const granted = {
-  access_token: "gl-access",
-  token_type: "Bearer",
-  expires_in: 7200,
-  refresh_token: "gl-refresh",
-  created_at: 1,
-};
+const granted = { access_token: "gl-access", token_type: "Bearer", expires_in: 7200, refresh_token: "gl-refresh", created_at: 1 };
 
 describe("gitlabApp", () => {
   it("builds the authorize URL with the api scope and a PKCE challenge", () => {
@@ -35,10 +29,7 @@ describe("gitlabApp", () => {
   });
 
   it("uses the server it is given", () => {
-    const url = gitlabApp({ ...options, baseUrl: "http://localhost:8793" }).authorizeUrl({
-      state: "s",
-      codeChallenge: "c",
-    });
+    const url = gitlabApp({ ...options, baseUrl: "http://localhost:8793" }).authorizeUrl({ state: "s", codeChallenge: "c" });
     expect(url.startsWith("http://localhost:8793/oauth/authorize?")).toBe(true);
   });
 
@@ -59,10 +50,7 @@ describe("gitlabApp", () => {
   });
 
   it("refreshes with the refresh token", async () => {
-    const fetch = fakeFetch({
-      status: 200,
-      body: { ...granted, access_token: "gl-access-2", refresh_token: "gl-refresh-2" },
-    });
+    const fetch = fakeFetch({ status: 200, body: { ...granted, access_token: "gl-access-2", refresh_token: "gl-refresh-2" } });
     const tokens = await gitlabApp({ ...options, fetch }).refresh("gl-refresh");
     expect(tokens.refreshToken).toBe("gl-refresh-2");
     expect(new URLSearchParams(fetch.calls[0]?.body as string).get("grant_type")).toBe("refresh_token");
@@ -71,10 +59,7 @@ describe("gitlabApp", () => {
   });
 
   it("answers a used-up refresh token as a 401", async () => {
-    const fetch = fakeFetch({
-      status: 400,
-      body: { error: "invalid_grant", error_description: "The provided authorization grant is invalid" },
-    });
+    const fetch = fakeFetch({ status: 400, body: { error: "invalid_grant", error_description: "The provided authorization grant is invalid" } });
     await expect(gitlabApp({ ...options, fetch }).refresh("old")).rejects.toMatchObject({
       status: 401,
       message: "The provided authorization grant is invalid",

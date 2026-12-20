@@ -67,10 +67,7 @@ async function statusFor(deps: Deps, o: Opened, task: ClickupTaskNow, done: bool
   const settings = deps.integrations.clickup;
   if (!settings) return null;
   const { statuses } = await clickupCatalogFor(settings, o.ref.token).list(task.listId);
-  if (done)
-    return (
-      (statuses.find((s) => s.type === "closed") ?? statuses.find((s) => isClickupDoneStatus(s.type)))?.name ?? null
-    );
+  if (done) return (statuses.find((s) => s.type === "closed") ?? statuses.find((s) => isClickupDoneStatus(s.type)))?.name ?? null;
   return (statuses.find((s) => s.type === "open") ?? statuses.find((s) => !isClickupDoneStatus(s.type)))?.name ?? null;
 }
 

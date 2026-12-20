@@ -13,21 +13,10 @@ const declarations = (property: string) =>
 /** [r, g, b] of a #rgb, #rrggbb or rgb()/rgba() colour. */
 function channels(colour: string): number[] {
   if (colour.startsWith("#")) {
-    const hex =
-      colour.length === 4
-        ? colour
-            .slice(1)
-            .split("")
-            .map((c) => c + c)
-            .join("")
-        : colour.slice(1);
+    const hex = colour.length === 4 ? colour.slice(1).split("").map((c) => c + c).join("") : colour.slice(1);
     return [0, 2, 4].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
   }
-  return colour
-    .replace(/rgba?\(|\)/g, "")
-    .split(",")
-    .slice(0, 3)
-    .map((c) => Number(c.trim()));
+  return colour.replace(/rgba?\(|\)/g, "").split(",").slice(0, 3).map((c) => Number(c.trim()));
 }
 
 describe("replay styles", () => {

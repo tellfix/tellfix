@@ -94,6 +94,69 @@ describe("merging duplicate reports", () => {
     const body = (await res.json()) as Issue;
     expect(body.status).toBe("open");
     expect(body.duplicateOf).toBeUndefined();
+    expect(body.duplicateTarget).toBeUndefined();
+  });
+
+  it("enriches duplicateTarget on GET/PATCH, activity targetTitle, and batched mergedCount on list", async () => {
+    const { project, cookie } = await signedIn();
+    const kept = await makeIssue(project.id, { text: "Checkout form freezes on invalid coupon" });
+    const dupeA = await makeIssue(project.id, { text: "Promo code locks pay button" });
+    const dupeB = await makeIssue(project.id, { text: "Bad coupon disables submit" });
+    await send("PATCH", `/api/issues/${kept.id}`, cookie, { status: "open" });
+
+    const patched = (await (await send("PATCH", `/api/issues/${dupeA.id}`, cookie, { duplicateOf: kept.id })).json()) as Issue;
+    expect(patched.duplicateTarget).toEqual({
+      id: kept.id,
+      title: "Checkout form freezes on invalid coupon",
+      status: "open",
+    });
+
+    const bulk = (await (
+      await send("PATCH", "/api/issues", cookie, { ids: [dupeB.id], patch: { duplicateOf: kept.id } })
+    ).json()) as Issue[];
+    expect(bulk[0]?.duplicateTarget).toMatchObject({ id: kept.id, title: "Checkout form freezes on invalid coupon" });
+
+    const fetched = (await (await send("GET", `/api/issues/${dupeA.id}`, cookie)).json()) as Issue;
+    expect(fetched.duplicateTarget).toEqual({
+      id: kept.id,
+      title: "Checkout form freezes on invalid coupon",
+      status: "open",
+    });
+
+    const events = (await (await send("GET", `/api/issues/${dupeA.id}/activity`, cookie)).json()) as IssueEvent[];
+    const mergeEvent = events.find((e) => e.kind === "duplicate_of");
+    expect(mergeEvent).toMatchObject({
+      from: null,
+      to: kept.id,
+      targetTitle: "Checkout form freezes on invalid coupon",
+    });
+
+    const listed = (await (await send("GET", `/api/projects/${project.id}/issues`, cookie)).json()) as Issue[];
+    const byId = new Map(listed.map((i) => [i.id, i]));
+    expect(byId.get(kept.id)?.mergedCount).toBe(2);
+    expect(byId.get(dupeA.id)?.mergedCount).toBeUndefined();
+
+    // Deleting the target leaves the activity event intact without crashing or leaking a title.
+    await getStore().retention?.deleteIssues([kept.id]);
+    const afterDelete = (await (await send("GET", `/api/issues/${dupeA.id}/activity`, cookie)).json()) as IssueEvent[];
+    const afterEvent = afterDelete.find((e) => e.kind === "duplicate_of");
+    expect(afterEvent).toMatchObject({ from: null, to: kept.id });
+    expect(afterEvent?.targetTitle).toBeUndefined();
+  });
+
+  it("counts merged reports in bounded reads on a list with no limit", async () => {
+    const { project, cookie } = await signedIn();
+    const kept = await makeIssue(project.id);
+    const many = await Promise.all(Array.from({ length: 205 }, () => makeIssue(project.id)));
+    await send("PATCH", `/api/issues/${many[0]?.id}`, cookie, { duplicateOf: kept.id });
+    const counts = vi.spyOn(getStore().issues, "mergedCounts");
+
+    const listed = (await (await send("GET", `/api/projects/${project.id}/issues`, cookie)).json()) as Issue[];
+    expect(listed).toHaveLength(206);
+    expect(listed.find((i) => i.id === kept.id)?.mergedCount).toBe(1);
+    expect(counts.mock.calls.length).toBeGreaterThan(1);
+    for (const [, ids] of counts.mock.calls) expect(ids.length).toBeLessThanOrEqual(200);
+    counts.mockRestore();
   });
 });
 
@@ -107,11 +170,7 @@ describe("finding similar reports", () => {
     });
     const closed = await makeIssue(project.id, invoicesBroken);
     await send("PATCH", `/api/issues/${closed.id}`, cookie, { status: "closed", closeReason: "wont_fix" });
-    await makeIssue(project.id, {
-      ...invoicesBroken,
-      text: "Please add dark mode",
-      metadata: { ...invoicesBroken.metadata, url: "https://app.example.com/settings", consoleErrors: [] },
-    });
+    await makeIssue(project.id, { ...invoicesBroken, text: "Please add dark mode", metadata: { ...invoicesBroken.metadata, url: "https://app.example.com/settings", consoleErrors: [] } });
     await makeIssue((await makeProject(me.id)).id, invoicesBroken);
 
     const res = await send("GET", `/api/issues/${first.id}/similar`, cookie);
@@ -150,13 +209,7 @@ describe("a project's own AI key", () => {
 
   it("is kept sealed, and the project only says it has one", async () => {
     const { project, cookie } = await signedIn();
-    const res = await send(
-      "PATCH",
-      `/api/projects/${project.id}`,
-      cookie,
-      { aiKey: "sk-test-0123456789abcdefghij" },
-      withAi,
-    );
+    const res = await send("PATCH", `/api/projects/${project.id}`, cookie, { aiKey: "sk-test-0123456789abcdefghij" }, withAi);
     expect(res.status).toBe(200);
     const body = (await res.json()) as Project & Record<string, unknown>;
     expect(body.aiKey).toBe(true);
@@ -172,13 +225,7 @@ describe("a project's own AI key", () => {
   it("can't be saved on a server that can't seal it", async () => {
     const { project, cookie } = await signedIn();
     const without = createApp({ ...fromEnv(), ai: undefined });
-    const res = await send(
-      "PATCH",
-      `/api/projects/${project.id}`,
-      cookie,
-      { aiKey: "sk-test-0123456789abcdefghij" },
-      without,
-    );
+    const res = await send("PATCH", `/api/projects/${project.id}`, cookie, { aiKey: "sk-test-0123456789abcdefghij" }, without);
     expect(res.status).toBe(409);
     expect((await getStore().projects.get(project.id))?.aiKey).toBeNull();
   });
@@ -192,10 +239,7 @@ describe("a project's own AI key", () => {
     const ids: string[] = [];
     for (const text of ["Checkout is broken", "I cannot complete my purchase"]) {
       const fd = new FormData();
-      fd.append(
-        "json",
-        JSON.stringify({ projectKey: project.key, text, metadata: { ...invoicesBroken.metadata, consoleErrors: [] } }),
-      );
+      fd.append("json", JSON.stringify({ projectKey: project.key, text, metadata: { ...invoicesBroken.metadata, consoleErrors: [] } }));
       fd.append("screenshot", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "s.png", { type: "image/png" }));
       const res = await withAi.request("/ingest", { method: "POST", body: fd });
       expect(res.status).toBe(201);
@@ -204,14 +248,9 @@ describe("a project's own AI key", () => {
     await vi.waitFor(async () => {
       for (const id of ids) expect((await getStore().issues.get(id))?.embedding).not.toBeNull();
     });
-    expect(embedder).toHaveBeenCalledWith(
-      "Invoices\nCheckout is broken",
-      expect.objectContaining({ apiKey: "sk-test-0123456789abcdefghij" }),
-    );
+    expect(embedder).toHaveBeenCalledWith("Invoices\nCheckout is broken", expect.objectContaining({ apiKey: "sk-test-0123456789abcdefghij" }));
 
-    const similar = (await (
-      await send("GET", `/api/issues/${ids[0]}/similar`, cookie, undefined, withAi)
-    ).json()) as SimilarIssue[];
+    const similar = (await (await send("GET", `/api/issues/${ids[0]}/similar`, cookie, undefined, withAi)).json()) as SimilarIssue[];
     expect(similar.map((s) => [s.issue.id, s.reasons])).toEqual([[ids[1], ["same_page", "similar_meaning"]]]);
   });
 

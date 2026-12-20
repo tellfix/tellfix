@@ -54,10 +54,7 @@ describe("jira catalog", () => {
             name: "Priority",
             required: false,
             schema: { type: "priority" },
-            allowedValues: [
-              { id: "1", name: "Highest" },
-              { id: "3", name: "Medium" },
-            ],
+            allowedValues: [{ id: "1", name: "Highest" }, { id: "3", name: "Medium" }],
           },
           {
             fieldId: "customfield_1",
@@ -76,13 +73,7 @@ describe("jira catalog", () => {
             allowedValues: [{ id: "200", value: "Web" }],
           },
           { fieldId: "customfield_5", name: "Owner", required: true, schema: { type: "user" } },
-          {
-            fieldId: "customfield_6",
-            name: "Sprint",
-            required: true,
-            hasDefaultValue: true,
-            schema: { type: "array" },
-          },
+          { fieldId: "customfield_6", name: "Sprint", required: true, hasDefaultValue: true, schema: { type: "array" } },
           { fieldId: "reporter", name: "Reporter", required: true, schema: { type: "user" } },
         ],
         total: 11,
@@ -115,9 +106,7 @@ describe("jira catalog", () => {
 
   it("throws Jira's own message", async () => {
     const fetch = fakeFetch({ status: 404, body: { errorMessages: ["No project could be found with key 'NOPE'."] } });
-    const err = await jira({ cloudId: "cloud-1", token: "t", fetch })
-      .issueTypes("NOPE")
-      .catch((e: unknown) => e);
+    const err = await jira({ cloudId: "cloud-1", token: "t", fetch }).issueTypes("NOPE").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(JiraApiError);
     expect(err).toMatchObject({ status: 404, message: "No project could be found with key 'NOPE'." });
   });

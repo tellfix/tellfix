@@ -11,10 +11,7 @@ import { seed } from "./seed.ts";
 // uploaded to the project. Closing the issue in GitLab resolves the report;
 // reopening the report reopens the issue. Stopping removes the project hook.
 
-test("a report from the app is filed as a GitLab issue, and its status follows both ways", async ({
-  browser,
-  request,
-}, testInfo) => {
+test("a report from the app is filed as a GitLab issue, and its status follows both ways", async ({ browser, request }, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-gitlab.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -26,7 +23,8 @@ test("a report from the app is filed as a GitLab issue, and its status follows b
   });
 
   await test.step("deny, then connect GitLab on its own screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await ada.say("starts connecting GitLab, then denies it on GitLab's screen");
     await card.getByRole("button", { name: /^Connect localhost/ }).click();
     await expect(page.getByRole("heading", { name: "Authorize Tellfix to use your account?" })).toBeVisible();
@@ -51,7 +49,8 @@ test("a report from the app is filed as a GitLab issue, and its status follows b
 
     await page.goto(`${FAKE_GITLAB_URL}/issues`);
     await expect(page.locator("#hooks")).toContainText("/webhooks/gitlab/");
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
   });
 
   await test.step("send a test report", async () => {
@@ -66,11 +65,7 @@ test("a report from the app is filed as a GitLab issue, and its status follows b
   let issueId = "";
   await test.step("the app sends a report", async () => {
     await ada.say("a customer reports a problem from the app, with a screenshot");
-    issueId = await sendReport(request, page, {
-      projectKey,
-      text: "Coupon code is ignored at checkout",
-      site: "fabrikam",
-    });
+    issueId = await sendReport(request, page, { projectKey, text: "Coupon code is ignored at checkout", site: "fabrikam" });
   });
 
   await test.step("it was filed in GitLab, screenshot and all", async () => {
@@ -113,7 +108,8 @@ test("a report from the app is filed as a GitLab issue, and its status follows b
   });
 
   await test.step("stopping removes the project hook", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await ada.say("stops sending reports to GitLab");
     await card.getByRole("button", { name: "Stop sending" }).click();
     // The card asks before it stops: the second "Stop sending" is the confirmation.

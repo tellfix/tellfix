@@ -19,10 +19,7 @@ const body = JSON.stringify({
   webhook: { id: "wh-1", idModel: "5f1c0ffee", callbackURL: callback },
 });
 // Trello's own recipe: base64 HMAC-SHA1 of the body and then the callback URL.
-const sign = (key: string, raw: string, url = callback) =>
-  createHmac("sha1", key)
-    .update(raw + url)
-    .digest("base64");
+const sign = (key: string, raw: string, url = callback) => createHmac("sha1", key).update(raw + url).digest("base64");
 
 describe("verifyTrelloSignature", () => {
   it("accepts Trello's signature: base64 HMAC-SHA1 of the body plus the callback URL, keyed with the client secret", async () => {
@@ -38,16 +35,7 @@ describe("verifyTrelloSignature", () => {
     expect(await verifyTrelloSignature(body, callback, null, secret)).toBe(false);
     expect(await verifyTrelloSignature(body, callback, undefined, secret)).toBe(false);
     expect(await verifyTrelloSignature(body, callback, "not base64!", secret)).toBe(false);
-    expect(
-      await verifyTrelloSignature(
-        body,
-        callback,
-        createHmac("sha256", secret)
-          .update(body + callback)
-          .digest("base64"),
-        secret,
-      ),
-    ).toBe(false);
+    expect(await verifyTrelloSignature(body, callback, createHmac("sha256", secret).update(body + callback).digest("base64"), secret)).toBe(false);
   });
 
   it("rejects everything when the secret is empty", async () => {
@@ -57,22 +45,13 @@ describe("verifyTrelloSignature", () => {
 
 describe("trelloCardEvent", () => {
   it("reads the card and webhook from a list move", () => {
-    expect(trelloCardEvent(JSON.parse(body))).toEqual({
-      cardId: "5f1c0ffee",
-      shortLink: "AbC123",
-      type: "updateCard",
-      webhookId: "wh-1",
-    });
+    expect(trelloCardEvent(JSON.parse(body))).toEqual({ cardId: "5f1c0ffee", shortLink: "AbC123", type: "updateCard", webhookId: "wh-1" });
   });
 
   it("takes archiving and moving boards too", () => {
-    const archived = {
-      action: { type: "updateCard", data: { card: { id: "c1", closed: true }, old: { closed: false } } },
-    };
+    const archived = { action: { type: "updateCard", data: { card: { id: "c1", closed: true }, old: { closed: false } } } };
     expect(trelloCardEvent(archived)).toEqual({ cardId: "c1", type: "updateCard" });
-    expect(trelloCardEvent({ action: { type: "moveCardFromBoard", data: { card: { id: "c1" } } } })?.type).toBe(
-      "moveCardFromBoard",
-    );
+    expect(trelloCardEvent({ action: { type: "moveCardFromBoard", data: { card: { id: "c1" } } } })?.type).toBe("moveCardFromBoard");
   });
 
   it("ignores everything else", () => {

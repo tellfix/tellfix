@@ -15,7 +15,10 @@ function nextId() {
 
 /** POST a correctly-signed event, the way Dodo would. `sentAt` lets a test
  *  simulate a delayed retry arriving out of order. */
-function send(body: unknown, opts: { id?: string; signature?: string; sentAt?: Date } = {}) {
+function send(
+  body: unknown,
+  opts: { id?: string; signature?: string; sentAt?: Date } = {},
+) {
   const payload = JSON.stringify(body);
   const id = opts.id ?? nextId();
   const timestamp = opts.sentAt ?? new Date();
@@ -170,11 +173,7 @@ describe("POST /webhooks/dodo - changes to a subscription", () => {
     expect((await send(changed)).status).toBe(200);
 
     const [row] = await stored.subscriptions(me.id);
-    expect(row).toMatchObject({
-      plan: "business",
-      period: "annual",
-      dodoProductId: testEnv.DODO_PRODUCT_BUSINESS_ANNUAL,
-    });
+    expect(row).toMatchObject({ plan: "business", period: "annual", dodoProductId: testEnv.DODO_PRODUCT_BUSINESS_ANNUAL });
   });
 
   it("keeps the period end when an event has no billing date", async () => {
@@ -191,26 +190,11 @@ describe("POST /webhooks/dodo - changes to a subscription", () => {
     const me = await makeUser(undefined, { subscribed: false });
     const minute = (m: number) => new Date(Date.now() + m * 60_000);
     await send(subscriptionActive(me.id, "sub_old"), { sentAt: minute(-3) });
-    await send(
-      {
-        type: "subscription.cancelled",
-        data: { subscription_id: "sub_old", status: "cancelled", metadata: { userId: me.id } },
-      },
-      { sentAt: minute(-2) },
-    );
+    await send({ type: "subscription.cancelled", data: { subscription_id: "sub_old", status: "cancelled", metadata: { userId: me.id } } }, { sentAt: minute(-2) });
     await send(subscriptionActive(me.id, "sub_new"), { sentAt: minute(-1) });
     // Dodo retrying the old cancellation, then the old subscription expiring.
-    await send(
-      {
-        type: "subscription.cancelled",
-        data: { subscription_id: "sub_old", status: "cancelled", metadata: { userId: me.id } },
-      },
-      { sentAt: minute(-2) },
-    );
-    await send({
-      type: "subscription.expired",
-      data: { subscription_id: "sub_old", status: "expired", metadata: { userId: me.id } },
-    });
+    await send({ type: "subscription.cancelled", data: { subscription_id: "sub_old", status: "cancelled", metadata: { userId: me.id } } }, { sentAt: minute(-2) });
+    await send({ type: "subscription.expired", data: { subscription_id: "sub_old", status: "expired", metadata: { userId: me.id } } });
 
     const rows = await stored.subscriptions(me.id);
     expect(rows).toHaveLength(1);

@@ -2,6 +2,7 @@ import type { CapturedMetadata } from "@tellfix/shared";
 import { describe, expect, it } from "vitest";
 
 import {
+  ago,
   componentText,
   consoleLine,
   duration,
@@ -11,6 +12,7 @@ import {
   requestLine,
   shownTimeline,
   signedClock,
+  slowInteractionLine,
   timelineLines,
   trailTimeline,
   untrailedErrors,
@@ -36,22 +38,39 @@ function metadata(over: Partial<CapturedMetadata> = {}): CapturedMetadata {
 describe("requestLine", () => {
   const page = "https://shop.test/checkout";
   it("says where it went and how it ended, as a path on the page's own origin", () => {
-    expect(
-      requestLine({ at: T0, method: "POST", url: "https://shop.test/api/pay?x=1", status: 500, ms: 1_240 }, page),
-    ).toBe("POST /api/pay?x=1 → 500 (1.2 s)");
+    expect(requestLine({ at: T0, method: "POST", url: "https://shop.test/api/pay?x=1", status: 500, ms: 1_240 }, page)).toBe(
+      "POST /api/pay?x=1 → 500 (1.2 s)",
+    );
     expect(requestLine({ at: T0, method: "GET", url: "https://cdn.test/a.json", status: 200, ms: 38 }, page)).toBe(
       "GET https://cdn.test/a.json → 200 (38 ms)",
     );
     expect(requestLine({ at: T0, method: "GET", url: "https://shop.test/me", failed: "network", ms: 3 }, page)).toBe(
       "GET /me → failed: network (3 ms)",
     );
-    expect(requestLine({ at: T0, method: "GET", url: "https://shop.test/slow" }, page)).toBe(
-      "GET /slow → no response yet",
-    );
+    expect(requestLine({ at: T0, method: "GET", url: "https://shop.test/slow" }, page)).toBe("GET /slow → no response yet");
   });
 
   it("shows an address it can't read as it came", () => {
     expect(requestLine({ at: T0, method: "GET", url: "not a url", status: 200 }, page)).toBe("GET not a url → 200");
+  });
+
+  it("stays compatible with requests carrying opt-in redacted headers and bodies", () => {
+    expect(
+      requestLine(
+        {
+          at: T0,
+          method: "POST",
+          url: "https://shop.test/api/checkout",
+          status: 500,
+          ms: 1_200,
+          requestHeaders: { authorization: "redacted", "content-type": "application/json" },
+          responseHeaders: { "content-type": "application/json" },
+          requestBody: '{"promoCode":"SAVE20"}',
+          responseBody: '{"error":"Promo validation failed","token":"redacted"}',
+        },
+        page,
+      ),
+    ).toBe("POST /api/checkout → 500 (1.2 s)");
   });
 });
 
@@ -76,6 +95,29 @@ describe("failedRequests", () => {
     ];
     expect(failedRequests({ requests }).map((r) => r.at)).toEqual([3, 4]);
     expect(failedRequests({})).toEqual([]);
+  });
+});
+
+describe("slowInteractionLine", () => {
+  it("says what was slow, on which element, how slow and how long before the report", () => {
+    const click = { at: T0, type: "click" as const, target: "button#save", ms: 480 };
+    expect(slowInteractionLine(click)).toBe("click on button#save took 480 ms");
+    expect(slowInteractionLine(click, T0 + 12_400)).toBe("click on button#save took 480 ms (12 s before the report)");
+    expect(slowInteractionLine(click, T0 + 200)).toBe("click on button#save took 480 ms (1 s before the report)");
+    expect(slowInteractionLine(click, T0 + 3 * 60_000)).toBe("click on button#save took 480 ms (3 min before the report)");
+    expect(slowInteractionLine({ at: T0, type: "keypress", ms: 1_250 }, T0 + 2 * 3_600_000)).toBe(
+      "key press took 1.3 s (2 h before the report)",
+    );
+  });
+
+  it("says nothing of when for a report time before it, a clock out of step", () => {
+    expect(slowInteractionLine({ at: T0, type: "click", ms: 300 }, T0 - 1)).toBe("click took 300 ms");
+  });
+
+  it("rounds before it picks the unit, so a minute never reads 60 s", () => {
+    expect(ago(59_400)).toBe("59 s");
+    expect(ago(59_600)).toBe("1 min");
+    expect(ago(59 * 60_000 + 50_000)).toBe("1 h");
   });
 });
 
@@ -120,9 +162,16 @@ describe("timelines", () => {
     expect(trailTimeline(metadata())).toEqual([]);
   });
 
+  it("puts the slow interactions on the timeline", () => {
+    const slow = metadata({ ...trail, slowInteractions: [{ at: T0 + 1_000, type: "click", target: "button#pay", ms: 900 }] });
+    expect(timelineLines(trailTimeline(slow))).toContain("0:06  slow click on button#pay took 900 ms");
+  });
+
   it("tells a report with a trail from an older one", () => {
     expect(hasTrail(metadata())).toBe(false);
     expect(hasTrail(metadata({ requests: [] }))).toBe(true);
+    // the console and requests turned off, slow interactions kept
+    expect(hasTrail(metadata({ slowInteractions: [] }))).toBe(true);
   });
 
   it("lists on their own the console errors the trail doesn't hold", () => {
@@ -140,9 +189,7 @@ describe("timelines", () => {
     const cutShort = { at: T0, level: "error" as const, text: long.slice(0, 2_000) };
     expect(untrailedErrors(metadata({ consoleErrors: [long], console: [cutShort] }))).toEqual([]);
     // but a short one isn't taken for a longer one it starts
-    expect(untrailedErrors(metadata({ consoleErrors: ["Error: a"], console: [{ ...error, text: "Error" }] }))).toEqual([
-      "Error: a",
-    ]);
+    expect(untrailedErrors(metadata({ consoleErrors: ["Error: a"], console: [{ ...error, text: "Error" }] }))).toEqual(["Error: a"]);
   });
 
   it("shows the recording's steps before the page's lines from before Record", () => {
@@ -154,10 +201,7 @@ describe("timelines", () => {
     expect(shown.lines[0]?.text).toBe("GET /api/poll 10");
     expect(shown.lines.at(-1)?.text).toBe("Click 19");
     // a long recording: every line before Record goes, then the tail
-    const long = shownTimeline(
-      [...before.slice(0, 5), ...Array.from({ length: 100 }, (_, i) => ({ at: i, text: `s${i}` }))],
-      80,
-    );
+    const long = shownTimeline([...before.slice(0, 5), ...Array.from({ length: 100 }, (_, i) => ({ at: i, text: `s${i}` }))], 80);
     expect(long).toMatchObject({ earlier: 5, later: 20 });
     expect(long.lines[0]?.text).toBe("s0");
     // what fits is shown whole

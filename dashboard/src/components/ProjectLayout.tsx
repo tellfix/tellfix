@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link, Outlet, useLocation, useParams } from "react-router-dom";
-import { LayoutGrid, Lightbulb, LogOut, Settings, Users } from "lucide-react";
+import { Link, Outlet, useLocation, useParams } from "react-router";
+import { LayoutGrid, Lightbulb, Settings, Users } from "lucide-react";
 import type { Project } from "@tellfix/shared";
 
-import { api, isAuthRedirect } from "../lib/api";
-import { logout } from "../lib/logout";
+import { isAuthRedirect } from "../lib/api";
+import { cachedProjects, loadProjects, setCachedProjects } from "../lib/boot-cache";
 import { useModules } from "../lib/modules";
 import { ALL_PROJECTS, LAST_PROJECT_KEY, type ProjectOutletContext } from "../lib/useProject";
 import { cn } from "../lib/utils";
 import { ProjectSwitcher } from "./ProjectSwitcher";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 import { UserMenu } from "./UserMenu";
 import { Wordmark } from "./Wordmark";
@@ -32,7 +33,9 @@ function NavItem({
       aria-current={active ? "page" : undefined}
       className={cn(
         "flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm [&_svg]:size-4 [&_svg]:shrink-0",
-        active ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
+        active
+          ? "bg-interactive-hover text-emphasis"
+          : "text-muted hover:text-emphasis",
       )}
     >
       {icon}
@@ -50,7 +53,9 @@ function MobileTab({ to, active, label }: { to: string; active: boolean; label: 
       className={cn(
         // inset focus ring: the scrolling tab row would clip one drawn outside
         "shrink-0 rounded-md px-3 py-1.5 text-sm focus-visible:outline-offset-[-2px]",
-        active ? "bg-interactive-hover text-emphasis" : "text-muted hover:text-emphasis",
+        active
+          ? "bg-interactive-hover text-emphasis"
+          : "text-muted hover:text-emphasis",
       )}
     >
       {label}
@@ -63,14 +68,18 @@ function MobileTab({ to, active, label }: { to: string; active: boolean; label: 
 export function ProjectLayout() {
   const { projectId } = useParams<{ projectId: string }>();
   const location = useLocation();
-  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [projects, setProjects] = useState<Project[] | null>(() => cachedProjects());
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const { has } = useModules();
 
   useEffect(() => {
     let cancelled = false;
-    api
-      .listProjects()
+    // Joins the loader's prefetch, or reuses a list that already landed, so
+    // this costs no second request. Not skipped when the first render found
+    // nothing cached: the prefetch can land between that render and this
+    // effect, and skipping then would leave the spinner up for good.
+    loadProjects()
       .then((next) => {
         if (!cancelled) setProjects(next);
       })
@@ -82,7 +91,12 @@ export function ProjectLayout() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   // `/` forwards here next session
   useEffect(() => {
@@ -91,14 +105,13 @@ export function ProjectLayout() {
 
   if (error) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-background px-6">
-        <div className="text-center">
-          <p className="text-sm text-error">{error}</p>
-          <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
+      <LoadError variant="page" message={error} onRetry={retry}>
+        <div className="mt-4">
+          <Link to="/" className="text-sm text-emphasis underline underline-offset-4">
             Back to projects
           </Link>
         </div>
-      </div>
+      </LoadError>
     );
   }
   if (!projects) {
@@ -115,7 +128,9 @@ export function ProjectLayout() {
     return (
       <div className="grid min-h-dvh place-items-center bg-background px-6">
         <div className="text-center">
-          <p className="text-sm text-default">This project doesn't exist, or isn't in a team you belong to.</p>
+          <p className="text-sm text-default">
+            This project doesn't exist, or isn't in a team you belong to.
+          </p>
           <Link to="/" className="mt-2 inline-block text-sm text-emphasis underline underline-offset-4">
             Go to your projects
           </Link>
@@ -124,7 +139,15 @@ export function ProjectLayout() {
     );
   }
 
-  const onCreated = (next: Project) => setProjects((prev) => (prev ? [next, ...prev] : [next]));
+  const syncProjects = (updater: (prev: Project[] | null) => Project[] | null) =>
+    setProjects((prev) => {
+      const next = updater(prev);
+      if (next) setCachedProjects(next);
+      return next;
+    });
+
+  const onCreated = (next: Project) =>
+    syncProjects((prev) => (prev ? [next, ...prev] : [next]));
 
   const base = `/projects/${project?.id ?? ALL_PROJECTS}`;
   const isSettings = location.pathname.endsWith("/settings");
@@ -137,10 +160,15 @@ export function ProjectLayout() {
   const context: ProjectOutletContext = {
     project: project ?? null,
     projects,
-    setProject: (next) => setProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
-    removeProject: (id) => setProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
+    setProject: (next) =>
+      syncProjects((prev) => prev?.map((p) => (p.id === next.id ? next : p)) ?? prev),
+    removeProject: (id) =>
+      syncProjects((prev) => prev?.filter((p) => p.id !== id) ?? prev),
     setTeamName: (teamId, name) =>
-      setProjects((prev) => prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev),
+      syncProjects(
+        (prev) =>
+          prev?.map((p) => (p.team.id === teamId ? { ...p, team: { ...p.team, name } } : p)) ?? prev,
+      ),
   };
 
   return (
@@ -153,7 +181,13 @@ export function ProjectLayout() {
           <ProjectSwitcher current={project ?? null} projects={projects} onCreated={onCreated} />
         </div>
         <nav className="mt-4 flex flex-col gap-0.5 px-3">
-          <NavItem to={base} active={isReports} icon={<LayoutGrid />} label="Reports" count={reportCount} />
+          <NavItem
+            to={base}
+            active={isReports}
+            icon={<LayoutGrid />}
+            label="Reports"
+            count={reportCount}
+          />
           {project && has("features") && (
             <NavItem
               to={`${base}/features`}
@@ -163,8 +197,12 @@ export function ProjectLayout() {
               count={project.featureRequestCount}
             />
           )}
-          {project && <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />}
-          {project && has("teams") && <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />}
+          {project && (
+            <NavItem to={`${base}/settings`} active={isSettings} icon={<Settings />} label="Settings" />
+          )}
+          {project && has("teams") && (
+            <NavItem to={`${base}/team`} active={isTeam} icon={<Users />} label="Team" />
+          )}
         </nav>
         <div className="mt-auto p-2">
           <UserMenu />
@@ -180,19 +218,18 @@ export function ProjectLayout() {
             </div>
             <nav className="flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:none]">
               <MobileTab to={base} active={isReports} label="Reports" />
-              {project && has("features") && <MobileTab to={`${base}/features`} active={isFeatures} label="Features" />}
-              {project && <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />}
+              {project && has("features") && (
+                <MobileTab to={`${base}/features`} active={isFeatures} label="Features" />
+              )}
+              {project && (
+                <MobileTab to={`${base}/settings`} active={isSettings} label="Settings" />
+              )}
               {project && has("teams") && <MobileTab to={`${base}/team`} active={isTeam} label="Team" />}
-              {has("billing") && <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />}
+              {has("billing") && (
+                <MobileTab to="/billing" active={location.pathname === "/billing"} label="Billing" />
+              )}
             </nav>
-            <button
-              type="button"
-              onClick={() => void logout()}
-              aria-label="Sign out"
-              className="shrink-0 rounded-md p-1.5 text-muted hover:bg-interactive-hover hover:text-emphasis"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
+            <UserMenu compact />
           </div>
         </header>
         <main className="flex min-h-0 flex-1 flex-col">

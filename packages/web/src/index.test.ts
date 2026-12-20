@@ -93,9 +93,7 @@ describe("init", () => {
       await created.at(-1)?.draft().submit({ text: "broken" });
     });
 
-    expect(requests).toEqual([
-      { url: TELLFIX_CLOUD_ENDPOINT, payload: expect.objectContaining({ projectKey: "pk_test", text: "broken" }) },
-    ]);
+    expect(requests).toEqual([{ url: TELLFIX_CLOUD_ENDPOINT, payload: expect.objectContaining({ projectKey: "pk_test", text: "broken" }) }]);
   });
 
   it("sends them to a Tellfix of your own when given its endpoint", async () => {
@@ -265,9 +263,7 @@ describe("init", () => {
       vi.unstubAllGlobals();
     }
 
-    expect(sent[0]?.metadata.requests).toMatchObject([
-      { method: "GET", url: `${location.origin}/api/boot`, status: 503 },
-    ]);
+    expect(sent[0]?.metadata.requests).toMatchObject([{ method: "GET", url: `${location.origin}/api/boot`, status: 503 }]);
   });
 
   it("leaves fetch alone with the trail off, and lets go of it when destroyed before the widget arrives", async () => {
@@ -283,6 +279,46 @@ describe("init", () => {
       tellfix = null;
       expect(window.fetch).toBe(pageFetch);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("times interactions from init(), and leaves Event Timing alone when told not to", async () => {
+    const observed: unknown[] = [];
+    class FakeObserver {
+      static supportedEntryTypes = ["event"];
+      observe(options: unknown) {
+        observed.push(options);
+      }
+      disconnect() {}
+    }
+    const FakeEventTiming = { prototype: { interactionId: 0 } };
+    vi.stubGlobal("PerformanceObserver", FakeObserver);
+    vi.stubGlobal("PerformanceEventTiming", FakeEventTiming);
+    const sent: Report[] = [];
+    const transport: Transport = {
+      send: async (report) => {
+        sent.push(report);
+        return { id: "r6" };
+      },
+    };
+    try {
+      tellfix = init({ transport, trigger: "manual", slowInteractions: false });
+      expect(observed).toEqual([]);
+      tellfix.destroy();
+      tellfix = init({ transport, trigger: "manual" });
+      // before the widget's code arrives
+      expect(observed).toHaveLength(1);
+      await widgetLoaded();
+      await act(async () => {
+        await created.at(-1)?.draft().submit({ text: "slow" });
+      });
+      // the engine got the log init() started, not one of its own
+      expect(observed).toHaveLength(1);
+      expect(sent[0]?.metadata.slowInteractions).toEqual([]);
+    } finally {
+      act(() => tellfix?.destroy());
+      tellfix = null;
       vi.unstubAllGlobals();
     }
   });

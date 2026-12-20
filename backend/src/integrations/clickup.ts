@@ -122,11 +122,7 @@ export function openWebhookSecret(
 }
 
 /** A stored destination as the options `clickupTasks()` takes. */
-export function tasksOptions(
-  settings: ClickupSettings,
-  config: ClickupDestinationConfig,
-  token: string,
-): ClickupTasksOptions {
+export function tasksOptions(settings: ClickupSettings, config: ClickupDestinationConfig, token: string): ClickupTasksOptions {
   return {
     token,
     listId: config.list.id,
@@ -175,8 +171,7 @@ export async function prepareClickupDestination(
     try {
       list = await catalog.list(input.listId);
     } catch (err) {
-      if (err instanceof ClickupApiError && err.status === 404)
-        return invalid("That list isn't in ClickUp any more. Pick another.");
+      if (err instanceof ClickupApiError && err.status === 404) return invalid("That list isn't in ClickUp any more. Pick another.");
       throw err;
     }
     if (list.space.id !== space.id) return invalid(`${list.name} isn't in the ${space.name} space. Pick another list.`);
@@ -184,8 +179,7 @@ export async function prepareClickupDestination(
       return invalid(`${list.name} has moved to another folder. Pick it again.`);
     }
     const status = input.status ? list.statuses.find((s) => s.name === input.status) : undefined;
-    if (input.status && !status)
-      return invalid(`${list.name} has no status called ${input.status} any more. Pick another.`);
+    if (input.status && !status) return invalid(`${list.name} has no status called ${input.status} any more. Pick another.`);
     if (status && isClickupDoneStatus(status.type)) {
       return invalid(`New tasks can't start in ${status.name}, a closed status. Pick another.`);
     }
@@ -199,8 +193,7 @@ export async function prepareClickupDestination(
           : `${list.name} has no closed status for resolved reports. Add one in ClickUp, or pick one.`,
       );
     }
-    if (!isClickupDoneStatus(done.type))
-      return invalid(`${done.name} isn't a closed or done status. Pick one that is.`);
+    if (!isClickupDoneStatus(done.type)) return invalid(`${done.name} isn't a closed or done status. Pick one that is.`);
     const tags = [...new Set(input.tags.map((t) => t.trim()).filter(Boolean))];
     return {
       ok: true,
@@ -271,12 +264,7 @@ export async function syncWebhook(
 /** Whether ClickUp still has the webhook and still sends to it. Saving
  *  again is how a missing or suspended one is made again. A lookup that
  *  fails counts as yes: the webhook is kept, as it would have been. */
-async function stillDelivers(
-  settings: ClickupSettings,
-  token: string,
-  workspaceId: string,
-  webhookId: string,
-): Promise<boolean> {
+async function stillDelivers(settings: ClickupSettings, token: string, workspaceId: string, webhookId: string): Promise<boolean> {
   try {
     const hook = (await clickupCatalogFor(settings, token).webhooks(workspaceId)).find((w) => w.id === webhookId);
     return hook?.active === true;
@@ -289,19 +277,12 @@ async function stillDelivers(
 
 /** Removes one webhook in ClickUp. Never throws: a webhook that can't be
  *  removed (a revoked token) is logged; its events find no destination. */
-export async function removeWebhook(
-  settings: ClickupSettings,
-  conn: ConnectionRecord,
-  webhookId: string,
-): Promise<void> {
+export async function removeWebhook(settings: ClickupSettings, conn: ConnectionRecord, webhookId: string): Promise<void> {
   try {
     const token = await openToken(settings.encryptionKey, conn);
     await clickupCatalogFor(settings, token).deleteWebhook(webhookId);
   } catch (err) {
-    console.error(
-      `[integrations] could not remove ClickUp webhook ${webhookId}:`,
-      err instanceof Error ? err.message : err,
-    );
+    console.error(`[integrations] could not remove ClickUp webhook ${webhookId}:`, err instanceof Error ? err.message : err);
   }
 }
 
@@ -329,11 +310,7 @@ export async function projectWebhookRemover(
 
 /** Removes every webhook a connection made, in every Workspace its token
  *  reaches, before it is disconnected. Never throws. */
-export async function removeConnectionWebhooks(
-  settings: ClickupSettings,
-  publicUrl: string,
-  conn: ConnectionRecord,
-): Promise<void> {
+export async function removeConnectionWebhooks(settings: ClickupSettings, publicUrl: string, conn: ConnectionRecord): Promise<void> {
   try {
     const catalog = clickupCatalogFor(settings, await openToken(settings.encryptionKey, conn));
     const prefix = clickupWebhookPrefix(publicUrl, conn.id);

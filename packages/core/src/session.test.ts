@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import type { CaptureLoader } from "./loader.ts";
 import { EDITABLE } from "./privacy.ts";
-import { micOffsetMs, startSessionRecording as startWith, type SessionRecordingOptions } from "./session.ts";
+import {
+  micOffsetMs,
+  startSessionRecording as startWith,
+  type SessionRecordingOptions,
+} from "./session.ts";
 
 const stopRecorder = vi.fn();
 const record = vi.fn(() => stopRecorder);
@@ -9,17 +13,22 @@ const record = vi.fn(() => stopRecorder);
 let recorderGate: Promise<void> = Promise.resolve();
 const loader: CaptureLoader = {
   recorder: () =>
-    recorderGate.then(() => ({
-      record: record as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"],
-    })),
+    recorderGate.then(() => ({ record: record as unknown as Awaited<ReturnType<CaptureLoader["recorder"]>>["record"] })),
   rasteriser: () => Promise.reject(new Error("not in these tests")),
 };
 /** Every recording here gets rrweb from the stub above. */
-const startSessionRecording = (options: SessionRecordingOptions = {}) => startWith({ loader, ...options });
+const startSessionRecording = (options: SessionRecordingOptions = {}) =>
+  startWith({ loader, ...options });
 
 const startAudio = vi.hoisted(() => vi.fn());
-/** Set to make the mic's stop() never settle. */
-const micStop = vi.hoisted(() => ({ hangs: false }));
+/** Set to make the mic's stop() never settle or return a 0-byte clip. */
+const micStop = vi.hoisted(() => ({ hangs: false, empty: false }));
+const micControls = vi.hoisted(() => ({
+  pause: vi.fn(),
+  resume: vi.fn(),
+  stops: 0,
+  gate: Promise.resolve() as Promise<void>,
+}));
 
 const track = () => ({ enabled: true, stop: vi.fn() });
 const tracks = [track()];
@@ -27,10 +36,15 @@ const tracks = [track()];
 vi.mock("./audio.ts", () => ({
   startAudioRecording: () => {
     startAudio();
-    return Promise.resolve({
+    return micControls.gate.then(() => ({
       stream: { getAudioTracks: () => tracks, getTracks: () => tracks },
-      stop: () => (micStop.hangs ? new Promise<Blob>(() => {}) : Promise.resolve(new Blob())),
-    });
+      pause: micControls.pause,
+      resume: micControls.resume,
+      stop: () =>
+        ++micControls.stops && micStop.hangs
+          ? new Promise<Blob>(() => {})
+          : Promise.resolve(micStop.empty ? new Blob() : new Blob(["voice"], { type: "audio/webm" })),
+    }));
   },
 }));
 
@@ -218,6 +232,19 @@ describe("stop", () => {
     }
   });
 
+  it("drops a 0-byte narration clip and omits audioOffsetMs", async () => {
+    micStop.empty = true;
+    try {
+      const rec = startSessionRecording();
+      await micUp();
+      const { audio, session } = await rec.stop();
+      expect(audio).toBeNull();
+      expect(JSON.parse(await readText(session))).not.toHaveProperty("audioOffsetMs");
+    } finally {
+      micStop.empty = false;
+    }
+  });
+
   it("hands every caller the one result, stopping the recorder and the mic once", async () => {
     stopRecorder.mockClear();
     const rec = startSessionRecording();
@@ -326,5 +353,189 @@ describe("options", () => {
     await micUp();
     await rec.stop();
     expect(recordOptions(0)).toMatchObject({ maskTextSelector: EDITABLE });
+  });
+});
+
+describe("pause and resume", () => {
+  it("exposes maxMs, freezes the countdown timer, drops paused events, shifts timestamps, and pauses the mic", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    micControls.pause.mockClear();
+    micControls.resume.mockClear();
+    let emit: ((e: { type: number; timestamp: number }) => void) | undefined;
+    record.mockImplementationOnce(((options: { emit: (e: { type: number; timestamp: number }) => void }) => {
+      emit = options.emit;
+      return stopRecorder;
+    }) as unknown as () => typeof stopRecorder);
+    const onAutoStop = vi.fn();
+    try {
+      const rec = startSessionRecording({ onAutoStop, maxMs: 1_000 });
+      expect(rec.maxMs).toBe(1_000);
+      expect(rec.isPaused()).toBe(false);
+      await vi.advanceTimersByTimeAsync(0);
+
+      emit?.({ type: 4, timestamp: 10_000 });
+      await vi.advanceTimersByTimeAsync(400);
+      emit?.({ type: 3, timestamp: 10_400 });
+
+      rec.pause();
+      expect(rec.isPaused()).toBe(true);
+      expect(micControls.pause).toHaveBeenCalledOnce();
+
+      // Advance well past the original 1_000ms cap while paused: cap must stay frozen
+      // and events emitted while paused must be dropped.
+      await vi.advanceTimersByTimeAsync(2_000);
+      emit?.({ type: 3, timestamp: 12_400 });
+      expect(onAutoStop).not.toHaveBeenCalled();
+
+      rec.resume();
+      expect(rec.isPaused()).toBe(false);
+      expect(micControls.resume).toHaveBeenCalledOnce();
+
+      // Subsequent events have their timestamps shifted back by the 2_000ms pause.
+      await vi.advanceTimersByTimeAsync(300);
+      emit?.({ type: 3, timestamp: 12_700 });
+      expect(onAutoStop).not.toHaveBeenCalled();
+
+      // Remaining budget was 600ms; after 300ms + 300ms more, auto-stop fires.
+      await vi.advanceTimersByTimeAsync(300);
+      expect(onAutoStop).toHaveBeenCalledOnce();
+
+      vi.useRealTimers();
+      const { session, events: count } = await rec.stop();
+      expect(count).toBe(3);
+      const payload = JSON.parse(await readText(session)) as { events: { timestamp: number }[] };
+      expect(payload.events.map((e) => e.timestamp)).toEqual([10_000, 10_400, 10_700]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("snapshots the page again on resume when it dropped events while paused, on the replay's timeline", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    let emit: ((e: { type: number; timestamp: number }) => void) | undefined;
+    const takeFullSnapshot = vi.fn(() => {
+      // rrweb emits a Meta and a FullSnapshot of the page as it is now
+      emit?.({ type: 4, timestamp: Date.now() });
+      emit?.({ type: 2, timestamp: Date.now() });
+    });
+    record.mockImplementationOnce(((options: { emit: (e: { type: number; timestamp: number }) => void }) => {
+      emit = options.emit;
+      return stopRecorder;
+    }) as unknown as () => typeof stopRecorder);
+    const withSnapshot = Object.assign(record, { takeFullSnapshot });
+    try {
+      const rec = startSessionRecording();
+      await vi.advanceTimersByTimeAsync(0);
+      emit?.({ type: 4, timestamp: 10_000 });
+      emit?.({ type: 2, timestamp: 10_000 });
+
+      // a pause and resume with nothing dropped needs no new snapshot
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(100);
+      rec.resume();
+      expect(takeFullSnapshot).not.toHaveBeenCalled();
+
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(1_000);
+      // a modal opened while paused: a mutation the log never gets
+      emit?.({ type: 3, timestamp: 11_100 });
+      rec.resume();
+      expect(takeFullSnapshot).toHaveBeenCalledExactlyOnceWith(true);
+
+      vi.useRealTimers();
+      const { session } = await rec.stop();
+      const payload = JSON.parse(await readText(session)) as { events: { type: number; timestamp: number }[] };
+      // the new snapshot sits 1.1 s of paused time earlier, right where the replay left off
+      expect(payload.events).toEqual([
+        { type: 4, timestamp: 10_000 },
+        { type: 2, timestamp: 10_000 },
+        { type: 4, timestamp: 10_000 },
+        { type: 2, timestamp: 10_000 },
+      ]);
+    } finally {
+      Reflect.deleteProperty(withSnapshot, "takeFullSnapshot");
+      vi.useRealTimers();
+    }
+  });
+
+  it("starts the replay's timeline where a pause began when rrweb loads during it", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    let open = () => {};
+    recorderGate = new Promise((r) => (open = r));
+    let emit: ((e: { type: number; timestamp: number }) => void) | undefined;
+    const takeFullSnapshot = vi.fn(() => {
+      emit?.({ type: 4, timestamp: Date.now() });
+      emit?.({ type: 2, timestamp: Date.now() });
+    });
+    record.mockImplementationOnce(((options: { emit: (e: { type: number; timestamp: number }) => void }) => {
+      emit = options.emit;
+      // rrweb's own first snapshot, made while paused: dropped
+      options.emit({ type: 4, timestamp: Date.now() });
+      options.emit({ type: 2, timestamp: Date.now() });
+      return stopRecorder;
+    }) as unknown as () => typeof stopRecorder);
+    const withSnapshot = Object.assign(record, { takeFullSnapshot });
+    try {
+      const rec = startSessionRecording();
+      await vi.advanceTimersByTimeAsync(500);
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(1_500);
+      open();
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(3_000);
+      rec.resume();
+      // without this the log would have no full snapshot, and nothing to replay
+      expect(takeFullSnapshot).toHaveBeenCalledOnce();
+
+      vi.useRealTimers();
+      const { session } = await rec.stop();
+      const payload = JSON.parse(await readText(session)) as {
+        events: { type: number; timestamp: number }[];
+        audioOffsetMs?: number;
+      };
+      // paused at 1.5 s for 4.5 s: the replay starts at 1.5 s, and so did the mic
+      expect(payload.events.map((e) => e.timestamp)).toEqual([1_500, 1_500]);
+      expect(payload.audioOffsetMs).toBe(0);
+    } finally {
+      recorderGate = Promise.resolve();
+      Reflect.deleteProperty(withSnapshot, "takeFullSnapshot");
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets the mic go when a paused recording is stopped", async () => {
+    micControls.stops = 0;
+    const rec = startSessionRecording();
+    await micUp();
+    rec.pause();
+    await rec.stop();
+    expect(micControls.stops).toBe(1);
+  });
+
+  it("pauses the mic immediately when paused before mic permission resolves", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    micControls.pause.mockClear();
+    let releaseMic = () => {};
+    micControls.gate = new Promise((r) => (releaseMic = r));
+    try {
+      const rec = startSessionRecording({ maxMs: 5_000 });
+      await vi.advanceTimersByTimeAsync(200);
+      rec.pause();
+      await vi.advanceTimersByTimeAsync(300);
+      releaseMic();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(micControls.pause).toHaveBeenCalledOnce();
+      vi.useRealTimers();
+      const { session } = await rec.stop();
+      const payload = JSON.parse(await readText(session)) as { audioOffsetMs?: number };
+      expect(payload.audioOffsetMs).toBe(200);
+    } finally {
+      micControls.gate = Promise.resolve();
+      vi.useRealTimers();
+    }
   });
 });

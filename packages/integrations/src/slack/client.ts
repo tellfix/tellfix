@@ -1,8 +1,8 @@
 import type { FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { DEFAULT_TIMEOUT_MS, readJson } from "../http.ts";
+import { isRecord, str } from "../json.ts";
 
 export const SLACK_API = "https://slack.com/api";
-const TIMEOUT_MS = 15_000;
 /** A rate limit this short is waited out, once. A longer one fails the call:
  *  the caller's own retry is the better place to wait. */
 const RETRY_AFTER_MAX_SECONDS = 5;
@@ -80,20 +80,13 @@ async function send(
     headers: {
       accept: "application/json",
       authorization: req.authorization,
-      "content-type": req.json === undefined ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8",
+      "content-type":
+        req.json === undefined ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8",
     },
     body: req.json === undefined ? new URLSearchParams(req.form).toString() : JSON.stringify(req.json),
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
   });
-  const text = await res.text();
-  let body: unknown = null;
-  if (text) {
-    try {
-      body = JSON.parse(text);
-    } catch {
-      body = text;
-    }
-  }
+  const body = await readJson(res);
   if (res.ok && isRecord(body) && body.ok === true) {
     return { ok: true, status: res.status, retryAfter: null, response: { ok: true, body } };
   }
@@ -180,6 +173,4 @@ function slackErrorMessage(code: string, body?: unknown): string {
   }
 }
 
-export function str(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
-}
+export { str };

@@ -158,9 +158,7 @@ describe("setGithubIssueState", () => {
 
   it("closes with a reason and reopens", async () => {
     const fetch = fakeFetch({ status: 200, body: {} }, { status: 200, body: {} });
-    expect(await setGithubIssueState({ ...ref, fetch }, { state: "closed", reason: "not_planned" })).toEqual({
-      ok: true,
-    });
+    expect(await setGithubIssueState({ ...ref, fetch }, { state: "closed", reason: "not_planned" })).toEqual({ ok: true });
     expect(await setGithubIssueState({ ...ref, fetch }, { state: "open" })).toEqual({ ok: true });
     expect(fetch.calls[0]).toMatchObject({
       url: "https://api.github.com/repos/o/r/issues/42",
@@ -194,19 +192,13 @@ describe("getGithubIssueState", () => {
       ok: true,
       issue: { state: "closed", reason: "not_planned" },
     });
-    expect(await getGithubIssueState({ ...ref, fetch })).toEqual({
-      ok: true,
-      issue: { state: "closed", reason: null },
-    });
+    expect(await getGithubIssueState({ ...ref, fetch })).toEqual({ ok: true, issue: { state: "closed", reason: null } });
     expect(fetch.calls[0]).toMatchObject({ url: "https://api.github.com/repos/o/r/issues/42", method: "GET" });
   });
 
   it("returns GitHub's error as data", async () => {
     const fetch = fakeFetch({ status: 404, body: { message: "Not Found" } }, { status: 200, body: { nope: 1 } });
     expect(await getGithubIssueState({ ...ref, fetch })).toEqual({ ok: false, status: 404, error: "Not Found" });
-    expect(await getGithubIssueState({ ...ref, fetch })).toMatchObject({
-      ok: false,
-      error: "GitHub returned an unexpected issue body",
-    });
+    expect(await getGithubIssueState({ ...ref, fetch })).toMatchObject({ ok: false, error: "GitHub returned an unexpected issue body" });
   });
 });

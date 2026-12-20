@@ -1,9 +1,14 @@
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SettingsListCard, SettingsPage, SettingsSection, StandaloneSettingsShell } from "./SettingsLayout";
+import {
+  SettingsListCard,
+  SettingsPage,
+  SettingsSection,
+  StandaloneSettingsShell,
+} from "./SettingsLayout";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,7 +60,11 @@ describe("StandaloneSettingsShell", () => {
       createElement(
         MemoryRouter,
         null,
-        createElement(StandaloneSettingsShell, null, createElement("main", null, "Standalone content")),
+        createElement(
+          StandaloneSettingsShell,
+          null,
+          createElement("main", null, "Standalone content"),
+        ),
       ),
     );
 
@@ -76,7 +85,7 @@ describe("StandaloneSettingsShell", () => {
 });
 
 describe("SettingsSection", () => {
-  it("renders the eyebrow variant by default with ReactNode hint", () => {
+  it("renders a bold semantic h2 heading with ReactNode hint and mt-10 / mt-4 spacing", () => {
     const host = mount(
       createElement(
         SettingsSection,
@@ -89,48 +98,26 @@ describe("SettingsSection", () => {
     );
 
     const section = host.querySelector("section");
-    expect(section?.className).toContain("mt-8");
-    expect(section?.className).toContain("first:mt-0");
-    expect(section?.querySelector("h2")).toBeNull();
-
-    const eyebrow = section?.firstElementChild;
-    expect(eyebrow?.tagName).toBe("SPAN");
-    expect(eyebrow?.textContent).toBe("New token");
-    expect(eyebrow?.className).toContain("block");
-
-    expect(section?.querySelector("p code")?.textContent).toBe("tellfix login");
-    expect(host.querySelector('[data-testid="content"]')?.parentElement?.className).toContain("mt-3");
-  });
-
-  it("renders the heading variant with bold h2 and mt-10 / mt-4 spacing", () => {
-    const host = mount(
-      createElement(
-        SettingsSection,
-        {
-          variant: "heading",
-          label: "Install",
-          hint: "Paste before </body>.",
-        },
-        createElement("div", { "data-testid": "content" }, "Snippet"),
-      ),
-    );
-
-    const section = host.querySelector("section");
     expect(section?.className).toContain("mt-10");
     expect(section?.className).toContain("first:mt-0");
 
     const heading = section?.querySelector("h2");
-    expect(heading?.textContent).toBe("Install");
+    expect(heading?.textContent).toBe("New token");
+    expect(heading?.className).toContain("text-sm");
     expect(heading?.className).toContain("font-bold");
+    expect(heading?.className).toContain("tracking-tight");
+    expect(heading?.className).toContain("text-emphasis");
 
-    expect(section?.querySelector("p")?.textContent).toBe("Paste before </body>.");
+    expect(section?.querySelector("p code")?.textContent).toBe("tellfix login");
     expect(host.querySelector('[data-testid="content"]')?.parentElement?.className).toContain("mt-4");
   });
 });
 
 describe("SettingsListCard", () => {
   it("renders the loading state inside an elevated card", () => {
-    const host = mount(createElement(SettingsListCard, { loading: true }, createElement("li", null, "Hidden")));
+    const host = mount(
+      createElement(SettingsListCard, { loading: true }, createElement("li", null, "Hidden")),
+    );
 
     const card = host.firstElementChild;
     expect(card?.className).toContain("rounded-xl");
@@ -172,7 +159,11 @@ describe("SettingsListCard", () => {
 
   it("renders list items and optional actionError footer outside the card", () => {
     const host = mount(
-      createElement(SettingsListCard, { actionError: "Could not revoke token" }, createElement("li", null, "CI token")),
+      createElement(
+        SettingsListCard,
+        { actionError: "Could not revoke token" },
+        createElement("li", null, "CI token"),
+      ),
     );
 
     const card = host.firstElementChild;

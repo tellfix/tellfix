@@ -20,9 +20,7 @@ function invocations(text: string): string[] {
 const NAMES = COMMANDS.map((command) => command.path.join(" "));
 
 function known(words: string): boolean {
-  return (
-    NAMES.some((name) => words === name || words.startsWith(`${name} `)) || NAMES.includes(words.split(" ")[0] ?? "")
-  );
+  return NAMES.some((name) => words === name || words.startsWith(`${name} `)) || NAMES.includes(words.split(" ")[0] ?? "");
 }
 
 describe("the skill file", () => {

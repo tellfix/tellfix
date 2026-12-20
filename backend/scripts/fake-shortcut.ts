@@ -131,13 +131,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (req.headers["shortcut-token"] !== TOKEN) return send(res, 401, { message: "Unauthorized" });
 
   if (method === "GET" && p === "/api/v3/member") {
-    return send(res, 200, {
-      id: "member-1",
-      name: "Demo User",
-      mention_name: "demo",
-      role: "admin",
-      workspace2: workspace,
-    });
+    return send(res, 200, { id: "member-1", name: "Demo User", mention_name: "demo", role: "admin", workspace2: workspace });
   }
   if (method === "GET" && p === "/api/v3/workflows") return send(res, 200, workflows);
   const wf = /^\/api\/v3\/workflows\/(\d+)$/.exec(p);
@@ -165,8 +159,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (method === "PUT") {
       const next = (JSON.parse((await body(req)).toString("utf8")) as { workflow_state_id?: number }).workflow_state_id;
       if (next !== undefined) {
-        if (!stateOf(next))
-          return send(res, 422, { message: "Unprocessable", errors: { workflow_state_id: "not found" } });
+        if (!stateOf(next)) return send(res, 422, { message: "Unprocessable", errors: { workflow_state_id: "not found" } });
         // A change made through the API is told to the webhooks too, as Shortcut does.
         await move(story, next);
       }
@@ -188,21 +181,9 @@ async function upload(req: IncomingMessage, res: ServerResponse) {
   for (const [key, value] of form.entries()) {
     if (!/^file\d$/.test(key) || typeof value === "string") continue;
     const id = nextFile++;
-    const file: File = {
-      id,
-      name: value.name,
-      contentType: value.type || "application/octet-stream",
-      bytes: Buffer.from(await value.arrayBuffer()),
-    };
+    const file: File = { id, name: value.name, contentType: value.type || "application/octet-stream", bytes: Buffer.from(await value.arrayBuffer()) };
     files.set(id, file);
-    made.push({
-      id,
-      name: file.name,
-      filename: file.name,
-      content_type: file.contentType,
-      size: file.bytes.length,
-      url: fileUrl(file),
-    });
+    made.push({ id, name: file.name, filename: file.name, content_type: file.contentType, size: file.bytes.length, url: fileUrl(file) });
   }
   if (made.length === 0) return send(res, 400, { message: "At least one file is required" });
   return send(res, 201, made);
@@ -214,8 +195,7 @@ function create(res: ServerResponse, b: Record<string, unknown>) {
   if (!workflow || stateId === undefined) {
     return send(res, 422, { message: "Unprocessable", errors: { workflow_state_id: "not found" } });
   }
-  if (typeof b.name !== "string" || !b.name)
-    return send(res, 400, { message: "Schema mismatch", errors: { name: "missing-required-key" } });
+  if (typeof b.name !== "string" || !b.name) return send(res, 400, { message: "Schema mismatch", errors: { name: "missing-required-key" } });
   if (b.group_id !== undefined && !groups.some((g) => g.id === b.group_id)) {
     return send(res, 422, { message: "Unprocessable", errors: { group_id: "not found" } });
   }
@@ -249,13 +229,7 @@ async function move(story: Story, to: number) {
     primary_id: story.id,
     member_id: "member-1",
     actions: [
-      {
-        id: story.id,
-        entity_type: "story",
-        action: "update",
-        name: story.name,
-        changes: { workflow_state_id: { new: to, old: from } },
-      },
+      { id: story.id, entity_type: "story", action: "update", name: story.name, changes: { workflow_state_id: { new: to, old: from } } },
     ],
     references: [to, from].map((id) => ({ id, entity_type: "workflow-state", name: stateOf(id)?.name })),
   });
@@ -299,38 +273,28 @@ function board(): string {
   const columns = (workflows[0]?.states ?? []).map((state) => {
     const cards = stories
       .filter((s) => s.workflow_state_id === state.id)
-      .map(
-        (s) => `<a class="card ${s.story_type}" href="/${workspace.url_slug}/story/${s.id}">
+      .map((s) => `<a class="card ${s.story_type}" href="/${workspace.url_slug}/story/${s.id}">
           <div class="meta">${esc(s.story_type)} · sc-${s.id}</div>
           <div class="title">${esc(s.name)}</div>
           <div class="tags">${s.labels.map((l) => `<span>${esc(l)}</span>`).join("")}</div>
-        </a>`,
-      )
+        </a>`)
       .join("");
     return `<section><h3>${esc(state.name)}</h3>${cards}</section>`;
   });
-  return shell(
-    "Stories",
-    `<div class="board">${columns.join("")}</div><script>setTimeout(() => location.reload(), 4000)</script>`,
-  );
+  return shell("Stories", `<div class="board">${columns.join("")}</div><script>setTimeout(() => location.reload(), 4000)</script>`);
 }
 
 function storyView(s: Story): string {
   const state = stateOf(s.workflow_state_id);
   const workflow = workflowOf(s.workflow_state_id);
   const moves = (workflow?.states ?? [])
-    .map(
-      (st) =>
-        `<button name="state" value="${st.id}" ${st.id === s.workflow_state_id ? "disabled" : ""}>${esc(st.name)}</button>`,
-    )
+    .map((st) => `<button name="state" value="${st.id}" ${st.id === s.workflow_state_id ? "disabled" : ""}>${esc(st.name)}</button>`)
     .join("");
   const attached = s.file_ids.flatMap((id) => {
     const f = files.get(id);
     return f ? [`<a href="${esc(fileUrl(f))}">📎 ${esc(f.name)}</a>`] : [];
   });
-  return shell(
-    `sc-${s.id}`,
-    `
+  return shell(`sc-${s.id}`, `
     <div class="crumbs"><a href="/${workspace.url_slug}/stories">← Stories</a></div>
     <div class="head ${esc(s.story_type)}"><span class="meta">${esc(s.story_type.toUpperCase())} · sc-${s.id}</span><h1>${esc(s.name)}</h1></div>
     <div class="grid">
@@ -341,8 +305,7 @@ function storyView(s: Story): string {
         <h2>Move to</h2><form method="post" action="/${workspace.url_slug}/story/${s.id}/move" class="moves">${moves}</form>
         <h2>Files (${attached.length})</h2>${attached.join("<br>")}
       </aside>
-    </div>`,
-  );
+    </div>`);
 }
 
 /** Enough Markdown to look at: images, links, bold and line breaks. Escaped first. */

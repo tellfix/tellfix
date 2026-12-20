@@ -10,10 +10,7 @@ import { seed } from "./seed.ts";
 // channel, and a report sent the way a host app sends it is posted there.
 // Removing the app in Slack takes the connection away again.
 
-test("a report from the app is posted in the Slack channel the Customer picked", async ({
-  browser,
-  request,
-}, testInfo) => {
+test("a report from the app is posted in the Slack channel the Customer picked", async ({ browser, request }, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-slack.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -25,7 +22,8 @@ test("a report from the app is posted in the Slack channel the Customer picked",
   });
 
   await test.step("cancel on Slack's screen", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await ada.say("starts connecting Slack, then cancels on Slack's screen");
     await card.getByRole("button", { name: "Connect Slack" }).click();
     await expect(page.getByRole("heading", { name: /Tellfix is requesting permission/ })).toBeVisible();
@@ -33,7 +31,7 @@ test("a report from the app is posted in the Slack channel the Customer picked",
       await expect(page.getByText(scope, { exact: true })).toBeVisible();
     }
     await page.getByRole("link", { name: "Cancel" }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/${projectId}/settings\\?tab=destinations$`));
     await expect(card.getByText("Slack wasn't connected")).toBeVisible();
   });
 
@@ -73,11 +71,7 @@ test("a report from the app is posted in the Slack channel the Customer picked",
   await test.step("the app sends a report", async () => {
     await ada.say("a customer reports a problem from the app, with a screenshot");
     // What an end-user types must not ping anyone.
-    issueId = await sendReport(request, page, {
-      projectKey,
-      text: "Checkout button does nothing <!channel> @here",
-      site: "northwind",
-    });
+    issueId = await sendReport(request, page, { projectKey, text: "Checkout button does nothing <!channel> @here", site: "northwind" });
   });
 
   await test.step("it was posted in Slack", async () => {
@@ -116,7 +110,8 @@ test("a report from the app is posted in the Slack channel the Customer picked",
 
     await ada.say("back in Settings, Slack is no longer connected");
     await expect(async () => {
-      await page.goto(`/projects/${projectId}/settings`);
+      await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+      await card.getByRole("button", { name: "Configure" }).click();
       await expect(card.getByRole("button", { name: "Connect Slack" })).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 15_000 });
   });

@@ -7,11 +7,13 @@ import type { Emailer } from "./email/types.ts";
 import { createIntegrations, type Integrations, type IntegrationsOptions } from "./integrations/registry.ts";
 import { billingConfigured, type DodoSettings } from "./lib/dodo.ts";
 import { openAiEmbedder, type Embedder } from "./lib/embeddings.ts";
-import { memoryHitCounter, type HitCounter, type RateRule } from "./lib/rate-limit.ts";
+import { memoryHitCounter, type HitCounter, type ProxyTrust, type RateRule } from "./lib/rate-limit.ts";
 import type { ShopifyOptions } from "./lib/shopify.ts";
 import type { Storage } from "./storage/types.ts";
 import type { AuthStore, BillingStore, Store } from "./store/types.ts";
 import type { Transcriber } from "./transcription/index.ts";
+
+export type { ProxyTrust };
 
 /** Settings every deployment has. */
 export interface AppOptions {
@@ -36,6 +38,9 @@ export interface AppOptions {
    *  (in memory, per instance, without one); `null` turns one off.
    *  Default `DEFAULT_INGEST_RATE_LIMIT`. */
   ingestRateLimit?: Partial<IngestRateLimit>;
+  /** How `clientIp()` finds who is asking. Default `{ mode: "none" }`
+   *  (ignores proxy headers and uses the socket peer address). */
+  proxyTrust?: ProxyTrust;
 }
 
 /** How many reports `/ingest` takes before it answers 429. */
@@ -171,6 +176,7 @@ export interface ResolvedOptions extends AppOptions {
   limits: IngestLimits;
   transcriptionTimeoutMs: number;
   ingestRateLimit: IngestRateLimit;
+  proxyTrust: ProxyTrust;
 }
 
 /** Fills in defaults and refuses combinations that cannot work. */
@@ -191,7 +197,7 @@ export function resolveDeps(deps: AppDeps): Deps {
     }
     const emailMode = deps.auth.emailMode ?? "link";
     if (emailMode === "off" && !deps.auth.google) {
-      throw new Error('Sign-in with email off (emailMode "off") needs Google: set auth.google');
+      throw new Error("Sign-in with email off (emailMode \"off\") needs Google: set auth.google");
     }
     const { reviewer } = deps.auth;
     if (reviewer && emailMode !== "code" && emailMode !== "both") {
@@ -202,9 +208,7 @@ export function resolveDeps(deps: AppDeps): Deps {
     }
     const reviewerEmail = reviewer?.email.trim().toLowerCase() ?? "";
     if (reviewer && !isReviewerEmail(reviewerEmail)) {
-      throw new Error(
-        `The reviewer's address must be a plain address like reviewer@example.com; got "${reviewer.email}"`,
-      );
+      throw new Error(`The reviewer's address must be a plain address like reviewer@example.com; got "${reviewer.email}"`);
     }
     if (reviewer && Number.isNaN(reviewer.until.getTime())) {
       throw new Error("The reviewer's code needs a date to stop working (until)");
@@ -252,6 +256,11 @@ export function resolveDeps(deps: AppDeps): Deps {
     shopify = deps.shopify;
   }
 
+  const proxyTrust = options.proxyTrust ?? { mode: "none" };
+  if (proxyTrust.mode === "forwarded" && (!Number.isInteger(proxyTrust.hops) || proxyTrust.hops < 1)) {
+    throw new Error(`options.proxyTrust.hops must be a positive whole number; got ${String(proxyTrust.hops)}`);
+  }
+
   return {
     store,
     storage: deps.storage,
@@ -261,10 +270,7 @@ export function resolveDeps(deps: AppDeps): Deps {
     auth,
     billing,
     shopify,
-    ai:
-      deps.ai && store.triage
-        ? { encryptionKey: deps.ai.encryptionKey, embedder: deps.ai.embedder ?? openAiEmbedder }
-        : null,
+    ai: deps.ai && store.triage ? { encryptionKey: deps.ai.encryptionKey, embedder: deps.ai.embedder ?? openAiEmbedder } : null,
     hitCounter: store.rateLimits ?? memoryHitCounter(),
     options: {
       ...options,
@@ -272,6 +278,7 @@ export function resolveDeps(deps: AppDeps): Deps {
       limits: { ...DEFAULT_INGEST_LIMITS, ...options.limits },
       transcriptionTimeoutMs: options.transcriptionTimeoutMs ?? DEFAULT_TRANSCRIPTION_TIMEOUT_MS,
       ingestRateLimit: { ...DEFAULT_INGEST_RATE_LIMIT, ...options.ingestRateLimit },
+      proxyTrust,
     },
   };
 }

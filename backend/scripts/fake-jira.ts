@@ -107,9 +107,7 @@ const TYPES = [
     name: "Task",
     subtask: false,
     environment: false,
-    extra: [
-      { fieldId: "customfield_10060", name: "Owner", required: true, hasDefaultValue: false, schema: { type: "user" } },
-    ],
+    extra: [{ fieldId: "customfield_10060", name: "Owner", required: true, hasDefaultValue: false, schema: { type: "user" } }],
   },
   { id: "10005", name: "Sub-task", subtask: true, environment: false, extra: [] },
 ];
@@ -120,18 +118,9 @@ function fieldsOf(type: (typeof TYPES)[number]) {
     { fieldId: "issuetype", name: "Issue Type", required: true, hasDefaultValue: false, schema: { type: "issuetype" } },
     { fieldId: "project", name: "Project", required: true, hasDefaultValue: false, schema: { type: "project" } },
     { fieldId: "description", name: "Description", required: false, schema: { type: "string" } },
-    ...(type.environment
-      ? [{ fieldId: "environment", name: "Environment", required: false, schema: { type: "string" } }]
-      : []),
+    ...(type.environment ? [{ fieldId: "environment", name: "Environment", required: false, schema: { type: "string" } }] : []),
     { fieldId: "labels", name: "Labels", required: false, schema: { type: "array", items: "string" } },
-    {
-      fieldId: "priority",
-      name: "Priority",
-      required: false,
-      hasDefaultValue: true,
-      schema: { type: "priority" },
-      allowedValues: PRIORITIES,
-    },
+    { fieldId: "priority", name: "Priority", required: false, hasDefaultValue: true, schema: { type: "priority" }, allowedValues: PRIORITIES },
     { fieldId: "reporter", name: "Reporter", required: true, hasDefaultValue: true, schema: { type: "user" } },
     ...type.extra,
   ];
@@ -158,10 +147,7 @@ export interface FakeJira {
   denyTransitions: boolean;
   /** Moves an issue as someone would in Jira, and returns the webhook
    *  delivery Jira would send for it to each matching webhook. */
-  move(
-    key: string,
-    transitionId: string,
-  ): Promise<Array<{ url: string; headers: Record<string, string>; body: string }>>;
+  move(key: string, transitionId: string): Promise<Array<{ url: string; headers: Record<string, string>; body: string }>>;
 }
 
 export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
@@ -183,25 +169,15 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
   let attachmentSeq = 0;
 
   const json = (status: number, body?: unknown) =>
-    new Response(body === undefined ? null : JSON.stringify(body), {
-      status,
-      headers: { "content-type": "application/json" },
-    });
-  const html = (body: string) =>
-    new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+    new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const html = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
 
   function mint() {
     const accessToken = `fake-at-${randomBytes(9).toString("hex")}`;
     const refreshToken = `fake-rt-${randomBytes(9).toString("hex")}`;
     access.set(accessToken, Date.now() + lifetime * 1000);
     refresh.add(refreshToken);
-    return {
-      access_token: accessToken,
-      refresh_token: refreshToken,
-      expires_in: lifetime,
-      token_type: "Bearer",
-      scope: "read:jira-work write:jira-work manage:jira-webhook offline_access",
-    };
+    return { access_token: accessToken, refresh_token: refreshToken, expires_in: lifetime, token_type: "Bearer", scope: "read:jira-work write:jira-work manage:jira-webhook offline_access" };
   }
 
   function failure(route: string): number | undefined {
@@ -237,17 +213,10 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
     const redirectUri = url.searchParams.get("redirect_uri") ?? "";
     const state = url.searchParams.get("state") ?? "";
     if (url.searchParams.get("client_id") !== clientId || !/^https?:\/\//.test(redirectUri)) {
-      return html(
-        shell("Something went wrong", "<h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p>"),
-      );
+      return html(shell("Something went wrong", "<h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p>"));
     }
     if (url.searchParams.get("audience") !== "api.atlassian.com" || url.searchParams.get("response_type") !== "code") {
-      return html(
-        shell(
-          "Something went wrong",
-          "<h1>Something went wrong</h1><p>audience and response_type=code are required</p>",
-        ),
-      );
+      return html(shell("Something went wrong", "<h1>Something went wrong</h1><p>audience and response_type=code are required</p>"));
     }
     const code = randomBytes(12).toString("hex");
     codes.set(code, redirectUri);
@@ -299,20 +268,15 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
     const project = (idOrKey: string) => PROJECTS.find((p) => p.id === idOrKey || p.key === idOrKey);
     let m: RegExpExecArray | null;
 
-    if (req.method === "GET" && path === "project/search")
-      return json(200, { values: PROJECTS, isLast: true, total: PROJECTS.length });
+    if (req.method === "GET" && path === "project/search") return json(200, { values: PROJECTS, isLast: true, total: PROJECTS.length });
     if (req.method === "GET" && (m = /^issue\/createmeta\/([^/]+)\/issuetypes$/.exec(path))) {
       if (!project(decodeURIComponent(m[1] ?? ""))) return json(404, { errorMessages: ["No project could be found."] });
-      return json(200, {
-        issueTypes: TYPES.map(({ id, name, subtask }) => ({ id, name, subtask })),
-        total: TYPES.length,
-      });
+      return json(200, { issueTypes: TYPES.map(({ id, name, subtask }) => ({ id, name, subtask })), total: TYPES.length });
     }
     if (req.method === "GET" && (m = /^issue\/createmeta\/([^/]+)\/issuetypes\/([^/]+)$/.exec(path))) {
       const [, projectRef = "", typeId] = m;
       const type = TYPES.find((t) => t.id === typeId);
-      if (!project(decodeURIComponent(projectRef)) || !type)
-        return json(404, { errorMessages: ["Issue type not found."] });
+      if (!project(decodeURIComponent(projectRef)) || !type) return json(404, { errorMessages: ["Issue type not found."] });
       const fields = fieldsOf(type);
       return json(200, { fields, total: fields.length, startAt: 0, maxResults: 50 });
     }
@@ -321,25 +285,18 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
       const [, issueKey, rest = ""] = m;
       const i = issues.find((x) => x.key === issueKey && x.cloudId === cloudId);
       if (!i) return json(404, { errorMessages: ["Issue does not exist or you do not have permission to see it."] });
-      if (req.method === "GET" && rest === "")
-        return json(200, issueJson(i, url.searchParams.get("fields") ?? undefined));
+      if (req.method === "GET" && rest === "") return json(200, issueJson(i, url.searchParams.get("fields") ?? undefined));
       if (req.method === "PUT" && rest === "") {
         const body = (await req.json()) as { fields?: Record<string, unknown> };
         Object.assign(i.fields, body.fields ?? {});
         return json(204);
       }
       if (req.method === "POST" && rest === "/attachments") {
-        if (req.headers.get("x-atlassian-token") !== "no-check")
-          return json(403, { errorMessages: ["XSRF check failed"] });
+        if (req.headers.get("x-atlassian-token") !== "no-check") return json(403, { errorMessages: ["XSRF check failed"] });
         const form = await req.formData();
         const files = form.getAll("file").filter((f): f is File => typeof f !== "string");
         if (files.length === 0) return json(400, { errorMessages: ["No file"] });
-        const added = files.map((f) => ({
-          id: String(++attachmentSeq),
-          filename: f.name,
-          size: f.size,
-          mimeType: f.type,
-        }));
+        const added = files.map((f) => ({ id: String(++attachmentSeq), filename: f.name, size: f.size, mimeType: f.type }));
         i.attachments.push(...added);
         return json(200, added);
       }
@@ -364,10 +321,7 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
       if (req.method === "POST" && rest === "/transitions") {
         const body = (await req.json()) as { transition?: { id?: string } };
         const t = TRANSITIONS.find((x) => x.id === body.transition?.id);
-        if (!t || fake.denyTransitions)
-          return json(400, {
-            errorMessages: ["It seems that you have tried to perform a workflow operation that is not valid."],
-          });
+        if (!t || fake.denyTransitions) return json(400, { errorMessages: ["It seems that you have tried to perform a workflow operation that is not valid."] });
         apply(i, t);
         return json(204);
       }
@@ -379,14 +333,7 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
         webhookRegistrationResult: (body.webhooks ?? []).map((w) => {
           if (mine.length >= 5) return { errors: ["Only 5 webhooks per app per user per site."] };
           if (!/^project IN \([\d, ]+\)$/.test(w.jqlFilter ?? "")) return { errors: ["Unsupported JQL."] };
-          const hook = {
-            id: ++webhookSeq,
-            cloudId,
-            url: body.url ?? "",
-            jql: w.jqlFilter ?? "",
-            events: w.events ?? [],
-            expiresAt: Date.now() + 30 * 86_400_000,
-          };
+          const hook = { id: ++webhookSeq, cloudId, url: body.url ?? "", jql: w.jqlFilter ?? "", events: w.events ?? [], expiresAt: Date.now() + 30 * 86_400_000 };
           webhooks.push(hook);
           return { createdWebhookId: hook.id };
         }),
@@ -422,17 +369,13 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
     if (!type || type.subtask) errors.issuetype = "valid issue type is required";
     if (typeof f.summary !== "string" || !f.summary) errors.summary = "You must specify a summary of the issue.";
     const doc = f.description as { type?: string; version?: number } | undefined;
-    if (doc && (doc.type !== "doc" || doc.version !== 1))
-      errors.description = "Operation value must be an Atlassian Document.";
-    if (f.environment !== undefined && !type?.environment)
-      errors.environment = "Field 'environment' cannot be set. It is not on the appropriate screen, or unknown.";
-    if (Array.isArray(f.labels) && f.labels.some((l) => typeof l !== "string" || /\s/.test(l)))
-      errors.labels = "The label can't contain spaces.";
+    if (doc && (doc.type !== "doc" || doc.version !== 1)) errors.description = "Operation value must be an Atlassian Document.";
+    if (f.environment !== undefined && !type?.environment) errors.environment = "Field 'environment' cannot be set. It is not on the appropriate screen, or unknown.";
+    if (Array.isArray(f.labels) && f.labels.some((l) => typeof l !== "string" || /\s/.test(l))) errors.labels = "The label can't contain spaces.";
     for (const extra of type?.extra ?? []) {
       const value = f[extra.fieldId] as { id?: string } | undefined;
       const allowed = "allowedValues" in extra ? (extra.allowedValues as Array<{ id: string }>) : undefined;
-      if (!value || (allowed && !allowed.some((a) => a.id === value.id)))
-        errors[extra.fieldId] = `${extra.name} is required.`;
+      if (!value || (allowed && !allowed.some((a) => a.id === value.id))) errors[extra.fieldId] = `${extra.name} is required.`;
     }
     if (Object.keys(errors).length > 0 || !p || !type) return json(400, { errorMessages: [], errors });
     const seq = ++issueSeq;
@@ -460,11 +403,7 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
   }
 
   function matches(w: Webhook, i: Issue) {
-    const ids =
-      /^project IN \(([\d, ]+)\)$/
-        .exec(w.jql)?.[1]
-        ?.split(",")
-        .map((s) => s.trim()) ?? [];
+    const ids = /^project IN \(([\d, ]+)\)$/.exec(w.jql)?.[1]?.split(",").map((s) => s.trim()) ?? [];
     return w.cloudId === i.cloudId && ids.includes(i.projectId) && w.expiresAt > Date.now();
   }
 
@@ -473,14 +412,9 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
     if (!i) return html(shell("Not found", "<h1>Issue not found</h1>"));
     const doc = adfHtml(i.fields.description);
     const env = i.fields.environment ? `<h2>Environment</h2>${adfHtml(i.fields.environment)}` : "";
-    const labels = Array.isArray(i.fields.labels)
-      ? (i.fields.labels as string[]).map((l) => `<span class="label">${esc(l)}</span>`).join(" ")
-      : "";
+    const labels = Array.isArray(i.fields.labels) ? (i.fields.labels as string[]).map((l) => `<span class="label">${esc(l)}</span>`).join(" ") : "";
     const buttons = TRANSITIONS.filter((t) => STATUSES[t.to] !== i.status)
-      .map(
-        (t) =>
-          `<form method="post" action="/browse/${esc(i.key)}/transition"><input type="hidden" name="id" value="${t.id}"><button type="submit">${esc(t.name)}</button></form>`,
-      )
+      .map((t) => `<form method="post" action="/browse/${esc(i.key)}/transition"><input type="hidden" name="id" value="${t.id}"><button type="submit">${esc(t.name)}</button></form>`)
       .join("");
     return html(
       shell(
@@ -528,22 +462,14 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
       const out = [];
       for (const w of webhooks.filter((x) => matches(x, i))) {
         const now = Math.floor(Date.now() / 1000);
-        const jwt = await signJiraWebhookJwt(
-          { iss: "fake-jira", aud: clientId, iat: now, exp: now + 180, context: "fake" },
-          clientSecret,
-        );
+        const jwt = await signJiraWebhookJwt({ iss: "fake-jira", aud: clientId, iat: now, exp: now + 180, context: "fake" }, clientSecret);
         const body = JSON.stringify({
           timestamp: Date.now(),
           webhookEvent: "jira:issue_updated",
           issue_event_type_name: "issue_generic",
           matchedWebhookIds: [w.id],
           issue: { id: i.id, key: i.key, self: selfOf(i), fields: { status: { name: i.status.name } } },
-          changelog: {
-            id: "1",
-            items: [
-              { field: "status", fieldtype: "jira", fieldId: "status", fromString: from.name, toString: i.status.name },
-            ],
-          },
+          changelog: { id: "1", items: [{ field: "status", fieldtype: "jira", fieldId: "status", fromString: from.name, toString: i.status.name }] },
         });
         out.push({ url: w.url, headers: { authorization: `Bearer ${jwt}`, "content-type": "application/json" }, body });
       }
@@ -556,14 +482,7 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
       if (req.method === "GET" && url.pathname === "/oauth/token/accessible-resources") {
         const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer /, "");
         if (!access.has(bearer)) return json(401, { code: 401, message: "Unauthorized" });
-        return json(
-          200,
-          sites.map((s) => ({
-            ...s,
-            scopes: ["read:jira-work", "write:jira-work", "manage:jira-webhook"],
-            avatarUrl: "",
-          })),
-        );
+        return json(200, sites.map((s) => ({ ...s, scopes: ["read:jira-work", "write:jira-work", "manage:jira-webhook"], avatarUrl: "" })));
       }
       const m = /^\/ex\/jira\/([^/]+)\/rest\/api\/3\/(.+)$/.exec(url.pathname);
       if (m?.[1] && m[2]) return api(req, decodeURIComponent(m[1]), m[2], url);
@@ -585,14 +504,8 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
         return new Response(null, { status: 303, headers: { location: `/browse/${browsed}` } });
       }
       if (site && req.method === "GET" && url.pathname === "/") {
-        const rows = issues
-          .filter((i) => i.cloudId === site.id)
-          .map(
-            (i) => `<li><a href="/browse/${esc(i.key)}">${esc(i.key)}</a> ${esc(String(i.fields.summary ?? ""))}</li>`,
-          );
-        return html(
-          shell(site.name, `<h1>${esc(site.name)}</h1><ul>${rows.join("") || "<li>No issues yet.</li>"}</ul>`),
-        );
+        const rows = issues.filter((i) => i.cloudId === site.id).map((i) => `<li><a href="/browse/${esc(i.key)}">${esc(i.key)}</a> ${esc(String(i.fields.summary ?? ""))}</li>`);
+        return html(shell(site.name, `<h1>${esc(site.name)}</h1><ul>${rows.join("") || "<li>No issues yet.</li>"}</ul>`));
       }
       return json(404, { errorMessages: ["fake-jira: not found"] });
     },
@@ -604,13 +517,7 @@ export function createFakeJira(options: FakeJiraOptions = {}): FakeJira {
 function adfHtml(node: unknown): string {
   if (Array.isArray(node)) return node.map(adfHtml).join("");
   if (typeof node !== "object" || node === null) return "";
-  const n = node as {
-    type?: string;
-    text?: string;
-    content?: unknown;
-    attrs?: { level?: number };
-    marks?: Array<{ type: string; attrs?: { href?: string } }>;
-  };
+  const n = node as { type?: string; text?: string; content?: unknown; attrs?: { level?: number }; marks?: Array<{ type: string; attrs?: { href?: string } }> };
   const inner = adfHtml(n.content);
   switch (n.type) {
     case "doc":
@@ -632,8 +539,7 @@ function adfHtml(node: unknown): string {
       for (const mark of n.marks ?? []) {
         if (mark.type === "strong") out = `<b>${out}</b>`;
         if (mark.type === "code") out = `<code>${out}</code>`;
-        if (mark.type === "link" && /^https?:/.test(mark.attrs?.href ?? ""))
-          out = `<a href="${esc(mark.attrs?.href ?? "")}">${out}</a>`;
+        if (mark.type === "link" && /^https?:/.test(mark.attrs?.href ?? "")) out = `<a href="${esc(mark.attrs?.href ?? "")}">${out}</a>`;
       }
       return out;
     }
@@ -672,9 +578,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const host = req.headers.host ?? `localhost:${port}`;
       const request = new Request(`http://${host}${req.url ?? "/"}`, {
         method: req.method,
-        headers: Object.entries(req.headers).flatMap(([k, v]) =>
-          typeof v === "string" ? [[k, v] as [string, string]] : [],
-        ),
+        headers: Object.entries(req.headers).flatMap(([k, v]) => (typeof v === "string" ? [[k, v] as [string, string]] : [])),
         ...(req.method !== "GET" && req.method !== "HEAD" && { body: Buffer.concat(chunks) }),
       });
       console.log(`[fake-jira] ${JSON.stringify(req.method)} ${JSON.stringify(new URL(request.url).pathname)}`);

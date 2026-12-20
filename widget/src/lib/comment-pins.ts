@@ -26,7 +26,8 @@ export interface CommentPin {
 
 /** The page a pin belongs to: its address without the query or hash, so a
  *  pin stays on a page whose filters or tab changed. */
-export const pageOf = (loc: Pick<Location, "origin" | "pathname"> = location): string => loc.origin + loc.pathname;
+export const pageOf = (loc: Pick<Location, "origin" | "pathname"> = location): string =>
+  loc.origin + loc.pathname;
 
 /** The element a pin points at now: the one it was left on while that is
  *  still in the page, else whatever its CSS path finds. */
@@ -43,7 +44,7 @@ export function pinElement(pin: Pick<CommentPin, "element" | "selector">): Eleme
 /** The pins of one widget, oldest first. Kept in memory only: what a user
  *  typed, and the page text they quoted, is never written to the host's
  *  storage, so a reload takes the pins away. */
-export interface PinStore {
+interface PinStore {
   list(): readonly CommentPin[];
   subscribe(listener: () => void): () => void;
   add(pin: CommentPin): void;

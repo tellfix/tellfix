@@ -1,6 +1,15 @@
 import { defaultCaptureLoader, type CaptureLoader } from "./loader.ts";
 import { paintMarks, pixelateRegion, type Mark } from "./marks.ts";
-import { paintCovers, screenshotCovers, type PrivacyOptions } from "./privacy.ts";
+import {
+  flatParent,
+  maskClone,
+  paintCovers,
+  screenshotCovers,
+  screenshotPrivacy,
+  SHOWN,
+  type PrivacyOptions,
+  type ScreenshotPrivacy,
+} from "./privacy.ts";
 
 /** Never rendered, so never worth cloning or serialising - big inline <script>
  *  blobs and unmounted <template> markup are pure capture cost. <style> stays:
@@ -12,8 +21,8 @@ const ASSET_TIMEOUT_MS = 6000;
 
 const MAX_SCALE = 2;
 
-/** The whole document is rasterised before the viewport crop; keep that canvas
- *  under the smallest browser limit (Safari's 16.7M pixels). */
+/** Keep the viewport-sized canvas under the smallest browser limit (Safari's
+ *  16.7M pixels), which a large viewport at a high scale could pass. */
 const MAX_CANVAS_PIXELS = 16_777_216;
 
 /** `@tellfix/server`'s default screenshot cap. */
@@ -50,7 +59,11 @@ export interface ScreenshotSourceContext {
 /** An image of the visible viewport, from somewhere other than the DOM. */
 export type ScreenshotSource = (context: ScreenshotSourceContext) => Promise<Blob>;
 
-export function captureScale(devicePixelRatio: number, documentPixels: number, maxScale = MAX_SCALE): number {
+export function captureScale(
+  devicePixelRatio: number,
+  documentPixels: number,
+  maxScale = MAX_SCALE,
+): number {
   if (!Number.isFinite(devicePixelRatio)) return 1;
   const fit = Math.sqrt(MAX_CANVAS_PIXELS / Math.max(documentPixels, 1));
   return Math.max(1, Math.min(devicePixelRatio, maxScale, fit));
@@ -65,23 +78,39 @@ export function overBudget(
   return bytes > maxBytes && pixelWidth > cssWidth;
 }
 
-/** Positions that lay a box out against an ancestor rather than its parent, so a
- *  descendant can paint far outside the subtree it lives in. */
-const ESCAPES = new Set(["absolute", "fixed", "sticky"]);
+/** The element a node's clone is appended to: modern-screenshot leaves slots
+ *  out and puts what was assigned to them in their place. */
+function cloneParent(node: Node): Element | null {
+  let parent = flatParent(node);
+  while (parent?.tagName === "SLOT") parent = flatParent(parent);
+  return parent;
+}
+
+/** What a node's clone contains, in the order modern-screenshot clones it. */
+function cloneChildren(el: Element): Element[] {
+  const children = Array.from(el.shadowRoot ? el.shadowRoot.children : el.children);
+  return children.flatMap((child) =>
+    child.tagName === "SLOT" ? (child as HTMLSlotElement).assignedElements() : [child],
+  );
+}
 
 /**
  * A `filter` that drops everything outside the viewport.
  *
- * We rasterise the whole document and then crop to the viewport, so on a long
- * page most of that work is discarded - a page 4x the viewport pays 4x for one
- * screenshot, and the cost is CPU-bound cloning and per-node style resolution,
- * not pixels. Off-screen elements cannot affect a viewport crop, so skipping
- * them in the clone is free.
+ * Off-screen elements cannot affect a viewport render, so skipping them in the
+ * clone avoids CPU-bound cloning and per-node style resolution.
  *
- * The exception is escaping descendants: an absolutely positioned child is laid
- * out against an ancestor, so pruning a parent by its own box could drop a child
- * that was actually on screen. Ancestors of any escaping element are kept whole
- * and everything else is judged on its own box.
+ * We walk rendered elements once with `TreeWalker`, into open shadow roots,
+ * skipping `exclude`, `document.head`, and `INVISIBLE` subtrees. Any element
+ * whose box intersects the viewport records itself and the elements it is
+ * drawn inside in `keepWhole`, so visible descendants (including `fixed`,
+ * `sticky`, and `absolute` elements, and shadow and slotted content) keep
+ * their ancestor chain without calling `getComputedStyle` on the document or
+ * retaining off-screen positioned subtrees. Zero-size wrappers are tracked
+ * separately so they stay if their parent is kept (for `overflow: visible`
+ * text) without pulling in off-screen ancestors. The head is kept as it is
+ * (modern-screenshot drops its styles and scripts itself, and nothing in it
+ * renders), and so is a same-origin frame's document, as it always was.
  *
  * `exclude` (the UI's own host) is dropped from the clone outright, which is
  * what keeps its chrome out of the shot - the live page never has to hide it.
@@ -90,21 +119,168 @@ export function viewportFilter(exclude?: HTMLElement): (node: Node) => boolean {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
-  const keepWhole = new Set<Element>();
-  for (const el of Array.from(document.querySelectorAll("*"))) {
-    if (!ESCAPES.has(getComputedStyle(el).position)) continue;
-    for (let p = el.parentElement; p; p = p.parentElement) {
-      if (keepWhole.has(p)) break;
-      keepWhole.add(p);
+  const keepWhole = new Set<Element>([document.documentElement]);
+  const zeroSize = new Set<Element>();
+  const boxes = new Map<Element, DOMRect>();
+
+  const visit = (root: Node) => {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
+      acceptNode(node) {
+        if (node === exclude) return NodeFilter.FILTER_REJECT;
+        if (node === document.head) return NodeFilter.FILTER_REJECT;
+        if (INVISIBLE.has((node as Element).tagName)) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const el = node as Element;
+      if (el.shadowRoot) visit(el.shadowRoot);
+      const r = el.getBoundingClientRect();
+      boxes.set(el, r);
+      if (r.width === 0 && r.height === 0) {
+        zeroSize.add(el);
+        continue;
+      }
+      if (!keepForViewport(r, vw, vh)) continue;
+      for (let p: Element | null = el; p && !keepWhole.has(p); p = flatParent(p)) {
+        keepWhole.add(p);
+      }
     }
+  };
+  visit(document.documentElement);
+
+  // Keep off-screen siblings that come before a visible one, or lie above or
+  // left of the viewport, as empty shells: modern-screenshot copies their
+  // computed box size, so visible siblings keep their place in the flow (in
+  // reversed and right-to-left flows too) and stay at their scrolled
+  // coordinates inside the SVG viewBox. A shell's first and last children stay
+  // too (as shells): their margins can collapse through it, and without them
+  // everything after it would move up.
+  const keepShell = new Set<Element>();
+  const shell = (el: Element) => {
+    if (keepShell.has(el) || keepWhole.has(el)) return;
+    if (el === exclude || el === document.head || INVISIBLE.has(el.tagName)) return;
+    keepShell.add(el);
+    const children = cloneChildren(el);
+    const first = children[0];
+    const last = children.at(-1);
+    if (first) shell(first);
+    if (last) shell(last);
+  };
+  // A kept zero-size wrapper (`display: contents`, say) lays its children out
+  // in its parent's flow, so they are judged the same way.
+  const parents = [...keepWhole];
+  for (let parent = parents.pop(); parent; parent = parents.pop()) {
+    const children = cloneChildren(parent);
+    let lastKept = -1;
+    children.forEach((child, i) => {
+      if (keepWhole.has(child)) lastKept = i;
+    });
+    children.forEach((child, i) => {
+      if (keepWhole.has(child)) return;
+      if (zeroSize.has(child)) {
+        parents.push(child);
+        return;
+      }
+      const r = boxes.get(child);
+      if (i < lastKept || (r && (r.bottom <= 0 || r.right <= 0))) shell(child);
+    });
   }
 
   return (node) => {
-    if (!(node instanceof Element)) return true;
-    if (node === exclude) return false;
-    if (INVISIBLE.has(node.tagName)) return false;
-    if (keepWhole.has(node)) return true;
-    return keepForViewport(node.getBoundingClientRect(), vw, vh);
+    // A same-origin frame's document: kept, as the frame itself was judged.
+    if (node.ownerDocument !== document) return true;
+    const parent = cloneParent(node);
+    if (parent && keepShell.has(parent)) return keepShell.has(node as Element);
+    if (node.nodeType !== Node.ELEMENT_NODE) return true;
+    const el = node as Element;
+    if (el === exclude) return false;
+    if (INVISIBLE.has(el.tagName)) return false;
+    if (el === document.head || document.head?.contains(el)) return true;
+    return keepWhole.has(el) || keepShell.has(el) || zeroSize.has(el);
+  };
+}
+
+/** Whether modern-screenshot's clone of `source` is `clone`: a same-origin
+ *  frame is cloned as its document's root, a canvas or video as an image. */
+function clonedAs(source: Element, clone: Element): boolean {
+  if (clone.nodeName === source.nodeName) return true;
+  if (source.tagName === "IFRAME") return clone.nodeName === "HTML";
+  if (source.tagName === "CANVAS" || source.tagName === "VIDEO") return clone.nodeName === "IMG";
+  return false;
+}
+
+/**
+ * modern-screenshot hooks that hide private content inside the clone it
+ * rasterises (`maskClone`), so the render itself never draws it, whatever the
+ * covers painted on top manage to line up with.
+ *
+ * modern-screenshot calls `filter` on each node just before cloning it, and
+ * `onCloneEachNode` on each element's clone once its children are cloned, so a
+ * stack pairs every clone with its source (the root, never filtered, comes
+ * last). Anything that does not pair up marks the run as unsafe and `verify`
+ * throws, so a shot is never kept without its masking.
+ */
+export function maskedCloneHooks(
+  privacy: PrivacyOptions | undefined,
+  filter: (node: Node) => boolean,
+): {
+  filter: (node: Node) => boolean;
+  onCloneEachNode?: (clone: Node) => void;
+  verify: () => void;
+} {
+  if (!privacy?.maskScreenshots) return { filter, verify: () => {} };
+  const kindOf = screenshotPrivacy(privacy);
+  const sources: Element[] = [];
+  // A same-origin frame is reported twice: its document's root, then the frame.
+  const frames = new Map<Element, ScreenshotPrivacy>();
+  let rootDone = false;
+  let broken = false;
+
+  return {
+    filter(node) {
+      if (!filter(node)) return false;
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        sources.push(node as Element);
+      } else if (node.nodeType === Node.TEXT_NODE) {
+        // Text assigned to a slot is cloned into the slot's parent, which can
+        // be less private than the slot: leave it out rather than show it.
+        const drawnIn = flatParent(node);
+        const clonedInto = cloneParent(node);
+        if (drawnIn && drawnIn !== clonedInto && kindOf(drawnIn) > (clonedInto ? kindOf(clonedInto) : SHOWN)) {
+          return false;
+        }
+      }
+      return true;
+    },
+    onCloneEachNode(clone) {
+      if (clone.nodeType !== Node.ELEMENT_NODE) return;
+      const cloned = clone as Element;
+      const source = sources.at(-1);
+      if (!source) {
+        if (rootDone || cloned.nodeName !== document.documentElement.nodeName) broken = true;
+        rootDone = true;
+        maskClone(cloned, kindOf(document.documentElement));
+        return;
+      }
+      if (source.tagName === "IFRAME" && cloned.nodeName !== "IFRAME" && !frames.has(source)) {
+        const inner = (source as HTMLIFrameElement).contentDocument?.documentElement;
+        if (!inner || cloned.nodeName !== inner.nodeName) broken = true;
+        const kind = inner ? kindOf(inner) : kindOf(source);
+        frames.set(source, kind);
+        maskClone(cloned, kind);
+        return;
+      }
+      sources.pop();
+      if (!clonedAs(source, cloned)) broken = true;
+      // The frame's own styles were copied over its document root's clone.
+      maskClone(cloned, Math.max(kindOf(source), frames.get(source) ?? SHOWN) as ScreenshotPrivacy);
+    },
+    verify() {
+      if (broken || !rootDone || sources.length > 0) {
+        throw new Error("Screenshot privacy masking could not be applied");
+      }
+    },
   };
 }
 
@@ -175,7 +351,9 @@ function afterPaint(): Promise<void> {
 
 /** modern-screenshot skips cross-origin sheets it can't read (e.g. Google Fonts)
  *  but fetches `@import`s, so re-declare them as imports to keep their fonts. */
-export function unreadableSheetImports(sheets: Iterable<{ href: string | null; readonly cssRules: unknown }>): string {
+export function unreadableSheetImports(
+  sheets: Iterable<{ href: string | null; readonly cssRules: unknown }>,
+): string {
   const imports: string[] = [];
   for (const sheet of sheets) {
     if (!sheet.href) continue;
@@ -215,56 +393,69 @@ async function viewportCanvas({
 }: CaptureViewportOptions): Promise<HTMLCanvasElement> {
   const { domToCanvas } = await loader.rasteriser();
   await afterPaint();
-  // Measured from the live page as it is cloned, painted onto the crop below.
+  // Measured from the live page as it is cloned, painted onto the canvas below.
   const covers = screenshotCovers(privacy, exclude);
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
   const box = document.documentElement.getBoundingClientRect();
-  const scale = captureScale(window.devicePixelRatio, box.width * box.height, maxScale);
-  const full = await withReadableFonts(() =>
+  const docWidth = Math.max(box.width, document.documentElement.scrollWidth, vw + scrollX);
+  const docHeight = Math.max(box.height, document.documentElement.scrollHeight, vh + scrollY);
+  const scale = captureScale(window.devicePixelRatio, vw * vh, maxScale);
+  const hooks = maskedCloneHooks(privacy, viewportFilter(exclude));
+  const canvas = await withReadableFonts(() =>
     domToCanvas(document.documentElement, {
+      width: vw,
+      height: vh,
       scale,
       timeout: assetTimeoutMs,
-      filter: viewportFilter(exclude),
+      filter: hooks.filter,
+      onCloneEachNode: hooks.onCloneEachNode,
       // Every @font-face in the host's CSS is fetched and inlined; on a
       // font-heavy page that dominates capture time. One modern format is
       // enough - a host serving only legacy formats falls back to system fonts
       // in the shot, which is an acceptable trade for a bug screenshot.
       font: { preferredFormat: "woff2" },
       features: { copyScrollbar: false },
+      onCreateForeignObjectSvg: (svg) => {
+        // The clone is drawn from its root's border box (modern-screenshot
+        // drops the root's margins), so the viewport starts where that box is
+        // on screen: the scroll offset, less any margin on <html>.
+        svg.setAttribute("viewBox", `${-box.left} ${-box.top} ${vw} ${vh}`);
+        const fo = svg.querySelector("foreignObject");
+        if (fo) {
+          fo.setAttribute("width", String(docWidth));
+          fo.setAttribute("height", String(docHeight));
+          if (fo.firstElementChild instanceof HTMLElement) {
+            fo.firstElementChild.style.setProperty("width", `${box.width || docWidth}px`, "important");
+            fo.firstElementChild.style.setProperty("height", `${box.height || docHeight}px`, "important");
+          }
+        }
+      },
     }),
   );
+  hooks.verify();
 
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const out = document.createElement("canvas");
-  out.width = Math.round(vw * scale);
-  out.height = Math.round(vh * scale);
-
-  const ctx = out.getContext("2d");
+  const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
   const fills = canvasBackgrounds(
     getComputedStyle(document.documentElement),
     document.body ? getComputedStyle(document.body) : null,
   );
-  for (const fill of fills) {
+  // Paint the canvas background behind the rendered page (top-most fill first
+  // with destination-over so translucent backgrounds still composite over #fff).
+  ctx.save();
+  ctx.globalCompositeOperation = "destination-over";
+  for (const fill of fills.reverse()) {
     ctx.fillStyle = fill;
-    ctx.fillRect(0, 0, out.width, out.height);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
   }
+  ctx.restore();
 
-  // modern-screenshot renders the element from its origin; crop to the viewport.
-  ctx.drawImage(
-    full,
-    window.scrollX * scale,
-    window.scrollY * scale,
-    out.width,
-    out.height,
-    0,
-    0,
-    out.width,
-    out.height,
-  );
   paintCovers(ctx, covers, scale);
-  return out;
+  return canvas;
 }
 
 /** The viewport from the host's `source`, with the privacy covers painted on
@@ -371,13 +562,20 @@ export async function bakeMarks(
  * the fallback for the flows that never had one (a recording's last frame) and
  * for a capture that failed, where the plain shot is better than nothing.
  */
-export async function pickScreenshot(pending: Promise<Blob> | null, settled: Blob | null): Promise<Blob | null> {
+export async function pickScreenshot(
+  pending: Promise<Blob> | null,
+  settled: Blob | null,
+): Promise<Blob | null> {
   if (!pending) return settled;
   return (await pending.catch(() => null)) ?? settled;
 }
 
 /** Encode `canvas`, redrawn `cssWidth` wide (1x) if it comes out over budget. */
-async function encodeWithinBudget(canvas: HTMLCanvasElement, cssWidth: number, maxBytes?: number): Promise<Blob> {
+async function encodeWithinBudget(
+  canvas: HTMLCanvasElement,
+  cssWidth: number,
+  maxBytes?: number,
+): Promise<Blob> {
   const blob = await toBlob(canvas);
   if (!overBudget(blob.size, canvas.width, cssWidth, maxBytes)) return blob;
 
@@ -392,6 +590,9 @@ async function encodeWithinBudget(canvas: HTMLCanvasElement, cssWidth: number, m
 
 function toBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Screenshot encoding failed"))), "image/png");
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error("Screenshot encoding failed"))),
+      "image/png",
+    );
   });
 }

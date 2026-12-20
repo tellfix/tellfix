@@ -8,10 +8,7 @@ import { seed } from "./seed.ts";
 // a report sent with it names the client in the dashboard, and revoking the
 // link or making the project link-only takes effect on the next request.
 
-test("an agency's client reports through a review link, until it is revoked", async ({
-  browser,
-  request,
-}, testInfo) => {
+test("an agency's client reports through a review link, until it is revoked", async ({ browser, request }, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-review-links.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -33,7 +30,7 @@ test("an agency's client reports through a review link, until it is revoked", as
   });
 
   await test.step("make a link for the client", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=install`);
     await expect(section.getByText("No review links yet.")).toBeVisible();
     await ada.say("makes a review link for Dana at Client Co");
     await section.getByLabel("Reviewer name").fill("Dana at Client Co");
@@ -85,7 +82,7 @@ test("an agency's client reports through a review link, until it is revoked", as
   });
 
   await test.step("revoke it", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=install`);
     await ada.say("revokes the link once the review is over");
     page.once("dialog", (dialog) => void dialog.accept());
     await section.getByRole("button", { name: "Revoke Dana at Client Co" }).click();
@@ -95,7 +92,9 @@ test("an agency's client reports through a review link, until it is revoked", as
 
   await test.step("show the widget only to review-link visitors", async () => {
     await ada.say("shows the widget only to visitors with a review link");
+    page.once("dialog", (dialog) => void dialog.accept());
     await section.getByLabel("Show the widget only to visitors with a review link").check();
+    await expect(section.getByText(/No active review links exist/)).toBeVisible();
     await expect.poll(async () => (await access()).show).toBe(false);
     await section.screenshot({ path: testInfo.outputPath("review-links-settings-revoked.png") });
   });

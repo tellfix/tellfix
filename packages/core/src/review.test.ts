@@ -148,9 +148,7 @@ describe("tellfixTransport and review links", () => {
     await second.access?.();
     expect(load().holdForAccess?.()).toBe(true);
     // Another project's widget is not held back.
-    expect(tellfixTransport({ endpoint: "https://api.test/ingest", projectKey: "pk_other" }).holdForAccess?.()).toBe(
-      false,
-    );
+    expect(tellfixTransport({ endpoint: "https://api.test/ingest", projectKey: "pk_other" }).holdForAccess?.()).toBe(false);
 
     // A failed check changes nothing; a yes from the backend lets it show again.
     stubBackend(500);
@@ -162,13 +160,7 @@ describe("tellfixTransport and review links", () => {
     // Turned off, nothing is held back.
     stubBackend({ show: false, review: "none" });
     await load().access?.();
-    expect(
-      tellfixTransport({
-        endpoint: "https://api.test/ingest",
-        projectKey: "pk_held",
-        reviewLinks: false,
-      }).holdForAccess?.(),
-    ).toBe(false);
+    expect(tellfixTransport({ endpoint: "https://api.test/ingest", projectKey: "pk_held", reviewLinks: false }).holdForAccess?.()).toBe(false);
   });
 
   it("shows the widget when the backend can't be asked, or doesn't know the question", async () => {
@@ -196,10 +188,7 @@ describe("the access check's time limit", () => {
   it("shows the widget when the backend doesn't answer in time", async () => {
     vi.useFakeTimers();
     // A request that never ends.
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise(() => {})),
-    );
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
     const transport = tellfixTransport({ endpoint: "https://api.test/ingest", projectKey: "pk_x" });
     const answer = transport.access?.();
     vi.advanceTimersByTime(ACCESS_TIMEOUT_MS);

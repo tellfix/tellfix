@@ -38,7 +38,9 @@ export const serverQuery = customQuery(query, serverArgs);
 export const serverMutation = customMutation(mutation, serverArgs);
 
 /** A document without Convex's own fields: the record the backend sees. */
-export function strip<T extends { _id: unknown; _creationTime: number }>(doc: T): Omit<T, "_id" | "_creationTime"> {
+export function strip<T extends { _id: unknown; _creationTime: number }>(
+  doc: T,
+): Omit<T, "_id" | "_creationTime"> {
   const { _id, _creationTime, ...record } = doc;
   void _id;
   void _creationTime;

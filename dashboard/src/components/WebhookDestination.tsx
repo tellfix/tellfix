@@ -23,6 +23,7 @@ import {
 } from "./DestinationControls";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { LoadError } from "./ui/load-error";
 import { Loading } from "./ui/loading";
 
 type WebhookDestinationRecord = Extract<ProjectDestination, { provider: "webhook" }>;
@@ -41,7 +42,7 @@ export function WebhookDestination({
   projectName: string;
   teamId: string;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
+  const { data, error, reload, retry } = useDestinationData(teamId, projectId);
   // The endpoint just added, so its secret shows without another click.
   const [added, setAdded] = useState<{ connectionId: string; endpoint: WebhookEndpoint } | null>(null);
 
@@ -58,7 +59,7 @@ export function WebhookDestination({
   return (
     <div className="rounded-xl bg-elevated px-4 py-3.5">
       {error ? (
-        <p className="text-xs text-error">{error}</p>
+        <LoadError variant="inline" compact message={error} onRetry={retry} />
       ) : !data ? (
         <Loading />
       ) : !available ? (
@@ -120,7 +121,7 @@ function AddWebhook({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function add(e: React.FormEvent) {
+  async function add(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -202,12 +203,7 @@ function AddWebhook({
 
 /** "Dec 16, 14:05", in the reader's own time. */
 function when(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 }
 
 function EndpointSettings({
@@ -342,8 +338,8 @@ function EndpointSettings({
             )}
             {endpoint.previousSecretUntil && (
               <p className="text-default">
-                Each request is signed with both secrets until {when(endpoint.previousSecretUntil)}, then with the new
-                one only. Move your receiver to the new secret before then.
+                Each request is signed with both secrets until {when(endpoint.previousSecretUntil)}, then with the new one
+                only. Move your receiver to the new secret before then.
               </p>
             )}
             <p>
@@ -382,11 +378,7 @@ function EndpointSettings({
           onSubmit={(e) => {
             e.preventDefault();
             void run("save", async () => {
-              await api.saveDestination(projectId, "webhook", {
-                connectionId: connection.id,
-                config: { events },
-                enabled,
-              });
+              await api.saveDestination(projectId, "webhook", { connectionId: connection.id, config: { events }, enabled });
               onChanged();
             });
           }}

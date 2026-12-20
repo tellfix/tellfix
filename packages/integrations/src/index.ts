@@ -11,6 +11,14 @@ export {
   renderTicketAdf,
   renderTicketBlocks,
   renderTicketDiscordEmbed,
+  renderTicketAsana,
+  renderTicketNotion,
+  renderTicketMonday,
+  renderTicketBasecamp,
+  renderTicketWrike,
+  renderTicketTeamwork,
+  kindLabel,
+  importanceLabel,
   renderTicketHtml,
   teamsMessage,
   type AdaptiveCard,
@@ -31,6 +39,9 @@ export {
   type TicketLinks,
   type TicketStep,
   type UploadedFiles,
+  type NotionBlock,
+  type NotionRichText,
+  type RenderedNotionTicket,
 } from "./ticket.ts";
 
 export {
@@ -55,12 +66,28 @@ export { GithubApiError } from "./github/client.ts";
 
 export {
   azureDevopsWorkItems,
+  getAzureDevopsWorkItemState,
+  isAzureDevopsDoneCategory,
+  pickAzureDevopsSyncStates,
+  setAzureDevopsWorkItemState,
   validateWorkItem,
   type AzureDevopsIteration,
+  type AzureDevopsWorkItemCall,
+  type AzureDevopsWorkItemNow,
+  type AzureDevopsWorkItemRead,
   type AzureDevopsWorkItemShape,
+  type AzureDevopsWorkItemUpdate,
   type AzureDevopsWorkItemsOptions,
   type ValidationResult,
 } from "./azure-devops/workitems.ts";
+export {
+  AZURE_DEVOPS_SECRET_HEADER,
+  azureDevopsHookLive,
+  createAzureDevopsHook,
+  deleteAzureDevopsHook,
+  verifyAzureDevopsSecret,
+  type AzureDevopsHookOptions,
+} from "./azure-devops/hooks.ts";
 export { azureDevops, type AzureDevopsCatalog, type AzureDevopsCatalogOptions } from "./azure-devops/catalog.ts";
 export { AzureDevopsApiError, type AzureDevopsAuth } from "./azure-devops/client.ts";
 export {
@@ -110,12 +137,7 @@ export {
   type ShortcutStoryNow,
   type ShortcutStoryRef,
 } from "./shortcut/stories.ts";
-export {
-  shortcut,
-  type ShortcutCatalog,
-  type ShortcutCatalogOptions,
-  type ShortcutWorkspace,
-} from "./shortcut/catalog.ts";
+export { shortcut, type ShortcutCatalog, type ShortcutCatalogOptions, type ShortcutWorkspace } from "./shortcut/catalog.ts";
 export { verifyShortcutSignature, shortcutStoriesMoved } from "./shortcut/webhook.ts";
 export { ShortcutApiError, SHORTCUT_API_URL, SHORTCUT_APP_URL } from "./shortcut/client.ts";
 
@@ -162,14 +184,7 @@ export {
   type JiraIssuesOptions,
   type JiraStatusCategory,
 } from "./jira/issues.ts";
-export {
-  jiraApp,
-  JIRA_SCOPES,
-  type JiraApp,
-  type JiraAppOptions,
-  type JiraSite,
-  type JiraTokens,
-} from "./jira/oauth.ts";
+export { jiraApp, JIRA_SCOPES, type JiraApp, type JiraAppOptions, type JiraSite, type JiraTokens } from "./jira/oauth.ts";
 export { jira, type JiraCatalog, type JiraCatalogOptions } from "./jira/catalog.ts";
 export {
   deleteJiraWebhooks,
@@ -202,12 +217,7 @@ export {
   type ClickupWebhookInfo,
 } from "./clickup/catalog.ts";
 export { clickupApp, CLICKUP_AUTHORIZE_URL, type ClickupApp, type ClickupAppOptions } from "./clickup/oauth.ts";
-export {
-  CLICKUP_WEBHOOK_EVENTS,
-  clickupTaskEvent,
-  verifyClickupSignature,
-  type ClickupTaskEvent,
-} from "./clickup/webhook.ts";
+export { CLICKUP_WEBHOOK_EVENTS, clickupTaskEvent, verifyClickupSignature, type ClickupTaskEvent } from "./clickup/webhook.ts";
 export { ClickupApiError, CLICKUP_API_URL, CLICKUP_APP_URL } from "./clickup/client.ts";
 
 export {
@@ -223,15 +233,168 @@ export {
   type TrelloResult,
 } from "./trello/cards.ts";
 export { trello, type TrelloCatalog, type TrelloCatalogOptions, type TrelloMember } from "./trello/catalog.ts";
-export {
-  trelloApp,
-  TRELLO_AUTHORIZE_URL,
-  TRELLO_SCOPES,
-  TRELLO_TOKEN_URL,
-  type TrelloAppOptions,
-} from "./trello/oauth.ts";
+export { trelloApp, TRELLO_AUTHORIZE_URL, TRELLO_SCOPES, TRELLO_TOKEN_URL, type TrelloAppOptions } from "./trello/oauth.ts";
 export { trelloCardEvent, verifyTrelloSignature, type TrelloCardEvent } from "./trello/webhook.ts";
 export { TrelloApiError, TRELLO_API_URL, TRELLO_APP_URL } from "./trello/client.ts";
+
+export {
+  asanaTasks,
+  asanaTaskUrl,
+  getAsanaTask,
+  parseAsanaTaskUrl,
+  setAsanaTaskCompleted,
+  type AsanaResult,
+  type AsanaTaskRef,
+  type AsanaTasksOptions,
+} from "./asana/tasks.ts";
+export {
+  asana,
+  type AsanaCatalog,
+  type AsanaCatalogOptions,
+  type AsanaProject,
+  type AsanaUser,
+  type AsanaWebhookFilter,
+  type AsanaWebhookInfo,
+} from "./asana/catalog.ts";
+export { asanaApp, ASANA_AUTHORIZE_URL, ASANA_SCOPES, ASANA_TOKEN_URL, type AsanaAppOptions } from "./asana/oauth.ts";
+export { ASANA_WEBHOOK_FILTERS, asanaCompletedTasks, verifyAsanaSignature } from "./asana/webhook.ts";
+export { AsanaApiError, ASANA_API_URL, ASANA_APP_URL } from "./asana/client.ts";
+export {
+  driftIn as notionSchemaDrift,
+  getNotionPageStatus,
+  notionPages,
+  notionPageUrl,
+  pageProperties as notionPageProperties,
+  parseNotionPageUrl,
+  setNotionPageDone,
+  type NotionMapping,
+  type NotionPageRef,
+  type NotionPagesOptions,
+  type NotionResult,
+} from "./notion/pages.ts";
+export { notion, type NotionCatalog, type NotionCatalogOptions } from "./notion/catalog.ts";
+export { notionApp, NOTION_AUTHORIZE_URL, NOTION_TOKEN_URL, type NotionAppOptions } from "./notion/oauth.ts";
+export { notionPropertiesEvent, notionVerificationToken, verifyNotionSignature, type NotionPropertiesEvent } from "./notion/webhook.ts";
+export { NotionApiError, NOTION_API_URL, NOTION_APP_URL, NOTION_VERSION, notionId } from "./notion/client.ts";
+
+export {
+  getZendeskTicket,
+  isZendeskDone,
+  parseZendeskTicketUrl,
+  setZendeskTicketStatus,
+  zendeskTickets,
+  zendeskTicketUrl,
+  COMMENT_MAX as ZENDESK_COMMENT_MAX,
+  type ZendeskResult,
+  type ZendeskStatus,
+  type ZendeskTicketNow,
+  type ZendeskTicketRef,
+  type ZendeskTicketsOptions,
+} from "./zendesk/tickets.ts";
+export {
+  zendesk,
+  ZENDESK_TAG,
+  type ZendeskCatalog,
+  type ZendeskCatalogOptions,
+  type ZendeskGroup,
+  type ZendeskUser,
+} from "./zendesk/catalog.ts";
+export { zendeskApp, ZENDESK_SCOPES, type ZendeskApp, type ZendeskAppOptions } from "./zendesk/oauth.ts";
+export { signZendeskWebhook, verifyZendeskSignature, zendeskTicketEvent } from "./zendesk/webhook.ts";
+export { isZendeskId, isZendeskSubdomain, ZendeskApiError, zendeskBaseUrl } from "./zendesk/client.ts";
+
+export {
+  getIntercomConversation,
+  intercomConversations,
+  intercomConversationUrl,
+  parseIntercomConversationUrl,
+  setIntercomConversationOpen,
+  type IntercomConversationNow,
+  type IntercomConversationRef,
+  type IntercomConversationsOptions,
+  type IntercomResult,
+} from "./intercom/conversations.ts";
+export { intercom, type IntercomCatalog, type IntercomCatalogOptions, type IntercomMe, type IntercomTeam } from "./intercom/catalog.ts";
+export { intercomApp, type IntercomApp, type IntercomAppOptions } from "./intercom/oauth.ts";
+export {
+  INTERCOM_WEBHOOK_TOPICS,
+  intercomConversationEvent,
+  signIntercomWebhook,
+  verifyIntercomSignature,
+  type IntercomConversationEvent,
+} from "./intercom/webhook.ts";
+export { INTERCOM_API_URL, INTERCOM_APP_URL, INTERCOM_VERSION, IntercomApiError, isIntercomId } from "./intercom/client.ts";
+
+export {
+  getMondayItemStatus,
+  mondayItems,
+  mondayItemUrl,
+  parseMondayItemUrl,
+  setMondayItemStatus,
+  type MondayItemRef,
+  type MondayItemsOptions,
+  type MondayResult,
+} from "./monday/items.ts";
+export { monday, statusLabels as mondayStatusLabels, type MondayCatalog, type MondayCatalogOptions, type MondayMe, type MondayWebhookInfo } from "./monday/catalog.ts";
+export { mondayApp, MONDAY_AUTHORIZE_URL, MONDAY_SCOPES, MONDAY_TOKEN_URL, type MondayAppOptions } from "./monday/oauth.ts";
+export { mondayChallenge, mondayStatusEvent, verifyMondayJwt, type MondayJwtClaims, type MondayStatusEvent } from "./monday/webhook.ts";
+export { MondayApiError, MONDAY_API_URL, MONDAY_API_VERSION } from "./monday/client.ts";
+
+export {
+  basecampTodos,
+  basecampTodoUrl,
+  getBasecampTodo,
+  parseBasecampTodoUrl,
+  setBasecampTodoCompleted,
+  type BasecampResult,
+  type BasecampTodoRef,
+  type BasecampTodosOptions,
+} from "./basecamp/todos.ts";
+export { basecamp, type BasecampCatalog, type BasecampCatalogOptions, type BasecampProject, type BasecampWebhookInfo } from "./basecamp/catalog.ts";
+export {
+  basecampApp,
+  basecampAuthorization,
+  BASECAMP_LAUNCHPAD_URL,
+  type BasecampAccount,
+  type BasecampAppOptions,
+  type BasecampAuthorization,
+} from "./basecamp/oauth.ts";
+export { BASECAMP_WEBHOOK_TYPES, basecampTodoEvent } from "./basecamp/webhook.ts";
+export { BasecampApiError, BASECAMP_API_URL, BASECAMP_APP_URL, BASECAMP_USER_AGENT } from "./basecamp/client.ts";
+
+export {
+  getWrikeTask,
+  getWrikeTaskByPermalink,
+  setWrikeTaskDone,
+  wrikeDone,
+  wrikeStatusFor,
+  wrikeTasks,
+  type WrikeResult,
+  type WrikeTaskRef,
+  type WrikeTaskState,
+  type WrikeTasksOptions,
+} from "./wrike/tasks.ts";
+export {
+  folderTree as wrikeFolderTree,
+  wrike,
+  WRIKE_WEBHOOK_EVENTS,
+  type WrikeCatalog,
+  type WrikeCatalogOptions,
+  type WrikeCustomStatus,
+  type WrikeWebhookInfo,
+  type WrikeWorkflow,
+} from "./wrike/catalog.ts";
+export { wrikeApp, wrikeIdentity, WRIKE_LOGIN_URL, WRIKE_SCOPE, type WrikeApp, type WrikeAppOptions, type WrikeIdentity, type WrikeTokens } from "./wrike/oauth.ts";
+export {
+  isWrikeHandshake,
+  verifyWrikeSignature,
+  wrikeHandshakeAnswer,
+  wrikeSign,
+  wrikeStatusEvents,
+  WRIKE_HANDSHAKE_TYPE,
+  type WrikeStatusEvent,
+} from "./wrike/webhook.ts";
+export { isWrikeHost, WrikeApiError, WRIKE_DEFAULT_HOST, wrikeApiBase } from "./wrike/client.ts";
 
 export {
   oauth2Client,
@@ -308,3 +471,19 @@ export {
   type SentryGrant,
   type SentryInstallation,
 } from "./sentry/client.ts";
+export {
+  getTeamworkTask,
+  setTeamworkTaskDone,
+  teamworkTaskIdOf,
+  teamworkTaskUrl,
+  teamworkTasks,
+  uploadPending as teamworkUploadPending,
+  type TeamworkResult,
+  type TeamworkTaskRef,
+  type TeamworkTaskState,
+  type TeamworkTasksOptions,
+} from "./teamwork/tasks.ts";
+export { teamwork, TEAMWORK_WEBHOOK_EVENTS, type TeamworkCatalog, type TeamworkCatalogOptions, type TeamworkWebhookInfo } from "./teamwork/catalog.ts";
+export { teamworkApp, teamworkIdentity, TEAMWORK_LOGIN_URL, type TeamworkApp, type TeamworkAppOptions, type TeamworkGrant, type TeamworkIdentity } from "./teamwork/oauth.ts";
+export { teamworkSign, teamworkTaskEvent, verifyTeamworkSignature } from "./teamwork/webhook.ts";
+export { isTeamworkSiteHost, TeamworkApiError, teamworkApiBase } from "./teamwork/client.ts";

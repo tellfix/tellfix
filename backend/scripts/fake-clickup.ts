@@ -152,10 +152,8 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   if (!tokens.has(token)) return send(res, 401, { err: "Token invalid", ECODE: "OAUTH_025" });
 
   if (method === "GET" && p === "/api/v2/user") return send(res, 200, { user: USER });
-  if (method === "GET" && p === "/api/v2/team")
-    return send(res, 200, { teams: [{ ...TEAM, color: "#7b68ee", avatar: null, members: [] }] });
-  if (method === "GET" && p === `/api/v2/team/${TEAM.id}/space`)
-    return send(res, 200, { spaces: [{ ...SPACE, private: false }] });
+  if (method === "GET" && p === "/api/v2/team") return send(res, 200, { teams: [{ ...TEAM, color: "#7b68ee", avatar: null, members: [] }] });
+  if (method === "GET" && p === `/api/v2/team/${TEAM.id}/space`) return send(res, 200, { spaces: [{ ...SPACE, private: false }] });
   if (method === "GET" && p === `/api/v2/space/${SPACE.id}/folder`) {
     const inFolder = lists.filter((l) => l.folder?.id === FOLDER.id).map((l) => ({ id: l.id, name: l.name }));
     return send(res, 200, { folders: [{ ...FOLDER, hidden: false, override_statuses: false, lists: inFolder }] });
@@ -179,8 +177,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
         statuses: found.statuses,
       });
     }
-    if (method === "POST" && list[2])
-      return create(res, found, JSON.parse((await body(req)).toString("utf8")) as Record<string, unknown>);
+    if (method === "POST" && list[2]) return create(res, found, JSON.parse((await body(req)).toString("utf8")) as Record<string, unknown>);
   }
   const attach = /^\/api\/v2\/task\/(\w+)\/attachment$/.exec(p);
   if (method === "POST" && attach) return upload(req, res, attach[1] ?? "");
@@ -190,8 +187,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!task) return send(res, 404, { err: "Task not found", ECODE: "ITEM_013" });
     if (method === "PUT") {
       const b = JSON.parse((await body(req)).toString("utf8")) as { status?: string; markdown_content?: string };
-      if (b.status !== undefined && !statusOf(task.listId, b.status))
-        return send(res, 400, { err: "Status does not exist", ECODE: "ITEM_120" });
+      if (b.status !== undefined && !statusOf(task.listId, b.status)) return send(res, 400, { err: "Status does not exist", ECODE: "ITEM_120" });
       if (typeof b.markdown_content === "string") task.markdown = b.markdown_content;
       // A change made through the API is told to the webhooks too, as ClickUp does.
       if (b.status !== undefined) await setStatus(task, b.status);
@@ -200,11 +196,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
   const teamHooks = /^\/api\/v2\/team\/(\w+)\/webhook$/.exec(p);
   if (teamHooks && method === "POST") {
-    const b = JSON.parse((await body(req)).toString("utf8")) as {
-      endpoint: string;
-      events: string[];
-      list_id?: number;
-    };
+    const b = JSON.parse((await body(req)).toString("utf8")) as { endpoint: string; events: string[]; list_id?: number };
     const hook: Hook = {
       id: crypto.randomUUID(),
       teamId: teamHooks[1] ?? "",
@@ -214,17 +206,10 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       secret: randomBytes(32).toString("hex").toUpperCase(),
     };
     hooks.set(hook.id, hook);
-    return send(res, 200, {
-      id: hook.id,
-      webhook: { ...hook, list_id: Number(hook.listId), health: { status: "active", fail_count: 0 } },
-    });
+    return send(res, 200, { id: hook.id, webhook: { ...hook, list_id: Number(hook.listId), health: { status: "active", fail_count: 0 } } });
   }
   if (teamHooks && method === "GET") {
-    return send(res, 200, {
-      webhooks: [...hooks.values()]
-        .filter((h) => h.teamId === teamHooks[1])
-        .map((h) => ({ id: h.id, endpoint: h.endpoint })),
-    });
+    return send(res, 200, { webhooks: [...hooks.values()].filter((h) => h.teamId === teamHooks[1]).map((h) => ({ id: h.id, endpoint: h.endpoint })) });
   }
   const hook = /^\/api\/v2\/webhook\/([\w-]+)$/.exec(p);
   if (hook && method === "DELETE") {
@@ -235,8 +220,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
 async function exchange(req: IncomingMessage, res: ServerResponse) {
   const b = JSON.parse((await body(req)).toString("utf8")) as Record<string, string>;
-  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET)
-    return send(res, 401, { err: "Client invalid", ECODE: "OAUTH_010" });
+  if (b.client_id !== CLIENT_ID || b.client_secret !== CLIENT_SECRET) return send(res, 401, { err: "Client invalid", ECODE: "OAUTH_010" });
   // A code works once.
   if (!codes.delete(b.code ?? "")) return send(res, 401, { err: "Code invalid", ECODE: "OAUTH_014" });
   const token = `${USER.id}_${randomBytes(16).toString("hex")}`;
@@ -275,12 +259,7 @@ async function upload(req: IncomingMessage, res: ServerResponse, taskId: string)
   const value = form.get("attachment");
   if (!value || typeof value === "string") return send(res, 400, { err: "No attachment", ECODE: "UPLOAD_002" });
   const id = nextFile++;
-  const stored: StoredFile = {
-    id,
-    name: value.name,
-    contentType: value.type || "application/octet-stream",
-    bytes: Buffer.from(await value.arrayBuffer()),
-  };
+  const stored: StoredFile = { id, name: value.name, contentType: value.type || "application/octet-stream", bytes: Buffer.from(await value.arrayBuffer()) };
   files.set(id, stored);
   task.attachments.push(id);
   const ext = stored.name.split(".").pop() ?? "";
@@ -316,12 +295,7 @@ async function setStatus(task: Task, to: string) {
           data: { status_type: after.type },
           source: null,
           user: { id: USER.id, username: USER.username, email: USER.email },
-          before: before && {
-            status: before.status,
-            color: before.color,
-            orderindex: before.orderindex,
-            type: before.type,
-          },
+          before: before && { status: before.status, color: before.color, orderindex: before.orderindex, type: before.type },
           after: { status: after.status, color: after.color, orderindex: after.orderindex, type: after.type },
         },
       ],
@@ -330,11 +304,7 @@ async function setStatus(task: Task, to: string) {
     });
     const signature = createHmac("sha256", hook.secret).update(event).digest("hex");
     try {
-      const res = await fetch(hook.endpoint, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-signature": signature },
-        body: event,
-      });
+      const res = await fetch(hook.endpoint, { method: "POST", headers: { "content-type": "application/json", "x-signature": signature }, body: event });
       console.log(`[fake-clickup] webhook ${hook.endpoint} answered ${res.status}`);
     } catch (err) {
       console.error(`[fake-clickup] webhook ${hook.endpoint} failed:`, err);
@@ -369,10 +339,7 @@ function authorize(url: URL): string {
   const redirectUri = url.searchParams.get("redirect_uri") ?? "";
   const state = url.searchParams.get("state") ?? "";
   if (url.searchParams.get("client_id") !== CLIENT_ID || !/^https?:\/\//.test(redirectUri)) {
-    return shell(
-      "Something went wrong",
-      `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p></div>`,
-    );
+    return shell("Something went wrong", `<div class="consent"><h1>Something went wrong</h1><p>invalid client_id or redirect_uri</p></div>`);
   }
   const code = randomBytes(12).toString("hex");
   codes.add(code);
@@ -381,9 +348,7 @@ function authorize(url: URL): string {
     for (const [k, v] of Object.entries({ ...params, state })) to.searchParams.set(k, v);
     return esc(to.toString());
   };
-  return shell(
-    "Connect Tellfix",
-    `
+  return shell("Connect Tellfix", `
     <div class="consent">
       <h1>Tellfix wants to access your ClickUp account</h1>
       <p>Select the Workspaces Tellfix may use.</p>
@@ -392,59 +357,42 @@ function authorize(url: URL): string {
         <a class="button plain" href="${back({ error: "access_denied" })}">Cancel</a>
         <a class="button" href="${back({ code })}">Connect Workspace</a>
       </div>
-    </div>`,
-  );
+    </div>`);
 }
 
 function appsPage(): string {
   const connected = tokens.size > 0;
-  return shell(
-    "Apps",
-    `
+  return shell("Apps", `
     <div class="consent">
       <h1>Tellfix</h1>
       <p>${connected ? `Connected to ${esc(TEAM.name)}.` : "Not connected."}</p>
       <p id="hooks">${hooks.size === 1 ? "1 webhook." : `${hooks.size} webhooks.`}</p>
       ${connected ? `<form method="post" action="/settings/apps/revoke"><button class="button danger" type="submit">Revoke access</button></form>` : ""}
-    </div>`,
-  );
+    </div>`);
 }
 
 function listView(list: List): string {
-  const side = lists
-    .map((l) => `<a class="${l.id === list.id ? "on" : ""}" href="/l/${l.id}">${esc(l.name)}</a>`)
-    .join("");
+  const side = lists.map((l) => `<a class="${l.id === list.id ? "on" : ""}" href="/l/${l.id}">${esc(l.name)}</a>`).join("");
   const groups = list.statuses.map((s) => {
     const rows = tasks
       .filter((t) => t.listId === list.id && t.status === s.status)
-      .map(
-        (t) =>
-          `<a class="row" href="/t/${t.id}">${esc(t.name)} ${t.tags.map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</a>`,
-      )
+      .map((t) => `<a class="row" href="/t/${t.id}">${esc(t.name)} ${t.tags.map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</a>`)
       .join("");
     return `<section><h3 style="color:${esc(s.color)}">${esc(s.status.toUpperCase())}</h3>${rows || `<p class="empty">No tasks</p>`}</section>`;
   });
-  return shell(
-    list.name,
-    `<div class="cu"><nav><h2>${esc(SPACE.name)}</h2>${side}<a href="/settings/apps">Apps</a></nav><main><h1>${esc(list.name)}</h1>${groups.join("")}</main></div><script>setTimeout(() => location.reload(), 4000)</script>`,
-  );
+  return shell(list.name, `<div class="cu"><nav><h2>${esc(SPACE.name)}</h2>${side}<a href="/settings/apps">Apps</a></nav><main><h1>${esc(list.name)}</h1>${groups.join("")}</main></div><script>setTimeout(() => location.reload(), 4000)</script>`);
 }
 
 function taskView(t: Task): string {
   const list = lists.find((l) => l.id === t.listId) ?? { id: t.listId, name: t.listId, statuses: [] };
   const buttons = list.statuses
-    .map(
-      (s) =>
-        `<button name="status" value="${esc(s.status)}" ${s.status === t.status ? "disabled" : ""}>${esc(s.status)}</button>`,
-    )
+    .map((s) => `<button name="status" value="${esc(s.status)}" ${s.status === t.status ? "disabled" : ""}>${esc(s.status)}</button>`)
     .join("");
   const attached = t.attachments.flatMap((id) => {
     const f = files.get(id);
     return f ? [`<a href="${esc(fileUrl(f))}">📎 ${esc(f.name)}</a>`] : [];
   });
-  return shell(
-    t.name,
-    `
+  return shell(t.name, `
     <div class="crumbs"><a href="/l/${list.id}">← ${esc(list.name)}</a></div>
     <div class="grid">
       <main><h1>${esc(t.name)}</h1><div class="rich">${markdown(t.markdown)}</div></main>
@@ -454,8 +402,7 @@ function taskView(t: Task): string {
         <h2>Set status</h2><form method="post" action="/t/${t.id}/status" class="moves">${buttons}</form>
         <h2>Attachments (${attached.length})</h2>${attached.join("<br>")}
       </aside>
-    </div>`,
-  );
+    </div>`);
 }
 
 /** Enough Markdown to look at: images, links, bold and line breaks. Escaped first. */

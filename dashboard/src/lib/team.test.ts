@@ -19,6 +19,12 @@ function project(id: string, teamId: string, role: TeamRole): Project {
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: teamId, name: teamId, role },
     createdAt: "2026-07-01T00:00:00Z",
   };
@@ -58,11 +64,7 @@ describe("inviteExpired", () => {
 
 describe("groupByTeam", () => {
   it("groups in the order Teams first appear", () => {
-    const groups = groupByTeam([
-      project("a", "t1", "owner"),
-      project("b", "t2", "member"),
-      project("c", "t1", "owner"),
-    ]);
+    const groups = groupByTeam([project("a", "t1", "owner"), project("b", "t2", "member"), project("c", "t1", "owner")]);
     expect(groups.map((g) => [g.team.id, g.projects.map((p) => p.id)])).toEqual([
       ["t1", ["a", "c"]],
       ["t2", ["b"]],

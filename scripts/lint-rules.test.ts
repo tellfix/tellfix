@@ -72,10 +72,7 @@ describe("boundary lint rules", () => {
     const fired = new Set(
       report.diagnostics.filter((d) => d.code.startsWith("eslint(no-restricted")).map((d) => d.filename),
     );
-    const results = PROBES.map((probe, i) => ({
-      code: `${probe.dir}: ${probe.code}`,
-      fires: fired.has(files[i] ?? ""),
-    }));
+    const results = PROBES.map((probe, i) => ({ code: `${probe.dir}: ${probe.code}`, fires: fired.has(files[i] ?? "") }));
     expect(results).toEqual(PROBES.map((probe) => ({ code: `${probe.dir}: ${probe.code}`, fires: probe.fires })));
   });
 });

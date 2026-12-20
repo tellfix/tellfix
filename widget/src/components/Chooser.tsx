@@ -1,5 +1,7 @@
-import { Camera, Lightbulb, MessageSquarePlus, Video, X } from "./icons.tsx";
+import { Camera, Lightbulb, MessageSquarePlus, Video } from "./icons.tsx";
+import { PanelHeader } from "./PanelHeader.tsx";
 import { panelClass, type Position } from "../lib/position.ts";
+import { shortcutHint } from "../lib/shortcuts.ts";
 
 /** The first panel after opening: what kind of report this is. */
 export interface ChooserProps {
@@ -20,6 +22,8 @@ export interface ChooserProps {
   onComment?: () => void;
   /** Close the widget. */
   onCancel: () => void;
+  /** Whether global capture shortcuts are enabled, to show hints in tooltips. */
+  shortcuts?: boolean;
   /** A line under the panel's title, such as which project reports go to.
    *  The browser extension sets it; a page's own widget has none. */
   caption?: string;
@@ -33,25 +37,20 @@ export function Chooser({
   onFeature,
   onComment,
   onCancel,
+  shortcuts = false,
   caption,
 }: ChooserProps) {
   return (
-    <div className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}>
-      <div className="mb-3 flex items-center justify-between">
-        <span className="text-sm font-bold text-emphasis">Send feedback</span>
-        <button
-          onClick={onCancel}
-          aria-label="Close"
-          className="rounded-md text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
-        >
-          <X className="h-4 w-4" />
-        </button>
-      </div>
+    <div
+      className={`${panelClass(position)} w-72 rounded-2xl bg-elevated p-4 shadow-3xl`}
+    >
+      <PanelHeader title="Send feedback" onClose={onCancel} />
       {caption && <p className="-mt-2 mb-3 truncate text-xs text-muted">{caption}</p>}
 
       <button
         onClick={onScreenshot}
-        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+        title={shortcuts ? `Screenshot (${shortcutHint("screenshot")})` : undefined}
+        className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
       >
         <Camera className="h-5 w-5 shrink-0 text-emphasis" />
         <span>
@@ -63,7 +62,8 @@ export function Chooser({
       {canRecord && (
         <button
           onClick={onRecord}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          title={shortcuts ? `Record (${shortcutHint("record")})` : undefined}
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Video className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -76,7 +76,7 @@ export function Chooser({
       {onComment && (
         <button
           onClick={onComment}
-          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="mb-2 flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <MessageSquarePlus className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -89,7 +89,7 @@ export function Chooser({
       {onFeature && (
         <button
           onClick={onFeature}
-          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left outline-none hover:bg-interactive-hover focus-visible:ring-[3px] focus-visible:ring-focus"
+          className="flex w-full items-center gap-3 rounded-xl border border-default p-3 text-left focus-ring hover:bg-interactive-hover"
         >
           <Lightbulb className="h-5 w-5 shrink-0 text-emphasis" />
           <span>
@@ -103,7 +103,7 @@ export function Chooser({
         href="https://tellfix.app?ref=widget"
         target="_blank"
         rel="noopener noreferrer"
-        className="mt-3 block rounded-md text-center text-xs text-muted outline-none hover:text-emphasis focus-visible:ring-[3px] focus-visible:ring-focus"
+        className="mt-3 block rounded-md text-center text-xs text-muted focus-ring hover:text-emphasis"
       >
         Powered by Tellfix
       </a>

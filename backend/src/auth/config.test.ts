@@ -40,7 +40,9 @@ function createInMemoryAuthStore(seedUsers: AdapterUser[] = []): {
       return users.find((u) => u.email.toLowerCase() === email.toLowerCase()) ?? null;
     },
     async getUserByAccount({ provider, providerAccountId }) {
-      const account = accounts.find((a) => a.provider === provider && a.providerAccountId === providerAccountId);
+      const account = accounts.find(
+        (a) => a.provider === provider && a.providerAccountId === providerAccountId,
+      );
       if (!account) return null;
       return users.find((u) => u.id === account.userId) ?? null;
     },

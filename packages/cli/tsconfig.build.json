@@ -7,6 +7,12 @@
     "rootDir": "src",
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src"],
-  "exclude": ["src/**/*.test.ts", "src/test/**", "src/standalone.ts"]
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/test/**",
+    "src/standalone.ts"
+  ]
 }

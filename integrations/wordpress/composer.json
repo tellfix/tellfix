@@ -1,22 +1,23 @@
 {
-  "name": "tellfix/wordpress-plugin",
-  "description": "The Tellfix WordPress plugin's development tools: its unit tests.",
-  "type": "wordpress-plugin",
-  "license": "GPL-2.0-or-later",
-  "require": {
-    "php": ">=7.4"
-  },
-  "require-dev": {
-    "brain/monkey": "^2.6",
-    "phpunit/phpunit": "^9.6"
-  },
-  "scripts": {
-    "test": "phpunit"
-  },
-  "config": {
-    "sort-packages": true,
-    "platform": {
-      "php": "7.4.33"
+    "name": "tellfix/wordpress-plugin",
+    "description": "The Tellfix WordPress plugin's development tools: its PHP lint and unit tests.",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "php": ">=7.4"
+    },
+    "require-dev": {
+        "brain/monkey": "^2.6",
+        "phpunit/phpunit": "^9.6"
+    },
+    "scripts": {
+        "lint": "find . -path ./vendor -prune -o -name '*.php' -print0 | xargs -0 -n1 php -l",
+        "test": "phpunit"
+    },
+    "config": {
+        "sort-packages": true,
+        "platform": {
+            "php": "7.4.33"
+        }
     }
-  }
 }

@@ -36,10 +36,7 @@ describe("fetchSignInOptions", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   function respond(body: unknown, ok = true) {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => ({ ok, status: ok ? 200 : 404, json: async () => body })),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok, status: ok ? 200 : 404, json: async () => body })));
   }
 
   it("reads the backend's mode and whether it offers Google", async () => {
@@ -68,10 +65,7 @@ describe("fetchSignInOptions", () => {
   });
 
   it("falls back to links when the API is unreachable", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => Promise.reject(new TypeError("offline"))),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("offline"))));
     await expect(fetchSignInOptions()).resolves.toEqual({ email: "link", google: true });
   });
 });

@@ -36,12 +36,9 @@ async function install(on?: typeof app) {
   const begin = await target.request(`/shopify/auth?shop=${SHOP}`);
   const state = new URL(begin.headers.get("location")!).searchParams.get("state")!;
   const cookie = begin.headers.get("set-cookie")!.split(";")[0]!;
-  const res = await target.request(
-    `/shopify/auth/callback?${signed({ code: "good-code", shop: SHOP, state, host: "abc" })}`,
-    {
-      headers: { cookie },
-    },
-  );
+  const res = await target.request(`/shopify/auth/callback?${signed({ code: "good-code", shop: SHOP, state, host: "abc" })}`, {
+    headers: { cookie },
+  });
   expect(res.status).toBe(302);
   return res;
 }
@@ -197,23 +194,14 @@ describe("the admin page's API", () => {
   it("asks for OAuth again for a shop with no grant", async () => {
     const res = await call("/status");
     expect(res.status).toBe(401);
-    expect(await res.json()).toMatchObject({
-      code: "reauthorize",
-      url: `${testEnv.PUBLIC_API_URL}/shopify/auth?shop=${SHOP}`,
-    });
+    expect(await res.json()).toMatchObject({ code: "reauthorize", url: `${testEnv.PUBLIC_API_URL}/shopify/auth?shop=${SHOP}` });
   });
 
   it("connects a Tellfix account through the device login, keeping only the token's hash", async () => {
     fakeShopify();
     await install();
     const before = (await (await call("/status")).json()) as Record<string, unknown>;
-    expect(before).toMatchObject({
-      shop: SHOP,
-      shopName: "Demo Store",
-      account: null,
-      projectChosen: false,
-      project: null,
-    });
+    expect(before).toMatchObject({ shop: SHOP, shopName: "Demo Store", account: null, projectChosen: false, project: null });
     expect(before.embedUrl).toBe(
       `https://${SHOP}/admin/themes/current/editor?context=apps&activateAppId=${API_KEY}/tellfix`,
     );
@@ -265,15 +253,8 @@ describe("the admin page's API", () => {
       project: Record<string, unknown>;
       lastReportAt: string | null;
     };
-    expect(status.project).toMatchObject({
-      id: projectId,
-      name: "Demo storefront",
-      originsOk: true,
-      missingOrigins: [],
-    });
-    expect(status.project.reportsUrl).toBe(
-      `${testEnv.DASHBOARD_ORIGIN ?? "http://localhost:5173"}/projects/${projectId}`,
-    );
+    expect(status.project).toMatchObject({ id: projectId, name: "Demo storefront", originsOk: true, missingOrigins: [] });
+    expect(status.project.reportsUrl).toBe(`${testEnv.DASHBOARD_ORIGIN ?? "http://localhost:5173"}/projects/${projectId}`);
     expect(status.lastReportAt).not.toBeNull();
   });
 
@@ -403,20 +384,8 @@ describe("the admin page's API", () => {
 describe("Shopify's webhooks", () => {
   const TOPICS: Array<[string, unknown]> = [
     ["app/uninstalled", { id: 1, domain: SHOP }],
-    [
-      "customers/data_request",
-      {
-        shop_id: 1,
-        shop_domain: SHOP,
-        customer: { id: 7, email: "c@x.example" },
-        orders_requested: [],
-        data_request: { id: 9 },
-      },
-    ],
-    [
-      "customers/redact",
-      { shop_id: 1, shop_domain: SHOP, customer: { id: 7, email: "c@x.example" }, orders_to_redact: [] },
-    ],
+    ["customers/data_request", { shop_id: 1, shop_domain: SHOP, customer: { id: 7, email: "c@x.example" }, orders_requested: [], data_request: { id: 9 } }],
+    ["customers/redact", { shop_id: 1, shop_domain: SHOP, customer: { id: 7, email: "c@x.example" }, orders_to_redact: [] }],
     ["shop/redact", { shop_id: 1, shop_domain: SHOP }],
   ];
 
@@ -424,9 +393,7 @@ describe("Shopify's webhooks", () => {
     fakeShopify();
     await install();
     expect((await webhook(topic, payload, { hmac: webhookHmac("{}", SECRET) })).status).toBe(401);
-    expect((await webhook(topic, payload, { hmac: webhookHmac(JSON.stringify(payload), "not-ours") })).status).toBe(
-      401,
-    );
+    expect((await webhook(topic, payload, { hmac: webhookHmac(JSON.stringify(payload), "not-ours") })).status).toBe(401);
     expect((await webhook(topic, payload, { hmac: null })).status).toBe(401);
     const record = (await getStore().shopify.get(SHOP))!;
     expect(record.credentials).not.toBeNull();
@@ -509,12 +476,9 @@ describe("Shopify's webhooks", () => {
     expect(await left(otherProject)).toBe(true);
     // Their files, and only theirs, while their rows were still there.
     expect(deletes).toHaveLength(1);
-    expect(deletes[0]!.keys.toSorted()).toEqual([
-      "by-email/screenshot.png",
-      "by-id/screenshot.png",
-      "by-id/session.json",
-      "by-id/video.webm",
-    ]);
+    expect(deletes[0]!.keys.toSorted()).toEqual(
+      ["by-email/screenshot.png", "by-id/screenshot.png", "by-id/session.json", "by-id/video.webm"],
+    );
     expect(deletes[0]!.rowsLeft).toBe(2);
   });
 

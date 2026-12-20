@@ -163,7 +163,9 @@ export async function saveFiles(
   for (const w of fetched) {
     if (!w.got.ok) {
       const next =
-        w.got.status === 401 ? "the server wouldn't give it to this login" : "run the command again for a fresh link";
+        w.got.status === 401
+          ? "the server wouldn't give it to this login"
+          : "run the command again for a fresh link";
       saved.rows.push([w.label, `not saved: ${w.got.why}; ${next}`]);
       continue;
     }
@@ -246,15 +248,9 @@ async function frames(io: Io, recording: string, dir: string, saved: SavedFiles)
   const ran = await io.exec(
     "ffmpeg",
     [
-      "-v",
-      "error",
-      "-y",
-      "-i",
-      recording,
-      "-vf",
-      `fps=1/${FRAME_EVERY_S},scale='min(1280,iw)':-2`,
-      "-frames:v",
-      String(MAX_FRAMES),
+      "-v", "error", "-y", "-i", recording,
+      "-vf", `fps=1/${FRAME_EVERY_S},scale='min(1280,iw)':-2`,
+      "-frames:v", String(MAX_FRAMES),
       io.join(into, "%02d.jpg"),
     ],
     FFMPEG_TIMEOUT_MS,
@@ -289,10 +285,7 @@ export async function ignoreInGit(io: Io): Promise<void> {
   const found = await io.files.read(path);
   // The last rule wins in git, so `*` has to be last: a `!name` after it
   // would let that report back in.
-  const rules = (found ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line && !line.startsWith("#"));
+  const rules = (found ?? "").split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   if (rules.at(-1) === "*") return;
   const rule = "# Reports saved by `tellfix issue view`. Not part of the code.\n*\n";
   await io.files.write(path, found ? `${found.replace(/\n?$/, "\n")}${rule}` : rule);

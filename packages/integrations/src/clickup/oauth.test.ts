@@ -24,9 +24,7 @@ describe("clickupApp", () => {
   });
 
   it("takes another authorize URL, such as the local fake's", () => {
-    const url = new URL(
-      clickupApp({ ...options, authorizeUrl: "http://localhost:8793/api" }).authorizeUrl({ state: "s" }),
-    );
+    const url = new URL(clickupApp({ ...options, authorizeUrl: "http://localhost:8793/api" }).authorizeUrl({ state: "s" }));
     expect(`${url.origin}${url.pathname}`).toBe("http://localhost:8793/api");
   });
 
@@ -47,9 +45,7 @@ describe("clickupApp", () => {
 
   it("throws ClickUp's error for a code it won't take", async () => {
     const fetch = fakeFetch({ status: 401, body: { err: "Code invalid", ECODE: "OAUTH_014" } });
-    const err = await clickupApp({ ...options, fetch })
-      .exchangeCode("old")
-      .catch((e: unknown) => e);
+    const err = await clickupApp({ ...options, fetch }).exchangeCode("old").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ClickupApiError);
     expect((err as ClickupApiError).status).toBe(401);
     expect((err as ClickupApiError).message).toBe("Code invalid (OAUTH_014)");

@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
 import { trello } from "./catalog.ts";
 import { TRELLO_APP_URL, UPLOAD_TIMEOUT_MS, seg, str, trelloErrorMessage, trelloRequest } from "./client.ts";
@@ -56,12 +56,10 @@ export function trelloCards(options: TrelloCardsOptions): Destination {
           apiUrl: options.apiUrl,
           fetch: options.fetch,
         });
-        if (res.status !== 200)
-          return { ok: false, status: res.status, error: trelloErrorMessage(res.status, res.body) };
+        if (res.status !== 200) return { ok: false, status: res.status, error: trelloErrorMessage(res.status, res.body) };
         const id = isRecord(res.body) ? str(res.body.id) : undefined;
         const shortLink = isRecord(res.body) ? str(res.body.shortLink) : undefined;
-        if (!id || !shortLink)
-          return { ok: false, status: res.status, error: "Trello returned an unexpected card body" };
+        if (!id || !shortLink) return { ok: false, status: res.status, error: "Trello returned an unexpected card body" };
         const uploaded = await attach(options, id, ticket);
         if (Object.keys(uploaded).length > 0) {
           // The card is filed either way: a failure here leaves the public links.
@@ -105,11 +103,7 @@ function fit(body: string): string {
  *  Trello's copies of those that went up. */
 async function attach(options: TrelloCardsOptions, cardId: string, ticket: Ticket): Promise<UploadedFiles> {
   const urls: UploadedFiles = {};
-  const cover: keyof TicketFiles | undefined = ticket.files?.screenshot
-    ? "screenshot"
-    : ticket.files?.crop
-      ? "crop"
-      : undefined;
+  const cover: keyof TicketFiles | undefined = ticket.files?.screenshot ? "screenshot" : ticket.files?.crop ? "crop" : undefined;
   for (const key of UPLOADS) {
     const file = ticket.files?.[key];
     if (!file) continue;
@@ -189,8 +183,7 @@ export async function getTrelloCard(ref: TrelloCardRef): Promise<TrelloResult<{ 
   const id = str(b.id);
   const listId = str(b.idList);
   const boardId = str(b.idBoard);
-  if (!id || !listId || !boardId)
-    return { ok: false, status: res.status, error: "Trello returned an unexpected card body" };
+  if (!id || !listId || !boardId) return { ok: false, status: res.status, error: "Trello returned an unexpected card body" };
   return { ok: true, card: { id, listId, boardId, closed: b.closed === true } };
 }
 

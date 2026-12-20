@@ -1,13 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fakeFetch } from "../test/fake-fetch.ts";
-import {
-  renderTicketAdaptiveCard,
-  TEAMS_MESSAGE_MAX,
-  teamsMessage,
-  type AdaptiveCard,
-  type Ticket,
-} from "../ticket.ts";
+import { renderTicketAdaptiveCard, TEAMS_MESSAGE_MAX, teamsMessage, type AdaptiveCard, type Ticket } from "../ticket.ts";
 import { checkTeamsAddress, checkTeamsUrl, teamsMessages, TEAMS_URL_ERROR } from "./teams.ts";
 
 const URL_ =
@@ -56,14 +50,8 @@ describe("teamsMessages", () => {
     expect(attachment!.contentType).toBe("application/vnd.microsoft.card.adaptive");
     const card = attachment!.content;
     expect(card.type).toBe("AdaptiveCard");
-    expect(card.actions[0]).toEqual({
-      type: "Action.OpenUrl",
-      title: "Open in Tellfix",
-      url: "https://app.tellfix.app/i/1",
-    });
-    expect(card.body).toContainEqual(
-      expect.objectContaining({ type: "Image", url: "https://app.tellfix.app/f/s.png" }),
-    );
+    expect(card.actions[0]).toEqual({ type: "Action.OpenUrl", title: "Open in Tellfix", url: "https://app.tellfix.app/i/1" });
+    expect(card.body).toContainEqual(expect.objectContaining({ type: "Image", url: "https://app.tellfix.app/f/s.png" }));
     const shown = texts(card);
     expect(shown[0]).toBe("Checkout button does nothing");
     expect(shown).toContain("I clicked it twice.");
@@ -72,9 +60,7 @@ describe("teamsMessages", () => {
     // The link as text too, for a client without buttons.
     expect(card.body.at(-1)).toMatchObject({
       type: "RichTextBlock",
-      inlines: [
-        { text: "Open in Tellfix", selectAction: { type: "Action.OpenUrl", url: "https://app.tellfix.app/i/1" } },
-      ],
+      inlines: [{ text: "Open in Tellfix", selectAction: { type: "Action.OpenUrl", url: "https://app.tellfix.app/i/1" } }],
     });
   });
 
@@ -94,10 +80,7 @@ describe("teamsMessages", () => {
 
   it("passes a 404 or 410 on, so the backend can ask for a new URL", async () => {
     for (const status of [404, 410]) {
-      const fetch = fakeFetch({
-        status,
-        body: { error: { code: "WorkflowNotFound", message: "The workflow was not found." } },
-      });
+      const fetch = fakeFetch({ status, body: { error: { code: "WorkflowNotFound", message: "The workflow was not found." } } });
       const result = await teamsMessages({ url: URL_, fetch, sleep: noSleep }).deliver(ticket);
       expect(result).toEqual({
         ok: false,

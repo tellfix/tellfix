@@ -3,6 +3,7 @@ import type { Recording } from "@tellfix/core";
 import { canStart, formMounted, initialFlow, reduceFlow, type Flow, type FlowAction } from "./flow.ts";
 
 const recording = (): Recording => ({
+  maxMs: 60_000,
   ready: Promise.resolve(),
   annotations: {
     show: () => {},
@@ -14,9 +15,13 @@ const recording = (): Recording => ({
   },
   micActive: () => false,
   setMicMuted: () => {},
+  pause: () => {},
+  resume: () => {},
+  isPaused: () => false,
   stop: async () => {},
 });
-const run = (actions: FlowAction[], from: Flow = initialFlow(true)) => actions.reduce(reduceFlow, from);
+const run = (actions: FlowAction[], from: Flow = initialFlow(true)) =>
+  actions.reduce(reduceFlow, from);
 
 describe("reduceFlow", () => {
   it("starts one report at a time", () => {
@@ -40,14 +45,13 @@ describe("reduceFlow", () => {
 
   it("drops a result from a run the user has closed", () => {
     const rec = recording();
-    const stopping = run([
-      { type: "record", recording: rec },
-      { type: "stop", recording: rec },
-    ]);
+    const stopping = run([{ type: "record", recording: rec }, { type: "stop", recording: rec }]);
     const reopened = run([{ type: "reset" }, { type: "open" }], stopping);
     expect(reopened.run).toBe(1);
     expect(reduceFlow(reopened, { type: "stopped", run: 0 })).toBe(reopened);
-    expect(reduceFlow(reopened, { type: "failed", run: 0, message: "x", retry: false })).toBe(reopened);
+    expect(reduceFlow(reopened, { type: "failed", run: 0, message: "x", retry: false })).toBe(
+      reopened,
+    );
 
     const submitting = run([{ type: "feature" }, { type: "submit" }]);
     const closed = reduceFlow(submitting, { type: "reset" });
@@ -125,5 +129,23 @@ describe("reduceFlow", () => {
   it("resets to idle as a bug report, in a new run", () => {
     const reset = run([{ type: "feature" }, { type: "reset" }]);
     expect(reset).toEqual({ step: { name: "idle" }, kind: "bug", run: 1 });
+  });
+
+  it("allows returning from composing to marking while keeping Composer mounted, and cancelling back", () => {
+    const initial = run([{ type: "mark" }]);
+    expect(initial.step).toEqual({ name: "marking" });
+    expect(formMounted(initial)).toBe(false);
+    // cancelMark is a no-op during initial marking
+    expect(reduceFlow(initial, { type: "cancelMark" })).toBe(initial);
+
+    const composing = reduceFlow(initial, { type: "marked" });
+    expect(composing.step.name).toBe("composing");
+
+    const reEditing = reduceFlow(composing, { type: "mark" });
+    expect(reEditing.step).toEqual({ name: "marking", fromComposing: true });
+    expect(formMounted(reEditing)).toBe(true);
+
+    expect(reduceFlow(reEditing, { type: "cancelMark" }).step.name).toBe("composing");
+    expect(reduceFlow(reEditing, { type: "marked" }).step.name).toBe("composing");
   });
 });

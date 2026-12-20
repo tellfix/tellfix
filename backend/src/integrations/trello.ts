@@ -122,11 +122,7 @@ export function sealTrelloTokens(settings: TrelloSettings, conn: ConnectionIdent
  * needs connecting again), and `OAuth2Error` when Atlassian can't be reached
  * or refuses our client, which is ours to fix and marks nothing.
  */
-export function trelloAccess(
-  settings: TrelloSettings,
-  store: CredentialStore,
-  conn: ConnectionRecord,
-): Promise<FreshAccess<OAuthTokenSet>> {
+export function trelloAccess(settings: TrelloSettings, store: CredentialStore, conn: ConnectionRecord): Promise<FreshAccess<OAuthTokenSet>> {
   // A refresh sends no redirect URI, so no public URL is needed here.
   const app = trelloAppFor(settings, "");
   return freshAccess<OAuthTokenSet>({
@@ -164,9 +160,7 @@ export function cardsOptions(
 }
 
 /** Whether cards move with their reports: there is a done list, and sync isn't off. */
-export function syncs(
-  config: TrelloDestinationConfig,
-): config is TrelloDestinationConfig & { doneList: { id: string } } {
+export function syncs(config: TrelloDestinationConfig): config is TrelloDestinationConfig & { doneList: { id: string } } {
   return config.doneList !== undefined && config.syncStatus !== false;
 }
 
@@ -221,10 +215,8 @@ export async function prepareTrelloDestination(
     const list = lists.find((l) => l.id === input.listId);
     if (!list) return invalid(`That list isn't open on ${board.name} any more. Pick another.`);
     const doneList = input.doneListId ? lists.find((l) => l.id === input.doneListId) : undefined;
-    if (input.doneListId && !doneList)
-      return invalid(`That done list isn't open on ${board.name} any more. Pick another.`);
-    if (doneList?.id === list.id)
-      return invalid("New cards and resolved ones can't go to the same list. Pick another done list.");
+    if (input.doneListId && !doneList) return invalid(`That done list isn't open on ${board.name} any more. Pick another.`);
+    if (doneList?.id === list.id) return invalid("New cards and resolved ones can't go to the same list. Pick another done list.");
     const wanted = [...new Set(input.labelIds)];
     const boardLabels = wanted.length > 0 ? await catalog.labels(board.id) : [];
     const labels = wanted.map((id) => boardLabels.find((l) => l.id === id));

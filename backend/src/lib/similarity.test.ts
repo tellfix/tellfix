@@ -26,6 +26,7 @@ function report(over: Partial<IssueRecord> & { url?: string; errors?: string[]; 
     closeReason: null,
     statusChangedAt: null,
     duplicateOf: null,
+    assigneeId: null,
     embedding: null,
     importSource: null,
     importId: null,
@@ -48,6 +49,8 @@ function report(over: Partial<IssueRecord> & { url?: string; errors?: string[]; 
     audioTranscript: null,
     audioTranscriptStatus: null,
     region: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
     metadata: {
       url: url ?? "https://app.example.com/billing",
       title: "Billing",
@@ -120,10 +123,7 @@ describe("compare", () => {
   });
 
   it("doesn't count a page, or words, alone", () => {
-    const page = compare(
-      fingerprint(report({ text: "logo is blurry" })),
-      fingerprint(report({ text: "export fails" })),
-    );
+    const page = compare(fingerprint(report({ text: "logo is blurry" })), fingerprint(report({ text: "export fails" })));
     expect(page.score).toBeLessThan(0.5);
     const words = compare(
       fingerprint(report({ text: "export to csv fails", url: "https://app.example.com/a" })),

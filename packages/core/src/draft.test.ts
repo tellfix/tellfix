@@ -22,6 +22,9 @@ const recorder = vi.hoisted(() => ({
   start: vi.fn<(options: SessionRecordingOptions) => void>(),
   /** `events` defaults to a few: a log the recorder actually wrote to. */
   stop: vi.fn<() => Promise<{ session: Blob; audio: Blob | null; events?: number }>>(),
+  pause: vi.fn(),
+  resume: vi.fn(),
+  paused: false,
   /** What each recording's `ready` is; resolved unless a test says otherwise. */
   ready: { current: Promise.resolve() as Promise<void> },
 }));
@@ -29,11 +32,22 @@ vi.mock("./session.ts", () => ({
   canSessionRecord: () => true,
   startSessionRecording: (options: SessionRecordingOptions) => {
     recorder.start(options);
+    recorder.paused = false;
     return {
+      maxMs: options.maxMs ?? 60_000,
       ready: recorder.ready.current,
       stop: () => recorder.stop().then((c) => ({ events: 3, ...c })),
       micActive: () => true,
       setMicMuted: () => {},
+      pause: () => {
+        recorder.paused = true;
+        recorder.pause();
+      },
+      resume: () => {
+        recorder.paused = false;
+        recorder.resume();
+      },
+      isPaused: () => recorder.paused,
     };
   },
 }));
@@ -146,7 +160,7 @@ describe("Draft screenshots", () => {
 
     function SaveButton() {}
     const fiber = { type: "body", _debugOwner: { type: SaveButton, _debugOwner: null } };
-    Object.assign(document.body, { __reactFiber$test: fiber });
+    Object.assign(document.body, { "__reactFiber$test": fiber });
     try {
       draft.cancel();
       draft.captureScreenshot();
@@ -261,7 +275,9 @@ describe("Draft screenshots", () => {
 
   it("does not flag a failure for an older capture beside a newer shot", async () => {
     const slow = deferred<Blob>();
-    capture.captureViewport.mockReturnValueOnce(slow.promise).mockResolvedValueOnce(blob("good"));
+    capture.captureViewport
+      .mockReturnValueOnce(slow.promise)
+      .mockResolvedValueOnce(blob("good"));
     const draft = bb.draft();
 
     draft.captureScreenshot();
@@ -349,6 +365,7 @@ describe("Draft recordings", () => {
     expect(draft.getState()).toMatchObject({
       hasSession: true,
       hasVoice: true,
+      voice,
       screenshotUrl: "blob:1",
     });
     await draft.submit({});
@@ -357,6 +374,45 @@ describe("Draft recordings", () => {
     expect(sent[0]?.screenshot).toBe(baked);
     // the marks in view are the report's region, as on a screenshot
     expect(sent[0]?.region).toMatchObject({ x: 10, y: 20, width: 100, height: 50 });
+  });
+
+  it("drops the recording's voice on clearVoice, keeping the session", async () => {
+    const events = blob("events");
+    recorder.stop.mockResolvedValue({ session: events, audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.clearVoice();
+    expect(draft.getState()).toMatchObject({ hasSession: true, hasVoice: false, voice: null });
+    await draft.submit({ text: "typed instead" });
+    expect(sent[0]?.session).toBe(events);
+    expect(sent[0]?.audio).toBeUndefined();
+  });
+
+  it("sends a voice note recorded after clearVoice in the clip's place", async () => {
+    recorder.stop.mockResolvedValue({ session: blob("events"), audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.clearVoice();
+    const note = blob("note");
+    await draft.submit({ audio: note });
+    expect(sent[0]?.audio).toBe(note);
+  });
+
+  it("forgets the recording's voice on cancel", async () => {
+    recorder.stop.mockResolvedValue({ session: blob("events"), audio: blob("voice") });
+    capture.captureViewport.mockResolvedValue(blob("thumb"));
+    capture.bakeMarks.mockResolvedValue(blob("thumb"));
+    const draft = bb.draft();
+    await draft.startRecording().stop();
+
+    draft.cancel();
+    expect(draft.getState()).toMatchObject({ hasVoice: false, voice: null });
   });
 
   it("leaves the region out when nothing drawn is in view", async () => {
@@ -535,7 +591,9 @@ describe("Draft submit", () => {
     capture.captureViewport.mockResolvedValue(blob("shot"));
     const draft = bb.draft();
     draft.captureScreenshot();
-    await expect(draft.submit({ text: " ", kind: "feature" })).rejects.toThrow("say or type what you'd like");
+    await expect(draft.submit({ text: " ", kind: "feature" })).rejects.toThrow(
+      "say or type what you'd like",
+    );
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -658,10 +716,7 @@ describe("Draft trail", () => {
     vi.spyOn(Date, "now").mockImplementation(() => clock);
     // stubbed before the trail starts, so the trail wraps the stubs
     bb.destroy();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(null, { status: 500 })),
-    );
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 500 })));
     vi.spyOn(console, "warn").mockImplementation(() => {});
     bb = createTellfix({ transport });
   });
@@ -744,6 +799,40 @@ describe("Draft trail", () => {
     await bb.draft().submit({ text: "y" });
     expect(sent[1]?.metadata).not.toHaveProperty("console");
     expect(sent[1]?.metadata.requests).toHaveLength(1);
+  });
+
+  it("carries the slow interactions over by the moment the page was captured, never in a feature request", async () => {
+    bb.destroy();
+    const asked: (number | undefined)[] = [];
+    const log = {
+      snapshot: () => [],
+      hold: (until?: number) => {
+        asked.push(until);
+        return () => [{ at: 500, type: "click" as const, ms: 400 }];
+      },
+      stop: vi.fn(),
+    };
+    bb = createTellfix({ transport, slowInteractions: log });
+    capture.captureViewport.mockResolvedValue(blob("shot"));
+    const draft = bb.draft();
+    clock = 2_000;
+    draft.captureScreenshot();
+    clock = 3_000;
+    await draft.submit({ text: "froze on save" });
+    expect(asked).toEqual([2_000]);
+    expect(sent[0]?.metadata.slowInteractions).toEqual([{ at: 500, type: "click", ms: 400 }]);
+
+    await bb.draft().submit({ text: "Dark mode", kind: "feature" });
+    expect(sent[1]?.metadata).not.toHaveProperty("slowInteractions");
+    bb.destroy();
+    expect(log.stop).toHaveBeenCalled();
+  });
+
+  it("keeps no slow interactions when turned off", async () => {
+    bb.destroy();
+    bb = createTellfix({ transport, slowInteractions: false });
+    await bb.draft().submit({ text: "x" });
+    expect(sent[0]?.metadata).not.toHaveProperty("slowInteractions");
   });
 
   it("asks for every console level when told", async () => {
@@ -949,12 +1038,7 @@ describe("Draft Sentry", () => {
     // an error the composer itself caused is not the bug
     lastEvent = ID("b");
     await draft.submit({ text: "broken" });
-    expect(sent[0]?.metadata.sentry).toEqual({
-      eventId: ID("a"),
-      orgId: "1",
-      projectId: "2",
-      host: "o1.ingest.sentry.io",
-    });
+    expect(sent[0]?.metadata.sentry).toEqual({ eventId: ID("a"), orgId: "1", projectId: "2", host: "o1.ingest.sentry.io" });
     tellfix.destroy();
   });
 
@@ -1038,5 +1122,54 @@ describe("Draft comments", () => {
     await draft.submit({ text: "second" });
     expect(sent[1]?.metadata.comment).toBeUndefined();
     expect(sent[1]?.region).toBeUndefined();
+  });
+});
+
+describe("Draft markup re-editing and recording controls", () => {
+  it("keeps baseScreenshotUrl unmarked and restores base screenshot + clears region on markUp([])", async () => {
+    const plain = blob("plain");
+    const baked = blob("baked");
+    capture.captureViewport.mockResolvedValue(plain);
+    capture.bakeMarks.mockResolvedValue(baked);
+    const draft = bb.draft();
+
+    draft.captureScreenshot();
+    await flush();
+    expect(draft.getState().baseScreenshotUrl).toBe("blob:1");
+    expect(draft.getState().screenshotUrl).toBe("blob:1");
+
+    draft.markUp([box]);
+    await flush();
+    expect(draft.getState().screenshotUrl).not.toBeNull();
+    expect(draft.getState().baseScreenshotUrl).not.toBeNull();
+    expect(draft.getState().baseScreenshotUrl).not.toBe(draft.getState().screenshotUrl);
+
+    // Clearing all marks restores the unmarked base screenshot and clears region.
+    draft.markUp([]);
+    await flush();
+    expect(draft.getState().screenshotUrl).toBe(draft.getState().baseScreenshotUrl);
+
+    await draft.submit({ text: "no marks left" });
+    expect(sent[0]?.screenshot).toBe(plain);
+    expect(sent[0]?.region).toBeUndefined();
+  });
+
+  it("forwards maxMs, pause, resume, and isPaused on Recording", async () => {
+    recorder.pause.mockClear();
+    recorder.resume.mockClear();
+    recorder.stop.mockResolvedValue({ session: blob("s"), audio: null });
+    const draft = bb.draft();
+
+    const rec = draft.startRecording({ maxMs: 30_000 });
+    expect(rec.maxMs).toBe(30_000);
+    expect(rec.isPaused()).toBe(false);
+    rec.pause();
+    expect(rec.isPaused()).toBe(true);
+    expect(recorder.pause).toHaveBeenCalledOnce();
+    rec.resume();
+    expect(rec.isPaused()).toBe(false);
+    expect(recorder.resume).toHaveBeenCalledOnce();
+
+    draft.cancel();
   });
 });

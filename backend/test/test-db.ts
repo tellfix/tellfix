@@ -31,9 +31,7 @@ export function migrationsHash(folder: string): string {
   const hash = createHash("sha256");
   const files = [
     "meta/_journal.json",
-    ...readdirSync(folder)
-      .filter((f) => f.endsWith(".sql"))
-      .sort(),
+    ...readdirSync(folder).filter((f) => f.endsWith(".sql")).sort(),
   ];
   for (const file of files) {
     // CRLF and LF checkouts of one migration set share a hash.

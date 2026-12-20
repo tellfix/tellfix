@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { ArrowLeft } from "lucide-react";
 import type { Feature, FeatureDetail, Issue } from "@tellfix/shared";
 
 import { Eyebrow } from "../components/Eyebrow";
 import { Button } from "../components/ui/button";
+import { LoadError } from "../components/ui/load-error";
 import { Select } from "../components/ui/select";
 import { Loading } from "../components/ui/loading";
 import { api, isAuthRedirect } from "../lib/api";
@@ -15,7 +16,7 @@ import { useProject } from "../lib/useProject";
 import { timeAgo } from "../lib/utils";
 
 const selectClass =
-  "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
+  "h-9 min-w-0 rounded-lg border border-interactive px-3 text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus";
 
 /** One end-user's request, as evidence: who asked, how much it matters, and
  *  what they said. Private to the dashboard. */
@@ -39,7 +40,11 @@ function RequestRow({
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
         <span className="text-emphasis">{who}</span>
         {where && <span className="text-muted">{where}</span>}
-        {request.importance && <span className="text-xs text-default">{importanceLabel(request.importance)}</span>}
+        {request.importance && (
+          <span className="text-xs text-default">
+            {importanceLabel(request.importance)}
+          </span>
+        )}
         <span className="ml-auto text-xs text-muted">{timeAgo(request.createdAt)}</span>
       </div>
       {said ? (
@@ -77,6 +82,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
   const [feature, setFeature] = useState<FeatureDetail | null>(null);
   const [others, setOthers] = useState<Feature[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -116,7 +122,12 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
     return () => {
       cancelled = true;
     };
-  }, [fetchAll, show]);
+  }, [fetchAll, show, attempt]);
+
+  const retry = () => {
+    setError(null);
+    setAttempt((n) => n + 1);
+  };
 
   async function act(change: () => Promise<unknown>, after: () => Promise<void> | void = load) {
     setBusy(true);
@@ -144,7 +155,11 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
     return (
       <div className="mx-auto w-full max-w-4xl p-4 sm:p-6">
         {back}
-        {error ? <p className="text-sm text-error">{error}</p> : <Loading />}
+        {error ? (
+          <LoadError variant="section" message={error} onRetry={retry} />
+        ) : (
+          <Loading />
+        )}
       </div>
     );
   }
@@ -163,7 +178,9 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
         <div className="flex flex-wrap items-start gap-4">
           <div className="flex w-16 shrink-0 flex-col items-center py-2">
             <span className="text-lg font-bold leading-tight text-emphasis">{feature.requestCount}</span>
-            <span className="text-xs text-muted">{feature.requestCount === 1 ? "request" : "requests"}</span>
+            <span className="text-xs text-muted">
+              {feature.requestCount === 1 ? "request" : "requests"}
+            </span>
           </div>
           <div className="min-w-0 flex-1">
             <input
@@ -175,7 +192,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
               }}
               maxLength={200}
               aria-label="Title"
-              className="w-full rounded-md bg-transparent text-lg font-bold tracking-tight text-emphasis outline-none focus:ring-[3px] focus:ring-focus"
+              className="w-full rounded-md bg-transparent text-lg font-bold tracking-tight text-emphasis focus-ring"
             />
             <p className="mt-1 text-xs text-muted">
               Started {timeAgo(feature.createdAt)} · updated {timeAgo(feature.updatedAt)}
@@ -207,7 +224,7 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
             onChange={(e) => setDescription(e.target.value)}
             maxLength={5000}
             placeholder="What it does and why, in your words. One day your users will read this."
-            className="h-28 w-full resize-y rounded-lg border border-default bg-elevated p-3 text-sm text-default outline-none placeholder:text-muted focus:border-interactive"
+            className="h-28 w-full resize-y rounded-lg border border-default bg-elevated p-3 text-sm text-default forced-focus-ring placeholder:text-muted focus:border-interactive"
           />
           {descriptionDirty && (
             <div className="mt-2 flex gap-2">
@@ -215,7 +232,9 @@ function FeatureView({ featureId, projectId }: { featureId: string; projectId: s
                 size="sm"
                 disabled={busy}
                 onClick={() =>
-                  void act(() => api.updateFeature(feature.id, { description: description.trim() || null }))
+                  void act(() =>
+                    api.updateFeature(feature.id, { description: description.trim() || null }),
+                  )
                 }
               >
                 Save description

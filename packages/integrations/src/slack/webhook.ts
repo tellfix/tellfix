@@ -1,4 +1,4 @@
-import { fromHex, utf8 } from "../encoding.ts";
+import { verifyHmacSha256Hex } from "../hmac.ts";
 
 /** How far a request's timestamp may be from now. Slack's own figure: past
  *  it, a captured request could be replayed. */
@@ -17,13 +17,7 @@ export async function verifySlackSignature(
   now: () => number = Date.now,
 ): Promise<boolean> {
   const { signature, timestamp } = headers;
-  if (!signingSecret || !signature?.startsWith("v0=") || !timestamp || !/^\d+$/.test(timestamp)) return false;
+  if (!signature?.startsWith("v0=") || !timestamp || !/^\d+$/.test(timestamp)) return false;
   if (Math.abs(now() / 1000 - Number(timestamp)) > TOLERANCE_SECONDS) return false;
-  const hex = signature.slice("v0=".length);
-  if (!/^[0-9a-f]{64}$/i.test(hex)) return false;
-
-  const key = await crypto.subtle.importKey("raw", utf8(signingSecret), { name: "HMAC", hash: "SHA-256" }, false, [
-    "verify",
-  ]);
-  return crypto.subtle.verify("HMAC", key, fromHex(hex), utf8(`v0:${timestamp}:${rawBody}`));
+  return verifyHmacSha256Hex(signingSecret, `v0:${timestamp}:${rawBody}`, signature.slice("v0=".length));
 }

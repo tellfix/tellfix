@@ -20,7 +20,7 @@ import { type WebhookSettings, webhookTransport } from "./webhook.ts";
 export type ChatProvider = "teams" | "discord";
 
 /** What a chat connection's credentials open to. */
-export interface ChatEndpoint {
+interface ChatEndpoint {
   url: string;
   /** Discord's server id, for links to the messages posted. */
   guildId?: string;
@@ -40,9 +40,7 @@ export async function newChatConnection(
   teamId: string,
   provider: ChatProvider,
   input: { url: string; featureUrl?: string },
-): Promise<
-  { ok: true; connection: Omit<ConnectionRecord, "id" | "createdAt" | "status"> } | { ok: false; error: string }
-> {
+): Promise<{ ok: true; connection: Omit<ConnectionRecord, "id" | "createdAt" | "status"> } | { ok: false; error: string }> {
   const transport = webhookTransport(settings);
   const check = (raw: string): Promise<WebhookUrlCheck> =>
     CHECK[provider](raw, { allowPrivate: settings.allowPrivateUrls, resolveHost: transport.resolveHost });
@@ -57,8 +55,7 @@ export async function newChatConnection(
   if (provider === "discord") {
     const looked = await discordTarget(main.url, transport.fetch);
     if (!looked.ok) return looked;
-    const featureTarget =
-      feature?.ok && feature.url !== main.url ? await discordTarget(feature.url, transport.fetch) : null;
+    const featureTarget = feature?.ok && feature.url !== main.url ? await discordTarget(feature.url, transport.fetch) : null;
     if (featureTarget && !featureTarget.ok) return { ok: false, error: `Feature requests URL: ${featureTarget.error}` };
     endpoint = { ...looked.target, ...(featureTarget?.ok && { feature: featureTarget.target }) };
     label = looked.name ?? "Discord webhook";
@@ -116,7 +113,7 @@ export async function openChatEndpoint(encryptionKey: string, conn: ConnectionRe
 
 /** What a Teams workflow is called where its URL isn't shown: the end of its
  *  workflow id, which tells two apart and posts nothing (the key is `sig`). */
-export function teamsLabel(url: string): string {
+function teamsLabel(url: string): string {
   const id = /\/workflows\/([^/]+)/.exec(new URL(url).pathname)?.[1];
   return id && id.length >= 8 ? `Workflow …${id.slice(-4)}` : "Teams workflow";
 }

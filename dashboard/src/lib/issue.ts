@@ -1,11 +1,11 @@
 import type { CapturedMetadata, Importance, Issue } from "@tellfix/shared";
 import { environmentRows, isAppReport } from "@tellfix/cli/src/environment.ts";
-import { crashHeadline, crashKindLabel } from "@tellfix/cli/src/crash.ts";
+import { issueTitle as sharedIssueTitle, pageLabel as sharedPageLabel } from "@tellfix/cli/src/title.ts";
 import { componentText } from "@tellfix/cli/src/timeline.ts";
 
 export { isAppReport };
 
-import { cleanIdentity } from "./reporter";
+import { cleanIdentity, fieldHref } from "./reporter";
 
 /** Precomputed display and search fields for a report row, built once per
  *  Issue so keystrokes and row renders avoid repeated URL parsing and string
@@ -49,15 +49,10 @@ function searchHaystack(issue: Pick<Issue, "text" | "metadata">, title = issueTi
     .toLowerCase();
 }
 
-/** One-line label for a report: the end-user's note if they wrote one, else
- *  the page's document title. The bare host+path is a last resort - inside a
- *  project the domain is constant context, not a title. */
+/** One-line label for a report: see `issueTitle` in the CLI's title.ts,
+ *  shared with the API so a merge names its target as the lists do. */
 export function issueTitle(issue: Pick<Issue, "text" | "metadata"> & Partial<Pick<Issue, "crash">>): string {
-  const text = issue.text?.trim();
-  if (text) return text;
-  // Nothing said: a crash names itself, as its ticket does.
-  if (issue.crash) return `${crashKindLabel(issue.crash.kind).split(" ")[0]}: ${crashHeadline(issue.crash)}`;
-  return issue.metadata.title || pageLabel(issue.metadata.url) || issue.metadata.app?.name || "Untitled report";
+  return sharedIssueTitle(issue);
 }
 
 /** The tool an imported report came from, named as people write it; one
@@ -67,9 +62,16 @@ export function importSourceName(source: string): string {
   return known[source] ?? source;
 }
 
-/** Reports is for what's broken; feature requests live under Features. */
-export function isBugReport(issue: Pick<Issue, "kind">): boolean {
-  return issue.kind !== "feature";
+/** This report's failed deliveries that can be sent again: a delivery outlives
+ *  its destination (its `destinationId` then cleared), and one whose
+ *  destination is gone has nowhere left to go, so it isn't flagged for good. */
+export function failedDeliveries(issue: Pick<Issue, "deliveries">): NonNullable<Issue["deliveries"]> {
+  return issue.deliveries?.filter((d) => d.status === "failed" && d.destinationId !== undefined) ?? [];
+}
+
+/** Whether a delivery of this report failed and can be retried. */
+export function hasFailedDelivery(issue: Pick<Issue, "deliveries">): boolean {
+  return failedDeliveries(issue).length > 0;
 }
 
 /** The Reports-page filter pills: what each report carries. */
@@ -79,22 +81,15 @@ export const REPORT_FILTERS = [
   { key: "video", label: "Recordings", match: (i: Issue) => Boolean(i.video) },
   { key: "errors", label: "With errors", match: (i: Issue) => i.metadata.consoleErrors.length > 0 },
   { key: "crash", label: "Crashes", match: (i: Issue) => Boolean(i.crash) },
+  { key: "failed_delivery", label: "Failed delivery", match: hasFailedDelivery },
 ] as const;
 
 export type ReportFilterKey = (typeof REPORT_FILTERS)[number]["key"];
 
 /** The pills worth showing for a list: All, and each filter that matches
  *  something. */
-export function shownFilters(issues: Issue[]): (typeof REPORT_FILTERS)[number][] {
+export function shownFilters(issues: Issue[]): typeof REPORT_FILTERS[number][] {
   return REPORT_FILTERS.filter((f) => f.key === "all" || issues.some(f.match));
-}
-
-/** The filter in force: the one picked, unless its pill isn't shown for this
- *  list (another project with no recordings, say) - then All, rather than an
- *  empty list filtered by a pill nobody can see to turn off. */
-export function activeFilter(picked: ReportFilterKey, issues: Issue[] | null): ReportFilterKey {
-  if (!issues) return picked;
-  return shownFilters(issues).some((f) => f.key === picked) ? picked : "all";
 }
 
 const IMPORTANCE_LABEL: Record<Importance, string> = {
@@ -109,42 +104,44 @@ export function importanceLabel(importance: Importance): string {
   return IMPORTANCE_LABEL[importance];
 }
 
-/** The full list pipeline: project untick (all view) → type filter → search. */
-export function visibleReports(
-  issues: Issue[],
-  opts: { filter: ReportFilterKey; query: string; hiddenProjects?: ReadonlySet<string> },
-): Issue[] {
-  const active = REPORT_FILTERS.find((f) => f.key === opts.filter) ?? REPORT_FILTERS[0];
-  return issues
-    .filter((i) => !opts.hiddenProjects?.has(i.projectId))
-    .filter(active.match)
-    .filter((i) => matchesIssue(i, opts.query));
-}
-
 /** Newest first by createdAt (ISO strings compare lexically). Needed when
  *  merging per-project lists in the all-projects view. */
 export function newestFirst<T extends Pick<Issue, "createdAt">>(issues: T[]): T[] {
   return [...issues].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** The words of a search, lowercased: as the API splits `q`. */
+export function searchWords(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** Whether every word of the query is in a lowercased haystack, in any
+ *  order, as the API matches `q` (backend lib/issue-search.ts). */
+export function matchesSearch(haystack: string, query: string): boolean {
+  return searchWords(query).every((word) => haystack.includes(word));
+}
+
+/** Whether a search for `next` can only find fewer reports than one for
+ *  `prev`: each word of `prev` is inside a word of `next`. Then the reports
+ *  `prev` found, searched again, are what `next` finds among them. */
+export function narrowsSearch(prev: string, next: string): boolean {
+  const words = searchWords(next);
+  return searchWords(prev).every((word) => words.some((w) => w.includes(word)));
+}
+
 /** Case-insensitive search across the title/note, the page, the reporter
  *  (name, email, phone), the app's own field values, so a clinic name finds
- *  its reports, and a mobile report's app version, build and device. An empty
- *  query matches everything. */
+ *  its reports, and a mobile report's app version, build and device. Every
+ *  word must be there, in any order, as the API searches. An empty query
+ *  matches everything. */
 export function matchesIssue(issue: Pick<Issue, "text" | "metadata">, query: string): boolean {
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  return searchHaystack(issue).includes(q);
+  if (searchWords(query).length === 0) return true;
+  return matchesSearch(searchHaystack(issue), query);
 }
 
 /** "app.example.com/settings" from a full URL; returns the input if unparseable. */
 export function pageLabel(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`;
-  } catch {
-    return url;
-  }
+  return sharedPageLabel(url);
 }
 
 /** Just the path ("/settings") - the part that varies inside one project,
@@ -169,10 +166,10 @@ export function placeLine(issue: Pick<Issue, "text" | "metadata">): string {
   return isAppReport(metadata) ? metadata.title.trim() : pagePath(metadata.url);
 }
 
-/** The address to open from the report's header: a web page's, never an
- *  app's deep link, which a browser can't open. */
+/** The address to open from the report's header: only a valid http(s) URL,
+ *  never a deep link, custom scheme, relative path, or unparseable value. */
 export function openableUrl(metadata: Pick<CapturedMetadata, "url">): string | null {
-  return /^https?:\/\//i.test(metadata.url) ? metadata.url : null;
+  return fieldHref({ type: "url", value: metadata.url });
 }
 
 /** The report's Environment rows in the side panel: where it was sent from

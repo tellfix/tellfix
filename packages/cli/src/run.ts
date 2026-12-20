@@ -126,10 +126,7 @@ async function dispatch(argv: readonly string[], io: Io): Promise<void> {
   const asked = first === "help" ? [...argv.slice(1), "--help"] : argv;
   const found = find(asked);
   if (!found) {
-    throw usageError(
-      `Unknown command: ${asked.filter((arg) => !arg.startsWith("-")).join(" ") || first}`,
-      "Run `tellfix --help` for the commands.",
-    );
+    throw usageError(`Unknown command: ${asked.filter((arg) => !arg.startsWith("-")).join(" ") || first}`, "Run `tellfix --help` for the commands.");
   }
   if ("group" in found) {
     const commands = COMMANDS.filter((candidate) => candidate.path[0] === found.group);

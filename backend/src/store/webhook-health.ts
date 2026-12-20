@@ -57,7 +57,10 @@ export function nextWebhookHealth(
 /** The health when a person saves the destination. Turning it back on
  *  (Resume) starts the count over and forgets the automatic pause; any other
  *  save keeps both. */
-export function savedWebhookHealth(before: WebhookHealth | null, enabled: boolean): Omit<WebhookHealth, "enabled"> {
+export function savedWebhookHealth(
+  before: WebhookHealth | null,
+  enabled: boolean,
+): Omit<WebhookHealth, "enabled"> {
   if (!before || (enabled && !before.enabled)) return { failureStreak: 0, autoPaused: null };
   return { failureStreak: before.failureStreak, autoPaused: before.autoPaused };
 }

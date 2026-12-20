@@ -10,6 +10,7 @@ import { apiAuth } from "./middleware/apiAuth.ts";
 import { requireSubscription } from "./middleware/requireSubscription.ts";
 import { authError, AUTH_ERROR_PATH } from "./routes/auth-error.ts";
 import { billing } from "./routes/billing.ts";
+import { issueCommentsRoute, projectTagsRoute } from "./routes/collaboration.ts";
 import { dashboardRoute } from "./routes/dashboard.ts";
 import { destinationsRoute } from "./routes/destinations.ts";
 import { createExtensionRoute } from "./routes/extension.ts";
@@ -29,27 +30,42 @@ import { projectsRoute } from "./routes/projects.ts";
 import { publicFiles } from "./routes/public-files.ts";
 import { createShopifyRoute, SHOPIFY_PATH } from "./routes/shopify.ts";
 import { reviewLinksRoute } from "./routes/review-links.ts";
+import { issueShareRoute, sharedRoute } from "./routes/shares.ts";
 import { signInOptions } from "./routes/sign-in-options.ts";
 import { teamsRoute } from "./routes/teams.ts";
 import { cliRoute, tokensRoute } from "./routes/tokens.ts";
+import { unsubscribeRoute } from "./routes/unsubscribe.ts";
 import { createWaitlistRoute } from "./routes/waitlist.ts";
 import {
+  asanaWebhook,
+  intercomWebhook,
+  zendeskWebhook,
+  azureDevopsWebhook,
+  basecampWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
   gitlabWebhook,
   jiraWebhook,
   linearWebhook,
+  mondayWebhook,
+  notionWebhook,
   shortcutWebhook,
   slackWebhook,
+  teamworkWebhook,
   trelloWebhook,
+  wrikeWebhook,
 } from "./routes/webhooks.ts";
 import type { AppEnv } from "./types.ts";
 
-export type { AppDeps, AppOptions, AuthOptions, BillingOptions } from "./deps.ts";
+export type { AppDeps, AppOptions, AuthOptions, BillingOptions, ProxyTrust } from "./deps.ts";
 
 /** API paths any origin may call: OAuth's, which take no cookie. */
-const OPEN_CORS_PATHS = new Set(["/api/oauth/register", "/api/oauth/token", "/api/oauth/revoke"]);
+const OPEN_CORS_PATHS = new Set([
+  "/api/oauth/register",
+  "/api/oauth/token",
+  "/api/oauth/revoke",
+]);
 
 /**
  * A Tellfix backend from parts: a web-standard Hono app over the given
@@ -83,6 +99,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   app.route("/ingest", ingest);
   // Public signed file links, embedded in external tickets (GitHub issue bodies).
   app.route("/f", publicFiles);
+  // Public signed one-click unsubscribe links for automated reporter emails.
+  app.route("/unsubscribe", unsubscribeRoute);
   // Public marketing waitlist capture - CORS-scoped to the marketing origins.
   if (store.waitlist) app.route("/waitlist", createWaitlistRoute(options.marketingOrigins));
   // Public webhooks - authenticated by signature, not by a session, so they
@@ -90,6 +108,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
   if (deps.billing) app.route("/webhooks", dodoWebhook);
   if (store.integrations) {
     app.route("/webhooks", githubWebhook);
+    app.route("/webhooks", azureDevopsWebhook);
     app.route("/webhooks", slackWebhook);
     app.route("/webhooks", jiraWebhook);
     app.route("/webhooks", linearWebhook);
@@ -97,6 +116,14 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", gitlabWebhook);
     app.route("/webhooks", clickupWebhook);
     app.route("/webhooks", trelloWebhook);
+    app.route("/webhooks", asanaWebhook);
+    app.route("/webhooks", zendeskWebhook);
+    app.route("/webhooks", intercomWebhook);
+    app.route("/webhooks", notionWebhook);
+    app.route("/webhooks", mondayWebhook);
+    app.route("/webhooks", basecampWebhook);
+    app.route("/webhooks", wrikeWebhook);
+    app.route("/webhooks", teamworkWebhook);
   }
 
   const { auth } = deps;
@@ -122,6 +149,8 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.use("/api/auth/*", authHandler());
     // How email sign-in works here (link, code or both), for the login page.
     app.route("/api/sign-in-options", signInOptions);
+    // Public guest report share links: read-only, token-gated, no session.
+    if (store.shares) app.route("/api/shared", sharedRoute);
     // Public: where a failed sign-in lands before it is sent on to the dashboard.
     app.route(AUTH_ERROR_PATH, authError);
 
@@ -173,6 +202,10 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/api/issues", issuesRoute);
     app.route("/api/files", filesRoute);
     if (store.triage) app.route("/api/issues", triageRoute);
+    if (store.collaboration) {
+      app.route("/api/projects", projectTagsRoute);
+      app.route("/api/issues", issueCommentsRoute);
+    }
     if (store.features) {
       // /api/projects/:projectId/features and /api/features/:id
       app.route("/api", featuresRoute);
@@ -187,6 +220,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     // /api/projects/:id/review-links. Not a plan of its own: any project on a
     // paying Team has them.
     if (store.reviewLinks) app.route("/api/projects", reviewLinksRoute);
+    if (store.shares) app.route("/api/issues", issueShareRoute);
   }
 
   // The dashboard, on deployments that serve it from the API. Last, so every

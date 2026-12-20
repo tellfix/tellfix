@@ -1,7 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   canSessionRecord,
+  captureShortcut,
   type CommentTarget,
+  type FixedReports,
   type Tellfix,
   type Mark,
   type Pointed,
@@ -9,18 +20,34 @@ import {
   type SubmitInput,
 } from "@tellfix/core";
 import { useDraft } from "@tellfix/react";
-import type { TriggerMode } from "@tellfix/shared";
-import { canStart, formMounted, initialFlow, reduceFlow, type Flow, type FlowAction } from "./lib/flow.ts";
+import type { EmailCaptureMode, TriggerMode } from "@tellfix/shared";
+import { loadReporterEmail, saveReporterEmail } from "./lib/email.ts";
+import {
+  canStart,
+  formMounted,
+  initialFlow,
+  reduceFlow,
+  type Flow,
+  type FlowAction,
+  type StepName,
+} from "./lib/flow.ts";
 import { pageOf, pinStore } from "./lib/comment-pins.ts";
-import type { Position } from "./lib/position.ts";
+import { clearStoredDraft } from "./lib/draft-storage.ts";
+import { panelClass, type Position } from "./lib/position.ts";
 import { DismissLayerProvider } from "./lib/dismiss-stack.tsx";
 import { loadCorner, saveCorner } from "./lib/launcher-corner.ts";
 import { useModalDialog } from "./lib/modal-focus.ts";
-import { useDismissLayer } from "./lib/use-dismiss-layer.ts";
+import { useShortcutMode } from "./lib/shortcut-mode.ts";
+import { FormHiddenContext, useDismissLayer } from "./lib/use-dismiss-layer.ts";
 import { widgetStore } from "./lib/widget-store.ts";
 import type { WidgetComponents } from "./slots.ts";
 import * as builtIn from "./components/screens.ts";
 import { CommentPins } from "./components/CommentPins.tsx";
+import { FixedNotice } from "./components/FixedNotice.tsx";
+
+/** The longest a recording runs. Given to `startRecording` and to the
+ *  recording bar, so the clock's cap is the one that actually stops it. */
+const RECORDING_MAX_MS = 60_000;
 
 const reason = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
@@ -32,8 +59,14 @@ export function App({
   featureRequests,
   commentsForAgent = true,
   draggable = true,
+  pageShortcuts = true,
   components = {},
   caption,
+  emailCapture = "off",
+  reviewerEmail,
+  fixed = null,
+  onFixedClose,
+  draftScope,
 }: {
   tellfix: Tellfix;
   /** The shadow host: left out of screenshots. */
@@ -48,10 +81,25 @@ export function App({
   commentsForAgent?: boolean;
   /** Whether the end user may drag the launcher to another corner. */
   draggable?: boolean;
+  /** Whether Alt+Shift+F, S and R may open the widget or start a capture
+   *  from the page: false for a user who hasn't opted in. The mode they are
+   *  in (`useShortcutMode`, off when the host says so) decides as well. */
+  pageShortcuts?: boolean;
   /** The host's own screens, in place of ours, step by step. */
   components?: WidgetComponents;
   /** A line under each panel's title: which project reports go to. */
   caption?: string;
+  /** Whether to ask unauthenticated visitors for an email address. */
+  emailCapture?: EmailCaptureMode;
+  /** Verified email from a review link, when present (suppresses prompt). */
+  reviewerEmail?: string;
+  /** Reports of this browser's fixed since, for the notice; null for none. */
+  fixed?: FixedReports | null;
+  onFixedClose?: () => void;
+  /** Names the bug or feature draft kept in this tab's `sessionStorage`, so
+   *  a reload doesn't lose what the user typed: the project key, so two
+   *  projects on one site keep their own. Unset keeps drafts in memory only. */
+  draftScope?: string;
 }) {
   const Launcher = components.Launcher ?? builtIn.Launcher;
   const Chooser = components.Chooser ?? builtIn.Chooser;
@@ -104,6 +152,24 @@ export function App({
   // One draft for the lifetime of the widget; `cancel()` resets it between runs.
   const draft = useMemo(() => tellfix.draft({ exclude: hostEl }), [tellfix, hostEl]);
   const report = useDraft(draft);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+
+  // A host's `close()` with the user's work in the form puts the panel away
+  // instead of throwing the report out, and its next `open()` brings it back
+  // as it was. The form says whether it holds words or a voice note; marks
+  // are known here, once drawn.
+  const formDirty = useRef(false);
+  const setFormDirty = useCallback((dirty: boolean) => {
+    formDirty.current = dirty;
+  }, []);
+  const marked = useRef(false);
+  const [parked, setParked] = useState(false);
+  const parkedRef = useRef(false);
+  const park = useCallback((next: boolean) => {
+    parkedRef.current = next;
+    setParked(next);
+    if (next) setConfirmingDiscard(false);
+  }, []);
 
   // Comments sent this session, pinned to the page. Per instance, like the
   // open state, so they outlive this component.
@@ -111,6 +177,10 @@ export function App({
   const pinned = useSyncExternalStore(pins.subscribe, pins.list);
   /** What the comment in progress points at, for its pin once it is sent. */
   const pointed = useRef<Pointed | null>(null);
+  /** The latest screenshot marks, kept so re-editing from Composer restores them. */
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [recordingPaused, setRecordingPaused] = useState(false);
+  const [commentPicked, setCommentPicked] = useState(false);
 
   // Closing the store notifies the listener below, which resets: the guard
   // keeps a reset from running itself a second time on the way.
@@ -119,33 +189,83 @@ export function App({
     if (resetting.current) return;
     resetting.current = true;
     try {
+      setConfirmingDiscard(false);
       draft.cancel();
       pointed.current = null;
+      setMarks([]);
+      setRecordingPaused(false);
+      setCommentPicked(false);
+      formDirty.current = false;
+      marked.current = false;
+      park(false);
       dispatch({ type: "reset" });
       ui.close();
     } finally {
       resetting.current = false;
     }
-  }, [draft, dispatch, ui]);
+  }, [draft, dispatch, park, ui]);
+
+  /** Whether the report holds work of the user's that a close would lose:
+   *  words or a voice note in the form, marks, a recording, a screenshot
+   *  they attached to a feature request. A bug report's screenshot alone
+   *  doesn't count: the flow took it. Not while sending, nor for comments,
+   *  which close as before. */
+  const holdsWork = useCallback(() => {
+    const f = flowRef.current;
+    if (f.comment || f.step.name === "submitting" || !formMounted(f)) return false;
+    const s = draft.getState();
+    return (
+      formDirty.current ||
+      marked.current ||
+      s.hasSession ||
+      s.hasVoice ||
+      (f.kind === "feature" && (!!s.screenshotUrl || s.screenshotPending))
+    );
+  }, [draft]);
 
   // Fetch the capture libraries while the user is still choosing, so the
   // screenshot or recording they pick isn't waiting on the network.
-  const open = step.name !== "idle";
+  const open = step.name !== "idle" && !parked;
   useEffect(() => {
     if (open) tellfix.preloadCapture();
   }, [open, tellfix]);
 
-  // Not a dialog while recording or commenting: then the user is working in
-  // the host page.
-  const modal = open && step.name !== "recording" && step.name !== "commenting";
+  // Not a dialog while recording, or while picking a comment target on the
+  // host page. Once a target is picked, the built-in comment popover is modal
+  // (it covers the page with its backdrop). A host's own CommentOverlay keeps
+  // the page usable after a pick, as it always has.
+  const modal =
+    open &&
+    step.name !== "recording" &&
+    (step.name !== "commenting" || (commentPicked && !components.CommentOverlay));
 
   const startMarkup = useCallback(() => {
-    if (dispatch({ type: "mark" })) draft.captureScreenshot();
+    if (dispatch({ type: "mark" })) {
+      setMarks([]);
+      draft.captureScreenshot();
+    }
   }, [draft, dispatch]);
 
+  const editMarkup = useCallback(() => {
+    dispatch({ type: "mark" });
+  }, [dispatch]);
+
+  const cancelEditMarkup = useCallback(() => {
+    dispatch({ type: "cancelMark" });
+  }, [dispatch]);
+
+  const clearVoice = useCallback(() => draft.clearVoice(), [draft]);
+
+  const retryCapture = useCallback(() => {
+    draft.captureScreenshot();
+  }, [draft]);
+
   const onMarksDone = useCallback(
-    (marks: Mark[]) => {
-      if (dispatch({ type: "marked" })) draft.markUp(marks);
+    (nextMarks: Mark[]) => {
+      if (!dispatch({ type: "marked" })) return;
+      marked.current = nextMarks.length > 0;
+      setMarks(nextMarks);
+      draft.markUp(nextMarks);
     },
     [draft, dispatch],
   );
@@ -166,6 +286,7 @@ export function App({
       const at = draft.pointAt(target);
       if (!at) draft.cancel();
       pointed.current = at;
+      setCommentPicked(!!at);
       return at?.comment ?? null;
     },
     [draft],
@@ -174,12 +295,16 @@ export function App({
   const unpickComment = useCallback(() => {
     draft.cancel();
     pointed.current = null;
+    setCommentPicked(false);
   }, [draft]);
 
   // Back to the form without the screenshot. The draft holds nothing else of a
   // feature request; its words live in the form.
   const dropScreenshot = useCallback(() => {
-    if (dispatch({ type: "dropScreenshot" })) draft.cancel();
+    if (!dispatch({ type: "dropScreenshot" })) return;
+    marked.current = false;
+    setMarks([]);
+    draft.cancel();
   }, [draft, dispatch]);
 
   const finishRecording = useCallback(
@@ -187,6 +312,7 @@ export function App({
       const { run } = flowRef.current;
       // Once: the cap and the user's click can both get here.
       if (!dispatch({ type: "stop", recording: rec })) return;
+      setRecordingPaused(false);
       try {
         await rec.stop();
         dispatch({ type: "stopped", run });
@@ -202,11 +328,15 @@ export function App({
     if (!canStart(flowRef.current)) return;
     let rec: Recording;
     try {
-      rec = draft.startRecording({ onAutoStop: () => void finishRecording(rec) });
+      rec = draft.startRecording({
+        maxMs: RECORDING_MAX_MS,
+        onAutoStop: () => void finishRecording(rec),
+      });
     } catch {
       dispatch({ type: "open" });
       return;
     }
+    setRecordingPaused(false);
     dispatch({ type: "record", recording: rec });
     const { run } = flowRef.current;
     // A recorder that never loads says so now, not after a minute of clock.
@@ -215,12 +345,66 @@ export function App({
     });
   }, [draft, dispatch, finishRecording]);
 
+  // Page-wide capture shortcuts: Alt+Shift+F (chooser), Alt+Shift+S
+  // (screenshot), Alt+Shift+R (record), in any mode but off (the host's or
+  // the user's). They start a report only from idle or the chooser, and bring
+  // back one a host's close() put away, as the launcher would.
+  const [shortcutMode] = useShortcutMode();
+  const captureMode = pageShortcuts ? shortcutMode : "off";
+  useEffect(() => {
+    if (captureMode === "off") return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const action = captureShortcut(e, captureMode);
+      if (!action || (action === "record" && !canSessionRecord())) return;
+      if (parkedRef.current) {
+        e.preventDefault();
+        ui.open();
+        return;
+      }
+      if (!canStart(flowRef.current)) return;
+      if (action === "open") {
+        if (flowRef.current.step.name !== "idle") return;
+        e.preventDefault();
+        ui.open();
+      } else {
+        e.preventDefault();
+        ui.start(action);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [captureMode, ui]);
+
+  // The fixed notice counts as told once it is on screen, so the next page
+  // view doesn't repeat it, and it goes once the widget opens over it. One
+  // that never showed (the widget opened first) is kept for a later visit.
+  const fixedShown = fixed !== null && step.name === "idle";
+  const fixedWasShown = useRef(false);
+  useEffect(() => {
+    if (fixedShown) {
+      fixed?.dismiss();
+      fixedWasShown.current = true;
+    } else if (fixed && fixedWasShown.current) {
+      fixedWasShown.current = false;
+      onFixedClose?.();
+    }
+  }, [fixedShown, fixed, onFixedClose]);
+
   // The screen follows the shared open state. `open()` lands on the chooser;
   // a host's `start(mode)` goes straight into a screenshot, a recording or a
   // feature request, unless a report is already under way.
   useEffect(() => {
     const sync = () => {
-      if (!ui.isOpen()) return reset();
+      if (!ui.isOpen()) {
+        if (resetting.current) return;
+        return holdsWork() ? park(true) : reset();
+      }
+      if (parkedRef.current) {
+        // Back as it was. A `start(mode)` doesn't begin another report over
+        // this one, as it wouldn't while the panel was up.
+        ui.takeStart();
+        return park(false);
+      }
       const mode = ui.takeStart();
       if (!mode) return void dispatch({ type: "open" });
       if (!canStart(flowRef.current)) return;
@@ -242,14 +426,38 @@ export function App({
       live = false;
       unsubscribe();
     };
-  }, [ui, reset, dispatch, startMarkup, startRecord, startFeature, startComment]);
+  }, [ui, reset, holdsWork, park, dispatch, startMarkup, startRecord, startFeature, startComment]);
+
+  // Track whether the host app has identified the visitor with an email.
+  // When either `Tellfix.identify({ email })` or a verified review link email
+  // is present, the widget hides its own email input.
+  const subscribeIdentity = useCallback(
+    (cb: () => void) => tellfix.subscribeIdentity?.(cb) ?? noopUnsubscribe,
+    [tellfix],
+  );
+  const getHostEmail = useCallback(() => tellfix.getIdentity?.()?.email?.trim() || undefined, [tellfix]);
+  const hostEmail = useSyncExternalStore(subscribeIdentity, getHostEmail, getNoEmailOnServer);
+  const effectiveEmailMode: EmailCaptureMode = hostEmail || reviewerEmail?.trim() ? "off" : emailCapture;
+  const [savedEmail, setSavedEmail] = useState<string>(loadReporterEmail);
 
   const send = useCallback(
     async (input: SubmitInput, onSent?: (id: string) => void) => {
-      const { run } = flowRef.current;
+      const { run, comment } = flowRef.current;
       if (!dispatch({ type: "submit" })) return;
+      const trimmedEmail = effectiveEmailMode !== "off" ? input.email?.trim() : undefined;
       try {
-        const { id } = await draft.submit(input);
+        const { id } = await draft.submit({
+          ...input,
+          ...(trimmedEmail ? { email: trimmedEmail } : { email: undefined }),
+        });
+        // A comment's words were never kept: a bug or feature draft saved
+        // for later stays.
+        if (!comment) clearStoredDraft(draftScope);
+        formDirty.current = false;
+        if (trimmedEmail) {
+          saveReporterEmail(trimmedEmail);
+          setSavedEmail(trimmedEmail);
+        }
         onSent?.(id ?? "");
         dispatch({ type: "sent", run, issueId: id ?? "" });
       } catch (e) {
@@ -257,18 +465,19 @@ export function App({
         dispatch({ type: "failed", run, message: reason(e, "Upload failed"), retry: true });
       }
     },
-    [draft, dispatch],
+    [draft, dispatch, effectiveEmailMode, draftScope],
   );
 
   const sendComment = useCallback(
-    (text: string, audio: Blob | null) => {
+    (text: string, audio: Blob | null, email?: string) => {
       const at = pointed.current;
       const page = pageOf();
       // The site's call, not the visitor's: they may not know an agent exists.
-      void send({ text, audio, forAgent: commentsForAgent }, (id) => {
+      void send({ text, audio, forAgent: commentsForAgent, email }, (id) => {
         // Sent: a fresh draft for the next comment, which the user picks now.
         draft.cancel();
         pointed.current = null;
+        setCommentPicked(false);
         if (!at) return;
         pins.add({
           id: id || `local-${pins.list().length + 1}`,
@@ -287,30 +496,56 @@ export function App({
     dispatch({ type: "retry" });
   }, [dispatch]);
 
+  // Close or Escape on a form, or dismissing a failed send: the same work a
+  // host's `close()` would put away is asked about before it is thrown out.
+  const requestDismiss = useCallback(() => {
+    if (holdsWork()) setConfirmingDiscard(true);
+    else reset();
+  }, [holdsWork, reset]);
+
+  const cancelDiscard = useCallback(() => {
+    setConfirmingDiscard(false);
+  }, []);
+
+  const confirmDiscard = useCallback(() => {
+    clearStoredDraft(draftScope);
+    reset();
+  }, [draftScope, reset]);
+
   // The form stays mounted, hidden, through the steps that come back to it
-  // (the feature request's markup, sending, a failed send), so what the user
-  // typed or said is still there.
+  // (the feature request's markup, sending, a failed send, discard confirm)
+  // and while it is put away, so what the user typed or said is still there.
   const showForm = formMounted(flow);
   const formStep = flow.comment ? "commenting" : kind === "feature" ? "requesting" : "composing";
-  const formHidden = step.name !== formStep;
+  const formHidden = step.name !== formStep || parked || confirmingDiscard;
 
   const { onBeforeCommit } = useModalDialog({
     hostEl,
     open,
     modal,
-    stepName: step.name,
+    // Put away reads as closed: focus goes back where it came from.
+    stepName: parked ? "idle" : step.name,
     formHidden,
+    confirming: confirmingDiscard,
     trigger,
   });
 
   const modalDismissible =
-    step.name === "choosing" ||
-    step.name === "composing" ||
-    step.name === "requesting" ||
-    step.name === "done" ||
-    step.name === "error" ||
-    step.name === "marking";
-  const onModalDismiss = step.name === "marking" && kind === "feature" ? dropScreenshot : reset;
+    !parked &&
+    (step.name === "choosing" ||
+      step.name === "composing" ||
+      step.name === "requesting" ||
+      step.name === "done" ||
+      step.name === "error" ||
+      step.name === "marking");
+  const onModalDismiss =
+    step.name === "marking" && kind === "feature"
+      ? dropScreenshot
+      : step.name === "marking" && step.fromComposing
+        ? cancelEditMarkup
+        : requestDismiss;
+
+  const dialogLabel = dialogLabelFor(step.name, kind);
 
   return (
     <DismissLayerProvider hostEl={hostEl}>
@@ -318,14 +553,30 @@ export function App({
       <DialogMark
         hostEl={hostEl}
         active={modal}
+        label={dialogLabel}
         onBeforeCommit={onBeforeCommit}
-        commitKey={`${open}:${modal}:${step.name}:${formHidden}`}
+        commitKey={`${open}:${modal}:${step.name}:${formHidden}:${confirmingDiscard}`}
       />
       <ModalDismissLayer active={modalDismissible} onDismiss={onModalDismiss} />
-      {/* Under every panel, and gone while the page is a frozen screenshot. */}
-      {step.name !== "marking" && <CommentPins pins={pinned} onRemove={pins.remove} />}
-      {trigger === "floating" && step.name === "idle" && (
-        <Launcher position={corner} onClick={ui.open} onMove={movable ? moveLauncher : undefined} />
+      {/* Under every panel, and gone while the page is a frozen screenshot.
+          Keyed by step, so a card left open closes when a panel opens and
+          never takes that panel's Escape. */}
+      {step.name !== "marking" && pinned.length > 0 && <CommentPins key={step.name} pins={pinned} onRemove={pins.remove} />}
+      {trigger === "floating" && (step.name === "idle" || parked) && (
+        <Launcher
+          position={corner}
+          onClick={ui.open}
+          onMove={movable ? moveLauncher : undefined}
+        />
+      )}
+      {fixed && step.name === "idle" && (
+        <FixedNotice
+          count={fixed.count}
+          message={fixed.message}
+          position={corner}
+          aboveLauncher={trigger === "floating"}
+          onClose={() => onFixedClose?.()}
+        />
       )}
       {step.name === "choosing" && (
         <Chooser
@@ -336,73 +587,122 @@ export function App({
           onFeature={featureRequests ? startFeature : undefined}
           onComment={startComment}
           onCancel={reset}
+          shortcuts={captureMode !== "off"}
           caption={caption}
         />
       )}
-      {step.name === "marking" && (
+      {step.name === "marking" && !parked && (
         <MarkupOverlay
-          screenshotUrl={report.screenshotUrl ?? undefined}
+          screenshotUrl={report.baseScreenshotUrl ?? report.screenshotUrl ?? undefined}
           capturePending={report.screenshotPending}
           captureFailed={report.screenshotFailed}
+          initialMarks={step.fromComposing ? marks : undefined}
+          onRetryCapture={retryCapture}
           onDone={onMarksDone}
-          onCancel={kind === "feature" ? dropScreenshot : reset}
+          onCancel={
+            kind === "feature"
+              ? dropScreenshot
+              : step.fromComposing
+                ? cancelEditMarkup
+                : reset
+          }
         />
       )}
       {step.name === "recording" && (
         <RecordOverlay
           annotations={step.recording.annotations}
           onStop={() => void finishRecording(step.recording)}
+          onCancel={reset}
+          maxMs={step.recording.maxMs}
           micActive={step.recording.micActive}
           onMuteChange={step.recording.setMicMuted}
+          paused={recordingPaused}
+          onPauseToggle={() => {
+            const rec = step.recording;
+            if (rec.isPaused()) rec.resume();
+            else rec.pause();
+            // what the recording says: neither does anything once it is finishing
+            setRecordingPaused(rec.isPaused());
+          }}
         />
       )}
       {flow.comment && showForm && (
-        <div hidden={formHidden}>
-          <CommentOverlay
-            // Afresh for each comment: picking again, its form empty.
-            key={flow.commentsSent ?? 0}
-            sent={flow.commentsSent ?? 0}
-            onPick={pickForComment}
-            onUnpick={unpickComment}
-            onSubmit={sendComment}
-            onCancel={reset}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <CommentOverlay
+              // Afresh for each comment: picking again, its form empty.
+              key={flow.commentsSent ?? 0}
+              sent={flow.commentsSent ?? 0}
+              onPick={pickForComment}
+              onUnpick={unpickComment}
+              onSubmit={sendComment}
+              onCancel={reset}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {kind === "bug" && !flow.comment && showForm && (
-        <div hidden={formHidden}>
-          <Composer
-            screenshotUrl={report.screenshotUrl ?? undefined}
-            sessionReady={report.hasSession}
-            voiceCaptured={report.hasVoice}
-            capturePending={report.screenshotPending}
-            captureFailed={report.screenshotFailed}
-            position={corner}
-            onCancel={reset}
-            onSubmit={(text, audio) => void send({ text, audio })}
-            caption={caption}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <Composer
+              screenshotUrl={report.screenshotUrl ?? undefined}
+              sessionReady={report.hasSession}
+              voiceCaptured={report.hasVoice}
+              voiceClip={report.voice ?? undefined}
+              onDeleteVoice={clearVoice}
+              capturePending={report.screenshotPending}
+              captureFailed={report.screenshotFailed}
+              position={corner}
+              onCancel={requestDismiss}
+              onEditMarkup={!report.hasSession ? editMarkup : undefined}
+              onSubmit={(text, audio, email) => void send({ text, audio, email })}
+              onDirtyChange={setFormDirty}
+              draftScope={draftScope}
+              active={!parked}
+              caption={caption}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
       )}
       {kind === "feature" && showForm && (
-        <div hidden={formHidden}>
-          <FeatureComposer
-            screenshotUrl={report.screenshotUrl ?? undefined}
-            capturePending={report.screenshotPending}
-            captureFailed={report.screenshotFailed}
-            position={corner}
-            onScreenshot={startMarkup}
-            onRemoveScreenshot={dropScreenshot}
-            onCancel={reset}
-            onSubmit={(text, audio, importance) => void send({ text, audio, kind: "feature", importance })}
-            caption={caption}
-          />
-        </div>
+        <FormHiddenContext.Provider value={formHidden}>
+          <div hidden={formHidden}>
+            <FeatureComposer
+              screenshotUrl={report.screenshotUrl ?? undefined}
+              capturePending={report.screenshotPending}
+              captureFailed={report.screenshotFailed}
+              position={corner}
+              onScreenshot={startMarkup}
+              onRemoveScreenshot={dropScreenshot}
+              onCancel={requestDismiss}
+              onSubmit={(text, audio, importance, email) =>
+                void send({ text, audio, kind: "feature", importance, email })
+              }
+              onDirtyChange={setFormDirty}
+              draftScope={draftScope}
+              active={!parked}
+              caption={caption}
+              emailMode={effectiveEmailMode}
+              defaultEmail={savedEmail}
+            />
+          </div>
+        </FormHiddenContext.Provider>
+      )}
+      {confirmingDiscard && !parked && (
+        <DiscardConfirmPanel
+          position={corner}
+          onKeep={cancelDiscard}
+          onDiscard={confirmDiscard}
+        />
       )}
       {/* One slot for every result, so "Sending…" turning into "Thanks" is
           the same panel changing its words, not a second one popping in over
           the corner the first just left. */}
-      {step.name === "stopping" ? (
+      {parked ? null : step.name === "stopping" ? (
         <Result kind="loading" message="Finishing the recording…" position={corner} />
       ) : step.name === "submitting" ? (
         <Result kind="loading" position={corner} />
@@ -414,12 +714,12 @@ export function App({
           position={corner}
           onClose={reset}
         />
-      ) : step.name === "error" ? (
+      ) : step.name === "error" && !confirmingDiscard ? (
         <Result
           kind="error"
           message={step.message}
           position={corner}
-          onClose={reset}
+          onClose={requestDismiss}
           onRetry={step.retry ? retry : undefined}
         />
       ) : null}
@@ -427,10 +727,60 @@ export function App({
   );
 }
 
+function DiscardConfirmPanel({
+  position,
+  onKeep,
+  onDiscard,
+}: {
+  position: Position;
+  onKeep: () => void;
+  onDiscard: () => void;
+}) {
+  useDismissLayer(true, onKeep, 10);
+  const id = useId();
+  return (
+    <div
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby={`${id}-title`}
+      aria-describedby={`${id}-body`}
+      className={`${panelClass(position)} w-80 rounded-2xl bg-elevated p-4 shadow-3xl`}
+    >
+      <p id={`${id}-title`} className="text-sm font-bold text-emphasis">
+        Discard this draft?
+      </p>
+      <p id={`${id}-body`} className="mt-1 text-xs text-default">
+        Your unsaved report will be lost if you close now.
+      </p>
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          type="button"
+          autoFocus
+          data-autofocus=""
+          onClick={onKeep}
+          className="rounded-lg border border-default px-3 py-1.5 text-xs text-emphasis focus-ring hover:bg-interactive-hover"
+        >
+          Keep editing
+        </button>
+        <button
+          type="button"
+          onClick={onDiscard}
+          className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-on-brand shadow-button focus-ring hover:bg-brand-hover"
+        >
+          Discard
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: () => void }) {
   useDismissLayer(active, onDismiss, 0);
   return null;
 }
+
+const noopUnsubscribe = () => {};
+const getNoEmailOnServer = () => undefined;
 
 /**
  * While a panel is up the widget is a dialog over the page, and says so on the
@@ -444,14 +794,39 @@ function ModalDismissLayer({ active, onDismiss }: { active: boolean; onDismiss: 
  * layout effect in an earlier sibling is committed ahead of it, so this
  * renders before every panel.
  */
+/** What a screen reader calls the widget's dialog at each step. */
+function dialogLabelFor(step: StepName, kind: Flow["kind"]): string {
+  switch (step) {
+    case "choosing":
+    case "composing":
+      return "Send feedback";
+    case "marking":
+      return "Markup screenshot";
+    case "requesting":
+      return "Suggest a feature";
+    case "stopping":
+      return "Finishing recording";
+    case "submitting":
+      return kind === "feature" ? "Sending idea" : "Sending feedback";
+    case "done":
+      return kind === "feature" ? "Idea sent" : "Feedback sent";
+    case "error":
+      return "Feedback error";
+    default:
+      return "Tellfix feedback";
+  }
+}
+
 function DialogMark({
   hostEl,
   active,
+  label,
   onBeforeCommit,
   commitKey,
 }: {
   hostEl: HTMLElement;
   active: boolean;
+  label: string;
   onBeforeCommit: () => void;
   commitKey: string;
 }) {
@@ -463,12 +838,12 @@ function DialogMark({
     if (!active) return;
     hostEl.setAttribute("role", "dialog");
     hostEl.setAttribute("aria-modal", "true");
-    hostEl.setAttribute("aria-label", "Tellfix feedback");
+    hostEl.setAttribute("aria-label", label);
     return () => {
       hostEl.removeAttribute("role");
       hostEl.removeAttribute("aria-modal");
       hostEl.removeAttribute("aria-label");
     };
-  }, [hostEl, active]);
+  }, [hostEl, active, label]);
   return null;
 }

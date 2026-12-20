@@ -16,6 +16,12 @@ const PROJECT: Project = {
   allowedOrigins: [],
   allowedApps: [],
   aiKey: false,
+  emailCapture: "off",
+  sendReceiptEmail: false,
+  sendResolutionEmail: false,
+  showFixedNotice: false,
+  resolutionMessage: null,
+  teamAlertEmails: [],
   team: { id: "t1", name: "Acme", role: "owner" },
   createdAt: "2026-11-01T09:00:00.000Z",
   issueCount: 0,
@@ -104,13 +110,7 @@ describe("issue import", () => {
   });
 
   it("reports the server's per-item failures", async () => {
-    const json = JSON.stringify({
-      source: "jira",
-      items: [
-        { originalId: "1", priority: "high" },
-        { originalId: "2", text: "ok" },
-      ],
-    });
+    const json = JSON.stringify({ source: "jira", items: [{ originalId: "1", priority: "high" }, { originalId: "2", text: "ok" }] });
     const io = loggedIn(withFile(fakeIo(importer()), "r.json", json));
     expect(await run(["issue", "import", "r.json"], io)).toBe(EXIT.failure);
     expect(io.stderr).toContain("  1: needs a title or a text");

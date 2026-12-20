@@ -28,7 +28,10 @@ const ANA = { id: 41, username: "ana", name: "Ana Lima" };
 const BOT = { id: 5, username: "tellfix_bot", name: "Tellfix bot" };
 const WEB = { id: 7, path: "acme/web", level: 40 };
 /** Ana maintains Web; on Docs she is a Developer, who can't add hooks. */
-const PROJECTS = [WEB, { id: 8, path: "acme/docs", level: 30 }];
+const PROJECTS = [
+  WEB,
+  { id: 8, path: "acme/docs", level: 30 },
+];
 
 interface Issue {
   project: number;
@@ -60,13 +63,7 @@ function grant() {
   const refresh = `fake-gl-refresh-${randomBytes(12).toString("hex")}`;
   tokens.set(access, ANA);
   refreshTokens.add(refresh);
-  return {
-    access_token: access,
-    token_type: "Bearer",
-    expires_in: 7200,
-    refresh_token: refresh,
-    created_at: Math.floor(Date.now() / 1000),
-  };
+  return { access_token: access, token_type: "Bearer", expires_in: 7200, refresh_token: refresh, created_at: Math.floor(Date.now() / 1000) };
 }
 
 const projectJson = (p: (typeof PROJECTS)[number]) => ({
@@ -79,13 +76,7 @@ const projectJson = (p: (typeof PROJECTS)[number]) => ({
 /** Issues are only ever made in a listed project. */
 const projectFor = (i: Issue): (typeof PROJECTS)[number] => PROJECTS.find((p) => p.id === i.project) ?? WEB;
 const urlOf = (i: Issue) => `${BASE}/${projectFor(i).path}/-/issues/${i.iid}`;
-const issueJson = (i: Issue) => ({
-  id: i.project * 1000 + i.iid,
-  iid: i.iid,
-  title: i.title,
-  state: i.state,
-  web_url: urlOf(i),
-});
+const issueJson = (i: Issue) => ({ id: i.project * 1000 + i.iid, iid: i.iid, title: i.title, state: i.state, web_url: urlOf(i) });
 
 /** One file from a multipart body: enough for the one-file uploads Tellfix sends. */
 function filePart(raw: Buffer, contentType: string): { name: string; type: string; bytes: Buffer } | null {
@@ -109,9 +100,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
   const method = req.method ?? "GET";
   if (method === "GET" && path === "/user") return send(res, 200, who);
   if (method === "GET" && path === "/personal_access_tokens/self") {
-    return who === BOT
-      ? send(res, 200, { id: 1, name: "tellfix", scopes: ["api"], active: true })
-      : send(res, 404, { message: "404 Not Found" });
+    return who === BOT ? send(res, 200, { id: 1, name: "tellfix", scopes: ["api"], active: true }) : send(res, 404, { message: "404 Not Found" });
   }
   if (method === "GET" && path === "/projects") {
     const search = url.searchParams.get("search") ?? "";
@@ -131,13 +120,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
     if (!file) return send(res, 400, { message: "file is missing" });
     const at = `/uploads/${randomBytes(8).toString("hex")}/${file.name}`;
     uploads.set(at, { type: file.type, bytes: file.bytes });
-    return send(res, 201, {
-      id: uploads.size,
-      alt: file.name,
-      url: at,
-      full_path: `/-/project/${project.id}${at}`,
-      markdown: `![${file.name}](${at})`,
-    });
+    return send(res, 201, { id: uploads.size, alt: file.name, url: at, full_path: `/-/project/${project.id}${at}`, markdown: `![${file.name}](${at})` });
   }
   if (method === "POST" && rest === "/issues") {
     const b = json();
@@ -146,9 +129,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
       iid: issues.filter((i) => i.project === project.id).length + 1,
       title: String(b.title ?? ""),
       description: String(b.description ?? ""),
-      labels: String(b.labels ?? "")
-        .split(",")
-        .filter(Boolean),
+      labels: String(b.labels ?? "").split(",").filter(Boolean),
       confidential: b.confidential === true,
       state: "opened",
     };
@@ -169,13 +150,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
   if (rest === "/hooks" && method === "POST") {
     if (project.level < 40) return send(res, 403, { message: "403 Forbidden" });
     const b = json();
-    const hook = {
-      id: nextHook++,
-      project: project.id,
-      url: String(b.url),
-      token: String(b.token ?? ""),
-      confidential: b.confidential_issues_events === true,
-    };
+    const hook = { id: nextHook++, project: project.id, url: String(b.url), token: String(b.token ?? ""), confidential: b.confidential_issues_events === true };
     hooks.push(hook);
     return send(res, 201, { id: hook.id, url: hook.url });
   }
@@ -192,11 +167,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string, url:
       const b = json();
       const hook = hooks[at];
       if (!hook) return send(res, 404, { message: "404 Not found" });
-      Object.assign(hook, {
-        url: String(b.url),
-        token: String(b.token ?? ""),
-        confidential: b.confidential_issues_events === true,
-      });
+      Object.assign(hook, { url: String(b.url), token: String(b.token ?? ""), confidential: b.confidential_issues_events === true });
       return send(res, 200, { id: hook.id });
     }
   }
@@ -253,15 +224,9 @@ function issuesPage(res: ServerResponse, said = "") {
 function issuePage(res: ServerResponse, issue: Issue) {
   const project = projectFor(issue);
   const html = esc(issue.description)
-    .replace(
-      /!\[([^\]]*)\]\((\/uploads\/[^)\s]+)\)/g,
-      (_, alt: string, src: string) => `<img alt="${alt}" src="${BASE}/${project.path}${src}">`,
-    )
+    .replace(/!\[([^\]]*)\]\((\/uploads\/[^)\s]+)\)/g, (_, alt: string, src: string) => `<img alt="${alt}" src="${BASE}/${project.path}${src}">`)
     .replace(/\n/g, "<br>");
-  page(
-    res,
-    `<!doctype html><title>${esc(issue.title)}</title><h1>${esc(issue.title)}</h1><p>${issue.state}</p><article>${html}</article>`,
-  );
+  page(res, `<!doctype html><title>${esc(issue.title)}</title><h1>${esc(issue.title)}</h1><p>${issue.state}</p><article>${html}</article>`);
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
@@ -287,11 +252,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (form.get("client_id") !== CLIENT_ID || form.get("client_secret") !== CLIENT_SECRET) {
       return send(res, 401, { error: "invalid_client" });
     }
-    if (
-      form.get("grant_type") === "authorization_code" &&
-      form.get("code_verifier") &&
-      codes.delete(form.get("code") ?? "")
-    ) {
+    if (form.get("grant_type") === "authorization_code" && form.get("code_verifier") && codes.delete(form.get("code") ?? "")) {
       return send(res, 200, grant());
     }
     if (form.get("grant_type") === "refresh_token" && refreshTokens.delete(form.get("refresh_token") ?? "")) {

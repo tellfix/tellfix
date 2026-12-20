@@ -64,10 +64,7 @@ async function legacy(token: string, method: string, params: object, id = 1) {
   // The answer may be plain JSON or one SSE event; a 2025 client takes both.
   const raw = await res.text();
   const json = res.headers.get("content-type")?.includes("text/event-stream")
-    ? raw
-        .split("\n")
-        .find((line) => line.startsWith("data: "))!
-        .slice("data: ".length)
+    ? raw.split("\n").find((line) => line.startsWith("data: "))!.slice("data: ".length)
     : raw;
   return { status: res.status, body: JSON.parse(json) as { result?: Record<string, unknown>; error?: unknown } };
 }
@@ -144,15 +141,7 @@ describe("the MCP endpoint", () => {
             node: {
               type: 0,
               id: 1,
-              childNodes: [
-                {
-                  type: 2,
-                  id: 2,
-                  tagName: "button",
-                  attributes: {},
-                  childNodes: [{ type: 3, id: 3, textContent: "Pay" }],
-                },
-              ],
+              childNodes: [{ type: 2, id: 2, tagName: "button", attributes: {}, childNodes: [{ type: 3, id: 3, textContent: "Pay" }] }],
             },
             initialOffset: { top: 0, left: 0 },
           },
@@ -166,16 +155,7 @@ describe("the MCP endpoint", () => {
     const client = await connect(token);
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
-      [
-        "fetch",
-        "get_issue",
-        "import_issues",
-        "list_issues",
-        "list_projects",
-        "search",
-        "send_issue",
-        "update_issues",
-      ].sort(),
+      ["fetch", "get_issue", "import_issues", "list_issues", "list_projects", "search", "send_issue", "update_issues"].sort(),
     );
     for (const tool of tools) {
       // What ChatGPT, Gemini and Claude Code all take: an object root, a
@@ -218,9 +198,7 @@ describe("the MCP endpoint", () => {
 
     const found = JSON.parse(textOf(await client.callTool({ name: "search", arguments: { query: "dark MODE" } })));
     expect(found.results).toHaveLength(1);
-    const fetched = JSON.parse(
-      textOf(await client.callTool({ name: "fetch", arguments: { id: found.results[0].id } })),
-    );
+    const fetched = JSON.parse(textOf(await client.callTool({ name: "fetch", arguments: { id: found.results[0].id } })));
     expect(fetched).toMatchObject({ title: "Please add dark mode", metadata: { kind: "feature" } });
 
     const missing = await client.callTool({ name: "get_issue", arguments: { id: crypto.randomUUID() } });
@@ -234,18 +212,11 @@ describe("the MCP endpoint", () => {
     await makeProject(me.id);
     const { token } = await makeToken(me.id);
     const client = await connect(token);
-    const items = [
-      { original_id: "77", title: "Footer overlaps", page_url: "https://shop.acme.test/", status: "resolved" },
-    ];
+    const items = [{ original_id: "77", title: "Footer overlaps", page_url: "https://shop.acme.test/", status: "resolved" }];
     const imported = JSON.parse(
       textOf(await client.callTool({ name: "import_issues", arguments: { source: "bugherd", items } })),
     );
-    expect(imported).toMatchObject({
-      created: 1,
-      skipped: 0,
-      failed: 0,
-      results: [{ original_id: "77", status: "created" }],
-    });
+    expect(imported).toMatchObject({ created: 1, skipped: 0, failed: 0, results: [{ original_id: "77", status: "created" }] });
     const row = await getStore().issues.get(imported.results[0].id);
     expect(row).toMatchObject({ importSource: "bugherd", importId: "77", status: "resolved", text: "Footer overlaps" });
     const again = JSON.parse(
@@ -306,12 +277,7 @@ describe("the MCP endpoint", () => {
         accept: "application/json, text/event-stream",
         "mcp-protocol-version": "2025-06-18",
       },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "list_projects", arguments: {} },
-      }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_projects", arguments: {} } }),
     });
     const host: Promise<unknown>[] = [];
     const res = await connection.run({ closed: false }, () =>
@@ -429,9 +395,9 @@ describe("connecting an MCP client with OAuth", () => {
     expect(back.searchParams.get("iss")).toBe(base);
 
     const code = back.searchParams.get("code")!;
-    expect(await auth(provider, { serverUrl: MCP_URL, fetchFn: appFetch, authorizationCode: code, iss: base })).toBe(
-      "AUTHORIZED",
-    );
+    expect(
+      await auth(provider, { serverUrl: MCP_URL, fetchFn: appFetch, authorizationCode: code, iss: base }),
+    ).toBe("AUTHORIZED");
     const token = provider.saved!.access_token;
     expect(token).toMatch(/^tfx_/);
 
@@ -618,11 +584,7 @@ describe("connecting an MCP client with OAuth", () => {
           "content-type": "application/x-www-form-urlencoded",
           authorization: `Basic ${btoa(`${encodeURIComponent(client.client_id)}:${secret}`)}`,
         },
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          code: back.searchParams.get("code")!,
-          code_verifier: verifier,
-        }),
+        body: new URLSearchParams({ grant_type: "authorization_code", code: back.searchParams.get("code")!, code_verifier: verifier }),
       });
     expect((await exchange("wrong")).status).toBe(401);
     const ok = await exchange(client.client_secret);
@@ -664,10 +626,7 @@ describe("connecting Zed", () => {
   async function rpcResult(res: Response) {
     const raw = await res.text();
     const json = res.headers.get("content-type")?.startsWith("text/event-stream")
-      ? raw
-          .split("\n")
-          .find((line) => line.startsWith("data: "))!
-          .slice("data: ".length)
+      ? raw.split("\n").find((line) => line.startsWith("data: "))!.slice("data: ".length)
       : raw;
     return (JSON.parse(json) as { result: Record<string, unknown> }).result;
   }
@@ -727,9 +686,7 @@ describe("connecting Zed", () => {
 
     // 3. Registration: Zed's body, for the loopback listener it has just started.
     const redirectUri = "http://127.0.0.1:52817/callback";
-    const grantTypes = ["authorization_code", "refresh_token"].filter(
-      (g) => server.grant_types_supported?.includes(g) ?? true,
-    );
+    const grantTypes = ["authorization_code", "refresh_token"].filter((g) => server.grant_types_supported?.includes(g) ?? true);
     const registered = await app.request(new URL(server.registration_endpoint!).pathname, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json" },
@@ -789,10 +746,7 @@ describe("connecting Zed", () => {
     const version = String((await rpcResult(init)).protocolVersion);
     expect(ZED_PROTOCOLS).toContain(version);
     // Zed sends the header from 2025-06-18 on.
-    const after = {
-      ...auth,
-      ...(["2025-11-25", "2025-06-18"].includes(version) && { "mcp-protocol-version": version }),
-    };
+    const after = { ...auth, ...(["2025-11-25", "2025-06-18"].includes(version) && { "mcp-protocol-version": version }) };
     const initialized = await zedPost({ jsonrpc: "2.0", method: "notifications/initialized" }, after);
     expect(initialized.status).toBeLessThan(300);
     const listed = await zedPost({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }, after);
@@ -804,12 +758,7 @@ describe("connecting Zed", () => {
   it("answers Zed's refresh with a token error Zed reads, so it signs in again", async () => {
     // Tellfix issues no refresh tokens, so Zed never sends one; if a client
     // does, the answer is an OAuth error body, which Zed reads as "sign in again".
-    const res = await zedToken({
-      grant_type: "refresh_token",
-      refresh_token: "none",
-      client_id: "x",
-      resource: MCP_URL,
-    });
+    const res = await zedToken({ grant_type: "refresh_token", refresh_token: "none", client_id: "x", resource: MCP_URL });
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect(await res.json()).toMatchObject({ error: expect.any(String) });
   });

@@ -10,7 +10,7 @@ import type { DestinationInputs, ShortcutDestinationConfig, ShortcutWebhookSetup
 
 import { UnreadableCredentialsError } from "../store/credentials.ts";
 import type { ConnectionRecord } from "../store/types.ts";
-import { openToken, reportUnreadableToken, sealToken, unreadableToken } from "./tokens.ts";
+import { openToken, sealToken, unreadableDestination, type PreparedDestination } from "./tokens.ts";
 
 // The backend's side of Shortcut. A connection is one workspace per Team,
 // made when a Team admin pastes an API token (Shortcut has no OAuth apps).
@@ -81,11 +81,7 @@ export async function openShortcut(settings: ShortcutSettings, conn: ConnectionR
   const raw = await openToken(settings.encryptionKey, conn);
   try {
     const parsed = JSON.parse(raw) as Partial<ShortcutCredentials>;
-    if (
-      typeof parsed.token === "string" &&
-      typeof parsed.slug === "string" &&
-      typeof parsed.webhookSecret === "string"
-    ) {
+    if (typeof parsed.token === "string" && typeof parsed.slug === "string" && typeof parsed.webhookSecret === "string") {
       return {
         token: parsed.token,
         slug: parsed.slug,
@@ -103,16 +99,8 @@ export async function openShortcut(settings: ShortcutSettings, conn: ConnectionR
 }
 
 /** The webhook a connection's workspace needs, as its admins are shown it. */
-export function webhookSetup(
-  publicUrl: string,
-  conn: ConnectionRecord,
-  creds: ShortcutCredentials,
-): ShortcutWebhookSetup {
-  return {
-    url: shortcutWebhookUrl(publicUrl, conn.id),
-    secret: creds.webhookSecret,
-    registered: creds.webhookRegistered,
-  };
+export function webhookSetup(publicUrl: string, conn: ConnectionRecord, creds: ShortcutCredentials): ShortcutWebhookSetup {
+  return { url: shortcutWebhookUrl(publicUrl, conn.id), secret: creds.webhookSecret, registered: creds.webhookRegistered };
 }
 
 /** A stored destination as the options `shortcutStories()` takes. */
@@ -132,10 +120,7 @@ export function storiesOptions(
   };
 }
 
-export type PreparedShortcutDestination =
-  | { ok: true; config: ShortcutDestinationConfig }
-  | { ok: false; rejected: false; unreadable: true; status: 409; error: string }
-  | { ok: false; rejected: boolean; unreadable?: false; status: 422 | 502; error: string };
+type PreparedShortcutDestination = PreparedDestination<ShortcutDestinationConfig>;
 
 /**
  * What the dashboard picked, by id, as a destination to save: each one
@@ -153,8 +138,7 @@ export async function prepareShortcutDestination(
     creds = await openShortcut(settings, conn);
   } catch (err) {
     if (!(err instanceof UnreadableCredentialsError)) throw err;
-    reportUnreadableToken(conn, err);
-    return { ok: false, rejected: false, unreadable: true, status: 409, error: unreadableToken(conn.provider) };
+    return unreadableDestination(conn, err);
   }
   const catalog = shortcutCatalogFor(settings, creds.token);
   const invalid = (error: string) => ({ ok: false as const, rejected: false, status: 422 as const, error });

@@ -102,11 +102,7 @@ async function post(deps: DeviceFlowDeps, url: string, path: string, body: unkno
 
 /** Asks the server for the codes. `clientName` is what the login is called
  *  under API tokens in the dashboard. */
-export async function startDeviceLogin(
-  deps: DeviceFlowDeps,
-  url: string,
-  clientName: string,
-): Promise<DeviceAuthorization> {
+export async function startDeviceLogin(deps: DeviceFlowDeps, url: string, clientName: string): Promise<DeviceAuthorization> {
   const res = await post(deps, url, "/api/oauth/device", { client_name: clientName.slice(0, 100) });
   if (res.status === 401 || res.status === 404) throw new DeviceFlowError("unsupported", `${url} has no CLI login`);
   if (res.status === 429) throw new DeviceFlowError("rate_limited", "Too many logins were started from here");
@@ -149,10 +145,7 @@ export async function waitForDeviceToken(
     if (deps.now() >= deadline) throw expired();
     let res: Answer;
     try {
-      res = await post(deps, url, "/api/oauth/token", {
-        grant_type: DEVICE_GRANT_TYPE,
-        device_code: login.device_code,
-      });
+      res = await post(deps, url, "/api/oauth/token", { grant_type: DEVICE_GRANT_TYPE, device_code: login.device_code });
     } catch (failure) {
       unreachable += 1;
       if (unreachable >= UNREACHABLE_POLLS) throw failure;
@@ -161,8 +154,7 @@ export async function waitForDeviceToken(
     // A proxy's 502 while the server restarts is the network, not an answer.
     if (res.status >= 500 && !str(res.body, "error")) {
       unreachable += 1;
-      if (unreachable >= UNREACHABLE_POLLS)
-        throw new DeviceFlowError("unreachable", `${url} answered HTTP ${res.status}`);
+      if (unreachable >= UNREACHABLE_POLLS) throw new DeviceFlowError("unreachable", `${url} answered HTTP ${res.status}`);
       continue;
     }
     unreachable = 0;
@@ -179,21 +171,14 @@ export async function waitForDeviceToken(
     }
     if (error === "access_denied") throw new DeviceFlowError("denied", "The login was denied in the browser");
     if (error === "expired_token") throw expired();
-    throw new DeviceFlowError(
-      "refused",
-      str(res.body, "error_description") ?? error ?? `${url} answered HTTP ${res.status}`,
-    );
+    throw new DeviceFlowError("refused", str(res.body, "error_description") ?? error ?? `${url} answered HTTP ${res.status}`);
   }
 }
 
 /** Ends a token on the server, so a copy of it stops working too. False when
  *  the server could not be told: the token then runs out on its own, or is
  *  revoked from the dashboard. */
-export async function revokeToken(
-  deps: Pick<DeviceFlowDeps, "fetch" | "userAgent">,
-  url: string,
-  token: string,
-): Promise<boolean> {
+export async function revokeToken(deps: Pick<DeviceFlowDeps, "fetch" | "userAgent">, url: string, token: string): Promise<boolean> {
   try {
     const res = await deps.fetch(`${url}/api/oauth/revoke`, {
       method: "POST",

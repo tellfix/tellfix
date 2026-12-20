@@ -94,16 +94,7 @@ export function fakeGitlab(
       return [401, { error: "invalid_client" }];
     }
     if (form.grant_type === "authorization_code" && form.code === "good-code" && form.code_verifier) {
-      return [
-        200,
-        {
-          access_token: GITLAB_TOKEN,
-          token_type: "Bearer",
-          expires_in: 7200,
-          refresh_token: GITLAB_REFRESH,
-          created_at: 0,
-        },
-      ];
+      return [200, { access_token: GITLAB_TOKEN, token_type: "Bearer", expires_in: 7200, refresh_token: GITLAB_REFRESH, created_at: 0 }];
     }
     if (form.grant_type === "refresh_token" && !opts.rejectRefresh && refreshable.has(form.refresh_token ?? "")) {
       // GitLab ends the old pair when it hands out a new one.
@@ -113,10 +104,7 @@ export function fakeGitlab(
       const refresh = `gl-refresh-${refreshes + 1}`;
       valid.set(access, { host: "gitlab.com", user: OAUTH_USER });
       refreshable.add(refresh);
-      return [
-        200,
-        { access_token: access, token_type: "Bearer", expires_in: 7200, refresh_token: refresh, created_at: 0 },
-      ];
+      return [200, { access_token: access, token_type: "Bearer", expires_in: 7200, refresh_token: refresh, created_at: 0 }];
     }
     return [400, { error: "invalid_grant", error_description: "The provided authorization grant is invalid" }];
   }
@@ -154,26 +142,12 @@ export function fakeGitlab(
     if (method === "GET" && rest === "") return [200, projectJson(project, base)];
     if (method === "POST" && rest === "/uploads") {
       const name = /filename="([^"]+)"/.exec(String(body))?.[1] ?? "file";
-      return [
-        201,
-        {
-          id: 1,
-          alt: name,
-          url: `/uploads/hash${issues.length}/${name}`,
-          markdown: `![${name}](/uploads/hash/${name})`,
-        },
-      ];
+      return [201, { id: 1, alt: name, url: `/uploads/hash${issues.length}/${name}`, markdown: `![${name}](/uploads/hash/${name})` }];
     }
     if (method === "POST" && rest === "/issues") {
       if (opts.refuseCreate) return [400, { message: opts.refuseCreate }];
       const iid = issues.filter((i) => i.project === project.id).length + 1;
-      const issue: FakeIssue = {
-        iid,
-        project: project.id,
-        state: "opened",
-        body: b,
-        url: `${base}/${project.path}/-/issues/${iid}`,
-      };
+      const issue: FakeIssue = { iid, project: project.id, state: "opened", body: b, url: `${base}/${project.path}/-/issues/${iid}` };
       issues.push(issue);
       return [201, { id: 1000 + iid, iid, state: issue.state, web_url: issue.url }];
     }
@@ -219,10 +193,7 @@ export function fakeGitlab(
     },
     stateOf: (url: string) => issues.find((i) => i.url === url)?.state,
     /** The state events Tellfix sent. */
-    stateEvents: () =>
-      calls
-        .filter((c) => c.method === "PUT" && /\/issues\/\d+$/.test(c.path))
-        .map((c) => (c.body as { state_event: string }).state_event),
+    stateEvents: () => calls.filter((c) => c.method === "PUT" && /\/issues\/\d+$/.test(c.path)).map((c) => (c.body as { state_event: string }).state_event),
   };
 }
 
@@ -237,10 +208,7 @@ function bodyOf(body: BodyInit | null | undefined): unknown {
 }
 
 function json(status: number, body: unknown): Response {
-  return new Response(status === 204 ? null : JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
+  return new Response(status === 204 ? null : JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
 /** An issue event, as a GitLab project hook posts it. */
@@ -250,11 +218,6 @@ export function issueEvent(url: string, action: string, project = WEB) {
     event_type: "issue",
     user: { id: 41, username: "ana" },
     project: { id: project.id, path_with_namespace: project.path, web_url: `${GITLAB_COM}/${project.path}` },
-    object_attributes: {
-      iid: Number(url.split("/").at(-1)),
-      url,
-      action,
-      state: action === "close" ? "closed" : "opened",
-    },
+    object_attributes: { iid: Number(url.split("/").at(-1)), url, action, state: action === "close" ? "closed" : "opened" },
   };
 }

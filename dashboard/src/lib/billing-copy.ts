@@ -14,7 +14,8 @@ export function planDisplayName(planId: PlanId): string {
 
 const STATUS_MESSAGES: Record<SubscriptionStatus, string> = {
   active: "Your subscription is active.",
-  pending: "Your payment is still being confirmed. If it does not clear shortly, restart your plan below.",
+  pending:
+    "Your payment is still being confirmed. If it does not clear shortly, restart your plan below.",
   on_hold:
     "Your last payment did not go through. Update your payment method to pick up where you left off - your projects and history are untouched.",
   cancelled:

@@ -1,6 +1,7 @@
 import type { Issue } from "@tellfix/shared";
 
 import { api } from "./api";
+import { forgetBootIssue } from "./boot-cache";
 
 /**
  * Reports fetched ahead of time: the ones either side of the report on
@@ -51,4 +52,5 @@ export function cachedIssue(id: string, now = Date.now()): Issue | undefined {
 /** Drops a report that was changed here, so nothing serves it as it was. */
 export function forgetIssue(id: string): void {
   entries.delete(id);
+  forgetBootIssue(id);
 }

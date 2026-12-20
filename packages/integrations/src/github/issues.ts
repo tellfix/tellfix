@@ -1,6 +1,13 @@
-import { errorMessage, resolveToken, type Destination, type FetchLike, type TokenSource } from "../destination.ts";
+import {
+  errorMessage,
+  resolveToken,
+  type Destination,
+  type FetchLike,
+  type TokenSource,
+} from "../destination.ts";
 import { renderTicket, type Ticket } from "../ticket.ts";
-import { githubErrorMessage, githubRequest, isRecord } from "./client.ts";
+import { isRecord } from "../json.ts";
+import { githubErrorMessage, githubRequest } from "./client.ts";
 
 export interface GithubIssuesOptions {
   owner: string;
@@ -14,13 +21,15 @@ export interface GithubIssuesOptions {
 }
 
 export function githubIssues(options: GithubIssuesOptions): Destination {
-  const path = `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/issues`;
+  const path =
+    `/repos/${encodeURIComponent(options.owner)}/${encodeURIComponent(options.repo)}/issues`;
 
   return {
     kind: "github",
     async deliver(ticket: Ticket) {
       const { title, body } = renderTicket(ticket);
-      const labels = ticket.kind === "feature" ? (options.featureLabels ?? options.labels) : options.labels;
+      const labels =
+        ticket.kind === "feature" ? (options.featureLabels ?? options.labels) : options.labels;
 
       let token: string;
       try {
@@ -72,9 +81,7 @@ export interface GithubIssueRef {
 /** `https://github.com/<owner>/<repo>/issues/<number>`, as `deliver` records
  *  it, back into its parts. Null for anything else. */
 export function parseGithubIssueUrl(url: string): GithubIssueRef | null {
-  const m = /^https:\/\/github\.com\/(?<owner>[A-Za-z0-9_.-]+)\/(?<repo>[A-Za-z0-9_.-]+)\/issues\/(?<number>\d+)$/.exec(
-    url,
-  );
+  const m = /^https:\/\/github\.com\/(?<owner>[A-Za-z0-9_.-]+)\/(?<repo>[A-Za-z0-9_.-]+)\/issues\/(?<number>\d+)$/.exec(url);
   const { owner, repo, number } = m?.groups ?? {};
   if (!owner || !repo || !number) return null;
   return { owner, repo, number: Number(number) };
@@ -140,8 +147,5 @@ export async function getGithubIssueState(
     return { ok: false, status: 200, error: "GitHub returned an unexpected issue body" };
   }
   if (body.state === "open") return { ok: true, issue: { state: "open" } };
-  return {
-    ok: true,
-    issue: { state: "closed", reason: typeof body.state_reason === "string" ? body.state_reason : null },
-  };
+  return { ok: true, issue: { state: "closed", reason: typeof body.state_reason === "string" ? body.state_reason : null } };
 }

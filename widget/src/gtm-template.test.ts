@@ -13,9 +13,7 @@ const WIDGET_URL = "https://app.tellfix.app/widget.js";
 
 /** The template's sections, by name: `___INFO___` → `INFO`. */
 const sections = new Map<string, string>();
-for (const [, name = "", body = ""] of TEMPLATE.matchAll(
-  /^___([A-Z_]+)___\n([\s\S]*?)(?=^___[A-Z_]+___$|(?![\s\S]))/gm,
-)) {
+for (const [, name = "", body = ""] of TEMPLATE.matchAll(/^___([A-Z_]+)___\n([\s\S]*?)(?=^___[A-Z_]+___$|(?![\s\S]))/gm)) {
   sections.set(name, body.trim());
 }
 const section = (name: string) => {
@@ -37,11 +35,7 @@ const CODE = section("SANDBOXED_JS_FOR_WEB_TEMPLATE");
 
 /** Every field, the ones inside groups and radio buttons too. */
 function fields(list: Param[]): Param[] {
-  return list.flatMap((p) => [
-    p,
-    ...fields(p.subParams ?? []),
-    ...fields((p.radioItems ?? []).flatMap((r) => r.subParams ?? [])),
-  ]);
+  return list.flatMap((p) => [p, ...fields(p.subParams ?? []), ...fields((p.radioItems ?? []).flatMap((r) => r.subParams ?? []))]);
 }
 const FIELDS = new Map(fields(PARAMS).map((p) => [p.name, p]));
 const field = (name: string) => {
@@ -124,21 +118,10 @@ describe("the GTM template's form", () => {
   });
 
   it("starts from the widget's own defaults", () => {
-    expect(configFor({ projectKey: "pk_test" }).config).toEqual(
-      readConfig(
-        Object.assign(document.createElement("script"), {
-          src: `${WIDGET_URL}?project=pk_test&endpoint=${encodeURIComponent("https://app.tellfix.app/ingest")}`,
-        }),
-      ),
-    );
-    expect(DEFAULTS).toMatchObject({
-      position: "bottom-right",
-      theme: "dark",
-      mode: "floating",
-      featureRequests: true,
-      network: true,
-      console: "warn",
-    });
+    expect(configFor({ projectKey: "pk_test" }).config).toEqual(readConfig(Object.assign(document.createElement("script"), {
+      src: `${WIDGET_URL}?project=pk_test&endpoint=${encodeURIComponent("https://app.tellfix.app/ingest")}`,
+    })));
+    expect(DEFAULTS).toMatchObject({ position: "bottom-right", theme: "dark", mode: "floating", featureRequests: true, network: true, console: "warn" });
   });
 });
 
@@ -166,6 +149,7 @@ describe("the GTM template's code", () => {
       network: false,
       console: "all",
       draggable: true,
+      shortcuts: true,
       optIn: false,
       optInLink: true,
       commentsForAgent: true,
@@ -174,16 +158,7 @@ describe("the GTM template's code", () => {
   });
 
   it("puts in the URL only settings the widget reads", () => {
-    const { url } = configFor({
-      projectKey: "pk_test",
-      mode: "mount",
-      mount: "#x",
-      position: "top-left",
-      theme: "light",
-      featureRequests: false,
-      network: false,
-      console: "all",
-    });
+    const { url } = configFor({ projectKey: "pk_test", mode: "mount", mount: "#x", position: "top-left", theme: "light", featureRequests: false, network: false, console: "all" });
     const names = [...new URL(url).searchParams.keys()];
     expect(names.length).toBe(SETTINGS.length);
     for (const name of names) expect(SETTINGS, name).toContain(name);
@@ -221,19 +196,13 @@ describe("the GTM template's permissions", () => {
   it("may only call Tellfix.identify, not read or write anything on window", () => {
     const keys = permission("access_globals")?.instance.param.find((p) => p.key === "keys")?.value.listItem ?? [];
     const granted = keys.map((k) =>
-      Object.fromEntries(
-        (k.mapKey ?? []).map((name, i) => [name.string, k.mapValue?.[i]?.string ?? k.mapValue?.[i]?.boolean]),
-      ),
+      Object.fromEntries((k.mapKey ?? []).map((name, i) => [name.string, k.mapValue?.[i]?.string ?? k.mapValue?.[i]?.boolean])),
     );
     expect(granted).toEqual([{ key: "Tellfix.identify", read: false, write: false, execute: true }]);
   });
 
   it("asks for no permission beyond those and debug-only logging", () => {
-    expect(PERMISSIONS.map((p) => p.instance.key.publicId).sort()).toEqual([
-      "access_globals",
-      "inject_script",
-      "logging",
-    ]);
+    expect(PERMISSIONS.map((p) => p.instance.key.publicId).sort()).toEqual(["access_globals", "inject_script", "logging"]);
     const logging = permission("logging")?.instance.param.find((p) => p.key === "environments")?.value.string;
     expect(logging).toBe("debug");
   });
@@ -244,10 +213,7 @@ describe("the GTM template's permissions", () => {
  *  only, which is all GTM writes. */
 function readTests(yaml: string): { scenarios: { name: string; code: string }[]; setup: string } {
   const block = (lines: string[], indent: number) =>
-    lines
-      .map((line) => line.slice(indent))
-      .join("\n")
-      .trim();
+    lines.map((line) => line.slice(indent)).join("\n").trim();
   const [list = "", setupBlock = ""] = yaml.split(/^setup: \|-$/m);
   const scenarios = list
     .replace(/^scenarios:\n/, "")
@@ -285,11 +251,6 @@ describe("the GTM template's Tests tab", () => {
       isUndefined: () => expect(actual).toBeUndefined(),
     });
     // eslint-disable-next-line typescript/no-implied-eval, no-new-func -- the scenarios are code GTM runs
-    new Function("mock", "runCode", "assertApi", "assertThat", `${setup}\n${code}`)(
-      mock,
-      runCode,
-      assertApi,
-      assertThat,
-    );
+    new Function("mock", "runCode", "assertApi", "assertThat", `${setup}\n${code}`)(mock, runCode, assertApi, assertThat);
   });
 });

@@ -44,10 +44,7 @@ export function listen(win: Window, send: (message: unknown) => Promise<unknown>
             : { type: "capture", key };
         reply({ ok: true, result: await ask(send, message) });
       } catch (err) {
-        reply({
-          ok: false,
-          error: err instanceof Error ? err.message : "Something went wrong in the Tellfix extension",
-        });
+        reply({ ok: false, error: err instanceof Error ? err.message : "Something went wrong in the Tellfix extension" });
       }
     })();
   };

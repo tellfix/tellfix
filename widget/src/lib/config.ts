@@ -1,4 +1,4 @@
-import type { TriggerMode, WidgetTheme } from "@tellfix/shared";
+import type { EmailCaptureMode, TriggerMode, WidgetTheme } from "@tellfix/shared";
 import { isPosition, type Position } from "./position.ts";
 import type { StartMode } from "./widget-store.ts";
 
@@ -37,6 +37,13 @@ export interface WidgetConfig {
   /** Read the page's Sentry ids (`window.Sentry`) for bug reports.
    *  `data-sentry="off"` turns it off. */
   sentry: boolean;
+  /** Keyboard shortcuts: Alt+Shift+F, S and R on the page, and the markup
+   *  step's single keys. `data-shortcuts="off"` turns them all off, whatever
+   *  the user picked. */
+  shortcuts: boolean;
+  /** Optional embed-level override for reporter email capture (`data-email="off" | "optional" | "required"`).
+   *  When omitted, follows the project's setting returned by `/ingest/access`. */
+  emailCapture?: EmailCaptureMode;
 }
 
 export { POSITIONS } from "./position.ts";
@@ -61,7 +68,8 @@ export type Setting = (typeof SETTINGS)[number];
 
 /** The tag that loaded the widget, when `document.currentScript` can't say
  *  (a module script): one with the attributes, or one whose src carries them. */
-export const SCRIPT_SELECTOR = 'script[data-project][data-endpoint], script[src*="widget.js?"][src*="project="]';
+export const SCRIPT_SELECTOR =
+  'script[data-project][data-endpoint], script[src*="widget.js?"][src*="project="]';
 
 /** The `data-*` attribute for a setting: `feature-requests` → `featureRequests`. */
 const datasetKey = (name: Setting) => name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -83,7 +91,8 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
   if (!script) return null;
   const params = srcParams(script);
   // An attribute wins over the same setting in the URL.
-  const get = (name: Setting): string | undefined => script.dataset[datasetKey(name)] ?? params?.get(name) ?? undefined;
+  const get = (name: Setting): string | undefined =>
+    script.dataset[datasetKey(name)] ?? params?.get(name) ?? undefined;
 
   const projectKey = get("project");
   const endpoint = get("endpoint");
@@ -91,6 +100,9 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
 
   const position = get("position");
   const theme = get("theme") as WidgetTheme | undefined;
+  const rawEmail = script.dataset.email;
+  const emailCapture: EmailCaptureMode | undefined =
+    rawEmail === "off" || rawEmail === "optional" || rawEmail === "required" ? rawEmail : undefined;
   return {
     projectKey,
     endpoint,
@@ -107,6 +119,8 @@ export function readConfig(script: HTMLScriptElement | null): WidgetConfig | nul
     optIn: script.dataset.optIn === "on",
     optInLink: script.dataset.optInLink !== "off",
     draggable: script.dataset.draggable !== "off",
+    shortcuts: script.dataset.shortcuts !== "off",
+    emailCapture,
   };
 }
 

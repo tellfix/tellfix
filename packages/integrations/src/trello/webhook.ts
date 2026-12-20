@@ -1,5 +1,5 @@
 import { fromBase64, utf8 } from "../encoding.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { str } from "./client.ts";
 
 /**
@@ -25,9 +25,7 @@ export async function verifyTrelloSignature(
   }
   // SHA-1 digests are 20 bytes.
   if (signature.length !== 20) return false;
-  const key = await crypto.subtle.importKey("raw", utf8(clientSecret), { name: "HMAC", hash: "SHA-1" }, false, [
-    "verify",
-  ]);
+  const key = await crypto.subtle.importKey("raw", utf8(clientSecret), { name: "HMAC", hash: "SHA-1" }, false, ["verify"]);
   return crypto.subtle.verify("HMAC", key, signature, utf8(rawBody + callbackUrl));
 }
 

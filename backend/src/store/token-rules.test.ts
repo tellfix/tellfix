@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { CLI_TOKEN_IDLE_MS, grantOpen, POLL_INTERVAL_MS, pollOutcome, tokenExpired, tokenUse } from "./token-rules.ts";
+import {
+  CLI_TOKEN_IDLE_MS,
+  grantOpen,
+  POLL_INTERVAL_MS,
+  pollOutcome,
+  tokenExpired,
+  tokenUse,
+} from "./token-rules.ts";
 import type { DeviceGrantRecord } from "./types.ts";
 
 const now = new Date("2026-06-01T12:00:00Z");

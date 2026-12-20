@@ -29,8 +29,7 @@ async function pickProject(invocation: Invocation, client: Client): Promise<Proj
     io.err("Which project should the widget report to?");
     projects.forEach((project, index) => io.err(`  ${index + 1}. ${project.name} (${project.team.name})`));
     const answer = (await io.ask(`Project [1-${projects.length}]: `))?.trim();
-    const picked =
-      answer === undefined ? undefined : (projects[Number(answer) - 1] ?? projects.find((p) => p.name === answer));
+    const picked = answer === undefined ? undefined : projects[Number(answer) - 1] ?? projects.find((p) => p.name === answer);
     if (picked) return picked;
     if (answer !== undefined) throw usageError(`No project ${answer}`, "Pass --project <id or name>.");
   }
@@ -73,10 +72,7 @@ async function confirm(invocation: Invocation): Promise<boolean> {
   const { io, flags } = invocation;
   if (flags.yes) return true;
   if (!io.interactive) {
-    throw usageError(
-      "Nothing written: confirm the change with --yes",
-      "Or see it without writing anything: --dry-run.",
-    );
+    throw usageError("Nothing written: confirm the change with --yes", "Or see it without writing anything: --dry-run.");
   }
   const answer = await io.ask("Write this change? [y/N] ");
   if (answer === null) throw usageError("Nothing written: confirm the change with --yes");
@@ -112,12 +108,11 @@ export const init: Command = {
     "  -y, --yes                   Write without asking: for scripts and agents",
     "      --dry-run               Show the change and write nothing",
   ],
-  examples: ["tellfix init", 'tellfix init --project "Acme Web" --yes', "tellfix init --dry-run --json"],
+  examples: ["tellfix init", "tellfix init --project \"Acme Web\" --yes", "tellfix init --dry-run --json"],
   async run(invocation) {
     const { io } = invocation;
     if (invocation.args.length > 0) throw usageError(`init takes no arguments; got ${invocation.args.join(" ")}`);
-    if (invocation.flags.yes && invocation.flags["dry-run"])
-      throw usageError("--yes and --dry-run do opposite things; pass one");
+    if (invocation.flags.yes && invocation.flags["dry-run"]) throw usageError("--yes and --dry-run do opposite things; pass one");
 
     const detected = await detect(io, io.cwd);
     const { setup } = detected;
@@ -157,9 +152,7 @@ export const init: Command = {
     };
 
     if (setup.kind === "manual") {
-      const what = setup.name
-        ? `${setup.name} is not one tellfix init edits by itself.`
-        : "No app to edit here: no package.json with a framework, and no index.html.";
+      const what = setup.name ? `${setup.name} is not one tellfix init edits by itself.` : "No app to edit here: no package.json with a framework, and no index.html.";
       return manual(setup.snippet, setup.guide, what);
     }
 

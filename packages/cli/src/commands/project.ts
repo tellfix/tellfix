@@ -78,10 +78,9 @@ const view: Command = {
     const client = await clientFor(invocation);
     const [named, ...extra] = invocation.args;
     if (extra.length > 0) throw usageError("project view takes one project");
-    const id =
-      named === undefined || ID.test(named)
-        ? (named ?? (await projectId(invocation, client)))
-        : findProject(await client.get<Project[]>("/api/projects"), named).id;
+    const id = named === undefined || ID.test(named)
+      ? (named ?? (await projectId(invocation, client)))
+      : findProject(await client.get<Project[]>("/api/projects"), named).id;
     const project = await client.get<Project>(`/api/projects/${encodeURIComponent(id)}`);
     if (invocation.json) {
       io.out(json(project));

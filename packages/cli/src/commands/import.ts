@@ -4,14 +4,7 @@ import { text, type Command } from "../command.ts";
 import { clientFor } from "../context.ts";
 import { CliError, usageError } from "../errors.ts";
 import { json, oneLine, table } from "../format.ts";
-import {
-  FORMATS,
-  ImportFileError,
-  parseImportFile,
-  type ImportFormat,
-  type ParsedFile,
-  type Problem,
-} from "../import-file.ts";
+import { FORMATS, ImportFileError, parseImportFile, type ImportFormat, type ParsedFile, type Problem } from "../import-file.ts";
 import type { Io } from "../io.ts";
 import { projectId } from "./project.ts";
 
@@ -25,10 +18,7 @@ function pathFrom(io: Io, typed: string): string {
 
 function formatFrom(flag: string | undefined): ImportFormat | undefined {
   if (flag === undefined) return undefined;
-  const typed = flag
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z]/g, "");
+  const typed = flag.trim().toLowerCase().replace(/[^a-z]/g, "");
   const found = FORMATS.find((format) => format === typed);
   if (!found) throw usageError(`--from takes ${FORMATS.join(", ")}; got ${flag}`);
   return found;
@@ -49,15 +39,13 @@ function preview(io: Io, parsed: ParsedFile): void {
     io.out("");
     for (const line of table(
       ["ID", "KIND", "STATUS", "PRIORITY", "REPORT"],
-      items
-        .slice(0, 20)
-        .map((item) => [
-          item.originalId,
-          item.kind ?? "bug",
-          item.status ?? "new",
-          item.priority ?? "none",
-          oneLine(item.title ?? item.text ?? "", 70),
-        ]),
+      items.slice(0, 20).map((item) => [
+        item.originalId,
+        item.kind ?? "bug",
+        item.status ?? "new",
+        item.priority ?? "none",
+        oneLine(item.title ?? item.text ?? "", 70),
+      ]),
     )) {
       io.out(line);
     }
@@ -100,7 +88,7 @@ export const importIssues: Command = {
   ],
   examples: [
     "tellfix issue import bugherd-tasks.csv --dry-run",
-    'tellfix issue import marker-issues.csv --project "Acme Web"',
+    "tellfix issue import marker-issues.csv --project \"Acme Web\"",
     "tellfix issue import export.csv --from csv --source jira",
     "tellfix issue import reports.json --json",
   ],
@@ -127,9 +115,7 @@ export const importIssues: Command = {
 
     if (dryRun) {
       if (invocation.json) {
-        io.out(
-          json({ format: parsed.format, items: parsed.items, problems: parsed.problems, unmapped: parsed.unmapped }),
-        );
+        io.out(json({ format: parsed.format, items: parsed.items, problems: parsed.problems, unmapped: parsed.unmapped }));
       } else {
         preview(io, parsed);
       }
@@ -152,8 +138,7 @@ export const importIssues: Command = {
     const results: ImportOutcome[] = [];
     for (let start = 0; start < parsed.items.length; start += BATCH) {
       const batch = parsed.items.slice(start, start + BATCH);
-      if (parsed.items.length > BATCH)
-        io.err(`Importing ${start + 1}-${start + batch.length} of ${parsed.items.length}...`);
+      if (parsed.items.length > BATCH) io.err(`Importing ${start + 1}-${start + batch.length} of ${parsed.items.length}...`);
       let answer: ImportResult;
       try {
         answer = await client.send<ImportResult>("POST", path_, { items: batch, ...(deliver && { deliver: true }) });
@@ -184,9 +169,7 @@ export const importIssues: Command = {
       };
       io.out(json(result));
     } else {
-      io.out(
-        `Imported ${created}, skipped ${skipped} already there, ${failed.length + parsed.problems.length} failed.`,
-      );
+      io.out(`Imported ${created}, skipped ${skipped} already there, ${failed.length + parsed.problems.length} failed.`);
     }
     if (!invocation.json && parsed.unmapped.length > 0) io.err(`Kept as details: ${parsed.unmapped.join(", ")}`);
     const lines = [
@@ -202,7 +185,6 @@ export const importIssues: Command = {
         "Fix them in the file and run the command again: what was imported is skipped.",
       );
     }
-    if (deliver && created > 0)
-      io.err(`Sending ${created} new report${created === 1 ? "" : "s"} to the project's trackers.`);
+    if (deliver && created > 0) io.err(`Sending ${created} new report${created === 1 ? "" : "s"} to the project's trackers.`);
   },
 };

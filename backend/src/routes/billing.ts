@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { BillingPeriod, PlanId } from "@tellfix/shared";
 
 import { billingStateFor, isExempt, requireBilling } from "../lib/billing.ts";
-import { billingConfigured, createCheckoutSession, createCustomerPortalSession, productIdFor } from "../lib/dodo.ts";
+import {
+  billingConfigured,
+  createCheckoutSession,
+  createCustomerPortalSession,
+  productIdFor,
+} from "../lib/dodo.ts";
 import type { AppEnv } from "../types.ts";
 
 const checkoutSchema = z.object({

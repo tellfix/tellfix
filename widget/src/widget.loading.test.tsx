@@ -19,7 +19,8 @@ vi.mock("./widget-ui.tsx", () => {
 const transport: Transport = { send: async () => ({ id: "r1" }) };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 // what the UI rendered, not the host's own pin beside it
-const shown = () => document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root")?.textContent ?? "";
+const shown = () =>
+  document.getElementById("tellfix-widget")?.shadowRoot?.querySelector(".bb-root")?.textContent ?? "";
 
 function HostButtons() {
   const { open, close } = useTellfixWidget();

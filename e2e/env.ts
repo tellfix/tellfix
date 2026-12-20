@@ -22,6 +22,20 @@ export const FAKE_GITLAB_PORT = 8788;
 export const FAKE_CLICKUP_PORT = 8800;
 /** The fake Trello (backend/scripts/fake-trello.ts). */
 export const FAKE_TRELLO_PORT = 8801;
+/** The fake Asana (backend/scripts/fake-asana.ts). */
+export const FAKE_ASANA_PORT = 8802;
+/** The fake Zendesk (backend/scripts/fake-zendesk.ts). */
+export const FAKE_ZENDESK_PORT = 8805;
+/** The fake Intercom (backend/scripts/fake-intercom.ts). */
+export const FAKE_INTERCOM_PORT = 8806;
+/** The fake Notion (backend/scripts/fake-notion.ts). */
+export const FAKE_NOTION_PORT = 8803;
+/** The fake monday.com (backend/scripts/fake-monday.ts). */
+export const FAKE_MONDAY_PORT = 8804;
+/** The fake Basecamp (backend/scripts/fake-basecamp.ts). */
+export const FAKE_BASECAMP_PORT = 8807;
+/** The fake Wrike (backend/scripts/fake-wrike.ts). */
+export const FAKE_WRIKE_PORT = 8808;
 /** A second backend, built from parts (backend/scripts/e2e-parts-backend.ts),
  *  and a dashboard in front of it: tests/parts.spec.ts. */
 export const PARTS_API_PORT = 8796;
@@ -54,6 +68,13 @@ export const FAKE_JIRA_APP = { clientId: "fake-jira-client-id", clientSecret: "f
 export const FAKE_SHORTCUT_URL = `http://localhost:${FAKE_SHORTCUT_PORT}`;
 export const FAKE_CLICKUP_URL = `http://localhost:${FAKE_CLICKUP_PORT}`;
 export const FAKE_TRELLO_URL = `http://localhost:${FAKE_TRELLO_PORT}`;
+export const FAKE_ASANA_URL = `http://localhost:${FAKE_ASANA_PORT}`;
+export const FAKE_ZENDESK_URL = `http://localhost:${FAKE_ZENDESK_PORT}`;
+export const FAKE_INTERCOM_URL = `http://localhost:${FAKE_INTERCOM_PORT}`;
+export const FAKE_NOTION_URL = `http://localhost:${FAKE_NOTION_PORT}`;
+export const FAKE_MONDAY_URL = `http://localhost:${FAKE_MONDAY_PORT}`;
+export const FAKE_BASECAMP_URL = `http://localhost:${FAKE_BASECAMP_PORT}`;
+export const FAKE_WRIKE_URL = `http://localhost:${FAKE_WRIKE_PORT}`;
 /** The API token the fake Shortcut accepts. */
 export const FAKE_SHORTCUT_TOKEN = "fake-shortcut-token";
 export const FAKE_GITLAB_URL = `http://localhost:${FAKE_GITLAB_PORT}`;
@@ -64,6 +85,45 @@ export const FAKE_CLICKUP_APP = { clientId: "fake-clickup-client", clientSecret:
 /** The Trello OAuth 2.0 client the fake Trello knows: the backend signs in
  *  as it, and the fake signs its webhooks with the secret. */
 export const FAKE_TRELLO_APP = { clientId: "fake-trello-client", clientSecret: "fake-trello-secret" };
+
+/** The Asana OAuth app the fake Asana knows: the backend signs in as it. */
+export const FAKE_ASANA_APP = { clientId: "fake-asana-client", clientSecret: "fake-asana-secret" };
+
+/** The Zendesk OAuth client the fake Zendesk knows: the backend signs in as it. */
+export const FAKE_ZENDESK_APP = { clientId: "zdg-fake-client", clientSecret: "fake-zendesk-secret" };
+
+/** The Intercom app the fake Intercom knows: the backend installs it, and the
+ *  fake signs its webhooks with the secret. */
+export const FAKE_INTERCOM_APP = { clientId: "fake-intercom-client", clientSecret: "fake-intercom-secret" };
+
+/** The Notion public integration the fake Notion knows: the backend signs in
+ *  as it, and the fake signs its webhook events with the subscription's
+ *  verification token. */
+export const FAKE_NOTION_APP = {
+  clientId: "fake-notion-client",
+  clientSecret: "fake-notion-secret",
+  webhookToken: "secret_fake-notion-webhook",
+};
+
+/** The monday.com app the fake monday knows: the backend signs in as it,
+ *  and the fake signs its webhook events' JWTs with the signing secret. */
+export const FAKE_MONDAY_APP = {
+  clientId: "fake-monday-client",
+  clientSecret: "fake-monday-secret",
+  signingSecret: "fake-monday-signing-secret",
+};
+
+/** The Launchpad integration the fake Basecamp knows: the backend signs in as it. */
+export const FAKE_BASECAMP_APP = { clientId: "fake-basecamp-client", clientSecret: "fake-basecamp-secret" };
+
+/** The App Console app the fake Wrike knows: the backend signs in as it. */
+export const FAKE_WRIKE_APP = { clientId: "fake-wrike-client", clientSecret: "fake-wrike-secret" };
+
+/** The fake Teamwork.com (backend/scripts/fake-teamwork.ts). */
+export const FAKE_TEAMWORK_PORT = 8809;
+export const FAKE_TEAMWORK_URL = `http://localhost:${FAKE_TEAMWORK_PORT}`;
+/** The Developer Portal app the fake Teamwork knows: the backend signs in as it. */
+export const FAKE_TEAMWORK_APP = { clientId: "fake-teamwork-client", clientSecret: "fake-teamwork-secret" };
 
 /** The Slack app the fake Slack knows: the backend signs in as it, and the
  *  fake signs its events with the same secret. */
@@ -89,7 +149,8 @@ export const PARTS_BACKEND_LOG = fileURLToPath(new URL("logs/parts-backend.log",
 
 export const backendEnv: Record<string, string> = {
   DATABASE_DRIVER: "postgres",
-  DATABASE_URL: process.env.E2E_DATABASE_URL ?? `postgres://tellfix:tellfix@localhost:5432/tellfix_e2e_${checkout}`,
+  DATABASE_URL:
+    process.env.E2E_DATABASE_URL ?? `postgres://tellfix:tellfix@localhost:5432/tellfix_e2e_${checkout}`,
   AUTH_SECRET: "e2e-secret-not-for-production-0000000000000000=",
   AUTH_URL: `${API_URL}/api/auth`,
   DASHBOARD_ORIGIN: DASHBOARD_URL,
@@ -129,6 +190,47 @@ export const backendEnv: Record<string, string> = {
   TRELLO_URL: FAKE_TRELLO_URL,
   TRELLO_CLIENT_ID: FAKE_TRELLO_APP.clientId,
   TRELLO_CLIENT_SECRET: FAKE_TRELLO_APP.clientSecret,
+  // Asana goes to the fake: its authorize page, token endpoint, API, task
+  // pages and webhooks (which call the backend for the handshake).
+  ASANA_URL: FAKE_ASANA_URL,
+  ASANA_CLIENT_ID: FAKE_ASANA_APP.clientId,
+  ASANA_CLIENT_SECRET: FAKE_ASANA_APP.clientSecret,
+  // Zendesk goes to the fake, for every subdomain: its sign-in screen, API,
+  // ticket pages, webhooks and triggers.
+  ZENDESK_URL: FAKE_ZENDESK_URL,
+  ZENDESK_CLIENT_ID: FAKE_ZENDESK_APP.clientId,
+  ZENDESK_CLIENT_SECRET: FAKE_ZENDESK_APP.clientSecret,
+  // Intercom goes to the fake: its install screen, API, inbox and webhook.
+  INTERCOM_URL: FAKE_INTERCOM_URL,
+  INTERCOM_CLIENT_ID: FAKE_INTERCOM_APP.clientId,
+  INTERCOM_CLIENT_SECRET: FAKE_INTERCOM_APP.clientSecret,
+  // Notion goes to the fake: its authorize page, token endpoint, API, pages
+  // and the webhook subscription's events.
+  NOTION_URL: FAKE_NOTION_URL,
+  NOTION_CLIENT_ID: FAKE_NOTION_APP.clientId,
+  NOTION_CLIENT_SECRET: FAKE_NOTION_APP.clientSecret,
+  NOTION_WEBHOOK_TOKEN: FAKE_NOTION_APP.webhookToken,
+  // monday.com goes to the fake: its authorize page, token endpoint, API,
+  // item pages and board webhooks (which call the backend for the challenge).
+  MONDAY_URL: FAKE_MONDAY_URL,
+  MONDAY_CLIENT_ID: FAKE_MONDAY_APP.clientId,
+  MONDAY_CLIENT_SECRET: FAKE_MONDAY_APP.clientSecret,
+  MONDAY_SIGNING_SECRET: FAKE_MONDAY_APP.signingSecret,
+  // Basecamp goes to the fake: Launchpad's authorize page and token
+  // endpoint, the API, to-do pages and project webhooks.
+  BASECAMP_URL: FAKE_BASECAMP_URL,
+  BASECAMP_CLIENT_ID: FAKE_BASECAMP_APP.clientId,
+  BASECAMP_CLIENT_SECRET: FAKE_BASECAMP_APP.clientSecret,
+  // Wrike goes to the fake: the sign-in page and token endpoint, the API
+  // (the token names the fake as its host), task pages and folder webhooks.
+  WRIKE_URL: FAKE_WRIKE_URL,
+  WRIKE_CLIENT_ID: FAKE_WRIKE_APP.clientId,
+  WRIKE_CLIENT_SECRET: FAKE_WRIKE_APP.clientSecret,
+  // Teamwork goes to the fake: the sign-in page and token endpoint, the API
+  // (the installation names the fake as its site), task pages and webhooks.
+  TEAMWORK_URL: FAKE_TEAMWORK_URL,
+  TEAMWORK_CLIENT_ID: FAKE_TEAMWORK_APP.clientId,
+  TEAMWORK_CLIENT_SECRET: FAKE_TEAMWORK_APP.clientSecret,
   // Webhooks go to a receiver on localhost, which a shared deployment refuses.
   WEBHOOKS_ALLOW_PRIVATE_URLS: "true",
 };

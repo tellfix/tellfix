@@ -126,7 +126,9 @@ describe("issue triage", () => {
     const cookie = await authCookie(me.id);
 
     expect((await patch(`/api/issues/${issue.id}`, cookie, { status: "closed" })).status).toBe(400);
-    expect((await patch(`/api/issues/${issue.id}`, cookie, { status: "closed", closeReason: null })).status).toBe(400);
+    expect((await patch(`/api/issues/${issue.id}`, cookie, { status: "closed", closeReason: null })).status).toBe(
+      400,
+    );
     expect((await patch("/api/issues", cookie, { ids: [issue.id], patch: { status: "closed" } })).status).toBe(400);
     expect((await stored.issues(issue.id))[0]!.status).toBe("new");
   });

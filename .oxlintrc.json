@@ -602,7 +602,12 @@
   },
   "overrides": [
     {
-      "files": ["backend/**", "packages/cli/**", "packages/integrations/**", "packages/server/**"],
+      "files": [
+        "backend/**",
+        "packages/cli/**",
+        "packages/integrations/**",
+        "packages/server/**"
+      ],
       "env": {
         "node": true
       },
@@ -636,26 +641,41 @@
       }
     },
     {
-      "files": ["backend/**", "dashboard/**", "widget/**", "packages/**"],
+      "files": [
+        "backend/**",
+        "dashboard/**",
+        "widget/**",
+        "packages/**"
+      ],
       "rules": {
         "typescript/no-non-null-assertion": "error"
       }
     },
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx", "backend/test/**"],
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "backend/test/**"
+      ],
       "rules": {
         "typescript/no-non-null-assertion": "off"
       }
     },
     {
-      "files": ["dashboard/**", "widget/**", "packages/react/**", "packages/web/**", "packages/replay/**"],
+      "files": [
+        "dashboard/**",
+        "widget/**",
+        "packages/react/**",
+        "packages/web/**",
+        "packages/replay/**"
+      ],
       "rules": {
         "react/rules-of-hooks": "error",
-        "react/exhaustive-deps": "warn",
+        "react/exhaustive-deps": "error",
         "react/static-components": "error",
         "react/use-memo": "error",
         "react/preserve-manual-memoization": "error",
-        "react/incompatible-library": "warn",
+        "react/incompatible-library": "error",
         "react/immutability": "error",
         "react/globals": "error",
         "react/refs": "error",
@@ -663,13 +683,16 @@
         "react/error-boundaries": "error",
         "react/purity": "error",
         "react/set-state-in-render": "error",
-        "react/unsupported-syntax": "warn",
+        "react/unsupported-syntax": "error",
         "react/config": "error",
         "react/gating": "error"
       }
     },
     {
-      "files": ["dashboard/**", "widget/**"],
+      "files": [
+        "dashboard/**",
+        "widget/**"
+      ],
       "rules": {
         "react/only-export-components": [
           "error",
@@ -680,7 +703,9 @@
       }
     },
     {
-      "files": ["dashboard/**"],
+      "files": [
+        "dashboard/**"
+      ],
       "rules": {
         "no-restricted-syntax": [
           "error",
@@ -692,7 +717,9 @@
       }
     },
     {
-      "files": ["backend/src/**/*.ts"],
+      "files": [
+        "backend/src/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -762,7 +789,10 @@
       }
     },
     {
-      "files": ["backend/src/db/**", "backend/src/store/postgres.ts"],
+      "files": [
+        "backend/src/db/**",
+        "backend/src/store/postgres.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -779,19 +809,26 @@
       }
     },
     {
-      "files": ["backend/src/store/index.ts", "backend/src/db/client.ts"],
+      "files": [
+        "backend/src/store/index.ts",
+        "backend/src/db/client.ts"
+      ],
       "rules": {
         "no-restricted-imports": "off"
       }
     },
     {
-      "files": ["backend/src/env.ts"],
+      "files": [
+        "backend/src/env.ts"
+      ],
       "rules": {
         "no-restricted-properties": "off"
       }
     },
     {
-      "files": ["backend/test/*.test.ts"],
+      "files": [
+        "backend/test/*.test.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -824,14 +861,18 @@
       }
     },
     {
-      "files": ["backend/convex/**/*.ts"],
+      "files": [
+        "backend/convex/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["**/_generated/server"],
+                "group": [
+                  "**/_generated/server"
+                ],
                 "importNames": [
                   "query",
                   "mutation",
@@ -849,13 +890,17 @@
       }
     },
     {
-      "files": ["backend/convex/lib/server.ts"],
+      "files": [
+        "backend/convex/lib/server.ts"
+      ],
       "rules": {
         "no-restricted-imports": "off"
       }
     },
     {
-      "files": ["packages/cli/src/**/*.ts"],
+      "files": [
+        "packages/cli/src/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -869,7 +914,14 @@
             ],
             "patterns": [
               {
-                "group": ["node:fs", "node:fs/*", "node:child_process", "fs", "fs/*", "child_process"],
+                "group": [
+                  "node:fs",
+                  "node:fs/*",
+                  "node:child_process",
+                  "fs",
+                  "fs/*",
+                  "child_process"
+                ],
                 "message": "Go through Io (src/io.ts) so the command runs in a test with fakeIo()."
               }
             ]
@@ -911,19 +963,33 @@
       }
     },
     {
-      "files": ["packages/core/src/**/*.ts"],
+      "files": [
+        "packages/core/src/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["rrweb", "rrweb/*", "rrweb-*", "@rrweb/*", "modern-screenshot", "modern-screenshot/*"],
+                "group": [
+                  "rrweb",
+                  "rrweb/*",
+                  "rrweb-*",
+                  "@rrweb/*",
+                  "modern-screenshot",
+                  "modern-screenshot/*"
+                ],
                 "allowTypeImports": true,
                 "message": "Reach rrweb and modern-screenshot through a CaptureLoader (loader.ts): importing core must load nothing."
               },
               {
-                "group": ["react", "react/*", "react-dom", "react-dom/*"],
+                "group": [
+                  "react",
+                  "react/*",
+                  "react-dom",
+                  "react-dom/*"
+                ],
                 "message": "Core has no React; UI lives in packages/react and widget/."
               }
             ]
@@ -943,14 +1009,18 @@
       }
     },
     {
-      "files": ["packages/integrations/src/**/*.ts"],
+      "files": [
+        "packages/integrations/src/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["node:*"],
+                "group": [
+                  "node:*"
+                ],
                 "message": "Web platform APIs only (fetch, crypto.subtle): hosts include Workers."
               }
             ]
@@ -959,14 +1029,22 @@
       }
     },
     {
-      "files": ["packages/server/src/**/*.ts"],
+      "files": [
+        "packages/server/src/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["node:*", "hono", "hono/*", "drizzle-orm", "drizzle-orm/*"],
+                "group": [
+                  "node:*",
+                  "hono",
+                  "hono/*",
+                  "drizzle-orm",
+                  "drizzle-orm/*"
+                ],
                 "message": "No framework and no I/O here: that belongs in backend/."
               }
             ]
@@ -988,14 +1066,21 @@
       }
     },
     {
-      "files": ["widget/src/components/**/*.tsx", "widget/src/components/**/*.ts"],
+      "files": [
+        "widget/src/components/**/*.tsx",
+        "widget/src/components/**/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["**/lib/widget-store", "**/lib/widget-store.ts", "@tellfix/react"],
+                "group": [
+                  "**/lib/widget-store",
+                  "**/lib/widget-store.ts",
+                  "@tellfix/react"
+                ],
                 "message": "Screens are controlled: take props and call callbacks. Wire the store or a Draft in App.tsx (or DraftMarkup)."
               }
             ]
@@ -1015,14 +1100,23 @@
       }
     },
     {
-      "files": ["widget/src/index.ts"],
+      "files": [
+        "widget/src/index.ts"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["./components/*", "./ui.ts", "./markup.ts", "./App.tsx", "./widget-ui.tsx", "./slots.ts"],
+                "group": [
+                  "./components/*",
+                  "./ui.ts",
+                  "./markup.ts",
+                  "./App.tsx",
+                  "./widget-ui.tsx",
+                  "./slots.ts"
+                ],
                 "allowTypeImports": true,
                 "message": "index.ts may only `export type` from the screens: a runtime import pulls the whole UI into every host's first load."
               }
@@ -1032,14 +1126,22 @@
       }
     },
     {
-      "files": ["packages/web/src/**/*.ts", "packages/web/src/**/*.tsx"],
+      "files": [
+        "packages/web/src/**/*.ts",
+        "packages/web/src/**/*.tsx"
+      ],
       "rules": {
         "no-restricted-imports": [
           "error",
           {
             "patterns": [
               {
-                "group": ["@tellfix/widget/ui", "@tellfix/widget/markup", "**/ui.ts", "**/markup.ts"],
+                "group": [
+                  "@tellfix/widget/ui",
+                  "@tellfix/widget/markup",
+                  "**/ui.ts",
+                  "**/markup.ts"
+                ],
                 "allowTypeImports": true,
                 "message": "Only ui.ts and markup.ts carry the screens: from any other entry a runtime import pulls the whole UI into every host's first load."
               }
@@ -1060,7 +1162,10 @@
       }
     },
     {
-      "files": ["dashboard/src/**/*.ts", "dashboard/src/**/*.tsx"],
+      "files": [
+        "dashboard/src/**/*.ts",
+        "dashboard/src/**/*.tsx"
+      ],
       "rules": {
         "no-restricted-globals": [
           "error",
@@ -1085,7 +1190,11 @@
       }
     },
     {
-      "files": ["dashboard/src/lib/**", "dashboard/src/**/*.test.ts", "dashboard/src/**/*.test.tsx"],
+      "files": [
+        "dashboard/src/lib/**",
+        "dashboard/src/**/*.test.ts",
+        "dashboard/src/**/*.test.tsx"
+      ],
       "rules": {
         "no-restricted-globals": "off",
         "no-restricted-properties": "off"

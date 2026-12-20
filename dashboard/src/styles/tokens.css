@@ -54,65 +54,72 @@
 }
 
 /* ---- surfaces ---- */
-@utility bg-background {
-  background-color: var(--bg-background);
-}
-@utility bg-elevated {
-  background-color: var(--bg-elevated);
-}
-@utility bg-interactive-hover {
-  background-color: var(--bg-interactive-hover);
-}
+@utility bg-background { background-color: var(--bg-background); }
+@utility bg-elevated { background-color: var(--bg-elevated); }
+@utility bg-interactive-hover { background-color: var(--bg-interactive-hover); }
 
 /* ---- text ---- */
-@utility text-emphasis {
-  color: var(--text-emphasis);
-}
-@utility text-default {
-  color: var(--text-default);
-}
-@utility text-muted {
-  color: var(--text-muted);
-}
-@utility text-on-brand {
-  color: var(--text-on-brand);
-}
+@utility text-emphasis { color: var(--text-emphasis); }
+@utility text-default { color: var(--text-default); }
+@utility text-muted { color: var(--text-muted); }
+@utility text-on-brand { color: var(--text-on-brand); }
 
 /* ---- borders ---- */
-@utility border-default {
-  border-color: var(--border-default);
+@utility border-default { border-color: var(--border-default); }
+@utility border-interactive { border-color: var(--border-interactive); }
+@utility ring-focus { --tw-ring-color: var(--ring-focus); }
+
+/* ---- focus ----
+   Keyboard focus is an outline, never a box-shadow ring: forced-colors mode
+   (Windows contrast themes) drops box-shadows, and an outline survives it in
+   the system Highlight colour. Normally it draws where the old ring did:
+   --ring-focus, 3px, flush outside the edge, and nothing at rest.
+   focus-ring-inset draws it inside the edge; [--focus-ring-width:1px] thins it.
+   The design rules ban the bare outline-hiding class: hide it with these. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: var(--focus-ring-width, 3px) solid var(--ring-focus);
+    outline-offset: var(--focus-ring-offset, 0px);
+  }
+  @media (forced-colors: active) {
+    &:focus-visible { outline-color: Highlight; }
+  }
 }
-@utility border-interactive {
-  border-color: var(--border-interactive);
+/* the same, on a wrapper around a field (the field takes focus-ring-none) */
+@utility focus-ring-within {
+  &:focus-within {
+    outline: var(--focus-ring-width, 3px) solid var(--ring-focus);
+    outline-offset: var(--focus-ring-offset, 0px);
+  }
+  @media (forced-colors: active) {
+    &:focus-within { outline-color: Highlight; }
+  }
 }
-@utility ring-focus {
-  --tw-ring-color: var(--ring-focus);
+@utility focus-ring-inset { --focus-ring-offset: calc(var(--focus-ring-width, 3px) * -1); }
+/* For focus shown by a border or background change, which forced colors
+   flatten: no outline normally, a Highlight one in forced colors only. */
+@utility forced-focus-ring {
+  outline-style: none;
+  @media (forced-colors: active) {
+    &:focus-visible {
+      outline: var(--focus-ring-width, 3px) solid Highlight;
+      outline-offset: var(--focus-ring-offset, 0px);
+    }
+  }
 }
+/* No outline, because something else shows the focus: a field inside a
+   focus-ring-within wrapper, a row its list draws, the caret of an inline
+   note, or a panel or layer that only takes focus to hear keys. */
+@utility focus-ring-none { outline-style: none; }
 
 /* ---- brand ---- */
-@utility bg-brand {
-  background-color: var(--bg-brand);
-}
-@utility bg-brand-hover {
-  background-color: var(--bg-brand-hover);
-}
-@utility ring-brand {
-  --tw-ring-color: var(--ring-brand);
-}
+@utility bg-brand { background-color: var(--bg-brand); }
+@utility bg-brand-hover { background-color: var(--bg-brand-hover); }
+@utility ring-brand { --tw-ring-color: var(--ring-brand); }
 
 /* ---- error ---- */
-@utility bg-error {
-  background-color: var(--bg-error);
-}
-@utility bg-error-hover {
-  background-color: var(--bg-error-hover);
-}
-@utility border-error {
-  border-color: var(--border-error);
-}
-@utility text-error {
-  color: var(--text-error);
-}
-@utility ring-error {
-  --tw-ring-color: var(--ring-error);
-}
+@utility bg-error { background-color: var(--bg-error); }
+@utility bg-error-hover { background-color: var(--bg-error-hover); }
+@utility border-error { border-color: var(--border-error); }
+@utility text-error { color: var(--text-error); }
+@utility ring-error { --tw-ring-color: var(--ring-error); }

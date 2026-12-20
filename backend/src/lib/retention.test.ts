@@ -17,6 +17,7 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     priority: "none",
     closeReason: null,
     duplicateOf: null,
+    assigneeId: null,
     statusChangedAt: null,
     kind: "bug",
     importance: null,
@@ -41,6 +42,8 @@ function issue(id: string, daysOld: number, over: Partial<IssueRecord> = {}): Is
     importId: null,
     metadata: {} as IssueRecord["metadata"],
     embedding: null,
+    receiptEmailSentAt: null,
+    resolutionEmailSentAt: null,
     ...over,
   };
 }
@@ -152,13 +155,7 @@ describe("purgeExpiredReports", () => {
   it("stops rather than spin when a batch deletes nothing", async () => {
     const f = fixture([issue("a", 400), issue("b", 401)]);
     const stuck: Store = { ...f.store, retention: { ...f.retention, deleteIssues: async () => 0 } };
-    const outcome = await purgeExpiredReports(stuck, f.storage, {
-      days: 365,
-      dryRun: false,
-      now: NOW,
-      log: f.log,
-      batchSize: 2,
-    });
+    const outcome = await purgeExpiredReports(stuck, f.storage, { days: 365, dryRun: false, now: NOW, log: f.log, batchSize: 2 });
     expect(outcome).toMatchObject({ reports: 0, files: 2, more: false });
   });
 
@@ -176,18 +173,14 @@ describe("purgeExpiredReports", () => {
   it("deletes nothing when the store or the storage can't, and says why", async () => {
     const noModule = fixture([issue("a", 400)]);
     const { retention: _retention, ...core } = noModule.store;
-    expect(
-      await purgeExpiredReports(core, noModule.storage, { days: 365, dryRun: false, now: NOW, log: noModule.log }),
-    ).toEqual({
+    expect(await purgeExpiredReports(core, noModule.storage, { days: 365, dryRun: false, now: NOW, log: noModule.log })).toEqual({
       status: "unsupported",
       reason: "the store has no retention module",
     });
 
     const noDelete = fixture([issue("a", 400)]);
     const { delete: _delete, ...readOnly } = noDelete.storage;
-    expect(
-      await purgeExpiredReports(noDelete.store, readOnly, { days: 365, dryRun: false, now: NOW, log: noDelete.log }),
-    ).toEqual({
+    expect(await purgeExpiredReports(noDelete.store, readOnly, { days: 365, dryRun: false, now: NOW, log: noDelete.log })).toEqual({
       status: "unsupported",
       reason: "the file storage cannot delete files",
     });
@@ -233,10 +226,7 @@ describe("purgeOldWebhookEvents", () => {
   });
 
   it("works in batches, and stops at maxBatches leaving the rest for the next run", async () => {
-    const f = fixture(
-      [],
-      Array.from({ length: 7 }, (_, n) => event(`e${n}`, 40 + n)),
-    );
+    const f = fixture([], Array.from({ length: 7 }, (_, n) => event(`e${n}`, 40 + n)));
     const options = { days: 30, dryRun: false, now: NOW, log: f.log, batchSize: 2, maxBatches: 2 };
     expect(await purgeOldWebhookEvents(f.store, options)).toMatchObject({ events: 4, more: true });
     expect(f.steps).toEqual(["events e0,e1", "events e2,e3"]);

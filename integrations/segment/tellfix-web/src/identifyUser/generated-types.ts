@@ -5,17 +5,17 @@ export interface Payload {
   /**
    * The user's ID in your app.
    */
-  userId?: string | null;
+  userId?: string | null
   /**
    * The user's email address.
    */
-  email?: string | null;
+  email?: string | null
   /**
    * The user's full name.
    */
-  name?: string | null;
+  name?: string | null
   /**
    * The user's phone number.
    */
-  phone?: string | null;
+  phone?: string | null
 }

@@ -18,10 +18,7 @@ function fromEnvTest(): Record<string, string> {
       const eq = line.indexOf("=");
       const key = line.slice(0, eq).trim();
       if (eq === -1 || !/^[A-Z0-9_]+$/.test(key)) continue;
-      out[key] = line
-        .slice(eq + 1)
-        .trim()
-        .replace(/^["']|["']$/g, "");
+      out[key] = line.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
     }
     return out;
   } catch {
@@ -34,7 +31,8 @@ const file = fromEnvTest();
 /** The database .env.test names, or the local default. The suite runs on
  *  `<that name>_<MIGRATIONS_HASH>` (test-db.ts), unless .env.test sets
  *  TEST_DATABASE_PER_MIGRATIONS=false to use the name exactly as given. */
-export const TEST_DATABASE_BASE_URL = file.DATABASE_URL ?? "postgres://tellfix:tellfix@localhost:5432/tellfix_test";
+export const TEST_DATABASE_BASE_URL =
+  file.DATABASE_URL ?? "postgres://tellfix:tellfix@localhost:5432/tellfix_test";
 export const TEST_DATABASE_PER_MIGRATIONS = file.TEST_DATABASE_PER_MIGRATIONS !== "false";
 /** Hash of this checkout's backend/drizzle migrations. */
 export const MIGRATIONS_HASH = migrationsHash(MIGRATIONS_FOLDER);
@@ -85,6 +83,9 @@ export const testEnv: Record<string, string> = {
   // Files stay local in both modes: the /api/files tests cover that route.
   // test/convex.int.test.ts covers the Convex driver.
   STORAGE_DRIVER: "local",
+  // Integration tests that call the shared app.request() with single-hop
+  // X-Forwarded-For headers expect one trusted proxy hop.
+  TRUSTED_PROXY: "1",
   PUBLIC_API_URL: file.PUBLIC_API_URL ?? "http://localhost:8787",
   // Tells Auth.js it is mounted at /api/auth, as every deployment does.
   AUTH_URL: file.AUTH_URL ?? "http://localhost:8787/api/auth",
@@ -149,4 +150,38 @@ export const testEnv: Record<string, string> = {
   // A Trello OAuth 2.0 client, against a stubbed fetch (test/trello-fake.ts).
   TRELLO_CLIENT_ID: "trello-test-client",
   TRELLO_CLIENT_SECRET: "trello-client-secret-test",
+
+  // An Asana OAuth app, against a stubbed fetch (test/asana-fake.ts).
+  ASANA_CLIENT_ID: "asana-test-client",
+  ASANA_CLIENT_SECRET: "asana-client-secret-test",
+
+  // A Zendesk global OAuth client, against a stubbed fetch (test/zendesk-fake.ts).
+  ZENDESK_CLIENT_ID: "zdg-tellfix-test",
+  ZENDESK_CLIENT_SECRET: "zendesk-client-secret-test",
+  // An Intercom app, against a stubbed fetch (test/intercom-fake.ts).
+  INTERCOM_CLIENT_ID: "intercom-client-test",
+  INTERCOM_CLIENT_SECRET: "intercom-client-secret-test",
+
+  // A Notion public integration and its webhook subscription's verification
+  // token, against a stubbed fetch (test/notion-fake.ts).
+  NOTION_CLIENT_ID: "notion-test-client",
+  NOTION_CLIENT_SECRET: "notion-client-secret-test",
+  NOTION_WEBHOOK_TOKEN: "secret_notion-webhook-test",
+
+  // A monday.com app, against a stubbed fetch (test/monday-fake.ts).
+  MONDAY_CLIENT_ID: "monday-test-client",
+  MONDAY_CLIENT_SECRET: "monday-client-secret-test",
+  MONDAY_SIGNING_SECRET: "monday-signing-secret-test",
+
+  // A Basecamp (Launchpad) app, against a stubbed fetch (test/basecamp-fake.ts).
+  BASECAMP_CLIENT_ID: "basecamp-test-client",
+  BASECAMP_CLIENT_SECRET: "basecamp-client-secret-test",
+
+  // A Wrike App Console app, against a stubbed fetch (test/wrike-fake.ts).
+  WRIKE_CLIENT_ID: "wrike-test-client",
+  WRIKE_CLIENT_SECRET: "wrike-client-secret-test",
+
+  // A Teamwork Developer Portal app, against a stubbed fetch (test/teamwork-fake.ts).
+  TEAMWORK_CLIENT_ID: "teamwork-test-client",
+  TEAMWORK_CLIENT_SECRET: "teamwork-client-secret-test",
 };

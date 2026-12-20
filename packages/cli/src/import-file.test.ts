@@ -1,17 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-import {
-  dateFrom,
-  detectCsv,
-  ImportFileError,
-  kindFrom,
-  linksIn,
-  parseCsv,
-  parseImportFile,
-  priorityFrom,
-  statusFrom,
-} from "./import-file.ts";
+import { dateFrom, detectCsv, ImportFileError, kindFrom, linksIn, parseCsv, parseImportFile, priorityFrom, statusFrom } from "./import-file.ts";
 
 const fixture = (name: string) => readFileSync(new URL(`./test/fixtures/${name}`, import.meta.url), "utf8");
 
@@ -115,10 +105,7 @@ describe("a BugHerd export", () => {
     const second = parsed.items[1];
     expect(second?.text).toBe('Checkout total is wrong\nafter applying a coupon, "SAVE10" shows 0');
     expect(second).toMatchObject({ status: "in_progress", priority: "medium", createdAt: "2025-03-05T00:00:00.000Z" });
-    expect(second?.attachmentUrls).toEqual([
-      "https://files.bugherd.test/102-a.png",
-      "https://files.bugherd.test/102-b.log",
-    ]);
+    expect(second?.attachmentUrls).toEqual(["https://files.bugherd.test/102-a.png", "https://files.bugherd.test/102-b.log"]);
   });
 
   it("keeps what it can't read as details rather than guessing", () => {
@@ -210,13 +197,7 @@ describe("other files", () => {
     );
     expect(parsed.format).toBe("json");
     expect(parsed.items).toEqual([
-      {
-        source: "jira",
-        originalId: "J-1",
-        title: "One",
-        status: "open",
-        fields: [{ label: "Epic", value: "Billing" }],
-      },
+      { source: "jira", originalId: "J-1", title: "One", status: "open", fields: [{ label: "Epic", value: "Billing" }] },
       { source: "linear", originalId: "2", text: "Two" },
     ]);
     expect(parsed.problems).toEqual([
@@ -235,9 +216,7 @@ describe("other files", () => {
   it("reads another tool's CSV with --from csv and --source", () => {
     const csv = "Key,Summary,Status\nABC-1,Broken,In Review\n";
     const parsed = parseImportFile("jira.csv", csv, { from: "csv", source: "Jira" });
-    expect(parsed.items).toEqual([
-      { source: "jira", originalId: "ABC-1", title: "Broken", kind: "bug", status: "in_progress" },
-    ]);
+    expect(parsed.items).toEqual([{ source: "jira", originalId: "ABC-1", title: "Broken", kind: "bug", status: "in_progress" }]);
     expect(() => parseImportFile("jira.csv", csv, { from: "csv" })).toThrow("--source");
   });
 

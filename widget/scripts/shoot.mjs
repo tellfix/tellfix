@@ -8,7 +8,8 @@ import puppeteer from "puppeteer-core";
 
 const TARGET = process.argv[2] ?? "http://localhost:5199";
 const OUT = new URL("../.shots/", import.meta.url).pathname;
-const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME =
+  process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 mkdirSync(OUT, { recursive: true });
 

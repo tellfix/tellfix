@@ -94,26 +94,14 @@ describe("approval requests and codes", () => {
     const now = new Date("2026-12-06T12:00:00Z");
     const later = new Date(now.getTime() + 60_000);
     const request = sealAuthorizeRequest(
-      {
-        clientId: "c",
-        clientName: "n",
-        redirectUri: "https://a.test/cb",
-        codeChallenge: "x",
-        expiresAt: later.getTime(),
-      },
+      { clientId: "c", clientName: "n", redirectUri: "https://a.test/cb", codeChallenge: "x", expiresAt: later.getTime() },
       SECRET,
     );
     expect(openAuthorizeRequest(request, SECRET, now)).toMatchObject({ clientId: "c" });
     expect(openAuthorizeRequest(request, SECRET, later)).toBeNull();
 
     const code = sealAuthorizationCode(
-      {
-        grantSecret: "g",
-        clientId: "c",
-        redirectUri: "https://a.test/cb",
-        codeChallenge: "x",
-        expiresAt: later.getTime(),
-      },
+      { grantSecret: "g", clientId: "c", redirectUri: "https://a.test/cb", codeChallenge: "x", expiresAt: later.getTime() },
       SECRET,
     );
     expect(openAuthorizationCode(code, SECRET, now)).toMatchObject({ grantSecret: "g" });

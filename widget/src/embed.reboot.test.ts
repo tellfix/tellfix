@@ -36,7 +36,9 @@ describe("widget.js after a tag with no config", () => {
 
     // A host handler on its own trigger that stops the click going further
     // (a menu that closes itself) still opens feedback.
-    document.querySelector("#trigger")?.addEventListener("click", (event) => event.stopPropagation());
+    document
+      .querySelector("#trigger")
+      ?.addEventListener("click", (event) => event.stopPropagation());
     act(() => document.querySelector<HTMLElement>("#trigger span")?.click());
     expect(open).toHaveBeenCalledTimes(2);
   });

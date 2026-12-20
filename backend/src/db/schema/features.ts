@@ -17,8 +17,12 @@ export const features = pgTable(
     title: text("title").notNull(),
     description: text("description"),
     status: text("status").$type<FeatureStatus>().notNull().default("under_review"),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [index("features_project_id_idx").on(t.projectId)],
 );

@@ -7,10 +7,7 @@ import { json } from "../format.ts";
 export const whoami: Command = {
   path: ["whoami"],
   summary: "Show who is logged in, and to which server",
-  help: [
-    "Asks the server, so it also tells you whether the token still works.",
-    "Exits 4 when nobody is logged in or the token was refused.",
-  ],
+  help: ["Asks the server, so it also tells you whether the token still works.", "Exits 4 when nobody is logged in or the token was refused."],
   async run(invocation) {
     const { io } = invocation;
     const session = await sessionFor(invocation);

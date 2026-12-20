@@ -1,7 +1,6 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type {
-  IntegrationConnection,
   LinearDestinationConfig,
   LinearTeam,
   LinearTeamSummary,
@@ -10,32 +9,33 @@ import type {
 
 import { api, ApiError, isAuthRedirect } from "../lib/api";
 import {
-  disconnectConfirmationText,
   labelNamed,
   pickableLabels,
   labelSummary,
   LINEAR_INSTALL_NOTICE,
   linearInstallResult,
   linearOptions,
-  pickConnectionId,
   stopSendingConfirmationText,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useInstallCard } from "../lib/use-install-card";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
   InlineConfirm,
-  OAuthConnectionHeader,
   SendTest,
   SendToggle,
   StopSending,
   TestReportLink,
 } from "./DestinationControls";
+import { OAuthDestinationCard } from "./OAuthDestinationCard";
 import { LinearMark } from "./ProviderMark";
 import { Button } from "./ui/button";
-import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "./ui/dropdown-menu";
 import { Loading } from "./ui/loading";
 import { Select } from "./ui/select";
 
@@ -60,166 +60,64 @@ export function LinearDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { notice, loaded, error, connecting, connectError, connect, changed } = useInstallCard({
-    provider: "linear",
-    projectId,
-    teamId,
-    result: linearInstallResult,
-    start: api.startLinearInstall,
-  });
-  const said = notice && LINEAR_INSTALL_NOTICE[notice];
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      {said && <p className={`mb-3 text-xs ${said.error ? "text-error" : "text-default"}`}>{said.text}</p>}
-      {error ? (
-        <p className="text-xs text-error">{error}</p>
-      ) : !loaded ? (
-        <Loading />
-      ) : !loaded.state.linear?.available ? (
-        <p className="text-sm text-muted">Linear isn't set up on this deployment.</p>
-      ) : loaded.connections.length === 0 ? (
-        <div className="flex items-center justify-between gap-3">
-          <p className="flex items-center gap-2 text-sm text-default">
-            <LinearMark className="size-4 shrink-0" /> Linear: file every report as an issue.
+    <OAuthDestinationCard
+      provider="linear"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      result={linearInstallResult}
+      start={api.startLinearInstall}
+      resolveNotice={(notice) => LINEAR_INSTALL_NOTICE[notice]}
+      isAvailable={(state) => Boolean(state.linear?.available)}
+      unavailableText="Linear isn't set up on this deployment."
+      emptyIcon={<LinearMark className="size-4 shrink-0" />}
+      emptyText="Linear: file every report as an issue."
+      buttonIcon={<LinearMark className="size-4" />}
+      connectLabel="Connect Linear"
+      headerIcon={<LinearMark className="size-4 shrink-0" />}
+      selectLabel="Linear workspace"
+      addLabel="Add workspace"
+      showStatusBadge
+      renderReauth={({ connection, busy, connecting, onConnect }) => (
+        <div className="space-y-3">
+          <p className="text-sm text-error">
+            Linear no longer accepts Tellfix in {connection.label}: its access was revoked, or has expired. Reports
+            aren't being filed. Connect Linear again; the team and labels you picked stay as they are.
           </p>
-          <Button type="button" variant="outline" size="sm" disabled={connecting} onClick={connect}>
-            <LinearMark className="size-4" /> {connecting ? "Connecting…" : "Connect Linear"}
-          </Button>
+          <div className="flex justify-end">
+            <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
+              <LinearMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Linear"}
+            </Button>
+          </div>
         </div>
-      ) : (
-        <WorkspaceForm
-          key={loaded.destination?.id ?? "new"}
+      )}
+      renderSettings={({
+        connectionId,
+        destination,
+        pending,
+        setPending,
+        confirmingStop,
+        onRequestStop,
+        onCancelStop,
+        onChanged,
+      }) => (
+        <TeamSettings
+          key={connectionId}
           projectId={projectId}
           projectName={projectName}
           teamName={teamName}
-          connections={loaded.connections}
-          destination={loaded.destination}
-          connecting={connecting}
-          onConnect={connect}
-          onChanged={changed}
+          connectionId={connectionId}
+          destination={destination}
+          pending={pending}
+          setPending={setPending}
+          confirmingStop={confirmingStop}
+          onRequestStop={onRequestStop}
+          onCancelStop={onCancelStop}
+          onChanged={onChanged}
         />
       )}
-      {connectError && <p className="mt-3 text-xs text-error">{connectError}</p>}
-    </div>
-  );
-}
-
-function WorkspaceForm({
-  projectId,
-  projectName,
-  teamName,
-  connections,
-  destination,
-  connecting,
-  onConnect,
-  onChanged,
-}: {
-  projectId: string;
-  projectName: string;
-  teamName: string;
-  connections: IntegrationConnection[];
-  destination: LinearDestinationRecord | null;
-  connecting: boolean;
-  onConnect: () => void;
-  onChanged: () => void;
-}) {
-  const [chosen, setConnectionId] = useState(destination?.connectionId ?? connections[0]?.id ?? "");
-  // after a disconnect the picked id can be gone from the list
-  const connectionId = pickConnectionId(chosen, connections, destination?.connectionId);
-  const connection = connections.find((c) => c.id === connectionId);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const rejected = connection?.status === "needs_reauth";
-  const saved = destination?.connectionId === connectionId ? destination : null;
-
-  return (
-    <div className="space-y-3">
-      <OAuthConnectionHeader
-        icon={<LinearMark className="size-4 shrink-0" />}
-        connections={connections}
-        connectionId={connectionId}
-        onSelectConnection={(id) => {
-          setConnectionId(id);
-          setConfirmAction(null);
-        }}
-        selectLabel="Linear workspace"
-        status={
-          <DestinationStatusBadge
-            errorLabel={rejected ? "Needs reconnecting" : null}
-            active={Boolean(saved)}
-            enabled={saved?.enabled}
-          />
-        }
-        addLabel="Add workspace"
-        showAdd={!rejected}
-        busy={busy}
-        connecting={connecting}
-        onConnect={onConnect}
-        onDisconnect={() => setConfirmAction("disconnect")}
-        disconnectArmed={confirmAction === "disconnect"}
-      />
-
-      {confirmAction === "disconnect" && connection && (
-        <InlineConfirm
-          message={disconnectConfirmationText({
-            label: connection.label,
-            teamName,
-            provider: "linear",
-            usedByProjects: connection.usedByProjects,
-          })}
-          confirmLabel="Disconnect from team"
-          busyLabel="Disconnecting…"
-          busy={pending === "disconnect"}
-          onConfirm={() =>
-            void run("disconnect", async () => {
-              await api.deleteConnection(connectionId);
-              setConfirmAction(null);
-              onChanged();
-            })
-          }
-          onCancel={() => setConfirmAction(null)}
-        />
-      )}
-
-      <div
-        className={confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : undefined}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {rejected ? (
-          <div className="space-y-3">
-            <p className="text-sm text-error">
-              Linear no longer accepts Tellfix in {connection.label}: its access was revoked, or has expired. Reports
-              aren't being filed. Connect Linear again; the team and labels you picked stay as they are.
-            </p>
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
-                <LinearMark className="size-4" /> {connecting ? "Connecting…" : "Reconnect Linear"}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <TeamSettings
-            key={connectionId}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connectionId={connectionId}
-            destination={saved}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={onChanged}
-          />
-        )}
-      </div>
-      {error && <p className="text-xs text-error">{error}</p>}
-    </div>
+    />
   );
 }
 
@@ -472,13 +370,7 @@ function TeamSettings({
         />
       )}
       {error && <p className="text-xs text-error">{error}</p>}
-      <TestReportLink
-        sent={sent}
-        draftKey={draftKey}
-        prefix="Test report filed:"
-        linkText="see it in Linear"
-        suffix=". It's safe to delete."
-      />
+      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report filed:" linkText="see it in Linear" suffix=". It's safe to delete." />
     </form>
   );
 }
@@ -533,7 +425,7 @@ function KindSettings({
           <DropdownMenuTrigger
             disabled={disabled || labels.length === 0}
             aria-label={`${title}: labels`}
-            className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis outline-none focus-visible:ring-[3px] focus-visible:ring-focus disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
+            className="mt-1 flex h-10 w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-interactive px-3 text-left text-sm text-emphasis focus-ring disabled:opacity-50 data-[state=open]:ring-[3px] data-[state=open]:ring-focus"
           >
             <span className="truncate">
               {labels.length === 0 ? "This team has no labels" : labelSummary(labels, draft.labelIds)}

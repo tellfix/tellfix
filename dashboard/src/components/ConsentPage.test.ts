@@ -1,6 +1,6 @@
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ConsentActions, ConsentMessage, ConsentRow, ConsentShell } from "./ConsentPage";
@@ -79,7 +79,9 @@ describe("ConsentPage", () => {
   });
 
   it("renders inline error text when error is set", () => {
-    const host = render(createElement(ConsentActions, { busy: null, error: "Request timed out", onAnswer: vi.fn() }));
+    const host = render(
+      createElement(ConsentActions, { busy: null, error: "Request timed out", onAnswer: vi.fn() }),
+    );
     const errorText = host.querySelector("p.text-error");
     expect(errorText?.textContent).toBe("Request timed out");
   });

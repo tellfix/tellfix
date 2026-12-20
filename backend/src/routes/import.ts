@@ -24,7 +24,7 @@ import type { AppEnv } from "../types.ts";
 // any address a caller names.
 
 /** The most items one request takes. */
-export const IMPORT_BATCH_MAX = 100;
+const IMPORT_BATCH_MAX = 100;
 /** The most bytes one request may send: room for a full batch of long items,
  *  so a body that is mostly not reports is refused before it is read in full. */
 export const IMPORT_BODY_MAX = 15 * 1024 * 1024;
@@ -98,7 +98,7 @@ function reportText({ title, text }: ParsedItem): string {
 
 /** The context the widget would have captured, from what the original kept.
  *  What it never knew (the viewport, the console) is left empty. */
-export function importedMetadata(item: ParsedItem): CapturedMetadata {
+function importedMetadata(item: ParsedItem): CapturedMetadata {
   const links: ReportField[] = [
     ...(item.sourceUrl ? [{ label: `In ${item.source}`, value: item.sourceUrl, type: "url" as const }] : []),
     ...(item.screenshotUrl ? [{ label: "Screenshot", value: item.screenshotUrl, type: "url" as const }] : []),
@@ -155,13 +155,10 @@ async function importOne(store: Store, projectId: string, raw: unknown, index: n
   const item = parsed.data;
   const named = { index, source: item.source, originalId: item.originalId };
   const status = item.status ?? (item.closeReason ? "closed" : "new");
-  const refused = triageError(
-    { id: "", status: "new", priority: "none", closeReason: null },
-    {
-      status,
-      ...(item.closeReason && { closeReason: item.closeReason }),
-    },
-  );
+  const refused = triageError({ id: "", status: "new", priority: "none", closeReason: null }, {
+    status,
+    ...(item.closeReason && { closeReason: item.closeReason }),
+  });
   if (refused) return { ...named, status: "failed", error: refused };
 
   try {

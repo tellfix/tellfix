@@ -64,7 +64,7 @@ export const SHOPIFY_PATH = "/shopify";
 
 /** What the admin page's login is called on the dashboard, which words its
  *  approval for a store when it sees this (dashboard/src/lib/cli-login.ts). */
-export const shopifyClientName = (shop: string) => `Shopify: ${shop}`;
+const shopifyClientName = (shop: string) => `Shopify: ${shop}`;
 
 const STATE_COOKIE = "tellfix_shopify_state";
 const STATE_LIFETIME_MS = 10 * 60_000;
@@ -162,17 +162,8 @@ async function finishAuth(c: Context<AppEnv>, opts: ShopifyOptions) {
   const raw = verify(query.get("state") ?? "", c.get("deps").options.secret);
   const state = raw === null ? null : stateSchema.safeParse(JSON.parse(raw));
   const nonce = getCookie(c, STATE_COOKIE);
-  if (
-    !state?.success ||
-    state.data.shop !== shop ||
-    state.data.exp < Date.now() ||
-    !nonce ||
-    nonce !== state.data.nonce
-  ) {
-    return c.text(
-      "This install was started somewhere else or took too long. Open Tellfix from your Shopify admin again.",
-      400,
-    );
+  if (!state?.success || state.data.shop !== shop || state.data.exp < Date.now() || !nonce || nonce !== state.data.nonce) {
+    return c.text("This install was started somewhere else or took too long. Open Tellfix from your Shopify admin again.", 400);
   }
 
   let grant;
@@ -214,10 +205,7 @@ async function restoreKey(c: Context<AppEnv>, record: ShopifyShopRecord, accessT
 
 const customerSchema = z.object({
   id: z.union([z.number(), z.string()]).transform(String),
-  email: z
-    .string()
-    .nullish()
-    .transform((e) => e ?? null),
+  email: z.string().nullish().transform((e) => e ?? null),
 });
 
 const customerPayload = z.object({ shop_domain: z.string(), customer: customerSchema });
@@ -271,10 +259,7 @@ async function webhook(c: Context<AppEnv>, opts: ShopifyOptions) {
         const { storage } = c.get("deps");
         if (keys.length > 0) {
           if (storage.delete) await storage.delete(keys);
-          else
-            console.warn(
-              `[shopify] customers/redact for ${shop}: the file storage cannot delete files; ${keys.length} kept`,
-            );
+          else console.warn(`[shopify] customers/redact for ${shop}: the file storage cannot delete files; ${keys.length} kept`);
         }
         const gone = await requireModule(store, "retention").deleteIssues(reports.map((r) => r.id));
         console.info(`[shopify] customers/redact for ${shop}: deleted ${gone} report(s) and ${keys.length} file(s)`);
@@ -333,10 +318,7 @@ async function tellMerchant(c: Context<AppEnv>, shop: string, customer: ShopifyC
 // --- the admin page's API -----------------------------------------------
 
 function reauthorize(c: Context<ShopifyEnv>, shop: string) {
-  return c.json(
-    { error: "The app's access to your store has lapsed", code: "reauthorize", url: authUrl(c, shop) },
-    401,
-  );
+  return c.json({ error: "The app's access to your store has lapsed", code: "reauthorize", url: authUrl(c, shop) }, 401);
 }
 
 function sessionGate(opts: ShopifyOptions) {
@@ -437,12 +419,7 @@ async function status(c: Context<ShopifyEnv>, opts: ShopifyOptions) {
 
 async function startConnect(c: Context<ShopifyEnv>) {
   const record = c.get("shopRecord");
-  const check = await checkRateLimit(
-    c.get("deps").hitCounter,
-    `shopify:connect:${record.shop}`,
-    CONNECT_RATE,
-    new Date(),
-  );
+  const check = await checkRateLimit(c.get("deps").hitCounter, `shopify:connect:${record.shop}`, CONNECT_RATE, new Date());
   if (check.limited) {
     c.header("Retry-After", String(check.retryAfterSeconds));
     return c.json({ error: "Too many tries: wait a minute" }, 429);
@@ -578,8 +555,7 @@ async function chooseProject(c: Context<ShopifyEnv>, opts: ShopifyOptions) {
           422,
         );
       }
-      if (merged.length !== allowed.length)
-        await c.get("store").projects.update(project.id, { allowedOrigins: merged });
+      if (merged.length !== allowed.length) await c.get("store").projects.update(project.id, { allowedOrigins: merged });
     }
   }
 

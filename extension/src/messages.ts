@@ -4,6 +4,10 @@ import type { Account, ProjectSummary } from "./api.ts";
 // What the popup and the content script ask the background, and what it
 // answers. Every answer is wrapped: { ok: true, result } or { ok: false, error }.
 
+/** Where a report from the popup should open: the page's own widget, or the
+ *  extension's widget for the user's selected project. */
+export type OpenTarget = "page" | "extension";
+
 /** From the popup, about the tab it was opened over. */
 export type PopupMessage =
   | { type: "status"; tabId: number }
@@ -12,7 +16,8 @@ export type PopupMessage =
   | { type: "sign-out" }
   | { type: "refresh-projects" }
   | { type: "choose-project"; tabId: number; projectId: string }
-  | { type: "open"; tabId: number };
+  | { type: "choose-destination"; tabId: number; target: OpenTarget }
+  | { type: "open"; tabId: number; target?: OpenTarget };
 
 /** A report as the content script passes it on: runtime messages carry
  *  JSON, so each file travels as a `data:` URL. */
@@ -43,15 +48,19 @@ export interface Status {
   /** The project this tab's reports go to, if there is one yet. */
   projectId: string | null;
   page: { ok: true; origin: string | null } | { ok: false; reason: string };
+  /** Whether the tab already embeds its own Tellfix widget. */
+  hasPageWidget: boolean;
+  /** Where the person chose to report on this site, when it has its own
+   *  widget; null when they haven't chosen (or are signed out). */
+  destination: OpenTarget | null;
+  /** The Tellfix dashboard URL, for onboarding when the account has no projects. */
+  dashboardUrl: string;
 }
 
 export type Answer<T> = { ok: true; result: T } | { ok: false; error: string };
 
 /** Send `message` to the background and unwrap its answer. */
-export async function ask<T>(
-  send: (message: unknown) => Promise<unknown>,
-  message: PopupMessage | ContentMessage,
-): Promise<T> {
+export async function ask<T>(send: (message: unknown) => Promise<unknown>, message: PopupMessage | ContentMessage): Promise<T> {
   const answer = (await send(message)) as Answer<T> | undefined;
   if (!answer) throw new Error("The Tellfix extension didn't answer. Try again.");
   if (!answer.ok) throw new Error(answer.error);

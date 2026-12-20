@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { clampOffset, isPosition, nearestCorner, panelClass, POSITIONS, posClass, type Position } from "./position.ts";
+import {
+  clampOffset,
+  isPosition,
+  nearestCorner,
+  panelClass,
+  POSITIONS,
+  posClass,
+  type Position,
+} from "./position.ts";
 
 const corners: Position[] = ["bottom-right", "bottom-left", "top-right", "top-left"];
 
@@ -27,8 +35,12 @@ describe("panelClass", () => {
     // no entrance: the design rules allow no animation or transition
     expect(cls.filter((c) => /^(origin-|pop-in|transition|animate-)/.test(c))).toEqual([]);
     // never wider or taller than the viewport, scrolling inside instead
-    expect(cls).toContain("max-w-[calc(100%-2.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]");
-    expect(cls).toContain("max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]");
+    expect(cls).toContain(
+      "max-w-[calc(100%-2.5rem-env(safe-area-inset-left,0px)-env(safe-area-inset-right,0px))]",
+    );
+    expect(cls).toContain(
+      "max-h-[calc(100dvh-2.5rem-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px))]",
+    );
     expect(cls).toContain("overflow-y-auto");
   });
 });
@@ -55,10 +67,9 @@ describe("nearestCorner", () => {
   });
 
   it("gives only the four corners", () => {
-    for (const x of [0, 500, 1000])
-      for (const y of [0, 400, 800]) {
-        expect(corners).toContain(nearestCorner(x, y, viewport));
-      }
+    for (const x of [0, 500, 1000]) for (const y of [0, 400, 800]) {
+      expect(corners).toContain(nearestCorner(x, y, viewport));
+    }
   });
 });
 

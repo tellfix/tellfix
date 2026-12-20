@@ -69,11 +69,7 @@ describe("annotate", () => {
       kind: "pen",
       id: "p",
       color: "#fff",
-      points: [
-        { x: 1, y: 1 },
-        { x: 9, y: 9 },
-        { x: 17, y: 1 },
-      ],
+      points: [{ x: 1, y: 1 }, { x: 9, y: 9 }, { x: 17, y: 1 }],
     });
     const path = shape();
     expect(path?.tagName).toBe("path");
@@ -115,7 +111,9 @@ describe("annotate", () => {
     // `body{position:relative}` on the host page makes the body's padding box
     // the origin instead of the document's.
     document.body.style.position = "relative";
-    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 8, top: 8 } as DOMRect);
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ left: 8, top: 8 } as DOMRect);
 
     marks.show(box);
 
@@ -128,7 +126,9 @@ describe("annotate", () => {
   });
 
   it("leaves coordinates alone on an ordinary unpositioned body", () => {
-    const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ left: 8, top: 8 } as DOMRect);
+    const rect = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue({ left: 8, top: 8 } as DOMRect);
 
     marks.show(box);
 

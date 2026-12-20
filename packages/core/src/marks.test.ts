@@ -112,13 +112,7 @@ describe("boundsOf", () => {
 
   it("covers every point of a stroke", () => {
     expect(
-      boundsOf(
-        pen([
-          { x: 5, y: 5 },
-          { x: 30, y: 1 },
-          { x: 12, y: 40 },
-        ]),
-      ),
+      boundsOf(pen([{ x: 5, y: 5 }, { x: 30, y: 1 }, { x: 12, y: 40 }])),
     ).toEqual({ x: 5, y: 1, width: 25, height: 39 });
   });
 
@@ -139,7 +133,10 @@ describe("unionBounds", () => {
   });
 
   it("covers marks in every direction", () => {
-    const marks: Mark[] = [box({ x: 100, y: 100, width: 50, height: 50 }), arrow({ x1: 10, y1: 200, x2: 30, y2: 260 })];
+    const marks: Mark[] = [
+      box({ x: 100, y: 100, width: 50, height: 50 }),
+      arrow({ x1: 10, y1: 200, x2: 30, y2: 260 }),
+    ];
     expect(unionBounds(marks)).toEqual({ x: 10, y: 100, width: 140, height: 160 });
   });
 
@@ -216,21 +213,12 @@ describe("penPath", () => {
   });
 
   it("ends exactly on the last sample so the ink stops under the cursor", () => {
-    const pts = [
-      { x: 0, y: 0 },
-      { x: 10, y: 10 },
-      { x: 20, y: 0 },
-      { x: 30, y: 10 },
-    ];
+    const pts = [{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 0 }, { x: 30, y: 10 }];
     expect(penPath(pen(pts)).endsWith("30 10 30 10")).toBe(true);
   });
 
   it("smooths with quadratics rather than straight segments", () => {
-    const pts = [
-      { x: 0, y: 0 },
-      { x: 10, y: 10 },
-      { x: 20, y: 0 },
-    ];
+    const pts = [{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 0 }];
     const d = penPath(pen(pts));
     expect(d.startsWith("M0 0")).toBe(true);
     expect(d).toContain("Q");
@@ -239,15 +227,9 @@ describe("penPath", () => {
 
   it("passes through the midpoint between control points", () => {
     // control 10,10 -> curve lands on the midpoint of (10,10) and (20,0)
-    expect(
-      penPath(
-        pen([
-          { x: 0, y: 0 },
-          { x: 10, y: 10 },
-          { x: 20, y: 0 },
-        ]),
-      ),
-    ).toContain("Q10 10 15 5");
+    expect(penPath(pen([{ x: 0, y: 0 }, { x: 10, y: 10 }, { x: 20, y: 0 }]))).toContain(
+      "Q10 10 15 5",
+    );
   });
 });
 
@@ -319,13 +301,7 @@ describe("paintMarks", () => {
 
   it("bakes a stroke with the same curves the SVG layer drew", () => {
     const ctx = stubCtx();
-    paintMarks(ctx satisfies Canvas2D, [
-      pen([
-        { x: 1, y: 1 },
-        { x: 9, y: 9 },
-        { x: 17, y: 1 },
-      ]),
-    ]);
+    paintMarks(ctx satisfies Canvas2D, [pen([{ x: 1, y: 1 }, { x: 9, y: 9 }, { x: 17, y: 1 }])]);
     expect(ctx.moveTo).toHaveBeenCalledWith(1, 1);
     // midpoint of (9,9)->(17,1), then the closing segment onto the last sample
     expect(ctx.quadraticCurveTo).toHaveBeenCalledWith(9, 9, 13, 5);
@@ -344,7 +320,9 @@ describe("paintMarks", () => {
     paintMarks(ctx satisfies Canvas2D, [text()]);
     expect(ctx.strokeText).toHaveBeenCalledWith("broken", 50, 100);
     expect(ctx.fillText).toHaveBeenCalledWith("broken", 50, 100);
-    expect(ctx.strokeText.mock.invocationCallOrder[0]).toBeLessThan(ctx.fillText.mock.invocationCallOrder[0]!);
+    expect(ctx.strokeText.mock.invocationCallOrder[0]).toBeLessThan(
+      ctx.fillText.mock.invocationCallOrder[0]!,
+    );
   });
 
   it("paints marks in draw order", () => {
@@ -444,20 +422,8 @@ describe("translateMark", () => {
   });
 
   it("shifts every point of a stroke", () => {
-    const moved = translateMark(
-      pen([
-        { x: 1, y: 2 },
-        { x: 3, y: 4 },
-      ]),
-      100,
-      200,
-    );
-    expect(moved).toMatchObject({
-      points: [
-        { x: 101, y: 202 },
-        { x: 103, y: 204 },
-      ],
-    });
+    const moved = translateMark(pen([{ x: 1, y: 2 }, { x: 3, y: 4 }]), 100, 200);
+    expect(moved).toMatchObject({ points: [{ x: 101, y: 202 }, { x: 103, y: 204 }] });
   });
 
   it("shifts text without touching its content", () => {

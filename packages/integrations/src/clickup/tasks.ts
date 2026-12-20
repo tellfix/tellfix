@@ -1,5 +1,5 @@
 import { errorMessage, type DeliveryResult, type Destination, type FetchLike } from "../destination.ts";
-import { isRecord } from "../github/client.ts";
+import { isRecord } from "../json.ts";
 import { renderTicket, type Ticket, type TicketFiles, type UploadedFiles } from "../ticket.ts";
 import { isDoneStatus } from "./catalog.ts";
 import { CLICKUP_APP_URL, UPLOAD_TIMEOUT_MS, clickupErrorMessage, clickupRequest, idOf, seg, str } from "./client.ts";
@@ -93,8 +93,7 @@ async function attach(options: ClickupTasksOptions, taskId: string, ticket: Tick
         timeoutMs: UPLOAD_TIMEOUT_MS,
         fetch: options.fetch,
       });
-      const url =
-        res.status === 200 || res.status === 201 ? (isRecord(res.body) ? str(res.body.url) : undefined) : undefined;
+      const url = res.status === 200 || res.status === 201 ? (isRecord(res.body) ? str(res.body.url) : undefined) : undefined;
       if (url) urls[key] = url;
     } catch {
       // Keeps the public link.
@@ -147,8 +146,7 @@ export async function getClickupTask(
   const status = isRecord(b) && isRecord(b.status) ? b.status : null;
   const name = str(status?.status);
   const listId = isRecord(b) && isRecord(b.list) ? idOf(b.list.id) : undefined;
-  if (!status || !name || !listId)
-    return { ok: false, status: res.status, error: "ClickUp returned an unexpected task body" };
+  if (!status || !name || !listId) return { ok: false, status: res.status, error: "ClickUp returned an unexpected task body" };
   return { ok: true, task: { id: ref.taskId, status: name, done: isDoneStatus(str(status.type)), listId } };
 }
 

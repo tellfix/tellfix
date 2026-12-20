@@ -18,7 +18,9 @@ export const apiTokens = pgTable(
     kind: text("kind").$type<ApiTokenKind>().notNull(),
     name: text("name").notNull(),
     tokenHash: text("token_hash").notNull().unique(),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
     lastUsedAt: timestamp("last_used_at", { mode: "date", withTimezone: true }),
     // Null never expires.
     expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }),
@@ -40,7 +42,9 @@ export const deviceGrants = pgTable("device_grants", {
   status: text("status").$type<DeviceGrantStatus>().notNull().default("pending"),
   // Who approved.
   userId: text("user_id").references(() => users.id, { onDelete: "cascade" }),
-  createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+  createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+    .notNull()
+    .defaultNow(),
   expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }).notNull(),
   lastPolledAt: timestamp("last_polled_at", { mode: "date", withTimezone: true }),
 });

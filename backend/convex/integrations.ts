@@ -185,9 +185,12 @@ export const saveDestination = serverMutation({
     const now = Date.now();
     const same = await ctx.db
       .query("destinations")
-      .withIndex("by_project_provider", (q) => q.eq("projectId", input.projectId).eq("provider", input.provider))
+      .withIndex("by_project_provider", (q) =>
+        q.eq("projectId", input.projectId).eq("provider", input.provider),
+      )
       .collect();
-    const existing = input.provider === "webhook" ? same.find((d) => d.connectionId === input.connectionId) : same[0];
+    const existing =
+      input.provider === "webhook" ? same.find((d) => d.connectionId === input.connectionId) : same[0];
     if (existing) {
       const health = savedWebhookHealth(healthOf(existing), input.enabled);
       await ctx.db.patch(existing._id, {
@@ -262,6 +265,22 @@ export const listDeliveries = serverQuery({
   },
 });
 
+export const listDeliveriesForIssues = serverQuery({
+  args: { issueIds: v.array(v.string()) },
+  handler: async (ctx, { issueIds }) => {
+    const unique = [...new Set(issueIds)];
+    const groups = await Promise.all(
+      unique.map((issueId) =>
+        ctx.db
+          .query("deliveries")
+          .withIndex("by_issue_destination", (q) => q.eq("issueId", issueId))
+          .collect(),
+      ),
+    );
+    return groups.flat().map(strip);
+  },
+});
+
 /** The sent delivery whose ticket lives at `externalUrl`; null when none. */
 export const findSentDelivery = serverQuery({
   args: { provider, externalUrl: v.string() },
@@ -275,15 +294,18 @@ export const findSentDelivery = serverQuery({
   },
 });
 
-/** The sent delivery the tool knows as `externalId`; null when none. */
+/** The sent delivery the tool knows as `externalId`, of `destinationId`'s
+ *  when given; null when none. */
 export const findSentDeliveryByExternalId = serverQuery({
-  args: { provider, externalId: v.string() },
-  handler: async (ctx, { provider, externalId }) => {
+  args: { provider, externalId: v.string(), destinationId: v.optional(v.string()) },
+  handler: async (ctx, { provider, externalId, destinationId }) => {
     const rows = await ctx.db
       .query("deliveries")
       .withIndex("by_provider_external_id", (q) => q.eq("provider", provider).eq("externalId", externalId))
       .collect();
-    const sent = rows.find((r) => r.status === "sent");
+    const sent = rows.find(
+      (r) => r.status === "sent" && (destinationId === undefined || r.destinationId === destinationId),
+    );
     return sent ? strip(sent) : null;
   },
 });
@@ -361,9 +383,7 @@ export const dueDeliveries = serverQuery({
     // gte(0) leaves out the null and missing ones, which sort before numbers.
     const failed = await ctx.db
       .query("deliveries")
-      .withIndex("by_status_next_attempt", (q) =>
-        q.eq("status", "failed").gte("nextAttemptAt", 0).lte("nextAttemptAt", now),
-      )
+      .withIndex("by_status_next_attempt", (q) => q.eq("status", "failed").gte("nextAttemptAt", 0).lte("nextAttemptAt", now))
       .take(limit * 4);
     const cutoff = leaseCutoff(new Date(now)).getTime();
     const stale = (

@@ -32,10 +32,7 @@ function compare(a: readonly string[], b: readonly string[]): Op[] {
       ops.push({ kind: " ", line: a[i] ?? "" });
       i++;
       j++;
-    } else if (
-      j < b.length &&
-      (i === a.length || (common[i * width + j + 1] ?? 0) > (common[(i + 1) * width + j] ?? 0))
-    ) {
+    } else if (j < b.length && (i === a.length || (common[i * width + j + 1] ?? 0) > (common[(i + 1) * width + j] ?? 0))) {
       ops.push({ kind: "+", line: b[j] ?? "" });
       j++;
     } else {
@@ -91,9 +88,7 @@ export function unifiedDiff(path: string, before: string | null, after: string, 
     const oldCount = hunk.filter((op) => op.kind !== "+").length;
     const newCount = hunk.filter((op) => op.kind !== "-").length;
     // diff -u numbers an empty side from the line before it.
-    out.push(
-      `@@ -${oldCount === 0 ? oldStart : oldStart + 1},${oldCount} +${newCount === 0 ? newStart : newStart + 1},${newCount} @@`,
-    );
+    out.push(`@@ -${oldCount === 0 ? oldStart : oldStart + 1},${oldCount} +${newCount === 0 ? newStart : newStart + 1},${newCount} @@`);
     for (const op of hunk) out.push(`${op.kind}${op.line}`);
   }
   return out;

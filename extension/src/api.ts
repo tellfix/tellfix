@@ -62,10 +62,7 @@ export function createApi(base: string, fetcher: typeof fetch = (...args) => fet
     startLogin: (clientName) => call("/api/oauth/device", json({ client_name: clientName })),
 
     async pollLogin(deviceCode) {
-      const res = await fetcher(
-        url("/api/oauth/token"),
-        json({ grant_type: DEVICE_GRANT_TYPE, device_code: deviceCode }),
-      );
+      const res = await fetcher(url("/api/oauth/token"), json({ grant_type: DEVICE_GRANT_TYPE, device_code: deviceCode }));
       const body = (await res.json().catch(() => null)) as (Partial<DeviceToken> & { error?: DeviceTokenError }) | null;
       if (res.ok && body?.access_token) return { ok: true, token: body.access_token };
       if (body?.error) return { ok: false, error: body.error };
@@ -73,9 +70,7 @@ export function createApi(base: string, fetcher: typeof fetch = (...args) => fet
     },
 
     async account(token) {
-      const me = await call<{ token?: { email?: string; name?: string | null } }>("/api/me", {
-        headers: bearer(token),
-      });
+      const me = await call<{ token?: { email?: string; name?: string | null } }>("/api/me", { headers: bearer(token) });
       return { email: me.token?.email ?? "", name: me.token?.name ?? null };
     },
 

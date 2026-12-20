@@ -18,7 +18,11 @@ import { trimTrailingSlashes } from "./utils";
 
 /** The funnel, in order. Event names are the analytics contract: rename one
  *  and its history in PostHog stops lining up. */
-type AnalyticsEvent = "project_created" | "install_snippet_copied" | "checkout_started" | "subscription_activated";
+type AnalyticsEvent =
+  | "project_created"
+  | "install_snippet_copied"
+  | "checkout_started"
+  | "subscription_activated";
 
 interface AnalyticsConfig {
   key: string;
@@ -28,10 +32,7 @@ interface AnalyticsConfig {
 /** PostHog's EU cloud, unless VITE_POSTHOG_HOST says otherwise. */
 export const DEFAULT_POSTHOG_HOST = "https://eu.i.posthog.com";
 
-export function analyticsConfig(env: {
-  VITE_POSTHOG_KEY?: string;
-  VITE_POSTHOG_HOST?: string;
-}): AnalyticsConfig | null {
+export function analyticsConfig(env: { VITE_POSTHOG_KEY?: string; VITE_POSTHOG_HOST?: string }): AnalyticsConfig | null {
   const key = env.VITE_POSTHOG_KEY?.trim();
   if (!key) return null;
   const host = trimTrailingSlashes(env.VITE_POSTHOG_HOST?.trim() ?? "") || DEFAULT_POSTHOG_HOST;
@@ -192,8 +193,6 @@ export function accountIdFrom(me: unknown): string | null {
 }
 
 /** For tests: swap in a fake client. */
-export function setAnalyticsClientForTest(
-  fake: Pick<PostHog, "capture" | "identify" | "reset" | "get_distinct_id"> | null,
-): void {
+export function setAnalyticsClientForTest(fake: Pick<PostHog, "capture" | "identify" | "reset" | "get_distinct_id"> | null): void {
   client = Promise.resolve(fake as PostHog | null);
 }

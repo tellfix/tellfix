@@ -40,9 +40,7 @@ describe("package.json", () => {
   });
 
   it("names the view extension.ts fills", () => {
-    const views = Object.values(manifest.contributes.views)
-      .flat()
-      .map((v) => v.id);
+    const views = Object.values(manifest.contributes.views).flat().map((v) => v.id);
     expect(views).toEqual(["tellfix.reports"]);
     expect(source).toContain('createTreeView("tellfix.reports"');
   });

@@ -1,5 +1,15 @@
 import { sql } from "drizzle-orm";
-import { boolean, foreignKey, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  uniqueIndex,
+} from "drizzle-orm/pg-core";
 import type {
   ConnectionAuth,
   ConnectionStatus,
@@ -31,9 +41,17 @@ export const integrationConnections = pgTable(
     auth: text("auth").$type<ConnectionAuth>().notNull().default("app"),
     status: text("status").$type<ConnectionStatus>().notNull().default("active"),
     credentials: text("credentials").$type<SealedCredentials>(),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
-  (t) => [uniqueIndex("integration_connections_team_provider_external_id_key").on(t.teamId, t.provider, t.externalId)],
+  (t) => [
+    uniqueIndex("integration_connections_team_provider_external_id_key").on(
+      t.teamId,
+      t.provider,
+      t.externalId,
+    ),
+  ],
 );
 
 // Project-level: where a project's reports go. One per provider per project,
@@ -59,8 +77,12 @@ export const projectDestinations = pgTable(
     autoPausedFailures: integer("auto_paused_failures"),
     autoPausedError: text("auto_paused_error"),
     failureAlertAt: timestamp("failure_alert_at", { mode: "date", withTimezone: true }),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [
     uniqueIndex("project_destinations_project_provider_key")
@@ -103,8 +125,12 @@ export const deliveries = pgTable(
     // had since it was first sent or sent by hand.
     nextAttemptAt: timestamp("next_attempt_at", { mode: "date", withTimezone: true }),
     autoAttempts: integer("auto_attempts").notNull().default(0),
-    createdAt: timestamp("created_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { mode: "date", withTimezone: true })
+      .notNull()
+      .defaultNow(),
   },
   (t) => [
     uniqueIndex("deliveries_issue_destination_key").on(t.issueId, t.destinationId),

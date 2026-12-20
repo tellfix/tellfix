@@ -236,9 +236,7 @@ describe("importing into a project that sends to a tracker", () => {
 
   it("sends each new report when asked to", async () => {
     const { project, headers, received } = await sending();
-    const body = (await (
-      await importInto(project.id, headers, { items: BUGHERD, deliver: true })
-    ).json()) as ImportResult;
+    const body = (await (await importInto(project.id, headers, { items: BUGHERD, deliver: true })).json()) as ImportResult;
     for (const result of body.results) {
       if (result.status !== "created") throw new Error("expected every item created");
       expect((await settled(result.id)).map((d) => d.status)).toEqual(["sent"]);

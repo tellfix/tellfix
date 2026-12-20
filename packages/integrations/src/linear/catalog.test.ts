@@ -5,10 +5,7 @@ import { linear } from "./catalog.ts";
 
 describe("linear catalog", () => {
   it("names the workspace", async () => {
-    const fetch = fakeFetch({
-      status: 200,
-      body: { data: { organization: { id: "org-1", name: "Acme", urlKey: "acme" } } },
-    });
+    const fetch = fakeFetch({ status: 200, body: { data: { organization: { id: "org-1", name: "Acme", urlKey: "acme" } } } });
     expect(await linear({ token: "t", fetch }).organization()).toEqual({ id: "org-1", name: "Acme", urlKey: "acme" });
     expect(fetch.calls[0]!.headers.authorization).toBe("Bearer t");
   });
@@ -17,11 +14,7 @@ describe("linear catalog", () => {
     const fetch = fakeFetch(
       {
         status: 200,
-        body: {
-          data: {
-            teams: { nodes: [{ id: "t2", name: "Web", key: "WEB" }], pageInfo: { hasNextPage: true, endCursor: "c1" } },
-          },
-        },
+        body: { data: { teams: { nodes: [{ id: "t2", name: "Web", key: "WEB" }], pageInfo: { hasNextPage: true, endCursor: "c1" } } } },
       },
       {
         status: 200,

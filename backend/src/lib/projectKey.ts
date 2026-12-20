@@ -1,6 +1,7 @@
 import type { ProjectKey } from "@tellfix/shared";
 
-const ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+const ALPHABET =
+  "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
 /** A public project key: `pk_` + 24 base62 chars. */
 export function generateProjectKey(): ProjectKey {

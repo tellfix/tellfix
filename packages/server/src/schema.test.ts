@@ -2,7 +2,15 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { APP_LIMITS, COMPONENT_LIMITS, feedbackSchema, REPORT_FIELD_LIMITS, TRAIL_LIMITS } from "./schema.ts";
+import {
+  APP_LIMITS,
+  COMPONENT_LIMITS,
+  feedbackSchema,
+  METADATA_LIMITS,
+  REPORT_FIELD_LIMITS,
+  SLOW_INTERACTION_LIMITS,
+  TRAIL_LIMITS,
+} from "./schema.ts";
 
 /** The report every mobile SDK's own tests encode and compare with, so an SDK
  *  and this schema can't drift apart. */
@@ -125,9 +133,7 @@ describe("feedbackSchema", () => {
     expect(parsed.metadata.identity).toEqual({ name: "", phone: "+1 555 0100" });
     expect(parsed.metadata.fields).toEqual([{ label: "Clinic", value: "" }]);
     const blankLabel = [{ label: "   ", value: "x" }];
-    expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, fields: blankLabel } }).success).toBe(
-      false,
-    );
+    expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, fields: blankLabel } }).success).toBe(false);
   });
 
   it("caps the host app's fields so one report cannot carry unbounded data", () => {
@@ -140,10 +146,20 @@ describe("feedbackSchema", () => {
     }
   });
 
-  it("accepts the page's console messages and requests, as the widget sends them", () => {
+  it("accepts the page's console messages and requests, with or without opt-in payloads", () => {
     const console = [{ at: 1, level: "warn", text: "deprecated", repeats: 3 }];
     const requests = [
-      { at: 2, method: "POST", url: "https://shop.test/api/pay", status: 500, ms: 120 },
+      {
+        at: 2,
+        method: "POST",
+        url: "https://shop.test/api/pay",
+        status: 500,
+        ms: 120,
+        requestHeaders: { "content-type": "application/json", authorization: "redacted" },
+        responseHeaders: { "content-type": "application/json" },
+        requestBody: '{"promoCode":"SAVE20"}',
+        responseBody: '{"error":"Promo validation failed","token":"redacted"}',
+      },
       { at: 3, method: "GET", url: "https://shop.test/api/cart", ms: 30, failed: "aborted" },
       { at: 4, method: "GET", url: "https://shop.test/api/slow" },
     ];
@@ -153,15 +169,53 @@ describe("feedbackSchema", () => {
 
   it("caps the trail so one report cannot carry unbounded data", () => {
     const entry = { at: 1, method: "GET", url: "https://shop.test/" };
+    const tooManyHeaders = Object.fromEntries(
+      Array.from({ length: TRAIL_LIMITS.headers + 1 }, (_, i) => [`x-h-${i}`, "v"]),
+    );
     const bad = [
       { requests: Array.from({ length: TRAIL_LIMITS.entries + 1 }, () => entry) },
       { requests: [{ ...entry, url: `https://x.test/${"a".repeat(TRAIL_LIMITS.url)}` }] },
       { requests: [{ ...entry, failed: "dns" }] },
+      { requests: [{ ...entry, requestBody: "a".repeat(TRAIL_LIMITS.body + 1) }] },
+      { requests: [{ ...entry, responseBody: "a".repeat(TRAIL_LIMITS.body + 1) }] },
+      { requests: [{ ...entry, requestHeaders: tooManyHeaders }] },
+      { requests: [{ ...entry, responseHeaders: { ["a".repeat(TRAIL_LIMITS.headerName + 1)]: "v" } }] },
+      { requests: [{ ...entry, requestHeaders: { "x-big": "v".repeat(TRAIL_LIMITS.headerValue + 1) } }] },
+      { requests: [{ ...entry, requestHeaders: { "": "v" } }] },
+      { requests: [{ ...entry, requestHeaders: { _csrf: "v" } }] },
+      { requests: [{ ...entry, responseHeaders: { $where: "v" } }] },
+      { requests: [{ ...entry, responseHeaders: { "x-caf\u00e9": "v" } }] },
       { console: [{ at: 1, level: "trace", text: "x" }] },
       { console: [{ at: 1, level: "log", text: "a".repeat(TRAIL_LIMITS.text + 1) }] },
     ];
     for (const more of bad) {
       expect(feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, ...more } }).success).toBe(false);
+    }
+  });
+
+  it("accepts the slow interactions the widget sends, and caps them", () => {
+    const slowInteractions = [
+      { at: 1, type: "click", target: "button#save", ms: 480 },
+      { at: 2, type: "keypress", ms: 216 },
+    ];
+    const parsed = feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, slowInteractions } });
+    expect(parsed.success && parsed.data.metadata.slowInteractions).toEqual(slowInteractions);
+
+    // too many, or a path too long, is cut to fit rather than refused
+    const many = Array.from({ length: SLOW_INTERACTION_LIMITS.entries + 5 }, (_, at) => ({ at, type: "click", ms: 300 }));
+    const long = [{ at: 1, type: "click", ms: 300, target: "a".repeat(SLOW_INTERACTION_LIMITS.target + 1) }];
+    const cut = (slow: unknown) => {
+      const parsed = feedbackSchema.safeParse({ ...valid, metadata: { ...valid.metadata, slowInteractions: slow } });
+      return parsed.success ? parsed.data.metadata.slowInteractions : undefined;
+    };
+    expect(cut(many)?.map((e) => e.at)).toEqual(many.slice(-SLOW_INTERACTION_LIMITS.entries).map((e) => e.at));
+    expect(cut(long)?.[0]?.target).toHaveLength(SLOW_INTERACTION_LIMITS.target);
+
+    const entry = { at: 1, type: "click", ms: 300 };
+    const bad = [[{ ...entry, type: "scroll" }], [{ ...entry, ms: -1 }]];
+    for (const slow of bad) {
+      const metadata = { ...valid.metadata, slowInteractions: slow };
+      expect(feedbackSchema.safeParse({ ...valid, metadata }).success).toBe(false);
     }
   });
 
@@ -175,17 +229,78 @@ describe("feedbackSchema", () => {
 
   it("carries a review link's secret, and drops a review link the widget claims for itself", () => {
     const reviewLink = { id: "link-1", name: "Forged" };
-    const parsed = feedbackSchema.parse({
-      ...valid,
-      reviewToken: "tfr_abc",
-      metadata: { ...valid.metadata, reviewLink },
-    });
+    const parsed = feedbackSchema.parse({ ...valid, reviewToken: "tfr_abc", metadata: { ...valid.metadata, reviewLink } });
     expect(parsed.reviewToken).toBe("tfr_abc");
     expect(parsed.metadata).not.toHaveProperty("reviewLink");
   });
 
   it("refuses a review token too long to be one", () => {
     expect(feedbackSchema.safeParse({ ...valid, reviewToken: "a".repeat(201) }).success).toBe(false);
+  });
+
+  it("refuses a project key too long to be one", () => {
+    expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 3)}` }).success).toBe(true);
+    expect(feedbackSchema.safeParse({ ...valid, projectKey: `pk_${"k".repeat(METADATA_LIMITS.projectKey - 2)}` }).success).toBe(false);
+  });
+
+  it("cuts long page and host metadata to its caps instead of refusing the report", () => {
+    const parsed = feedbackSchema.parse({
+      ...valid,
+      region: { ...valid.region, selector: "r".repeat(METADATA_LIMITS.selector + 50) },
+      metadata: {
+        ...valid.metadata,
+        // An SPA that keeps its state in the query string.
+        url: `https://grafana.test/d/x?${"q".repeat(10_000)}`,
+        title: "t".repeat(METADATA_LIMITS.title + 1),
+        userAgent: "a".repeat(METADATA_LIMITS.userAgent + 1),
+        language: "l".repeat(METADATA_LIMITS.language + 1),
+        timezone: "z".repeat(METADATA_LIMITS.timezone + 1),
+        selector: "s".repeat(METADATA_LIMITS.selector + 1),
+        // A React error with its component stack, from a widget that sends it whole.
+        consoleErrors: ["first", ...Array.from({ length: 150 }, (_, i) => `${i}:${"e".repeat(20_000)}`)],
+        identity: {
+          id: ` ${"i".repeat(METADATA_LIMITS.identityId + 1)} `,
+          email: "e".repeat(METADATA_LIMITS.identityEmail + 1),
+          name: "n".repeat(METADATA_LIMITS.identityName + 1),
+          phone: "9".repeat(METADATA_LIMITS.identityPhone + 1),
+        },
+      },
+    });
+    const m = parsed.metadata;
+    expect(parsed.region?.selector).toBe("r".repeat(METADATA_LIMITS.selector));
+    expect(m.url).toHaveLength(METADATA_LIMITS.url);
+    expect(m.url.startsWith("https://grafana.test/d/x?")).toBe(true);
+    expect(m.title).toHaveLength(METADATA_LIMITS.title);
+    expect(m.userAgent).toHaveLength(METADATA_LIMITS.userAgent);
+    expect(m.language).toHaveLength(METADATA_LIMITS.language);
+    expect(m.timezone).toHaveLength(METADATA_LIMITS.timezone);
+    expect(m.selector).toHaveLength(METADATA_LIMITS.selector);
+    // The newest are kept, each cut.
+    expect(m.consoleErrors).toHaveLength(TRAIL_LIMITS.entries);
+    expect(m.consoleErrors[0]?.startsWith("50:")).toBe(true);
+    expect(m.consoleErrors.at(-1)?.startsWith("149:")).toBe(true);
+    expect(m.consoleErrors.every((e) => e.length === TRAIL_LIMITS.text)).toBe(true);
+    expect(m.identity).toEqual({
+      id: "i".repeat(METADATA_LIMITS.identityId),
+      email: "e".repeat(METADATA_LIMITS.identityEmail),
+      name: "n".repeat(METADATA_LIMITS.identityName),
+      phone: "9".repeat(METADATA_LIMITS.identityPhone),
+    });
+  });
+
+  it("never cuts an emoji in half", () => {
+    const title = `${"t".repeat(METADATA_LIMITS.title - 1)}😀`;
+    const parsed = feedbackSchema.parse({ ...valid, metadata: { ...valid.metadata, title } });
+    expect(parsed.metadata.title).toBe("t".repeat(METADATA_LIMITS.title - 1));
+  });
+
+  it("leaves metadata within its caps as sent", () => {
+    const metadata = {
+      ...valid.metadata,
+      url: "u".repeat(METADATA_LIMITS.url),
+      consoleErrors: Array.from({ length: TRAIL_LIMITS.entries }, () => "e".repeat(TRAIL_LIMITS.text)),
+    };
+    expect(feedbackSchema.parse({ ...valid, metadata }).metadata).toMatchObject(metadata);
   });
 });
 
@@ -194,14 +309,7 @@ describe("a report from a native app", () => {
   const device = { model: "Pixel 8", manufacturer: "Google", osName: "Android", osVersion: "15" };
   const mobile = {
     ...valid,
-    metadata: {
-      ...valid.metadata,
-      url: "",
-      platform: "android",
-      app,
-      device,
-      sdk: { name: "tellfix-android", version: "0.1.0" },
-    },
+    metadata: { ...valid.metadata, url: "", platform: "android", app, device, sdk: { name: "tellfix-android", version: "0.1.0" } },
   };
 
   it("parses the contract fixture, keeping every key it sends", () => {

@@ -57,18 +57,8 @@ describe("listen", () => {
   it("answers with the background's refusal", async () => {
     stop = listen(window, async () => ({ ok: false, error: "Click the Tellfix button to report on this page." }));
     const answered = answers();
-    fromPage({
-      channel: BRIDGE_CHANNEL,
-      dir: "ask",
-      id: "q2",
-      key: "k1",
-      request: { type: "report", report: { metadata } },
-    });
-    expect(await answered).toMatchObject({
-      id: "q2",
-      ok: false,
-      error: "Click the Tellfix button to report on this page.",
-    });
+    fromPage({ channel: BRIDGE_CHANNEL, dir: "ask", id: "q2", key: "k1", request: { type: "report", report: { metadata } } });
+    expect(await answered).toMatchObject({ id: "q2", ok: false, error: "Click the Tellfix button to report on this page." });
   });
 
   it("ignores the page's own messages", async () => {
@@ -77,11 +67,7 @@ describe("listen", () => {
     fromPage({ hello: "world" });
     fromPage({ channel: BRIDGE_CHANNEL, dir: "ask", id: "q3", request: { type: "sign-out" } });
     // nor from another window, such as an iframe
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { channel: BRIDGE_CHANNEL, dir: "ask", id: "q4", request: { type: "capture" } },
-      }),
-    );
+    window.dispatchEvent(new MessageEvent("message", { data: { channel: BRIDGE_CHANNEL, dir: "ask", id: "q4", request: { type: "capture" } } }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(send).not.toHaveBeenCalled();
   });

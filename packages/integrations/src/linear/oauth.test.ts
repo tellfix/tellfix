@@ -78,16 +78,9 @@ describe("linearApp", () => {
       { status: 200, body: { token_type: "Bearer" } },
     );
     const app = linearApp({ ...options, fetch });
-    await expect(app.refresh("r")).rejects.toMatchObject({
-      status: 401,
-      code: "invalid_grant",
-      message: "refresh token is revoked",
-    });
+    await expect(app.refresh("r")).rejects.toMatchObject({ status: 401, code: "invalid_grant", message: "refresh token is revoked" });
     await expect(app.refresh("r")).rejects.toMatchObject({ status: 502 });
     await expect(app.refresh("r")).rejects.toMatchObject({ status: 502, message: "Couldn't reach Linear; try again" });
-    await expect(app.exchangeCode("c")).rejects.toMatchObject({
-      status: 502,
-      message: "Linear returned no access token",
-    });
+    await expect(app.exchangeCode("c")).rejects.toMatchObject({ status: 502, message: "Linear returned no access token" });
   });
 });

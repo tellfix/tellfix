@@ -1,6 +1,6 @@
-import { useEffect, useReducer, useState, type FormEvent } from "react";
+import { useEffect, useReducer, useState, type SubmitEvent } from "react";
 import { signIn } from "@hono/auth-js/react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router";
 
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -52,8 +52,14 @@ function GoogleMark() {
         fill="#34A853"
         d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.9-3c-1.1.7-2.4 1.2-4 1.2-3.1 0-5.7-2.1-6.6-4.9H1.4v3.1A12 12 0 0 0 12 24z"
       />
-      <path fill="#FBBC05" d="M5.4 14.4a7.2 7.2 0 0 1 0-4.6V6.7H1.4a12 12 0 0 0 0 10.8l4-3.1z" />
-      <path fill="#EA4335" d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.4 6.7l4 3.1C6.3 6.9 8.9 4.8 12 4.8z" />
+      <path
+        fill="#FBBC05"
+        d="M5.4 14.4a7.2 7.2 0 0 1 0-4.6V6.7H1.4a12 12 0 0 0 0 10.8l4-3.1z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.8c1.8 0 3.4.6 4.6 1.8l3.4-3.4A12 12 0 0 0 1.4 6.7l4 3.1C6.3 6.9 8.9 4.8 12 4.8z"
+      />
     </svg>
   );
 }
@@ -111,7 +117,8 @@ export function Login() {
   // Back from a wrong code that state is gone, so the code sign-in kept it.
   const from = (location.state as { from?: { pathname: string; search: string } } | null)?.from;
   const callbackUrl =
-    retry?.callbackUrl ?? (from ? `${window.location.origin}${from.pathname}${from.search}` : window.location.origin);
+    retry?.callbackUrl ??
+    (from ? `${window.location.origin}${from.pathname}${from.search}` : window.location.origin);
 
   async function sendEmail() {
     const address = email.trim();
@@ -157,7 +164,7 @@ export function Login() {
     }
   }
 
-  function onSubmit(e: FormEvent) {
+  function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     void sendEmail();
   }
@@ -166,31 +173,28 @@ export function Login() {
     <div className="grid min-h-dvh place-items-center bg-background px-6">
       <div className="w-full max-w-sm">
         <div className="rounded-2xl bg-elevated p-8">
-          <img src="/assets/tellfix-logo.png" alt="Tellfix" className="h-9 w-9 object-contain" width={36} height={36} />
-          <h1 className="mt-6 text-lg font-bold tracking-tight text-emphasis">Welcome to Tellfix</h1>
+          <img
+            src="/assets/tellfix-logo.png"
+            alt="Tellfix"
+            className="h-9 w-9 object-contain"
+            width={36}
+            height={36}
+          />
+          <h1 className="mt-6 text-lg font-bold tracking-tight text-emphasis">
+            Welcome to Tellfix
+          </h1>
           <p className="mt-2 text-sm text-muted">
             Sign in to read the feedback coming out of your app.
             {LEGAL && (
               // Continuing is accepting: say so before the buttons, with both
               // documents one click away.
               <>
-                {" "}
-                By continuing, you agree to the{" "}
-                <a
-                  href={LEGAL.terms}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-emphasis underline underline-offset-4"
-                >
+                {" "}By continuing, you agree to the{" "}
+                <a href={LEGAL.terms} target="_blank" rel="noreferrer" className="text-emphasis underline underline-offset-4">
                   Terms
                 </a>{" "}
                 and acknowledge the{" "}
-                <a
-                  href={LEGAL.privacy}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-emphasis underline underline-offset-4"
-                >
+                <a href={LEGAL.privacy} target="_blank" rel="noreferrer" className="text-emphasis underline underline-offset-4">
                   Privacy Policy
                 </a>
                 .
@@ -199,7 +203,10 @@ export function Login() {
           </p>
 
           {errorMessage && (
-            <p role="alert" className="mt-6 rounded-lg bg-error px-4 py-3 text-sm text-error">
+            <p
+              role="alert"
+              className="mt-6 rounded-lg bg-error px-4 py-3 text-sm text-error"
+            >
               {errorMessage}
             </p>
           )}
@@ -216,7 +223,9 @@ export function Login() {
                 {state.googleBusy ? "Opening Google…" : "Continue with Google"}
               </Button>
 
-              {!emailOff && <p className="my-6 text-center text-xs text-muted">or</p>}
+              {!emailOff && (
+                <p className="my-6 text-center text-xs text-muted">or</p>
+              )}
             </>
           ) : (
             // the same gap the Google button would have left
@@ -232,7 +241,10 @@ export function Login() {
               onChangeEmail={changeEmail}
             />
           ) : step.kind === "sent" || state.sentElsewhere ? (
-            <div role="status" className="rounded-lg bg-interactive-hover px-4 py-3 text-sm text-emphasis">
+            <div
+              role="status"
+              className="rounded-lg bg-interactive-hover px-4 py-3 text-sm text-emphasis"
+            >
               {email ? (
                 <>
                   Check <span className="text-emphasis">{email}</span> for a sign-in link.
@@ -271,13 +283,15 @@ export function Login() {
                 // whether it sends a link or a code
                 disabled={sending || mode === null || !email.trim()}
               >
-                {mode === null
-                  ? "Loading…"
-                  : sending
-                    ? "Sending…"
-                    : sendsCode
-                      ? "Email me a sign-in code"
-                      : "Send me a sign-in link"}
+                {mode === null ? (
+                  "Loading…"
+                ) : sending ? (
+                  "Sending…"
+                ) : sendsCode ? (
+                  "Email me a sign-in code"
+                ) : (
+                  "Send me a sign-in link"
+                )}
               </Button>
               {step.kind === "error" && (
                 <p role="alert" className="mt-3 text-sm text-error">
@@ -289,6 +303,7 @@ export function Login() {
             </form>
           )}
         </div>
+
       </div>
     </div>
   );
@@ -312,7 +327,7 @@ function CodeForm({ email, alsoLink, callbackUrl, onResend, onChangeEmail }: Cod
   const [code, setCode] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  function onSubmit(e: FormEvent) {
+  function onSubmit(e: SubmitEvent) {
     e.preventDefault();
     if (!isSignInCode(code) || submitting) return;
     setSubmitting(true);
@@ -324,7 +339,8 @@ function CodeForm({ email, alsoLink, callbackUrl, onResend, onChangeEmail }: Cod
     <form onSubmit={onSubmit} noValidate>
       <p role="status" className="text-sm text-emphasis">
         We sent a 6-digit code to <span className="text-emphasis">{email}</span>
-        {alsoLink ? ". Type it below, or open the link in the email." : "."} It expires in 15 minutes.
+        {alsoLink ? ". Type it below, or open the link in the email." : "."} It expires in 15
+        minutes.
       </p>
       <label htmlFor="code" className="mt-4 block text-sm text-emphasis">
         Code
@@ -344,10 +360,18 @@ function CodeForm({ email, alsoLink, callbackUrl, onResend, onChangeEmail }: Cod
         {submitting ? "Signing in…" : "Sign in"}
       </Button>
       <div className="mt-3 flex justify-between text-xs text-emphasis">
-        <button type="button" onClick={onResend} className="underline underline-offset-4">
+        <button
+          type="button"
+          onClick={onResend}
+          className="underline underline-offset-4"
+        >
           Send a new code
         </button>
-        <button type="button" onClick={onChangeEmail} className="underline underline-offset-4">
+        <button
+          type="button"
+          onClick={onChangeEmail}
+          className="underline underline-offset-4"
+        >
           Use a different email
         </button>
       </div>

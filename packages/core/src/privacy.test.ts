@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EDITABLE, paintCovers, recordMaskOptions, screenshotCovers, type Cover } from "./privacy.ts";
+import {
+  EDITABLE,
+  HIDDEN,
+  MASKED,
+  maskClone,
+  paintCovers,
+  recordMaskOptions,
+  screenshotCovers,
+  screenshotPrivacy,
+  SHOWN,
+  type Cover,
+} from "./privacy.ts";
 
 describe("recordMaskOptions", () => {
   it("masks rich-text editors by default, and nothing else", () => {
@@ -84,14 +95,121 @@ describe("screenshotCovers", () => {
 
   it("adds the host's own selector, or every line of text", () => {
     const widget = page();
-    expect(covered({ maskScreenshots: true, maskTextSelector: ".phi" }, widget)).toEqual([2, 3, 4, 5, 8, 10, 16, 17]);
+    expect(covered({ maskScreenshots: true, maskTextSelector: ".phi" }, widget)).toEqual([
+      2, 3, 4, 5, 8, 10, 16, 17,
+    ]);
     expect(covered({ maskScreenshots: true, maskAllText: true }, widget)).toEqual([
       1, 2, 3, 4, 5, 8, 10, 15, 16, 17, 19,
     ]);
   });
+
+  it("drops covers that fall off the viewport", () => {
+    document.body.innerHTML = `
+      <p data-at="20" class="rr-mask">Visible masked text</p>
+      <p data-at="5000" class="rr-mask">Below fold masked text</p>
+      <p data-at="-200" class="rr-mask">Above fold masked text</p>
+      <div data-at="6000" class="rr-block">Off-screen block</div>
+      <input data-at="7000" value="off-screen input" />
+      <p data-at="50">Visible plain text</p>
+      <p data-at="4000">Off-screen plain text</p>
+    `;
+    expect(covered({ maskScreenshots: true })).toEqual([20]);
+    expect(covered({ maskScreenshots: true, maskAllText: true })).toEqual([20, 50]);
+  });
+
+  it("covers masked text that overflows onto the screen from a box that is off it", () => {
+    // A fixed-height box scrolled just above the viewport, its overflowing
+    // lines still painted inside it: the box's own position says nothing
+    // about where its text is.
+    document.body.innerHTML = `<div data-at="-40" class="rr-mask" style="height:20px">line one<br>line two</div>`;
+    const box = document.querySelector("div");
+    Object.defineProperty(Range.prototype, "getClientRects", {
+      configurable: true,
+      value: () => [rect(-40), rect(10)],
+    });
+    expect(box).not.toBeNull();
+    expect(covered({ maskScreenshots: true })).toEqual([10, 10]);
+  });
+
+  it("covers what is private inside open shadow roots, and a masked host's shadow text", () => {
+    document.body.innerHTML = `<x-plain data-at="1"></x-plain><x-masked data-at="2" class="rr-mask"></x-masked>`;
+    const plain = document.querySelector("x-plain");
+    const masked = document.querySelector("x-masked");
+    if (!plain || !masked) throw new Error("fixture");
+    plain.attachShadow({ mode: "open" }).innerHTML = `
+      <p data-at="30" class="rr-mask">shadow secret</p>
+      <p data-at="31">shadow plain</p>
+      <input data-at="32" value="typed" />
+      <div data-at="33" class="rr-block">blocked</div>`;
+    masked.attachShadow({ mode: "open" }).innerHTML = `<p data-at="40">inherits the mask</p><slot></slot>`;
+    const slotted = document.createElement("span");
+    slotted.setAttribute("data-at", "41");
+    slotted.textContent = "slotted into a masked host";
+    masked.append(slotted);
+    expect(covered({ maskScreenshots: true })).toEqual([30, 32, 33, 40, 41]);
+  });
+  it("does not double-cover text inside nested masked elements", () => {
+    document.body.innerHTML = `
+      <div data-at="10" class="rr-mask">
+        Outer
+        <span data-at="20" class="rr-mask">Inner</span>
+      </div>
+    `;
+    expect(covered({ maskScreenshots: true })).toEqual([10, 20]);
+  });
+});
+
+describe("screenshotPrivacy", () => {
+  it("classifies elements as the recording treats them, inherited down the rendered tree", () => {
+    const widget = page();
+    const kindOf = screenshotPrivacy({ maskScreenshots: true, maskTextSelector: ".phi" });
+    const kind = (n: number) => kindOf(document.querySelector(`[data-at="${n}"]`) as Element);
+    expect([1, 9, 14, 15, 19].map(kind)).toEqual([SHOWN, SHOWN, SHOWN, SHOWN, SHOWN]);
+    expect([2, 3, 4].map(kind)).toEqual([MASKED, MASKED, MASKED]);
+    // blocks and what is in them, fields and editors, a masked button
+    expect([5, 6, 7, 8, 10, 16, 17, 18].map(kind)).toEqual([HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN, HIDDEN]);
+    expect(kindOf(widget)).toBe(SHOWN);
+    expect(screenshotPrivacy({ maskAllText: true })(document.querySelector('[data-at="1"]') as Element)).toBe(
+      MASKED,
+    );
+  });
+});
+
+describe("maskClone", () => {
+  it("hides a hidden clone and takes the glyphs out of a masked one, leaving others alone", () => {
+    const hidden = document.createElement("div");
+    const masked = document.createElement("p");
+    const gradient = document.createElement("h1");
+    gradient.style.setProperty("background-clip", "text");
+    gradient.style.backgroundImage = "linear-gradient(red, red)";
+    const svgText = document.createElementNS("http://www.w3.org/2000/svg", "text");
+    const shown = document.createElement("p");
+    maskClone(hidden, HIDDEN);
+    maskClone(masked, MASKED);
+    maskClone(gradient, MASKED);
+    maskClone(svgText, MASKED);
+    maskClone(shown, SHOWN);
+    expect(hidden.style.getPropertyValue("visibility")).toBe("hidden");
+    expect(hidden.style.getPropertyPriority("visibility")).toBe("important");
+    expect(masked.style.getPropertyValue("color")).toBe("transparent");
+    expect(masked.style.getPropertyValue("-webkit-text-fill-color")).toBe("transparent");
+    expect(masked.style.getPropertyValue("text-shadow")).toBe("none");
+    expect(masked.style.backgroundImage).toBe("");
+    expect(gradient.style.backgroundImage).toBe("none");
+    expect(svgText.style.getPropertyValue("fill")).toBe("transparent");
+    expect(shown.getAttribute("style")).toBeNull();
+  });
 });
 
 describe("paintCovers", () => {
+  it("rounds covers outward to whole pixels, so no half-covered row shows what is under it", () => {
+    const fillRect = vi.fn();
+    const ctx = { save: vi.fn(), restore: vi.fn(), fillRect, fillStyle: "" };
+    paintCovers(ctx as unknown as CanvasRenderingContext2D, [{ x: 10.4, y: 20.6, width: 30, height: 4.2 }], 1.5);
+    // 15.6..60.6 wide and 30.9..37.2 tall become 15..61 and 30..38.
+    expect(fillRect).toHaveBeenCalledWith(15, 30, 46, 8);
+  });
+
   it("fills each cover at the shot's scale", () => {
     const fillRect = vi.fn();
     const ctx = { save: vi.fn(), restore: vi.fn(), fillRect, fillStyle: "" };

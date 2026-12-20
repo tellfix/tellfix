@@ -5,7 +5,8 @@
 import puppeteer from "puppeteer-core";
 
 const TARGET = process.argv[2] ?? "http://localhost:5199";
-const CHROME = process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const CHROME =
+  process.env.CHROME_PATH ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 const browser = await puppeteer.launch({
   executablePath: CHROME,
@@ -31,9 +32,7 @@ const size = await page.evaluate(() => ({
   styleSheets: document.styleSheets.length,
 }));
 console.log("page:");
-console.log(
-  `  scroll height   ${size.scrollHeight}px (${(size.scrollHeight / size.viewportHeight).toFixed(1)}x viewport)`,
-);
+console.log(`  scroll height   ${size.scrollHeight}px (${(size.scrollHeight / size.viewportHeight).toFixed(1)}x viewport)`);
 console.log(`  elements        ${size.elements}`);
 console.log(`  images          ${size.images}`);
 console.log(`  stylesheets     ${size.styleSheets}`);
@@ -42,9 +41,10 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // The widget script loads async from app.tellfix.app - driving it before it
 // mounts measures nothing.
-await page.waitForFunction(() => !!document.getElementById("tellfix-widget")?.shadowRoot?.querySelector("button"), {
-  timeout: 20000,
-});
+await page.waitForFunction(
+  () => !!document.getElementById("tellfix-widget")?.shadowRoot?.querySelector("button"),
+  { timeout: 20000 },
+);
 const clickButton = (label) =>
   page.evaluate((l) => {
     const root = document.getElementById("tellfix-widget")?.shadowRoot;
@@ -87,7 +87,9 @@ await page.mouse.up();
 // Poll until the thumbnail shows or we give up.
 let elapsed = null;
 for (let i = 0; i < 120; i += 1) {
-  elapsed = await page.evaluate(() => (window.__thumbAt === null ? null : window.__thumbAt - window.__startAt));
+  elapsed = await page.evaluate(() =>
+    window.__thumbAt === null ? null : window.__thumbAt - window.__startAt,
+  );
   if (elapsed !== null) break;
   await wait(250);
 }

@@ -34,7 +34,7 @@ export function slackMessages(options: SlackMessagesOptions): Destination {
     kind: "slack",
     async deliver(ticket: Ticket): Promise<DeliveryResult> {
       const { text, blocks } = renderTicketBlocks(ticket);
-      const channel = ticket.kind === "feature" ? options.featureChannel || options.channel : options.channel;
+      const channel = ticket.kind === "feature" ? (options.featureChannel || options.channel) : options.channel;
 
       let authorization: string;
       try {

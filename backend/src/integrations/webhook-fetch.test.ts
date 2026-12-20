@@ -80,10 +80,7 @@ describe("pinnedFetch", () => {
   });
 
   it("sends a body of bytes as it is", async () => {
-    const res = await anywhere(`${base}/upload`, {
-      method: "POST",
-      body: new TextEncoder().encode("--b\r\nPNG\r\n--b--"),
-    });
+    const res = await anywhere(`${base}/upload`, { method: "POST", body: new TextEncoder().encode("--b\r\nPNG\r\n--b--") });
     expect(res.ok).toBe(true);
     expect(seen.at(-1)?.body).toBe("--b\r\nPNG\r\n--b--");
   });

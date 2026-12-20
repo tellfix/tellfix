@@ -1,6 +1,6 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "@tellfix/shared";
 
@@ -22,6 +22,12 @@ const PROJECTS: Project[] = [
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Core", role: "owner" },
     createdAt: "2026-01-01T00:00:00Z",
   },
@@ -32,6 +38,12 @@ const PROJECTS: Project[] = [
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: "t1", name: "Core", role: "owner" },
     createdAt: "2026-01-02T00:00:00Z",
   },
@@ -42,6 +54,12 @@ const PROJECTS: Project[] = [
     allowedOrigins: [],
     allowedApps: [],
     aiKey: false,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     team: { id: "t2", name: "Labs", role: "owner" },
     createdAt: "2026-01-03T00:00:00Z",
   },
@@ -54,7 +72,11 @@ function mount(current: Project | null = PROJECTS[0] ?? null) {
   const onCreated = vi.fn();
   act(() => {
     root.render(
-      createElement(MemoryRouter, null, createElement(ProjectSwitcher, { current, projects: PROJECTS, onCreated })),
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(ProjectSwitcher, { current, projects: PROJECTS, onCreated }),
+      ),
     );
   });
   const trigger = host.querySelector('button[aria-haspopup="listbox"]') as HTMLButtonElement;
@@ -73,7 +95,12 @@ describe("ProjectSwitcher keyboard navigation", () => {
     act(() => trigger.click());
 
     const options = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="option"]'));
-    expect(options.map((o) => o.textContent?.trim())).toEqual(["All projects", "Alpha", "Beta", "Gamma"]);
+    expect(options.map((o) => o.textContent?.trim())).toEqual([
+      "All projects",
+      "Alpha",
+      "Beta",
+      "Gamma",
+    ]);
     const [optAll, optAlpha, optBeta, optGamma] = options;
     if (!optAll || !optAlpha || !optBeta || !optGamma) throw new Error("Expected 4 options");
 

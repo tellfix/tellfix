@@ -13,11 +13,13 @@ function dashboardModules({ store, billing }: Deps): BackendModule[] {
   const modules: BackendModule[] = [];
   if (store.teams) modules.push("teams");
   if (store.triage) modules.push("triage");
+  if (store.collaboration) modules.push("collaboration");
   if (store.features) modules.push("features");
   if (store.integrations) modules.push("integrations");
   if (billing && billingConfigured(billing.dodo)) modules.push("billing");
   if (store.tokens) modules.push("tokens");
   if (store.reviewLinks) modules.push("reviewLinks");
+  if (store.shares) modules.push("shares");
   return modules;
 }
 

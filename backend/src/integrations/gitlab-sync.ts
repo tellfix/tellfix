@@ -11,9 +11,9 @@ import type { IssueStatus } from "@tellfix/shared";
 
 import type { Deps } from "../deps.ts";
 import { UnreadableCredentialsError } from "../store/credentials.ts";
-import type { ConnectionRecord, IssueRecord } from "../store/types.ts";
+import type { ConnectionRecord } from "../store/types.ts";
 import { gitlabAccess } from "./gitlab.ts";
-import { isDone, pullStatus, pushStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
+import { isDone, pullStatus, type SentItem, type StatusSync, type SyncTarget } from "./status-sync.ts";
 import { reportUnreadableToken } from "./tokens.ts";
 import type { IssueStatusMove } from "./webhook-events.ts";
 
@@ -33,11 +33,7 @@ export function gitlabStateFor(status: IssueStatus): GitlabIssueState {
 /** How to call GitLab about the issue a delivery filed, or null to leave it
  *  alone: no key it can read, or a connection that needs reconnecting.
  *  Throws when the token won't open or refresh. */
-async function callFor(
-  deps: Deps,
-  target: SyncTarget,
-  { externalId }: SentItem,
-): Promise<GitlabIssueCallOptions | null> {
+async function callFor(deps: Deps, target: SyncTarget, { externalId }: SentItem): Promise<GitlabIssueCallOptions | null> {
   const settings = deps.integrations.gitlab;
   const store = deps.store.integrations;
   const { destination, connection } = target;
@@ -95,12 +91,6 @@ export const gitlabSync: StatusSync = {
 
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
-}
-
-/** After a triage change: close or reopen each GitLab issue `issue` was
- *  filed as (`pushStatus`). Never throws. */
-export function pushStatusToGitlab(deps: Deps, before: IssueStatus, issue: IssueRecord): Promise<void> {
-  return pushStatus(deps, gitlabSync, before, issue);
 }
 
 /**

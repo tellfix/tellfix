@@ -35,7 +35,9 @@ export type FeatureFilterKey = (typeof FEATURE_FILTERS)[number]["key"];
 
 /** Most asked for first; between equals, the one touched last. */
 export function byDemand<T extends Pick<Feature, "requestCount" | "updatedAt">>(features: T[]): T[] {
-  return [...features].sort((a, b) => b.requestCount - a.requestCount || b.updatedAt.localeCompare(a.updatedAt));
+  return [...features].sort(
+    (a, b) => b.requestCount - a.requestCount || b.updatedAt.localeCompare(a.updatedAt),
+  );
 }
 
 /** Feature requests no feature has taken in yet, newest first. */

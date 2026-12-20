@@ -145,10 +145,7 @@ describe("shortcutStories", () => {
   });
 
   it("returns Shortcut's error and status as data", async () => {
-    const fetch = fakeFetch({
-      status: 422,
-      body: { message: "Unprocessable", errors: { workflow_state_id: "invalid" } },
-    });
+    const fetch = fakeFetch({ status: 422, body: { message: "Unprocessable", errors: { workflow_state_id: "invalid" } } });
     const result = await shortcutStories({ ...base, fetch }).deliver(ticket);
     expect(result).toEqual({ ok: false, status: 422, error: 'Unprocessable {"workflow_state_id":"invalid"}' });
   });
@@ -165,12 +162,7 @@ describe("shortcutStories", () => {
 
   it("goes to another API host and links to another app host when told", async () => {
     const fetch = fakeFetch(created);
-    const result = await shortcutStories({
-      ...base,
-      apiUrl: "http://localhost:8792",
-      appUrl: "http://localhost:8792",
-      fetch,
-    }).deliver(ticket);
+    const result = await shortcutStories({ ...base, apiUrl: "http://localhost:8792", appUrl: "http://localhost:8792", fetch }).deliver(ticket);
     expect(fetch.calls[0]!.url).toBe("http://localhost:8792/api/v3/stories");
     expect(result).toMatchObject({ url: "http://localhost:8792/acme/story/42" });
   });

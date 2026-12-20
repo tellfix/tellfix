@@ -133,11 +133,7 @@ describe("slackRequest", () => {
     };
 
     const twice = await run(limited("1"), limited("1"));
-    expect(twice.res).toMatchObject({
-      ok: false,
-      status: 429,
-      error: "Slack is rate limiting requests; try again later",
-    });
+    expect(twice.res).toMatchObject({ ok: false, status: 429, error: "Slack is rate limiting requests; try again later" });
     expect(twice.calls).toBe(2);
     expect((await run(limited("60"))).calls).toBe(1);
     expect((await run(limited())).calls).toBe(1);

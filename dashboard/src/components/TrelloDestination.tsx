@@ -138,13 +138,7 @@ function ConnectionForm({
           setConfirmAction(null);
         }}
         selectLabel="Trello account"
-        status={
-          <DestinationStatusBadge
-            errorLabel={rejected ? "Needs reconnecting" : null}
-            active={Boolean(saved)}
-            enabled={saved?.enabled}
-          />
-        }
+        status={<DestinationStatusBadge errorLabel={rejected ? "Needs reconnecting" : null} active={Boolean(saved)} enabled={saved?.enabled} />}
         addLabel="Add account"
         showAdd={false}
         busy={busy}
@@ -183,8 +177,8 @@ function ConnectionForm({
         {rejected ? (
           <div className="space-y-3">
             <p className="text-sm text-error">
-              Trello no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports
-              aren't being sent. Connect Trello again; the board and lists you picked stay as they are.
+              Trello no longer accepts Tellfix for {connection.label}: its access was revoked or has lapsed. Reports aren't
+              being sent. Connect Trello again; the board and lists you picked stay as they are.
             </p>
             <div className="flex justify-end">
               <Button type="button" variant="outline" size="sm" disabled={busy || connecting} onClick={onConnect}>
@@ -255,14 +249,8 @@ function CardSettings({
   const boards = usePick(useCallback(() => api.trelloBoards(conn), [conn]));
   // Only one board: nothing to choose.
   const board = boardId || (boards.data?.length === 1 ? (boards.data[0]?.id ?? "") : "");
-  const lists = usePick(
-    useCallback(() => api.trelloLists(conn, board), [conn, board]),
-    !!board,
-  );
-  const labels = usePick(
-    useCallback(() => api.trelloLabels(conn, board), [conn, board]),
-    !!board,
-  );
+  const lists = usePick(useCallback(() => api.trelloLists(conn, board), [conn, board]), !!board);
+  const labels = usePick(useCallback(() => api.trelloLabels(conn, board), [conn, board]), !!board);
 
   // Trello turned the token down just now: the card has more to say about
   // that than these lists do.
@@ -276,11 +264,7 @@ function CardSettings({
   const start = options.some((l) => l.id === listId) ? listId : "";
   const doneOptions = options.filter((l) => l.id !== start);
   const done =
-    doneListId === null
-      ? (trelloDoneList(options, start)?.id ?? NO_DONE_LIST)
-      : doneOptions.some((l) => l.id === doneListId)
-        ? doneListId
-        : NO_DONE_LIST;
+    doneListId === null ? (trelloDoneList(options, start)?.id ?? NO_DONE_LIST) : doneOptions.some((l) => l.id === doneListId) ? doneListId : NO_DONE_LIST;
   const pickedLabels = labelIds.filter((id) => labels.data?.some((l) => l.id === id));
   // Until the board's labels load, the saved ones can't be told apart from
   // none: saving then would drop them.
@@ -312,9 +296,7 @@ function CardSettings({
   if (boards.error) return <p className="text-xs text-error">{boards.error}</p>;
   if (!boards.data) return <Loading />;
   if (boards.data.length === 0) {
-    return (
-      <p className="text-sm text-muted">This Trello account has no open boards. Make one in Trello, then come back.</p>
-    );
+    return <p className="text-sm text-muted">This Trello account has no open boards. Make one in Trello, then come back.</p>;
   }
 
   return (
@@ -350,9 +332,7 @@ function CardSettings({
             value={start}
             disabled={busy || !lists.data}
             className={selectClass}
-            placeholder={
-              board ? (options.length === 0 ? "This board has no lists" : "Choose a list…") : "Pick a board first"
-            }
+            placeholder={board ? (options.length === 0 ? "This board has no lists" : "Choose a list…") : "Pick a board first"}
             options={options.map((l) => ({ value: l.id, label: l.name }))}
             onValueChange={setListId}
           />
@@ -395,11 +375,7 @@ function CardSettings({
       )}
 
       <div className="pt-3">
-        <Checkbox
-          checked={syncStatus && done !== NO_DONE_LIST}
-          onChange={setSyncStatus}
-          disabled={busy || done === NO_DONE_LIST}
-        >
+        <Checkbox checked={syncStatus && done !== NO_DONE_LIST} onChange={setSyncStatus} disabled={busy || done === NO_DONE_LIST}>
           Move cards and reports to done, and back, on both sides
         </Checkbox>
         <p className="mt-2 text-xs text-muted">
@@ -452,13 +428,7 @@ function CardSettings({
         </div>
       )}
       {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
-        sent={sent}
-        draftKey={draftKey}
-        prefix="Test report created:"
-        linkText="see the card in Trello"
-        suffix=". It's safe to delete."
-      />
+      <TestReportLink sent={sent} draftKey={draftKey} prefix="Test report created:" linkText="see the card in Trello" suffix=". It's safe to delete." />
     </form>
   );
 }

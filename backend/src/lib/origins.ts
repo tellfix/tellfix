@@ -8,23 +8,7 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /** Second-level labels that countries sell under (co.uk, com.au, org.br...):
  *  `*.co.uk` is as wide as `*.com`, so a wildcard right above one is refused. */
-const PUBLIC_SECOND_LEVELS = new Set([
-  "ac",
-  "co",
-  "com",
-  "edu",
-  "gob",
-  "go",
-  "gov",
-  "ltd",
-  "mil",
-  "ne",
-  "net",
-  "nic",
-  "or",
-  "org",
-  "plc",
-]);
+const PUBLIC_SECOND_LEVELS = new Set(["ac", "co", "com", "edu", "gob", "go", "gov", "ltd", "mil", "ne", "net", "nic", "or", "org", "plc"]);
 
 function normalizePort(protocol: string, port: string): string {
   if ((protocol === "http:" && port === "80") || (protocol === "https:" && port === "443")) {

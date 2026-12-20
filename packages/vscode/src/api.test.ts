@@ -20,20 +20,14 @@ describe("the API client", () => {
   });
 
   it("reads a project's reports and one report, escaping ids into the path", async () => {
-    const { fetch, api: client } = api((call) => ({
-      status: 200,
-      body: call.url.endsWith("/issues") ? [issue()] : issue(),
-    }));
+    const { fetch, api: client } = api((call) => ({ status: 200, body: call.url.endsWith("/issues") ? [issue()] : issue() }));
     expect(await client.issues("prj/1")).toEqual([issue()]);
     expect(await client.issue("iss_1")).toEqual(issue());
     expect(fetch.calls.map((c) => c.url)).toEqual([`${URL}/api/projects/prj%2F1/issues`, `${URL}/api/issues/iss_1`]);
   });
 
   it("changes a report's status with PATCH", async () => {
-    const { fetch, api: client } = api(() => ({
-      status: 200,
-      body: issue({ status: "closed", closeReason: "duplicate" }),
-    }));
+    const { fetch, api: client } = api(() => ({ status: 200, body: issue({ status: "closed", closeReason: "duplicate" }) }));
     const updated = await client.triage("iss_1", { status: "closed", closeReason: "duplicate" });
     expect(updated.status).toBe("closed");
     expect(fetch.calls[0]).toMatchObject({
@@ -45,28 +39,20 @@ describe("the API client", () => {
   });
 
   it("says when the token no longer works, apart from other refusals", async () => {
-    const signedOut = await api(() => ({ status: 401, body: { error: "Unauthorized" } }))
-      .api.projects()
-      .catch((e: unknown) => e);
+    const signedOut = await api(() => ({ status: 401, body: { error: "Unauthorized" } })).api.projects().catch((e: unknown) => e);
     expect(signedOut).toBeInstanceOf(ApiError);
     expect((signedOut as ApiError).signedOut).toBe(true);
 
-    const forbidden = await api(() => ({ status: 403, body: { error: "Not your project" } }))
-      .api.issue("x")
-      .catch((e: unknown) => e);
+    const forbidden = await api(() => ({ status: 403, body: { error: "Not your project" } })).api.issue("x").catch((e: unknown) => e);
     expect((forbidden as ApiError).message).toBe("Not your project");
     expect((forbidden as ApiError).signedOut).toBe(false);
 
-    const plan = await api(() => ({ status: 402, body: {} }))
-      .api.projects()
-      .catch((e: unknown) => e);
+    const plan = await api(() => ({ status: 402, body: {} })).api.projects().catch((e: unknown) => e);
     expect((plan as ApiError).message).toContain("needs a plan");
   });
 
   it("says the server can't be reached, and when it isn't Tellfix", async () => {
-    const down = api(
-      () => new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND app.tellfix.app") }),
-    );
+    const down = api(() => new TypeError("fetch failed", { cause: new Error("getaddrinfo ENOTFOUND app.tellfix.app") }));
     await expect(down.api.projects()).rejects.toThrow(`Could not reach ${URL}: getaddrinfo ENOTFOUND app.tellfix.app`);
     const html = api(() => ({ status: 200, bytes: new TextEncoder().encode("<html>") }));
     await expect(html.api.projects()).rejects.toThrow("did not answer with JSON");

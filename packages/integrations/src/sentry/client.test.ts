@@ -82,9 +82,7 @@ describe("sentryApp tokens", () => {
 
   it("throws what Sentry said when it refuses", async () => {
     const fetch = fakeFetch({ status: 401, body: { detail: "Invalid grant" } });
-    await expect(app(fetch).exchangeCode("inst-1", "bad")).rejects.toEqual(
-      new SentryApiError(401, "Sentry answered 401: Invalid grant"),
-    );
+    await expect(app(fetch).exchangeCode("inst-1", "bad")).rejects.toEqual(new SentryApiError(401, "Sentry answered 401: Invalid grant"));
   });
 
   it("throws when no token comes back, or Sentry can't be reached", async () => {
@@ -106,38 +104,23 @@ describe("sentryApp tokens", () => {
 
 describe("sentryApp events", () => {
   it("resolves an event id to its project and issue, on the organization's own address", async () => {
-    const fetch = fakeFetch({
-      status: 200,
-      body: { organizationSlug: "acme", projectSlug: "web", groupId: "4242", eventId: EVENT },
-    });
-    expect(await app(fetch).resolveEvent("acme", EVENT, "tok")).toEqual({
-      orgSlug: "acme",
-      projectSlug: "web",
-      groupId: "4242",
-    });
+    const fetch = fakeFetch({ status: 200, body: { organizationSlug: "acme", projectSlug: "web", groupId: "4242", eventId: EVENT } });
+    expect(await app(fetch).resolveEvent("acme", EVENT, "tok")).toEqual({ orgSlug: "acme", projectSlug: "web", groupId: "4242" });
     expect(fetch.calls[0]?.url).toBe(`https://acme.sentry.io/api/0/organizations/acme/eventids/${EVENT}/`);
     expect(fetch.calls[0]?.headers.authorization).toBe("Bearer tok");
   });
 
   it("is null for an event Sentry doesn't have", async () => {
-    expect(
-      await app(fakeFetch({ status: 404, body: { detail: "Not found" } })).resolveEvent("acme", EVENT, "t"),
-    ).toBeNull();
+    expect(await app(fakeFetch({ status: 404, body: { detail: "Not found" } })).resolveEvent("acme", EVENT, "t")).toBeNull();
   });
 
   it("passes on a revoked token", async () => {
-    await expect(app(fakeFetch({ status: 401, body: {} })).resolveEvent("acme", EVENT, "t")).rejects.toMatchObject({
-      status: 401,
-    });
+    await expect(app(fakeFetch({ status: 401, body: {} })).resolveEvent("acme", EVENT, "t")).rejects.toMatchObject({ status: 401 });
   });
 
   it("reads the event into a summary", async () => {
     const fetch = fakeFetch({ status: 200, body: SENTRY_EVENT });
-    const summary = await app(fetch).eventSummary(
-      { orgSlug: "acme", projectSlug: "web", groupId: "4242" },
-      EVENT,
-      "tok",
-    );
+    const summary = await app(fetch).eventSummary({ orgSlug: "acme", projectSlug: "web", groupId: "4242" }, EVENT, "tok");
     expect(fetch.calls[0]?.url).toBe(`https://acme.sentry.io/api/0/projects/acme/web/events/${EVENT}/`);
     expect(summary).toEqual({
       title: "TypeError: Cannot read properties of undefined (reading 'id')",
@@ -182,28 +165,24 @@ describe("summarize", () => {
       "src/f4.ts",
       "src/f3.ts",
     ]);
-    expect(summarize({ title: "Message" }, ref, "https://acme.sentry.io")).toMatchObject({
-      title: "Message",
-      frames: [],
-    });
+    expect(summarize({ title: "Message" }, ref, "https://acme.sentry.io")).toMatchObject({ title: "Message", frames: [] });
   });
 });
 
 describe("verifySentrySignature", () => {
   it("accepts the client secret's HMAC of the body, and nothing else", async () => {
     const body = '{"action":"deleted"}';
-    const key = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode("secret"),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign"],
-    );
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode("secret"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
     const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)));
     const hex = [...mac].map((b) => b.toString(16).padStart(2, "0")).join("");
     expect(await verifySentrySignature("secret", body, hex)).toBe(true);
+    expect(await verifySentrySignature("secret", body, hex.toUpperCase())).toBe(true);
+    expect(await verifySentrySignature("secret", body, ` ${hex} `)).toBe(true);
     expect(await verifySentrySignature("secret", `${body} `, hex)).toBe(false);
     expect(await verifySentrySignature("other", body, hex)).toBe(false);
     expect(await verifySentrySignature("secret", body, null)).toBe(false);
+    expect(await verifySentrySignature("secret", body, "nothex")).toBe(false);
+    expect(await verifySentrySignature("secret", body, `sha256=${hex}`)).toBe(false);
+    expect(await verifySentrySignature("", body, hex)).toBe(false);
   });
 });

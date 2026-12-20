@@ -35,16 +35,10 @@ describe("GitLab project hooks", () => {
   });
 
   it("removes a hook, and counts one already gone as removed", async () => {
-    const fetch = fakeFetch(
-      { status: 204 },
-      { status: 404, body: { message: "404 Not found" } },
-      { status: 403, body: { message: "403 Forbidden" } },
-    );
+    const fetch = fakeFetch({ status: 204 }, { status: 404, body: { message: "404 Not found" } }, { status: 403, body: { message: "403 Forbidden" } });
     await deleteGitlabHook({ projectId: 7, hookId: 99, token: "t", fetch });
     await deleteGitlabHook({ projectId: 7, hookId: 99, token: "t", fetch });
-    await expect(deleteGitlabHook({ projectId: 7, hookId: 99, token: "t", fetch })).rejects.toMatchObject({
-      status: 403,
-    });
+    await expect(deleteGitlabHook({ projectId: 7, hookId: 99, token: "t", fetch })).rejects.toMatchObject({ status: 403 });
     expect(fetch.calls[0]).toMatchObject({ url: "https://gitlab.com/api/v4/projects/7/hooks/99", method: "DELETE" });
   });
 });

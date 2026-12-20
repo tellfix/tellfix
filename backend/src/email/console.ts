@@ -5,7 +5,9 @@ import type { Emailer, EmailMessage } from "./types.ts";
 // (with RESEND_API_KEY) to actually deliver.
 export class ConsoleEmailer implements Emailer {
   async send(msg: EmailMessage): Promise<{ id: string | null }> {
-    console.log(`[email:console] to=${msg.to} subject=${JSON.stringify(msg.subject)}\n${msg.text}`);
+    console.log(
+      `[email:console] to=${msg.to} subject=${JSON.stringify(msg.subject)}\n${msg.text}`,
+    );
     return { id: null };
   }
 }

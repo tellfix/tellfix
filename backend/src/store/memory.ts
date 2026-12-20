@@ -1,5 +1,16 @@
-import { issueFilter } from "../lib/issue-search.ts";
-import type { IdempotencyKey, IssueCursor, IssueRecord, ProjectRecord, Store } from "./types.ts";
+import { issueFilter, noStatusCounts } from "../lib/issue-search.ts";
+import { TagConflictError } from "./tag-conflict.ts";
+import type {
+  IdempotencyKey,
+  IssueCommentRecord,
+  IssueCursor,
+  IssueFilter,
+  IssueRecord,
+  IssueShareRecord,
+  ProjectRecord,
+  ProjectTagRecord,
+  Store,
+} from "./types.ts";
 
 /**
  * A store of only the core, kept in memory: the reference for what the core
@@ -11,12 +22,36 @@ export function createMemoryStore(): Store {
   // Newest first, as the lists return them.
   const projects: ProjectRecord[] = [];
   const issues: IssueRecord[] = [];
+  const shares: IssueShareRecord[] = [];
+  const projectTags: ProjectTagRecord[] = [];
+  const issueTagLinks: Array<{ issueId: string; tagId: string; createdAt: Date }> = [];
+  const issueComments: IssueCommentRecord[] = [];
   // Idempotency keys: "<projectId> <key>" to the issue and when it was used.
   const keys = new Map<string, { issueId: string; at: Date }>();
+  // Unsubscribed reporter emails: "<projectId> <lowercased-email>".
+  const unsubscribes = new Set<string>();
+  const unsubKey = (projectId: string, email: string) => `${projectId} ${email.trim().toLowerCase()}`;
   const keyOf = (projectId: string, key: string) => `${projectId} ${key}`;
   const earlier = (projectId: string, once: IdempotencyKey) => {
     const used = keys.get(keyOf(projectId, once.key));
     return used && used.at >= once.since && issues.some((i) => i.id === used.issueId) ? used.issueId : null;
+  };
+  // the project's issues that match the filter, as counted
+  const matchingIssues = (projectId: string, filter?: IssueFilter) => {
+    const matches = issueFilter(filter);
+    return issues.filter((i) => {
+      if (i.projectId !== projectId || !matches(i)) return false;
+      if (filter?.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+        return false;
+      }
+      if (
+        filter?.unresolved &&
+        !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
+      ) {
+        return false;
+      }
+      return true;
+    });
   };
 
   return {
@@ -42,6 +77,12 @@ export function createMemoryStore(): Store {
           allowedApps: [...(input.allowedApps ?? [])],
           sentryOrg: null,
           aiKey: null,
+          emailCapture: input.emailCapture ?? "off",
+          sendReceiptEmail: input.sendReceiptEmail ?? false,
+          sendResolutionEmail: input.sendResolutionEmail ?? false,
+          showFixedNotice: input.showFixedNotice ?? false,
+          resolutionMessage: input.resolutionMessage ?? null,
+          teamAlertEmails: [...(input.teamAlertEmails ?? [])],
           id: crypto.randomUUID(),
           createdAt: new Date(),
         };
@@ -49,10 +90,7 @@ export function createMemoryStore(): Store {
         return copyProject(row);
       },
       async get(id) {
-        return maybe(
-          projects.find((p) => p.id === id),
-          copyProject,
-        );
+        return maybe(projects.find((p) => p.id === id), copyProject);
       },
       async getByKey(key) {
         return maybe(
@@ -68,12 +106,42 @@ export function createMemoryStore(): Store {
         if (patch.allowedApps !== undefined) row.allowedApps = [...patch.allowedApps];
         if (patch.sentryOrg !== undefined) row.sentryOrg = patch.sentryOrg;
         if (patch.aiKey !== undefined) row.aiKey = patch.aiKey;
+        if (patch.emailCapture !== undefined) row.emailCapture = patch.emailCapture;
+        if (patch.sendReceiptEmail !== undefined) row.sendReceiptEmail = patch.sendReceiptEmail;
+        if (patch.sendResolutionEmail !== undefined) row.sendResolutionEmail = patch.sendResolutionEmail;
+        if (patch.showFixedNotice !== undefined) row.showFixedNotice = patch.showFixedNotice;
+        if (patch.resolutionMessage !== undefined) row.resolutionMessage = patch.resolutionMessage;
+        if (patch.teamAlertEmails !== undefined) row.teamAlertEmails = [...patch.teamAlertEmails];
         return copyProject(row);
       },
+      async isEmailUnsubscribed(projectId, email) {
+        return unsubscribes.has(unsubKey(projectId, email));
+      },
+      async unsubscribeEmail(projectId, email) {
+        unsubscribes.add(unsubKey(projectId, email));
+      },
+      async recordInstallSignal(id, signal) {
+        const row = projects.find((p) => p.id === id);
+        if (!row) return;
+        if (signal.outcome === "ok") {
+          row.installOkOrigin = signal.origin;
+          row.installOkAt = new Date(signal.seenAt);
+        } else {
+          row.installBlockedOrigin = signal.origin;
+          row.installBlockedAt = new Date(signal.seenAt);
+        }
+      },
       async delete(id) {
+        const deletedIssueIds = new Set(issues.filter((i) => i.projectId === id).map((i) => i.id));
+        const deletedTagIds = new Set(projectTags.filter((t) => t.projectId === id).map((t) => t.id));
         remove(projects, (p) => p.id === id);
         remove(issues, (i) => i.projectId === id);
+        remove(projectTags, (t) => t.projectId === id);
+        remove(issueTagLinks, (l) => deletedIssueIds.has(l.issueId) || deletedTagIds.has(l.tagId));
+        remove(issueComments, (c) => deletedIssueIds.has(c.issueId));
+        remove(shares, (s) => deletedIssueIds.has(s.issueId));
         for (const k of keys.keys()) if (k.startsWith(`${id} `)) keys.delete(k);
+        for (const k of unsubscribes) if (k.startsWith(`${id} `)) unsubscribes.delete(k);
       },
     },
 
@@ -81,13 +149,41 @@ export function createMemoryStore(): Store {
       async listForProject(projectId, { limit, after, ...filter } = {}) {
         const matches = issueFilter(filter);
         return issues
-          .filter((i) => i.projectId === projectId && matches(i) && (!after || newerFirst(after, i) < 0))
+          .filter((i) => {
+            if (i.projectId !== projectId || !matches(i)) return false;
+            if (after && newerFirst(after, i) >= 0) return false;
+            if (filter.tagId !== undefined && !issueTagLinks.some((l) => l.issueId === i.id && l.tagId === filter.tagId)) {
+              return false;
+            }
+            if (
+              filter.unresolved &&
+              !issueComments.some((c) => c.issueId === i.id && c.parentCommentId === null && c.resolvedAt === null)
+            ) {
+              return false;
+            }
+            return true;
+          })
           .slice(0, limit)
           .map(copyIssue);
       },
+      async countByStatus(projectId, filter) {
+        const counts = noStatusCounts();
+        for (const row of matchingIssues(projectId, filter)) counts[row.status] += 1;
+        return counts;
+      },
       async countForProject(projectId, filter) {
-        const matches = issueFilter(filter);
-        return issues.filter((i) => i.projectId === projectId && matches(i)).length;
+        return matchingIssues(projectId, filter).length;
+      },
+      async mergedCounts(projectId, ids) {
+        const counts = new Map<string, number>();
+        if (ids.length === 0) return counts;
+        const wanted = new Set(ids);
+        for (const row of issues) {
+          if (row.projectId === projectId && row.duplicateOf && wanted.has(row.duplicateOf)) {
+            counts.set(row.duplicateOf, (counts.get(row.duplicateOf) ?? 0) + 1);
+          }
+        }
+        return counts;
       },
       async get(id) {
         return maybe(
@@ -114,9 +210,7 @@ export function createMemoryStore(): Store {
         if (issues.some((i) => i.id === input.id)) throw new Error(`issue ${input.id} already exists`);
         if (
           importSource != null &&
-          issues.some(
-            (i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId,
-          )
+          issues.some((i) => i.projectId === input.projectId && i.importSource === importSource && i.importId === importId)
         ) {
           throw new Error(`issue ${importSource}:${importId} already imported`);
         }
@@ -138,10 +232,13 @@ export function createMemoryStore(): Store {
           importId: importId ?? null,
           statusChangedAt: null,
           duplicateOf: null,
+          assigneeId: null,
           embedding: null,
           featureId: null,
           audioTranscript: null,
           videoTranscript: null,
+          receiptEmailSentAt: null,
+          resolutionEmailSentAt: null,
         };
         // Kept newest first, wherever an imported createdAt puts it; the id
         // settles a tie, as in every store.
@@ -161,6 +258,212 @@ export function createMemoryStore(): Store {
           if (text !== undefined) row.videoTranscript = text;
         }
       },
+      async markEmailSent(id, kind, at) {
+        const row = issues.find((i) => i.id === id);
+        if (!row) return;
+        if (kind === "receipt") row.receiptEmailSentAt = new Date(at);
+        else row.resolutionEmailSentAt = new Date(at);
+      },
+    },
+
+    shares: {
+      async create(input, now) {
+        if (!issues.some((i) => i.id === input.issueId)) throw new Error(`no issue ${input.issueId}`);
+        if (shares.some((s) => s.tokenHash === input.tokenHash)) throw new Error("share token hash already in use");
+        for (const existing of shares) {
+          if (existing.issueId === input.issueId && existing.revokedAt === null) {
+            existing.revokedAt = new Date(now);
+          }
+        }
+        const row: IssueShareRecord = {
+          ...input,
+          id: crypto.randomUUID(),
+          createdAt: new Date(now),
+          expiresAt: input.expiresAt ? new Date(input.expiresAt) : null,
+          revokedAt: null,
+        };
+        shares.unshift(row);
+        return copyShare(row);
+      },
+      async getForIssue(issueId) {
+        return maybe(
+          shares.find((s) => s.issueId === issueId && s.revokedAt === null),
+          copyShare,
+        );
+      },
+      async findByTokenHash(tokenHash) {
+        return maybe(
+          shares.find((s) => s.tokenHash === tokenHash),
+          copyShare,
+        );
+      },
+      async updateForIssue(issueId, patch) {
+        const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
+        if (!row) return null;
+        if (patch.includeReporter !== undefined) row.includeReporter = patch.includeReporter;
+        if (patch.expiresAt !== undefined) row.expiresAt = patch.expiresAt ? new Date(patch.expiresAt) : null;
+        return copyShare(row);
+      },
+      async revokeForIssue(issueId, at) {
+        const row = shares.find((s) => s.issueId === issueId && s.revokedAt === null);
+        if (!row) return null;
+        row.revokedAt = new Date(at);
+        return copyShare(row);
+      },
+    },
+
+    collaboration: {
+      async listTags(projectId) {
+        return projectTags
+          .filter((t) => t.projectId === projectId)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+          .map(copyTag);
+      },
+      async getTag(id) {
+        return maybe(projectTags.find((t) => t.id === id), copyTag);
+      },
+      async createTag(input) {
+        if (projectTags.some((t) => t.projectId === input.projectId && t.slug === input.slug)) {
+          throw new TagConflictError(input.slug);
+        }
+        const row: ProjectTagRecord = { ...input, id: crypto.randomUUID(), createdAt: new Date() };
+        projectTags.push(row);
+        return copyTag(row);
+      },
+      async updateTag(projectId, tagId, patch) {
+        const row = projectTags.find((t) => t.id === tagId && t.projectId === projectId);
+        if (!row) return null;
+        if (
+          patch.slug !== undefined &&
+          patch.slug !== row.slug &&
+          projectTags.some((t) => t.projectId === projectId && t.slug === patch.slug && t.id !== tagId)
+        ) {
+          throw new TagConflictError(patch.slug);
+        }
+        if (patch.name !== undefined) row.name = patch.name;
+        if (patch.slug !== undefined) row.slug = patch.slug;
+        if (patch.description !== undefined) row.description = patch.description;
+        return copyTag(row);
+      },
+      async deleteTag(projectId, tagId) {
+        const idx = projectTags.findIndex((t) => t.id === tagId && t.projectId === projectId);
+        if (idx === -1) return false;
+        projectTags.splice(idx, 1);
+        remove(issueTagLinks, (l) => l.tagId === tagId);
+        return true;
+      },
+      async tagsForIssues(issueIds) {
+        const map = new Map<string, ProjectTagRecord[]>();
+        const wanted = new Set(issueIds);
+        for (const link of issueTagLinks) {
+          if (!wanted.has(link.issueId)) continue;
+          const tag = projectTags.find((t) => t.id === link.tagId);
+          if (!tag) continue;
+          const list = map.get(link.issueId);
+          if (list) list.push(copyTag(tag));
+          else map.set(link.issueId, [copyTag(tag)]);
+        }
+        for (const list of map.values()) {
+          list.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        }
+        return map;
+      },
+      async setIssueTags(issueId, tagIds) {
+        const unique = [...new Set(tagIds)];
+        remove(issueTagLinks, (l) => l.issueId === issueId);
+        const now = new Date();
+        for (const tagId of unique) {
+          if (projectTags.some((t) => t.id === tagId)) {
+            issueTagLinks.push({ issueId, tagId, createdAt: now });
+          }
+        }
+        return unique
+          .map((id) => projectTags.find((t) => t.id === id))
+          .filter((t): t is ProjectTagRecord => t !== undefined)
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
+          .map(copyTag);
+      },
+      async bulkUpdateIssueTags(issueIds, { addTagIds = [], removeTagIds = [] }) {
+        const toRemove = new Set(removeTagIds);
+        const now = new Date();
+        for (const issueId of new Set(issueIds)) {
+          if (toRemove.size > 0) {
+            remove(issueTagLinks, (l) => l.issueId === issueId && toRemove.has(l.tagId));
+          }
+          for (const tagId of new Set(addTagIds)) {
+            if (
+              projectTags.some((t) => t.id === tagId) &&
+              !issueTagLinks.some((l) => l.issueId === issueId && l.tagId === tagId)
+            ) {
+              issueTagLinks.push({ issueId, tagId, createdAt: now });
+            }
+          }
+        }
+      },
+      async listComments(issueId) {
+        return issueComments
+          .filter((c) => c.issueId === issueId)
+          .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+          .map(copyComment);
+      },
+      async getComment(id) {
+        return maybe(issueComments.find((c) => c.id === id), copyComment);
+      },
+      async createComment({ issueId, authorId, parentCommentId, body, mentionedUserIds }) {
+        if (parentCommentId !== null) {
+          const parent = issueComments.find((c) => c.id === parentCommentId);
+          if (!parent || parent.issueId !== issueId) throw new Error("Parent comment not found");
+          if (parent.parentCommentId !== null) throw new Error("Replies cannot be nested more than one level");
+        }
+        const now = new Date();
+        const row: IssueCommentRecord = {
+          id: crypto.randomUUID(),
+          issueId,
+          authorId,
+          parentCommentId,
+          body,
+          mentionedUserIds: [...new Set(mentionedUserIds)],
+          resolvedAt: null,
+          resolvedBy: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        issueComments.push(row);
+        return copyComment(row);
+      },
+      async updateComment(id, body, mentionedUserIds) {
+        const row = issueComments.find((c) => c.id === id);
+        if (!row) return null;
+        row.body = body;
+        row.mentionedUserIds = [...new Set(mentionedUserIds)];
+        row.updatedAt = new Date();
+        return copyComment(row);
+      },
+      async deleteComment(id) {
+        const idx = issueComments.findIndex((c) => c.id === id);
+        if (idx === -1) return false;
+        issueComments.splice(idx, 1);
+        remove(issueComments, (c) => c.parentCommentId === id);
+        return true;
+      },
+      async setCommentResolved(id, resolved, actorId) {
+        const row = issueComments.find((c) => c.id === id);
+        if (!row) return null;
+        if (row.parentCommentId !== null) throw new Error("Only root comment threads can be resolved");
+        row.resolvedAt = resolved ? new Date() : null;
+        row.resolvedBy = resolved ? actorId : null;
+        return copyComment(row);
+      },
+      async unresolvedThreadCounts(issueIds) {
+        const map = new Map<string, number>();
+        const wanted = new Set(issueIds);
+        for (const c of issueComments) {
+          if (wanted.has(c.issueId) && c.parentCommentId === null && c.resolvedAt === null) {
+            map.set(c.issueId, (map.get(c.issueId) ?? 0) + 1);
+          }
+        }
+        return map;
+      },
     },
   };
 }
@@ -176,11 +479,39 @@ function maybe<T>(row: T | undefined, copy: (row: T) => T): T | null {
 }
 
 function copyProject(row: ProjectRecord): ProjectRecord {
-  return { ...row, allowedOrigins: [...row.allowedOrigins], allowedApps: [...row.allowedApps] };
+  return {
+    ...row,
+    allowedOrigins: [...row.allowedOrigins],
+    allowedApps: [...row.allowedApps],
+    teamAlertEmails: [...row.teamAlertEmails],
+  };
 }
 
 function copyIssue(row: IssueRecord): IssueRecord {
   return structuredClone(row);
+}
+
+function copyShare(row: IssueShareRecord): IssueShareRecord {
+  return {
+    ...row,
+    createdAt: new Date(row.createdAt),
+    expiresAt: row.expiresAt ? new Date(row.expiresAt) : null,
+    revokedAt: row.revokedAt ? new Date(row.revokedAt) : null,
+  };
+}
+
+function copyTag(row: ProjectTagRecord): ProjectTagRecord {
+  return { ...row, createdAt: new Date(row.createdAt) };
+}
+
+function copyComment(row: IssueCommentRecord): IssueCommentRecord {
+  return {
+    ...row,
+    mentionedUserIds: [...row.mentionedUserIds],
+    resolvedAt: row.resolvedAt ? new Date(row.resolvedAt) : null,
+    createdAt: new Date(row.createdAt),
+    updatedAt: new Date(row.updatedAt),
+  };
 }
 
 function remove<T>(rows: T[], match: (row: T) => boolean): void {

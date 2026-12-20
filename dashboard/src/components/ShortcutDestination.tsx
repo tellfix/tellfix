@@ -9,7 +9,6 @@ import type {
 
 import { api, isAuthRedirect } from "../lib/api";
 import {
-  disconnectConfirmationText,
   parseLabels,
   shortcutDoneState,
   shortcutStartState,
@@ -18,20 +17,16 @@ import {
   syncsStatus,
 } from "../lib/integrations";
 import { useDestinationAction, type DestinationAction } from "../lib/use-destination-action";
-import { useDestinationData } from "../lib/use-destination-data";
 import { useLoaded } from "../lib/use-loaded";
 import { CopyButton } from "./CopyButton";
 import {
   Checkbox,
   DESTINATION_SELECT_CLASS,
-  DestinationStatusBadge,
-  DisconnectButton,
-  InlineConfirm,
-  SendTest,
-  StopSending,
-  TestReportLink,
+  DestinationHeading,
+  DestinationSettingsFooter,
 } from "./DestinationControls";
 import { ShortcutMark } from "./ProviderMark";
+import { TokenDestinationCard } from "./TokenDestinationCard";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Loading } from "./ui/loading";
@@ -56,125 +51,26 @@ export function ShortcutDestination({
   teamId: string;
   teamName: string;
 }) {
-  const { data, error, reload } = useDestinationData(teamId, projectId);
-  const [changingToken, setChangingToken] = useState(false);
-  // One action for the whole card: a disconnect and a save or test below must
-  // not run at once.
-  const { busy, pending, setPending, error: disconnectError, run } = useDestinationAction();
-  const [confirmAction, setConfirmAction] = useState<"disconnect" | "stop" | null>(null);
-
-  const destination = data?.destinations.find((d): d is ShortcutDestinationRecord => d.provider === "shortcut") ?? null;
-  const connections = data?.state.connections.filter((c) => c.provider === "shortcut") ?? [];
-  const connection = connections.find((c) => c.id === destination?.connectionId) ?? connections[0];
-
-  const onConnected = () => {
-    setChangingToken(false);
-    reload();
-  };
-
   return (
-    <div className="rounded-xl bg-elevated px-4 py-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <ShortcutMark className="size-4 shrink-0" />
-          <span className="text-sm text-emphasis">Shortcut</span>
-          <DestinationStatusBadge
-            errorLabel={connection?.status === "needs_reauth" ? "Needs a new token" : null}
-            active={Boolean(destination)}
-          />
-        </div>
-        {connection && (
-          <div className="flex items-center gap-1">
-            <span className="mr-1 text-xs text-muted">{connection.label} · token</span>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy}
-              onClick={() => {
-                setConfirmAction(null);
-                setChangingToken((v) => !v);
-              }}
-            >
-              {changingToken ? "Cancel" : "Change token"}
-            </Button>
-            <DisconnectButton
-              disabled={busy}
-              armed={confirmAction === "disconnect"}
-              onDisconnect={() => {
-                setChangingToken(false);
-                setConfirmAction("disconnect");
-              }}
-            />
-          </div>
-        )}
-      </div>
-
-      {confirmAction === "disconnect" && connection && (
-        <div className="mt-3">
-          <InlineConfirm
-            message={disconnectConfirmationText({
-              label: connection.label,
-              teamName,
-              provider: "shortcut",
-              usedByProjects: connection.usedByProjects,
-            })}
-            confirmLabel="Disconnect from team"
-            busyLabel="Disconnecting…"
-            busy={pending === "disconnect"}
-            onConfirm={() =>
-              void run("disconnect", async () => {
-                await api.deleteConnection(connection.id);
-                setConfirmAction(null);
-                setChangingToken(false);
-                reload();
-              })
-            }
-            onCancel={() => setConfirmAction(null)}
-          />
-        </div>
+    <TokenDestinationCard
+      provider="shortcut"
+      icon={<ShortcutMark className="size-4 shrink-0" />}
+      name="Shortcut"
+      projectId={projectId}
+      teamId={teamId}
+      teamName={teamName}
+      isAvailable={(state) => Boolean(state.shortcut?.available)}
+      unavailableMessage="Shortcut isn't set up on this deployment."
+      reauthMessage={(label) =>
+        `Shortcut rejected the token for ${label}: it was revoked, or its member left the workspace. Reports aren't being sent. Paste a new one; the settings below stay as they are.`
+      }
+      renderTokenForm={({ connection, onConnected }) => (
+        <TokenForm teamId={teamId} replaces={connection?.id} onConnected={onConnected} />
       )}
-
-      {disconnectError && <p className="mt-2 text-xs text-error">{disconnectError}</p>}
-
-      <div
-        className={`mt-3 ${confirmAction === "disconnect" ? "pointer-events-none select-none opacity-40" : ""}`}
-        aria-hidden={confirmAction === "disconnect" || undefined}
-      >
-        {error ? (
-          <p className="text-xs text-error">{error}</p>
-        ) : !data ? (
-          <Loading />
-        ) : !data.state.shortcut?.available ? (
-          <p className="text-sm text-muted">Shortcut isn't set up on this deployment.</p>
-        ) : !connection || changingToken ? (
-          <TokenForm teamId={teamId} replaces={connection?.id} onConnected={onConnected} />
-        ) : connection.status === "needs_reauth" ? (
-          <>
-            <p className="text-sm text-error">
-              Shortcut rejected the token for {connection.label}: it was revoked, or its member left the workspace.
-              Reports aren't being sent. Paste a new one; the settings below stay as they are.
-            </p>
-            <TokenForm teamId={teamId} replaces={connection.id} onConnected={onConnected} />
-          </>
-        ) : (
-          <StorySettings
-            key={`${connection.id}:${destination?.id ?? "new"}`}
-            projectId={projectId}
-            projectName={projectName}
-            teamName={teamName}
-            connection={connection}
-            destination={destination}
-            pending={pending}
-            setPending={setPending}
-            confirmingStop={confirmAction === "stop"}
-            onRequestStop={() => setConfirmAction("stop")}
-            onCancelStop={() => setConfirmAction(null)}
-            onChanged={reload}
-          />
-        )}
-      </div>
-    </div>
+      renderSettings={(props) => (
+        <StorySettings projectId={projectId} projectName={projectName} teamName={teamName} {...props} />
+      )}
+    />
   );
 }
 
@@ -193,7 +89,7 @@ function TokenForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function connect(e: React.FormEvent) {
+  async function connect(e: React.SubmitEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
@@ -211,9 +107,9 @@ function TokenForm({
     <form onSubmit={(e) => void connect(e)} className="space-y-3">
       <p className="text-sm text-muted">
         Paste an API token from Shortcut (<span className="text-default">Settings → API Tokens</span>). Stories are
-        created as the token's member, so a shared account's token keeps working when people leave. A workspace admin's
-        token also lets Tellfix add the webhook that brings status changes back. The token is stored encrypted and never
-        shown again.
+        created as the token's member, so a shared account's token keeps working when people leave. A workspace
+        admin's token also lets Tellfix add the webhook that brings status changes back. The token is stored encrypted
+        and never shown again.
       </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="block min-w-0 flex-1 text-xs text-muted">
@@ -289,10 +185,7 @@ function StorySettings({
   const doneStates = workflow?.states.filter((s) => s.type === "done") ?? [];
   const start = startStates.find((s) => s.id === stateId) ?? (workflow && shortcutStartState(workflow));
   const done = doneStates.find((s) => s.id === doneStateId) ?? (workflow && shortcutDoneState(workflow));
-  const teams = useMemo(
-    () => (workflow && groups.data ? shortcutTeamsFor(groups.data, workflow.id) : []),
-    [workflow, groups.data],
-  );
+  const teams = useMemo(() => (workflow && groups.data ? shortcutTeamsFor(groups.data, workflow.id) : []), [workflow, groups.data]);
   const picked = parseLabels(labels);
   const ready = !!(workflow && start && done);
   const loadError = workflows.error ?? groups.error;
@@ -337,7 +230,7 @@ function StorySettings({
       }}
       className="space-y-1"
     >
-      <Heading>Where stories go</Heading>
+      <DestinationHeading>Where stories go</DestinationHeading>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block text-xs text-muted">
           Workflow
@@ -422,53 +315,35 @@ function StorySettings({
         {syncStatus && <WebhookNote setup={webhook.data} error={webhook.error} />}
       </div>
 
-      <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-        {destination && (
-          <>
-            <StopSending disabled={busy} onStop={onRequestStop} />
-            <SendTest
-              disabled={busy}
-              pending={pending === "test"}
-              onTest={() =>
-                void run("test", async () => {
-                  setSent(null);
-                  const story = await api.testDestination(projectId, "shortcut");
-                  setSent({ ...story, draft: draftKey });
-                })
-              }
-            />
-          </>
-        )}
-        <Button type="submit" variant="outline" size="sm" disabled={busy || !ready}>
-          {pending === "save" ? "Saving…" : destination ? "Save" : "Send reports to Shortcut"}
-        </Button>
-      </div>
-      {confirmingStop && destination && (
-        <div className="pt-2">
-          <InlineConfirm
-            message={stopSendingConfirmationText({ projectName, teamName, provider: "shortcut" })}
-            confirmLabel="Stop sending"
-            busyLabel="Stopping…"
-            busy={pending === "stop"}
-            onConfirm={() =>
-              void run("stop", async () => {
-                setSent(null);
-                await api.deleteDestination(projectId, "shortcut");
-                onCancelStop();
-                onChanged();
-              })
-            }
-            onCancel={onCancelStop}
-          />
-        </div>
-      )}
-      {(error ?? loadError) && <p className="text-xs text-error">{error ?? loadError}</p>}
-      <TestReportLink
+      <DestinationSettingsFooter
+        saved={Boolean(destination)}
+        ready={ready}
+        busy={busy}
+        pending={pending}
+        createLabel="Send reports to Shortcut"
+        onTest={() =>
+          void run("test", async () => {
+            setSent(null);
+            const story = await api.testDestination(projectId, "shortcut");
+            setSent({ ...story, draft: draftKey });
+          })
+        }
+        confirmingStop={confirmingStop}
+        stopMessage={stopSendingConfirmationText({ projectName, teamName, provider: "shortcut" })}
+        onRequestStop={onRequestStop}
+        onConfirmStop={() =>
+          void run("stop", async () => {
+            setSent(null);
+            await api.deleteDestination(projectId, "shortcut");
+            onCancelStop();
+            onChanged();
+          })
+        }
+        onCancelStop={onCancelStop}
+        error={error ?? loadError}
         sent={sent}
         draftKey={draftKey}
-        prefix="Test report created:"
-        linkText={sent ? `story ${sent.externalId}` : ""}
-        suffix=". It's safe to close."
+        testLinkText={sent ? `story ${sent.externalId}` : ""}
       />
     </form>
   );
@@ -505,8 +380,4 @@ function WebhookNote({ setup, error }: { setup: ShortcutWebhookSetup | null; err
       </div>
     </div>
   );
-}
-
-function Heading({ children }: { children: React.ReactNode }) {
-  return <div className="pt-3 pb-1 text-xs font-bold text-default">{children}</div>;
 }

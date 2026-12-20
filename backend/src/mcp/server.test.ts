@@ -139,9 +139,7 @@ describe("send_issue", () => {
     const failed = delivery({ status: "failed", error: "boom" });
     const client = await connect({
       "GET /api/issues/i-1": issue({ deliveries: [failed] }),
-      "POST /api/issues/i-1/deliveries": [
-        { ...failed, status: "sent", error: undefined, attempts: 2, updatedAt: "2026-12-06T00:00:00.000Z" },
-      ],
+      "POST /api/issues/i-1/deliveries": [{ ...failed, status: "sent", error: undefined, attempts: 2, updatedAt: "2026-12-06T00:00:00.000Z" }],
     });
     const result = await client.callTool({ name: "send_issue", arguments: { id: "i-1", to: "github" } });
     expect(JSON.parse(textOf(result))).toEqual([{ tracker: "github", status: "sent" }]);
@@ -252,9 +250,7 @@ describe("an app's steps and crash", () => {
     const files = async () => new TextEncoder().encode("not json");
     const client = await connect({ "GET /api/issues/i-1": fromApp }, undefined, [], files);
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
-    expect(full).toContain(
-      "Steps: the app's steps couldn't be read here; `npx -y @tellfix/cli issue view i-1` saves them.",
-    );
+    expect(full).toContain("Steps: the app's steps couldn't be read here; `npx -y @tellfix/cli issue view i-1` saves them.");
     expect(full).toContain("REASON_CRASH");
   });
 });
@@ -275,19 +271,8 @@ describe("steps from the session replay", () => {
             id: 1,
             childNodes: [
               {
-                type: 2,
-                id: 2,
-                tagName: "html",
-                attributes: {},
-                childNodes: [
-                  {
-                    type: 2,
-                    id: 3,
-                    tagName: "button",
-                    attributes: {},
-                    childNodes: [{ type: 3, id: 4, textContent: "Pay now" }],
-                  },
-                ],
+                type: 2, id: 2, tagName: "html", attributes: {},
+                childNodes: [{ type: 2, id: 3, tagName: "button", attributes: {}, childNodes: [{ type: 3, id: 4, textContent: "Pay now" }] }],
               },
             ],
           },
@@ -298,44 +283,28 @@ describe("steps from the session replay", () => {
     ],
   };
   const withSession = issue({ session: { key: "sessions/s-1.json.gz", url: "https://files.test/s-1" } });
-  const files =
-    (bytes: Uint8Array, read: string[] = []) =>
-    async (key: string) => {
-      read.push(key);
-      return bytes;
-    };
+  const files = (bytes: Uint8Array, read: string[] = []) => async (key: string) => {
+    read.push(key);
+    return bytes;
+  };
 
   it("reads the replay into steps for get_issue and fetch", async () => {
     const read: string[] = [];
-    const client = await connect(
-      { "GET /api/issues/i-1": withSession },
-      undefined,
-      [],
-      files(gzipSync(JSON.stringify(log)), read),
-    );
+    const client = await connect({ "GET /api/issues/i-1": withSession }, undefined, [], files(gzipSync(JSON.stringify(log)), read));
 
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
     expect(full).toContain("Steps (from the session replay, 0:02 long; typed text is masked):");
     expect(full).toMatch(/0:02 +clicked the "Pay now" button/);
     expect(read).toEqual(["sessions/s-1.json.gz"]);
 
-    const fetched = JSON.parse(textOf(await client.callTool({ name: "fetch", arguments: { id: "i-1" } }))) as {
-      text: string;
-    };
+    const fetched = JSON.parse(textOf(await client.callTool({ name: "fetch", arguments: { id: "i-1" } }))) as { text: string };
     expect(fetched.text).toContain('clicked the "Pay now" button');
   });
 
   it("says so when the replay can't be read, and still answers", async () => {
-    const client = await connect(
-      { "GET /api/issues/i-1": withSession },
-      undefined,
-      [],
-      files(new TextEncoder().encode("not json")),
-    );
+    const client = await connect({ "GET /api/issues/i-1": withSession }, undefined, [], files(new TextEncoder().encode("not json")));
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
-    expect(full).toContain(
-      "Steps: the session replay couldn't be read here; `npx -y @tellfix/cli issue view i-1` reads it on your machine.",
-    );
+    expect(full).toContain("Steps: the session replay couldn't be read here; `npx -y @tellfix/cli issue view i-1` reads it on your machine.");
     expect(full).toContain("Session replay:");
   });
 
@@ -421,12 +390,7 @@ describe("steps from the session replay", () => {
         ms: 10,
       })),
     };
-    const client = await connect(
-      { "GET /api/issues/i-1": { ...withSession, metadata } },
-      undefined,
-      [],
-      files(gzipSync(JSON.stringify(log))),
-    );
+    const client = await connect({ "GET /api/issues/i-1": { ...withSession, metadata } }, undefined, [], files(gzipSync(JSON.stringify(log))));
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
     expect(full).toContain("  ... 13 earlier, from before the recording\n  -1:17  GET /api/poll?n=13");
     expect(full).toMatch(/0:02 +clicked the "Pay now" button/);
@@ -451,9 +415,7 @@ describe("steps from the session replay", () => {
   });
 
   it("shows an older report's console errors as before", async () => {
-    const client = await connect({
-      "GET /api/issues/i-1": issue({ metadata: { ...issue().metadata, consoleErrors: ["boom"] } }),
-    });
+    const client = await connect({ "GET /api/issues/i-1": issue({ metadata: { ...issue().metadata, consoleErrors: ["boom"] } }) });
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
     expect(full).toContain("Console errors (1):\n  - boom");
     expect(full).not.toContain("Requests");
@@ -466,9 +428,7 @@ describe("steps from the session replay", () => {
       org: "acme",
       event: { title: "TypeError: x is undefined", frames: [{ file: "src/pay.ts", line: 12, function: "pay" }] },
     };
-    const client = await connect({
-      "GET /api/issues/i-1": issue({ sentry, metadata: { ...issue().metadata, sentry: { eventId } } }),
-    });
+    const client = await connect({ "GET /api/issues/i-1": issue({ sentry, metadata: { ...issue().metadata, sentry: { eventId } } }) });
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
     expect(full).toContain(
       [
@@ -481,13 +441,7 @@ describe("steps from the session replay", () => {
   });
 
   it("names the marked element's React component", async () => {
-    const metadata = {
-      ...issue().metadata,
-      component: {
-        stack: ["SettingsPage", "SaveButton"],
-        source: { file: "src/billing/Card.tsx", line: 42, column: 7 },
-      },
-    };
+    const metadata = { ...issue().metadata, component: { stack: ["SettingsPage", "SaveButton"], source: { file: "src/billing/Card.tsx", line: 42, column: 7 } } };
     const client = await connect({ "GET /api/issues/i-1": issue({ metadata }) });
     const full = textOf(await client.callTool({ name: "get_issue", arguments: { id: "i-1", include_images: false } }));
     expect(full).toMatch(/^Component: +SettingsPage › SaveButton \(src\/billing\/Card\.tsx:42\)$/m);
@@ -501,6 +455,7 @@ describe("steps from the session replay", () => {
     expect(read).toEqual([]);
   });
 });
+
 
 describe("a report from a native app", () => {
   const fromApp = issue({
@@ -532,13 +487,7 @@ describe("a report from a native app", () => {
   });
 
   it("names the screen and app version in a list", async () => {
-    const project = {
-      id: "p-1",
-      name: "Acme",
-      team: { id: "t", name: "T", role: "owner" },
-      allowedOrigins: [],
-      allowedApps: [],
-    };
+    const project = { id: "p-1", name: "Acme", team: { id: "t", name: "T", role: "owner" }, allowedOrigins: [], allowedApps: [] };
     const client = await connect({ "GET /api/projects": [project], "GET /api/projects/p-1/issues": [fromApp] });
     const listed = JSON.parse(textOf(await client.callTool({ name: "list_issues", arguments: {} }))) as {
       issues: Array<Record<string, unknown>>;
@@ -573,12 +522,7 @@ describe("duplicates", () => {
       sent.push({ method, path, body });
       return { status: 200, body: issue({ status: "closed", closeReason: "duplicate", duplicateOf: "i-2" }) };
     };
-    const server = createTellfixServer({
-      api,
-      readFile: async () => new Uint8Array(),
-      reportUrl: () => "",
-      modules: { triage: true, integrations: false },
-    });
+    const server = createTellfixServer({ api, readFile: async () => new Uint8Array(), reportUrl: () => "", modules: { triage: true, integrations: false } });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     await server.connect(serverSide);
     const client = new Client({ name: "test", version: "1" });
@@ -589,17 +533,10 @@ describe("duplicates", () => {
       { id: "i-1", status: "closed", closeReason: "duplicate", duplicateOf: "i-2", priority: "none" },
     ]);
     expect(sent).toEqual([
-      {
-        method: "PATCH",
-        path: "/api/issues/i-1",
-        body: { status: "closed", closeReason: "duplicate", duplicateOf: "i-2" },
-      },
+      { method: "PATCH", path: "/api/issues/i-1", body: { status: "closed", closeReason: "duplicate", duplicateOf: "i-2" } },
     ]);
 
-    const refused = await client.callTool({
-      name: "update_issues",
-      arguments: { ids: ["i-1"], duplicate_of: "i-2", status: "open" },
-    });
+    const refused = await client.callTool({ name: "update_issues", arguments: { ids: ["i-1"], duplicate_of: "i-2", status: "open" } });
     expect(refused.isError).toBe(true);
   });
 

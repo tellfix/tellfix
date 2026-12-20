@@ -18,7 +18,9 @@ function mount() {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   roots.push(root);
-  act(() => root.render(createElement(TooltipProvider, null, createElement(Lightbox, { src: "/shot.png", onClose }))));
+  act(() =>
+    root.render(createElement(TooltipProvider, null, createElement(Lightbox, { src: "/shot.png", onClose }))),
+  );
   const dialog = host.querySelector('[role="dialog"]');
   if (!(dialog instanceof HTMLElement)) throw new Error("Lightbox rendered no dialog");
   return { dialog, onClose };

@@ -24,15 +24,7 @@ describe("azureDevops catalog", () => {
 
   it("lists projects and teams by name", async () => {
     const fetch = fakeFetch(
-      {
-        status: 200,
-        body: {
-          value: [
-            { id: "2", name: "web" },
-            { id: "1", name: "Api" },
-          ],
-        },
-      },
+      { status: 200, body: { value: [{ id: "2", name: "web" }, { id: "1", name: "Api" }] } },
       { status: 200, body: { value: [{ id: "t", name: "Web Team" }] } },
     );
     const ado = azureDevops({ auth: { pat: "p" }, fetch });
@@ -64,10 +56,7 @@ describe("azureDevops catalog", () => {
 
   it("pages through teams until a short page", async () => {
     const full = Array.from({ length: 500 }, (_, i) => ({ id: `t${i}`, name: `Team ${String(i).padStart(3, "0")}` }));
-    const fetch = fakeFetch(
-      { status: 200, body: { value: full } },
-      { status: 200, body: { value: [{ id: "last", name: "Zed" }] } },
-    );
+    const fetch = fakeFetch({ status: 200, body: { value: full } }, { status: 200, body: { value: [{ id: "last", name: "Zed" }] } });
     const teams = await azureDevops({ auth: { pat: "p" }, fetch }).teams("acme", "p-1");
     expect(teams).toHaveLength(501);
     expect(teams.at(-1)).toEqual({ id: "last", name: "Zed" });
@@ -223,7 +212,9 @@ describe("azureDevops catalog", () => {
     expect(fetch.calls[1]!.url).toBe(
       `https://dev.azure.com/acme/${encoded}/${encoded}/_apis/work/teamsettings/teamfieldvalues?api-version=7.1`,
     );
-    expect(fetch.calls[4]!.url).toBe(`https://dev.azure.com/acme/${encoded}/_apis/wit/workitemtypes?api-version=7.1`);
+    expect(fetch.calls[4]!.url).toBe(
+      `https://dev.azure.com/acme/${encoded}/_apis/wit/workitemtypes?api-version=7.1`,
+    );
     expect(fetch.calls[6]!.url).toBe(
       `https://dev.azure.com/acme/${encoded}/_apis/wit/workitemtypes/${encoded}/fields?%24expand=allowedValues&api-version=7.1`,
     );

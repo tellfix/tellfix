@@ -40,6 +40,12 @@ describe("checkReview", () => {
     allowedApps: [],
     aiKey: null,
     sentryOrg: null,
+    emailCapture: "off",
+    sendReceiptEmail: false,
+    sendResolutionEmail: false,
+    showFixedNotice: false,
+    resolutionMessage: null,
+    teamAlertEmails: [],
     createdAt: new Date(),
   };
 
@@ -58,9 +64,7 @@ describe("checkReview", () => {
 
   it("takes whether a link is required from the project when the store loaded it there", async () => {
     const { store, asked } = storeWith(false);
-    expect((await checkReview(store, { ...project, reviewLinksOnly: true }, undefined, new Date())).required).toBe(
-      true,
-    );
+    expect((await checkReview(store, { ...project, reviewLinksOnly: true }, undefined, new Date())).required).toBe(true);
     expect(asked.count).toBe(0);
   });
 

@@ -16,12 +16,7 @@ export const TRELLO_TOKEN_URL = "https://auth.atlassian.com/oauth/token";
  * webhooks on cards), writing them (cards and their attachments, moving
  * them), who the person is (the connection's label), and a refresh token.
  */
-export const TRELLO_SCOPES = [
-  "read:board:trello",
-  "write:board:trello",
-  "read:member:trello",
-  "offline_access",
-] as const;
+export const TRELLO_SCOPES = ["read:board:trello", "write:board:trello", "read:member:trello", "offline_access"] as const;
 
 export interface TrelloAppOptions {
   clientId: string;

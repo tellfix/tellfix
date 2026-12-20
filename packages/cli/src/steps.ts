@@ -151,6 +151,7 @@ class Page {
     }
   }
 
+
   remove(id: number): void {
     const node = this.nodes.get(id);
     if (!node) return;
@@ -226,17 +227,7 @@ class Page {
 }
 
 const CONTROL_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary", "option", "label"]);
-const CONTROL_ROLES = new Set([
-  "button",
-  "link",
-  "tab",
-  "menuitem",
-  "checkbox",
-  "radio",
-  "switch",
-  "option",
-  "combobox",
-]);
+const CONTROL_ROLES = new Set(["button", "link", "tab", "menuitem", "checkbox", "radio", "switch", "option", "combobox"]);
 
 function interactive(node: PageNode): boolean {
   return CONTROL_TAGS.has(node.tag) || CONTROL_ROLES.has(node.attributes.get("role") ?? "");
@@ -266,7 +257,7 @@ function named(page: Page, id: number): string {
   const label = oneLine(
     attr("aria-label") ??
       (field
-        ? (fieldId && page.labelFor(fieldId)) || wrapping || attr("placeholder") || attr("name") || ""
+        ? ((fieldId && page.labelFor(fieldId)) || wrapping || attr("placeholder") || attr("name") || "")
         : (words ?? attr("title") ?? attr("alt") ?? attr("value") ?? "")),
     60,
   );
@@ -365,8 +356,7 @@ export function sessionSteps(events: readonly unknown[]): Step[] {
         const change = record(changed);
         const id = num(change?.id);
         if (id === undefined) continue;
-        for (const [name, value] of Object.entries(record(change?.attributes) ?? {}))
-          page.setAttribute(id, name, value);
+        for (const [name, value] of Object.entries(record(change?.attributes) ?? {})) page.setAttribute(id, name, value);
       }
     } else if (source === SOURCE.mouse) {
       const id = num(data.id);
@@ -491,10 +481,7 @@ export function crashStepText(kind: StepCrash["kind"]): string {
 export function appSteps(events: readonly unknown[], crash?: StepCrash): Step[] {
   const timed = events
     .map((raw, order) => ({ event: record(raw), order }))
-    .filter(
-      (item): item is { event: Json; order: number } =>
-        num(item.event?.at) !== undefined && (num(item.event?.at) ?? -1) >= 0,
-    )
+    .filter((item): item is { event: Json; order: number } => num(item.event?.at) !== undefined && (num(item.event?.at) ?? -1) >= 0)
     .sort((a, b) => (num(b.event.at) ?? 0) - (num(a.event.at) ?? 0) || a.order - b.order);
   const first = Math.max(num(timed[0]?.event.at) ?? 0, crash?.at ?? 0);
   const steps: Step[] = [];
@@ -568,8 +555,7 @@ export function appSteps(events: readonly unknown[], crash?: StepCrash): Step[] 
  *  requests and console messages merged in. */
 export function stepsHeading(steps: readonly Step[], from: "session" | "app", trail = false): string {
   const length = clock(Math.max(0, ...steps.map((step) => step.at)));
-  if (from === "app")
-    return `Steps (from the app, the last ${length} before the report; typed text is never recorded):`;
+  if (from === "app") return `Steps (from the app, the last ${length} before the report; typed text is never recorded):`;
   const also = trail ? ", with the page's requests and console messages" : "";
   return `Steps (from the session replay, ${length} long${also}; typed text is masked):`;
 }

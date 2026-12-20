@@ -47,10 +47,7 @@ function signature(secret: string, d: Delivery): string {
   return `v1,${createHmac("sha256", key).update(signed).digest("base64")}`;
 }
 
-test("a report from the app is POSTed, signed, to the webhook the Customer added", async ({
-  browser,
-  request,
-}, testInfo) => {
+test("a report from the app is POSTed, signed, to the webhook the Customer added", async ({ browser, request }, testInfo) => {
   const { projectId, projectKey, email } = seed("seed-e2e-webhook.ts");
   const ada = await person(browser, testInfo, "Ada", email);
   const { page } = ada;
@@ -64,7 +61,8 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
   });
 
   await test.step("add the webhook", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await ada.say("adds the URL Zapier gave her as a webhook");
     await card.getByRole("button", { name: "Add webhook" }).click();
     await card.getByLabel("URL").fill(hookUrl);
@@ -88,6 +86,7 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
 
   await test.step("hide and show the secret again", async () => {
     await page.reload();
+    await card.getByRole("button", { name: "Configure" }).click();
     await expect(card.getByText(hookUrl)).toHaveCount(0);
     await card.getByRole("button", { name: "Show URL and signing secret" }).click();
     await expect(card.getByText(secret)).toBeVisible();
@@ -129,7 +128,8 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
   const agentUrl = `http://localhost:${WEBHOOK_RECEIVER_PORT}/hooks/catch/2/coding-agent`;
 
   await test.step("add a second webhook, for status changes only", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await ada.say("adds a second URL, for her coding agent, that hears when a report's status changes");
     await card.getByRole("button", { name: "Add another webhook" }).click();
     await card.getByLabel("URL").fill(agentUrl);
@@ -141,6 +141,7 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
     await agent.getByRole("button", { name: "Save" }).click();
     await expect(agent.getByLabel(/^Report status changes/)).toBeChecked();
     await page.reload();
+    await card.getByRole("button", { name: "Configure" }).click();
     await expect(agent.getByLabel(/^New reports/)).not.toBeChecked();
     await expect(agent.getByLabel(/^Report status changes/)).toBeChecked();
     await expect(zap.getByLabel(/^New reports/)).toBeChecked();
@@ -163,18 +164,15 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
   });
 
   await test.step("roll the first webhook's secret", async () => {
-    await page.goto(`/projects/${projectId}/settings`);
+    await page.goto(`/projects/${projectId}/settings?tab=destinations`);
+    await card.getByRole("button", { name: "Configure" }).click();
     await ada.say("rolls the Zapier webhook's secret: for a day, requests carry both signatures");
     await zap.getByRole("button", { name: "Show URL and signing secret" }).click();
     await zap.getByRole("button", { name: "Roll secret" }).click();
     await expect(zap.getByText("Old secret")).toBeVisible();
     await expect(zap.getByText(secret)).toBeVisible();
     await expect(zap.getByText(/signed with both secrets until/)).toBeVisible();
-    const rolled =
-      (await zap
-        .getByText(/^whsec_/)
-        .first()
-        .textContent()) ?? "";
+    const rolled = (await zap.getByText(/^whsec_/).first().textContent()) ?? "";
     expect(rolled).toMatch(/^whsec_/);
     expect(rolled).not.toBe(secret);
     await card.screenshot({ path: testInfo.outputPath("webhook-card-rolled.png") });
@@ -183,10 +181,7 @@ test("a report from the app is POSTed, signed, to the webhook the Customer added
     await expect(zap.getByText(/Test report sent as msg_test_/)).toBeVisible();
     await expect.poll(() => received.length).toBe(4);
     const hook = received[3]!;
-    expect(String(hook.headers["webhook-signature"]).split(" ")).toEqual([
-      signature(rolled, hook),
-      signature(secret, hook),
-    ]);
+    expect(String(hook.headers["webhook-signature"]).split(" ")).toEqual([signature(rolled, hook), signature(secret, hook)]);
   });
 
   await test.step("pause it", async () => {

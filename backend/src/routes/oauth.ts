@@ -121,8 +121,7 @@ async function start(c: Context<AppEnv>, limit: RateLimit) {
  *  trading its authorization code (routes/mcp-oauth.ts). */
 async function token(c: Context<AppEnv>) {
   const input = await body(c);
-  const grantType =
-    typeof input === "object" && input !== null ? (input as Record<string, unknown>).grant_type : undefined;
+  const grantType = typeof input === "object" && input !== null ? (input as Record<string, unknown>).grant_type : undefined;
   if (grantType === AUTHORIZATION_CODE_GRANT) return exchangeCode(c, input as Record<string, unknown>);
   return poll(c, input);
 }

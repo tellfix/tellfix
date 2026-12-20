@@ -43,13 +43,7 @@ describe("verifyQueryHmac", () => {
   const hmac = createHmac("sha256", SECRET).update(message).digest("hex");
 
   it("accepts Shopify's signature over the other parameters, in any order", () => {
-    const query = new URLSearchParams({
-      timestamp: "1700000000",
-      hmac,
-      state: "s1",
-      shop: "demo.myshopify.com",
-      code: "abc",
-    });
+    const query = new URLSearchParams({ timestamp: "1700000000", hmac, state: "s1", shop: "demo.myshopify.com", code: "abc" });
     expect(verifyQueryHmac(query, SECRET)).toBe(true);
   });
 
@@ -118,15 +112,11 @@ describe("freshGrant", () => {
   it("keeps a token that is still good, without a call", async () => {
     const opts = { ...APP, encryptionKey: "" };
     expect(await freshGrant("demo.myshopify.com", grant, opts, 0)).toEqual({ grant, renewed: false });
-    expect(await freshGrant("demo.myshopify.com", { ...grant, expiresAt: null }, opts, 1e12)).toMatchObject({
-      renewed: false,
-    });
+    expect(await freshGrant("demo.myshopify.com", { ...grant, expiresAt: null }, opts, 1e12)).toMatchObject({ renewed: false });
   });
 
   it("asks for the app to be opened again when there is nothing to renew with", async () => {
-    await expect(
-      freshGrant("demo.myshopify.com", grant, { ...APP, encryptionKey: "" }, 20_000_000),
-    ).rejects.toMatchObject({
+    await expect(freshGrant("demo.myshopify.com", grant, { ...APP, encryptionKey: "" }, 20_000_000)).rejects.toMatchObject({
       status: 401,
     });
   });

@@ -28,9 +28,7 @@ export function mcpHeaders(token: string | undefined): Record<string, string> {
 }
 
 /** Whether the editor has the API this needs: VS Code 1.101 and later. */
-export function canRegisterMcp(
-  lm: unknown,
-): lm is { registerMcpServerDefinitionProvider: (...args: never[]) => unknown } {
+export function canRegisterMcp(lm: unknown): lm is { registerMcpServerDefinitionProvider: (...args: never[]) => unknown } {
   return (
     typeof lm === "object" &&
     lm !== null &&
