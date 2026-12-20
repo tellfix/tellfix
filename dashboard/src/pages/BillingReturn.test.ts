@@ -5,8 +5,15 @@ import type { BillingState } from "@tellfix/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const sessionMock = { data: { user: { email: "dev@tellfix.io", name: "Dev User" } } };
+let mockSupportUrl: string | null = "https://tellfix.app/support";
 const logoutMock = vi.fn().mockResolvedValue(undefined);
 const getBillingStateMock = vi.fn<() => Promise<BillingState>>();
+
+vi.mock("../lib/support", () => ({
+  get SUPPORT_URL() {
+    return mockSupportUrl;
+  },
+}));
 
 vi.mock("@hono/auth-js/react", () => ({
   useSession: () => sessionMock,
@@ -33,6 +40,7 @@ const { BillingReturn } = await import("./BillingReturn");
 const roots: Root[] = [];
 
 beforeEach(() => {
+  mockSupportUrl = "https://tellfix.app/support";
   logoutMock.mockClear();
   getBillingStateMock.mockReset();
 });
@@ -159,6 +167,10 @@ describe("BillingReturn page", () => {
     );
     expect(checkAgainBtn).toBeDefined();
 
+    const supportLink = host.querySelector<HTMLAnchorElement>('main a[href="https://tellfix.app/support"]');
+    expect(supportLink?.textContent?.trim()).toBe("Contact support");
+    expect(supportLink?.getAttribute("target")).toBe("_blank");
+
     // No way back to the plan picker while the webhook is still on its way:
     // /billing would offer a second checkout for a payment that went through.
     expect(host.querySelector('main a[href="/billing"]')).toBeNull();
@@ -195,5 +207,26 @@ describe("BillingReturn page", () => {
       await Promise.resolve();
     });
     expect(logoutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("omits the support link in slow phase when SUPPORT_URL is null", async () => {
+    mockSupportUrl = null;
+    let now = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => {
+      const current = now;
+      now += 31_000;
+      return current;
+    });
+    getBillingStateMock.mockResolvedValue({
+      subscription: null,
+      trial: null,
+      exempt: false,
+      coveredByTeam: false,
+      hasAccess: false,
+    });
+
+    const host = await renderReturn();
+    expect(host.textContent).toContain("Payment received, still activating");
+    expect(host.querySelector('main a[target="_blank"]')).toBeNull();
   });
 });
