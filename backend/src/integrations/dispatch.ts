@@ -3,6 +3,7 @@ import {
   type DeliveryResult,
   GitlabApiError,
   LinearApiError,
+  BasecampApiError,
   MondayApiError,
   NotionApiError,
   TrelloApiError,
@@ -241,14 +242,15 @@ async function sendThrough(
       reportUnreadableToken(conn, err);
       return { ok: false, error: unreadableToken(conn.provider) };
     }
-    // A refresh token Linear, GitLab, Trello, Asana, Notion or Monday.com won't take is a rejected token like any other.
+    // A refresh token Linear, GitLab, Trello, Asana, Notion, Monday.com or Basecamp won't take is a rejected token like any other.
     const status =
       err instanceof LinearApiError ||
       err instanceof GitlabApiError ||
       err instanceof TrelloApiError ||
       err instanceof AsanaApiError ||
       err instanceof NotionApiError ||
-      err instanceof MondayApiError
+      err instanceof MondayApiError ||
+      err instanceof BasecampApiError
         ? err.status
         : undefined;
     result = { ok: false, ...(status !== undefined && { status }), error: err instanceof Error ? err.message : String(err) };

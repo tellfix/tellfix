@@ -40,6 +40,13 @@ export interface JsonResponse {
 
 /** Resolves on any status; throws only when fetch itself fails. */
 export async function jsonRequest(opts: JsonRequestOptions): Promise<JsonResponse> {
+  const { status, body } = await jsonRequestWithHeaders(opts);
+  return { status, body };
+}
+
+/** `jsonRequest`, with the answer's headers too: for a tool that pages
+ *  (`Link`) or asks for a wait (`Retry-After`). */
+export async function jsonRequestWithHeaders(opts: JsonRequestOptions): Promise<JsonResponse & { headers: Headers }> {
   const doFetch = opts.fetch ?? fetch;
   const form = opts.body instanceof FormData;
   const raw = opts.body instanceof Uint8Array;
@@ -61,5 +68,5 @@ export async function jsonRequest(opts: JsonRequestOptions): Promise<JsonRespons
             : JSON.stringify(opts.body),
     signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
   });
-  return { status: res.status, body: await readJson(res) };
+  return { status: res.status, body: await readJson(res), headers: res.headers };
 }

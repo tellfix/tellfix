@@ -320,6 +320,10 @@ export function toDestination(row: DestinationRow): ProjectDestination {
     const { id, triggerId } = out.config.webhook;
     return { ...out, config: { ...out.config, webhook: { id, ...(triggerId && { triggerId }) } } };
   }
+  // A Basecamp webhook's key hash stays in the backend too.
+  if (out.provider === "basecamp" && out.config.webhook) {
+    return { ...out, config: { ...out.config, webhook: { id: out.config.webhook.id } } };
+  }
   return out;
 }
 

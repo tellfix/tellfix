@@ -15,13 +15,14 @@ export type IntegrationProvider =
   | "notion"
   | "zendesk"
   | "intercom"
-  | "monday";
+  | "monday"
+  | "basecamp";
 
 /** How Tellfix signs in to the tool: as our GitHub App, with an access
  *  token the Customer pasted (Azure DevOps, Shortcut, a GitLab server of
  *  their own), with a token the tool handed over when the Customer approved
  *  our app (Slack, Linear, gitlab.com, Jira, ClickUp, Trello, Asana, Notion, Zendesk,
- *  Intercom, Monday.com), or, for a webhook,
+ *  Intercom, Monday.com, Basecamp), or, for a webhook,
  *  by signing each request with a secret Tellfix made for that endpoint.
  *  Microsoft Teams and Discord are `secret` too: their pasted URL is the key. */
 export type ConnectionAuth = "app" | "pat" | "oauth" | "secret";
@@ -528,6 +529,39 @@ export interface MondayDestinationConfig {
   webhook?: { id: string };
 }
 
+/** Something in Basecamp a destination names (an account, a project or a
+ *  to-do list): Basecamp is called with the id; the name is what it was
+ *  called when picked, for showing. */
+export interface BasecampRef {
+  id: string;
+  name: string;
+}
+
+/** The project webhook Basecamp tells Tellfix about to-dos through. Its
+ *  address ends in a key no one can guess, as Basecamp signs nothing; the
+ *  backend keeps only the key's SHA-256 (`keyHash`), and the dashboard is
+ *  only ever sent the id. */
+export interface BasecampWebhookRef {
+  id: string;
+  keyHash?: string;
+}
+
+export interface BasecampDestinationConfig {
+  /** The Basecamp 4 account the project is in. */
+  account: BasecampRef;
+  project: BasecampRef;
+  /** The to-do list new to-dos go in. */
+  todolist: BasecampRef;
+  /** The to-do list feature requests go in instead. Absent: `todolist`. */
+  featureTodolist?: BasecampRef;
+  /** Whether a to-do being completed or uncompleted does the same to the
+   *  report (resolved, or open again), and the other way round. Absent
+   *  means on. */
+  syncStatus?: boolean;
+  /** Absent with sync off, or when Basecamp wouldn't add it. */
+  webhook?: BasecampWebhookRef;
+}
+
 /** Each provider's destination settings. */
 export interface DestinationConfigs {
   github: GithubDestinationConfig;
@@ -547,6 +581,7 @@ export interface DestinationConfigs {
   intercom: IntercomDestinationConfig;
   notion: NotionDestinationConfig;
   monday: MondayDestinationConfig;
+  basecamp: BasecampDestinationConfig;
 }
 
 export type DestinationConfig = DestinationConfigs[IntegrationProvider];
@@ -649,6 +684,16 @@ export interface DestinationInputs {
     status?: { columnId: string; doneLabelId: number; openLabelId?: number };
     syncStatus?: boolean;
   };
+  /** Ids only: the backend reads each one's name from Basecamp, and checks
+   *  the account is one the connection reaches, the project the account's,
+   *  and the to-do lists the project's. */
+  basecamp: {
+    accountId: string;
+    projectId: string;
+    todolistId: string;
+    featureTodolistId?: string;
+    syncStatus?: boolean;
+  };
 }
 
 /** Where one project's reports go. One per provider per project, except
@@ -731,6 +776,9 @@ export interface IntegrationsState {
   /** False without our monday.com app (MONDAY_CLIENT_ID, MONDAY_CLIENT_SECRET
    *  and MONDAY_SIGNING_SECRET). Absent from a backend older than monday. */
   monday?: { available: boolean };
+  /** False without our Basecamp (Launchpad) app (BASECAMP_CLIENT_ID and
+   *  BASECAMP_CLIENT_SECRET). Absent from a backend older than Basecamp. */
+  basecamp?: { available: boolean };
   connections: IntegrationConnection[];
 }
 
@@ -1030,3 +1078,7 @@ export interface MondayBoardDetail extends MondayRef {
   groups: MondayRef[];
   statusColumns: MondayStatusColumn[];
 }
+
+// What a Basecamp connection offers the destination pickers: its Basecamp 4
+// accounts, an account's projects and a project's to-do lists, each a
+// `BasecampRef`.

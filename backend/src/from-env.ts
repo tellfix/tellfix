@@ -272,6 +272,17 @@ function integrationsFromEnv(): IntegrationsOptions {
           ...(env.MONDAY_URL && { url: env.MONDAY_URL }),
         },
       }),
+    // Tokens are stored (and refreshed), so Basecamp needs the key too.
+    ...(env.INTEGRATIONS_ENCRYPTION_KEY &&
+      env.BASECAMP_CLIENT_ID &&
+      env.BASECAMP_CLIENT_SECRET && {
+        basecamp: {
+          clientId: env.BASECAMP_CLIENT_ID,
+          clientSecret: env.BASECAMP_CLIENT_SECRET,
+          encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY,
+          ...(env.BASECAMP_URL && { url: env.BASECAMP_URL }),
+        },
+      }),
     ...(env.INTEGRATIONS_ENCRYPTION_KEY && {
       shortcut: { encryptionKey: env.INTEGRATIONS_ENCRYPTION_KEY, ...(env.SHORTCUT_URL && { url: env.SHORTCUT_URL }) },
     }),

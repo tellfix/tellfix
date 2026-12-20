@@ -54,6 +54,7 @@ export const PROVIDER_NAME: Record<IntegrationProvider, string> = {
   intercom: "Intercom",
   notion: "Notion",
   monday: "Monday.com",
+  basecamp: "Basecamp",
 };
 
 /** The destinations a report can still be sent to by hand: each one set up
@@ -130,6 +131,8 @@ export function deliveryLabel(d: Delivery, endpoint?: string, now: Date = new Da
       if (d.provider === "notion") return { text: "Sent to Notion", tone: "ok", href: d.url };
       // And a monday item's: its board is in the link.
       if (d.provider === "monday") return { text: "Sent to Monday.com", tone: "ok", href: d.url };
+      // And a Basecamp to-do's.
+      if (d.provider === "basecamp") return { text: "Sent to Basecamp", tone: "ok", href: d.url };
       return { text: d.externalId ? `${name} #${d.externalId}` : name, tone: "ok", href: d.url };
     case "failed": {
       const error = d.error ?? "delivery failed";
@@ -336,6 +339,28 @@ export function zendeskSubdomain(input: string): string | null {
 export function zendeskTags(input: string): string[] {
   return [...new Set(input.split(/[\s,]+/).map((t) => t.trim().toLowerCase()).filter(Boolean))];
 }
+
+export type BasecampInstallResult = "connected" | "cancelled" | "no_account" | "error";
+
+const BASECAMP_INSTALL_RESULTS: readonly string[] = ["connected", "cancelled", "no_account", "error"];
+
+/** Outcome of the Basecamp sign-in round-trip, from the `?basecamp=` the backend redirects with. */
+export function basecampInstallResult(search: URLSearchParams): BasecampInstallResult | null {
+  const v = search.get("basecamp");
+  return v !== null && BASECAMP_INSTALL_RESULTS.includes(v) ? (v as BasecampInstallResult) : null;
+}
+
+/** What to tell someone who came back from Basecamp's sign-in. */
+export const BASECAMP_INSTALL_NOTICE: Record<BasecampInstallResult, { text: string; error: boolean }> = {
+  connected: { text: "Basecamp connected. Pick a project below.", error: false },
+  cancelled: { text: "Basecamp wasn't connected: the request was declined on Basecamp's screen.", error: false },
+  no_account: { text: "Basecamp wasn't connected: that sign-in has no Basecamp 4 account. Basecamp 2 and Classic aren't supported.", error: true },
+  error: { text: "Basecamp didn't connect. Try again.", error: true },
+};
+
+/** The to-do list feature requests go to unless someone picks: one named
+ *  for them, as Asana's sections are. */
+export const basecampFeatureTodolist = asanaFeatureSection;
 
 export type NotionInstallResult = "connected" | "cancelled" | "error";
 

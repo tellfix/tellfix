@@ -2,6 +2,7 @@ import {
   AsanaApiError,
   type AsanaCatalog,
   AzureDevopsApiError,
+  BasecampApiError,
   ClickupApiError,
   type ClickupCatalog,
   GithubApiError,
@@ -65,6 +66,16 @@ import {
   type StoredJira,
 } from "../integrations/jira.ts";
 import { linearAccess, linearAppFor, linearCatalogFor, sealLinearTokens } from "../integrations/linear.ts";
+import {
+  basecampAccess,
+  basecampAppFor,
+  basecampAuthorizationFor,
+  basecampCatalogFor,
+  isBasecampId,
+  removeConnectionWebhooks as removeBasecampWebhooks,
+  resyncConnectionWebhooks as resyncBasecampWebhooks,
+  sealBasecampTokens,
+} from "../integrations/basecamp.ts";
 import {
   isMondayId,
   mondayAccess,
@@ -633,6 +644,78 @@ async function mondayLookup<T>(c: Context<AppEnv>, run: (catalog: MondayCatalog)
   }
 }
 
+/** How a Basecamp sign-in ended, as the dashboard is told in `?basecamp=`.
+ *  `no_account`: the person approved, but has no Basecamp 4 account. */
+type BasecampInstallResult = "connected" | "cancelled" | "no_account" | "error";
+
+const BASECAMP_UNAVAILABLE = "Basecamp is not configured on this deployment";
+const BASECAMP_REJECTED = "Basecamp rejected the connection. Connect Basecamp again.";
+
+class BasecampAccountGoneError extends Error {
+  constructor() {
+    super("This Basecamp sign-in can't reach that account any more. Pick another account.");
+    this.name = "BasecampAccountGoneError";
+  }
+}
+
+/**
+ * One lookup a Basecamp connection the caller administers makes, as a
+ * response: its token refreshed first if it has run out, Basecamp's own
+ * message on failure, and a rejected token (or refresh token) marks the
+ * connection. Never a 401, which the dashboard reads as its own session
+ * ending.
+ */
+async function basecampLookup<T>(
+  c: Context<AppEnv>,
+  run: (use: { token: string; catalog: (accountId: string) => Promise<ReturnType<typeof basecampCatalogFor>> }) => Promise<T>,
+): Promise<Response> {
+  const deps = c.get("deps");
+  const integrations = requireModule(deps.store, "integrations");
+  const conn = await integrations.getConnection(c.req.param("id") ?? "");
+  if (!conn || conn.provider !== "basecamp") return c.json({ error: "Not found" }, 404);
+  const access = await teamAccess(c, conn.teamId, "admin");
+  if (access instanceof Response) return access;
+  const settings = deps.integrations.basecamp;
+  if (!settings) return c.json({ error: BASECAMP_UNAVAILABLE }, 503);
+  // An account or project id goes into an API path: nothing that could step out of it.
+  for (const name of ["accountId", "projectId"]) {
+    const id = c.req.param(name);
+    if (id !== undefined && !isBasecampId(id)) return c.json({ error: "Not found" }, 404);
+  }
+  if (conn.status === "needs_reauth") return c.json({ error: BASECAMP_REJECTED, code: "needs_reauth" }, 409);
+  let credentials = conn.credentials;
+  try {
+    // The token first, so an unreadable or refused one is told apart from a lookup failing.
+    const fresh = await basecampAccess(settings, integrations, deps.options.publicUrl, conn);
+    credentials = fresh.credentials;
+    const token = fresh.token;
+    // Only an account Launchpad says this sign-in reaches: one it has left
+    // isn't the token's fault, so its answer mustn't mark the connection.
+    const catalog = async (accountId: string) => {
+      const { accounts } = await basecampAuthorizationFor(settings, token);
+      if (!accounts.some((a) => a.id === accountId)) throw new BasecampAccountGoneError();
+      return basecampCatalogFor(settings, token, accountId);
+    };
+    return c.json(await run({ token, catalog }));
+  } catch (err) {
+    if (err instanceof UnreadableCredentialsError) {
+      // Not marked: restoring the right key has to be enough to heal it.
+      reportUnreadableToken(conn, err);
+      return c.json({ error: unreadableToken(conn.provider), code: "credentials_unreadable" }, 409);
+    }
+    // Launchpad unreachable, or refusing our app: ours to fix, nothing marked.
+    if (err instanceof OAuth2Error) return c.json({ error: err.message }, 502);
+    if (err instanceof BasecampAccountGoneError) return c.json({ error: err.message }, 404);
+    if (!(err instanceof BasecampApiError)) throw err;
+    if (err.status === 401) {
+      // Only the tokens this request used: a refresh on the way, or a reconnect since, sealed new ones.
+      await integrations.setConnectionStatus(conn.id, "needs_reauth", { credentials });
+      return c.json({ error: BASECAMP_REJECTED, code: "needs_reauth" }, 409);
+    }
+    return c.json({ error: err.message }, err.status === 404 ? 404 : 502);
+  }
+}
+
 const SLACK_UNAVAILABLE = "Slack is not configured on this deployment";
 const SLACK_REJECTED = "Slack rejected the token. Connect Slack again.";
 
@@ -642,14 +725,14 @@ const stateSchema = z.object({
   projectId: z.string(),
   exp: z.number(),
   /** Which tool's sign-in this is for. Absent on GitHub's, which came first. */
-  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday"]).optional(),
+  provider: z.enum(["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp"]).optional(),
   /** A Zendesk sign-in's account: where its code is exchanged. */
   subdomain: z.string().optional(),
 });
 
 type InstallProvider = Extract<
   IntegrationProvider,
-  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday"
+  "github" | "slack" | "linear" | "gitlab" | "jira" | "clickup" | "trello" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp"
 >;
 
 /** The `state` that goes out with a sign-in and has to come back with it:
@@ -761,7 +844,7 @@ type LinearInstallResult = "connected" | "cancelled" | "error";
 type GitlabInstallResult = "connected" | "cancelled" | "error";
 
 /** The providers whose OAuth callback runs through `oauthCallback`. */
-type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom" | "monday">;
+type OauthCallbackProvider = Extract<InstallProvider, "github" | "slack" | "linear" | "gitlab" | "asana" | "notion" | "zendesk" | "intercom" | "monday" | "basecamp">;
 
 type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
   ? "connected" | "error"
@@ -779,7 +862,9 @@ type CallbackResult<P extends OauthCallbackProvider> = P extends "github"
               ? IntercomInstallResult
               : P extends "monday"
                 ? MondayInstallResult
-                : GitlabInstallResult;
+                : P extends "basecamp"
+                  ? BasecampInstallResult
+                  : GitlabInstallResult;
 
 /** Shared OAuth callback prelude: checks the signed-in user, verifies `state`,
  *  builds the dashboard redirect helper, checks provider settings, handles
@@ -935,6 +1020,7 @@ export const integrationsRoute = new Hono<AppEnv>()
       intercom: { available: integrations.configured("intercom") },
       notion: { available: integrations.configured("notion"), webhooks: !!integrations.notion?.webhookToken },
       monday: { available: integrations.configured("monday") },
+      basecamp: { available: integrations.configured("basecamp") },
       connections: rows.map(toConnection),
     });
   })
@@ -1564,6 +1650,67 @@ export const integrationsRoute = new Hono<AppEnv>()
   // one board's groups and status columns (with their labels).
   .get("/connections/:id/monday-boards", (c) => mondayLookup(c, (catalog) => catalog.boards()))
   .get("/connections/:id/monday-boards/:boardId", (c) => mondayLookup(c, (catalog) => catalog.board(c.req.param("boardId"))))
+  // Where to send the browser to approve our Basecamp app on 37signals
+  // Launchpad (no scopes, no PKCE). The state ties what comes back to the
+  // person, Team and project that started it.
+  .post("/basecamp/install", async (c) => {
+    const { integrations, options } = c.get("deps");
+    if (!integrations.basecamp) return c.json({ error: BASECAMP_UNAVAILABLE }, 503);
+    const state = await installState(c, "basecamp");
+    if (state instanceof Response) return state;
+    return c.json({ url: basecampAppFor(integrations.basecamp, options.publicUrl).authorizeUrl({ state }) });
+  })
+  // Launchpad redirects the browser here once someone approves the app. The
+  // code is only worth anything with our client secret. The connection is
+  // the 37signals identity, reaching each of its Basecamp 4 accounts:
+  // approving again (a lapsed or revoked grant) replaces its tokens and
+  // makes it active. Someone with no Basecamp 4 account isn't connected.
+  .get("/basecamp/callback", async (c) => {
+    const cb = await oauthCallback(c, "basecamp", {
+      settings: (d) => d.integrations.basecamp,
+      onRefusedLog: "[integrations] Basecamp sent the sign-in back with an error:",
+    });
+    if (cb instanceof Response) return cb;
+    const { deps, state, code, settings, back } = cb;
+
+    const store = requireModule(deps.store, "integrations");
+    let row;
+    try {
+      const tokens = await basecampAppFor(settings, deps.options.publicUrl).exchangeCode(code);
+      const who = await basecampAuthorizationFor(settings, tokens.accessToken);
+      if (who.accounts.length === 0) return back("no_account");
+      const identity = { teamId: state.teamId, provider: "basecamp" as const, externalId: who.identity.id };
+      row = await store.saveConnection({
+        ...identity,
+        label: who.identity.name,
+        auth: "oauth",
+        credentials: await sealBasecampTokens(settings, identity, tokens),
+      });
+    } catch (err) {
+      // The tool's message only: never a token or the client secret.
+      const reason = err instanceof OAuth2Error || err instanceof BasecampApiError ? err.message : err;
+      console.error("[integrations] Basecamp sign-in callback failed:", reason);
+      return back("error");
+    }
+    // Connected again: a grant revoked and approved again may have lost its
+    // webhooks, or Basecamp turned them off while the token was refused.
+    runInBackground(c, resyncBasecampWebhooks(settings, store, deps.options.publicUrl, row));
+    return back("connected");
+  })
+  // What a Basecamp connection offers the destination pickers: its Basecamp
+  // 4 accounts, an account's projects, and a project's to-do lists.
+  .get("/connections/:id/basecamp-accounts", (c) =>
+    basecampLookup(c, async ({ token }) => {
+      const settings = c.get("deps").integrations.basecamp;
+      return settings ? (await basecampAuthorizationFor(settings, token)).accounts : [];
+    }),
+  )
+  .get("/connections/:id/basecamp-accounts/:accountId/projects", (c) =>
+    basecampLookup(c, async ({ catalog }) => (await catalog(c.req.param("accountId"))).projects()),
+  )
+  .get("/connections/:id/basecamp-accounts/:accountId/projects/:projectId/todolists", (c) =>
+    basecampLookup(c, async ({ catalog }) => (await catalog(c.req.param("accountId"))).todolists(c.req.param("projectId"))),
+  )
   // What a Linear connection offers the destination pickers: its teams, then
   // one team's states, labels and projects.
   .get("/connections/:id/linear/teams", (c) => linearLookup(c, (catalog) => catalog.teams()))
@@ -1977,6 +2124,10 @@ export const integrationsRoute = new Hono<AppEnv>()
     // And monday's, one per destination.
     if (conn.provider === "monday" && deps.integrations.monday && conn.status === "active") {
       await removeMondayWebhooks(deps.integrations.monday, integrations, deps.options.publicUrl, conn);
+    }
+    // And Basecamp's, one per destination.
+    if (conn.provider === "basecamp" && deps.integrations.basecamp && conn.status === "active") {
+      await removeBasecampWebhooks(deps.integrations.basecamp, integrations, deps.options.publicUrl, conn);
     }
     await integrations.deleteConnection(conn.id);
     return c.json({ ok: true });

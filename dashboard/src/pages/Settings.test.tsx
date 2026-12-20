@@ -342,6 +342,31 @@ describe("destinationSummary and oauthCallbackProvider", () => {
     expect(oauthCallbackProvider(new URLSearchParams("intercom=cancelled"))).toBe("intercom");
   });
 
+  it("summarizes a Basecamp destination, and reads its OAuth return", () => {
+    const at = "2026-01-01T00:00:00.000Z";
+    const connections: IntegrationConnection[] = [
+      { id: "c-bc", provider: "basecamp", externalId: "77", label: "Grace Hopper", auth: "oauth", status: "active", createdAt: at },
+    ];
+    const destinations: ProjectDestination[] = [
+      {
+        id: "db",
+        projectId: "p1",
+        connectionId: "c-bc",
+        provider: "basecamp",
+        config: {
+          account: { id: "999", name: "Acme" },
+          project: { id: "20", name: "Website" },
+          todolist: { id: "30", name: "Bugs" },
+        },
+        enabled: false,
+        createdAt: at,
+      },
+    ];
+    expect(destinationSummary("basecamp", destinations, connections)).toEqual({ target: "Website / Bugs", status: "Paused" });
+    expect(oauthCallbackProvider(new URLSearchParams("basecamp=no_account"))).toBe("basecamp");
+    expect(withoutOauthParams(new URLSearchParams("tab=destinations&basecamp=connected")).toString()).toBe("tab=destinations");
+  });
+
   it("detects OAuth callback providers from URL search params", () => {
     expect(oauthCallbackProvider(new URLSearchParams("github=connected"))).toBe("github");
     expect(oauthCallbackProvider(new URLSearchParams("slack=denied"))).toBe("slack");

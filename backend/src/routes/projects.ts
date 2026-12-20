@@ -6,6 +6,7 @@ import { projectWebhookRemover as asanaWebhookRemover } from "../integrations/as
 import { projectWebhookRemover } from "../integrations/clickup.ts";
 import { projectWebhookRemover as mondayWebhookRemover } from "../integrations/monday.ts";
 import { zendeskWebhookRemover } from "../integrations/zendesk.ts";
+import { projectWebhookRemover as basecampWebhookRemover } from "../integrations/basecamp.ts";
 import {
   cachedTeamsWithAccess,
   EVERYONE_TEAM,
@@ -344,18 +345,20 @@ export const projectsRoute = new Hono<AppEnv>()
     if (access instanceof Response) return access;
     // Issues go with it, and what the store's modules keep for them; stored
     // media is orphaned for now (the Storage
-    // interface has no delete yet). Its ClickUp, Asana, Zendesk and monday webhooks
-    // are removed in those tools (Zendesk's with its trigger).
+    // interface has no delete yet). Its ClickUp, Asana, Zendesk, monday and Basecamp
+    // webhooks are removed in those tools (Zendesk's with its trigger).
     const deps = c.get("deps");
     const removeClickupWebhook = await projectWebhookRemover(deps.store, deps.integrations.clickup, access.project.id);
     const removeAsanaWebhook = await asanaWebhookRemover(deps.store, deps.integrations.asana, deps.options.publicUrl, access.project.id);
     const removeZendeskWebhook = await zendeskWebhookRemover(deps.store, deps.integrations.zendesk, access.project.id);
     const removeMondayWebhook = await mondayWebhookRemover(deps.store, deps.integrations.monday, deps.options.publicUrl, access.project.id);
+    const removeBasecampWebhook = await basecampWebhookRemover(deps.store, deps.integrations.basecamp, deps.options.publicUrl, access.project.id);
     await deps.store.projects.delete(access.project.id);
     await removeClickupWebhook();
     await removeAsanaWebhook();
     await removeZendeskWebhook();
     await removeMondayWebhook();
+    await removeBasecampWebhook();
     return c.json({ ok: true });
   })
   // How many of the project's issues match the list's filters, in each status

@@ -301,8 +301,9 @@ comments on reports, which Tellfix doesn't have yet.
   `{type: "clickup", id: null, name: "ClickUp"}`, `{type: "trello", id:
   null, name: "Trello"}`, `{type: "asana", id: null, name: "Asana"}`,
   `{type: "notion", id: null, name: "Notion"}`, `{type: "zendesk", id: null,
-  name: "Zendesk"}`, `{type: "intercom", id: null, name: "Intercom"}` or
-  `{type: "monday", id: null, name: "Monday.com"}`.
+  name: "Zendesk"}`, `{type: "intercom", id: null, name: "Intercom"}`,
+  `{type: "monday", id: null, name: "Monday.com"}` or
+  `{type: "basecamp", id: null, name: "Basecamp"}`.
 - `change` for a feature is `{from, to, actor}`. The feature is `{id,
   projectId, title, description, status, requestCount, createdAt, updatedAt,
   links: {dashboard}}`.

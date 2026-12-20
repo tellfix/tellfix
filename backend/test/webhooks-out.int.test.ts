@@ -8,7 +8,9 @@ import { deliverIssue } from "../src/integrations/dispatch.ts";
 import { retryDueDeliveries } from "../src/integrations/retry.ts";
 import { getStore } from "../src/store/index.ts";
 import { newWebhookKey } from "../src/integrations/asana.ts";
+import { newWebhookKey as newBasecampWebhookKey } from "../src/integrations/basecamp.ts";
 import { fakeAsana, sendAsanaEvent, taskCompleted } from "./asana-fake.ts";
+import { fakeBasecamp, sendBasecampEvent, todoEvent } from "./basecamp-fake.ts";
 import { testEnv } from "./env.ts";
 import { fakeGithub, sendGithubEvent } from "./github-fake.ts";
 import { fakeLinear, sendLinearEvent } from "./linear-fake.ts";
@@ -22,6 +24,8 @@ import {
   authCookie,
   makeAsanaConnection,
   makeAsanaDestination,
+  makeBasecampConnection,
+  makeBasecampDestination,
   makeConnection,
   makeDestination,
   makeIssue,
@@ -988,6 +992,34 @@ describe("status change events", () => {
       data: {
         id: issue.id,
         change: { from: "new", to: "resolved", closeReason: null, actor: { type: "monday", id: null, name: "Monday.com" } },
+      },
+    });
+  });
+
+  it("sends issue.status_changed when Basecamp two-way sync moves the report", async () => {
+    const bc = fakeBasecamp();
+    const s = await setup();
+    const conn = await makeBasecampConnection(s.me.id);
+    const key = newBasecampWebhookKey();
+    await makeBasecampDestination(s.project.id, conn, { webhook: { id: "7001", key } });
+    const issue = await makeIssue(s.project.id, { screenshotKey: null });
+    const [delivery] = await deliverIssue(testDeps, issue.id);
+    expect(delivery).toMatchObject({ provider: "basecamp", status: "sent" });
+    const received = fakeReceiver();
+    await sendingTo(s, HOOK, ["issue.status_changed"]);
+
+    const todo = bc.todos.get(Number(delivery!.externalId))!;
+    todo.completed = true;
+    const url = `${testEnv.PUBLIC_API_URL}/webhooks/basecamp/${conn.id}/${s.project.id}/${key}`;
+    const res = await sendBasecampEvent(url, todoEvent(todo.id), app);
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+
+    expect(received[0]!.body).toMatchObject({
+      type: "issue.status_changed",
+      data: {
+        id: issue.id,
+        change: { from: "new", to: "resolved", closeReason: null, actor: { type: "basecamp", id: null, name: "Basecamp" } },
       },
     });
   });

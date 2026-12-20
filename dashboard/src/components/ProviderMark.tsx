@@ -156,6 +156,19 @@ export function MondayMark({ className }: { className?: string }) {
   );
 }
 
+/** Basecamp's mark, a circle with a hill rising across its lower half, in one colour like the others here. */
+export function BasecampMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden>
+      <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" strokeWidth="2" />
+      <path
+        fill="currentColor"
+        d="M2.6 13.2c2-1.4 3.4-2.3 4.7-2.3 2.2 0 2.9 2.4 4.6 2.4 1.6 0 2.6-4.3 4.4-4.3 1.7 0 3.2 2.3 5.1 4.1A9.5 9.5 0 0 1 2.6 13.2z"
+      />
+    </svg>
+  );
+}
+
 /** The logo of the tool a delivery or destination belongs to. */
 export function ProviderMark({ provider, className }: { provider: IntegrationProvider; className?: string }) {
   switch (provider) {
@@ -193,5 +206,7 @@ export function ProviderMark({ provider, className }: { provider: IntegrationPro
       return <NotionMark className={className} />;
     case "monday":
       return <MondayMark className={className} />;
+    case "basecamp":
+      return <BasecampMark className={className} />;
   }
 }

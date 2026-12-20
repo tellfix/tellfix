@@ -41,6 +41,7 @@ import {
   intercomWebhook,
   zendeskWebhook,
   azureDevopsWebhook,
+  basecampWebhook,
   clickupWebhook,
   dodoWebhook,
   githubWebhook,
@@ -118,6 +119,7 @@ export function createApp(input: AppDeps): Hono<AppEnv> {
     app.route("/webhooks", intercomWebhook);
     app.route("/webhooks", notionWebhook);
     app.route("/webhooks", mondayWebhook);
+    app.route("/webhooks", basecampWebhook);
   }
 
   const { auth } = deps;

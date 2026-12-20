@@ -1190,6 +1190,81 @@ function mondayLink(href: string, text: string): string {
   return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
 }
 
+// Basecamp rich text
+
+/**
+ * The same ticket as Basecamp rich text, for a to-do's `description`.
+ * Basecamp keeps a set of HTML tags
+ * (https://github.com/basecamp/bc3-api/blob/master/sections/rich_text.md)
+ * and drops the rest; this uses `div`, `br`, `strong`, `a`, `ul`, `li`,
+ * `blockquote` and `pre`, and `<bc-attachment>` for the screenshot once it
+ * is uploaded (`imageSgid`, its `attachable_sgid`), else a link to it. Every
+ * value from the report is escaped, and links are web links only.
+ */
+export function renderTicketBasecamp(ticket: Ticket, options: { imageSgid?: string } = {}): RenderedTicket {
+  const c = contentOf(ticket);
+  const parts: string[] = [];
+  if (options.imageSgid && c.image) {
+    parts.push(`<bc-attachment sgid="${escapeHtml(options.imageSgid)}" caption="${escapeHtml(c.image.alt)}"></bc-attachment>`);
+  } else if (c.image) {
+    parts.push(`<div>${basecampLink(c.image.url, `View the ${c.image.alt.toLowerCase()}`)}</div>`);
+  }
+  if (c.text) parts.push(basecampParagraphs(truncate(c.text, BASECAMP_TEXT_MAX)));
+  if (c.transcript) {
+    parts.push(`<div><strong>Voice note</strong></div><blockquote>${lines(truncate(c.transcript, BASECAMP_TEXT_MAX))}</blockquote>`);
+  } else if (c.audio) {
+    parts.push(`<div><strong>Voice note:</strong> ${basecampLink(c.audio, "Listen to the voice note")}</div>`);
+  }
+  if (c.video) parts.push(`<div><strong>Screen recording:</strong> ${basecampLink(c.video, "Watch the recording")}</div>`);
+  parts.push(
+    `<ul>${c.details
+      .map(([k, v]) => `<li><strong>${escapeHtml(k)}:</strong> ${v.href ? basecampLink(v.href, v.text) : escapeHtml(v.text)}</li>`)
+      .join("")}</ul>`,
+  );
+  if (c.stack) parts.push(basecampPre(c.stack.label, { shown: c.stack.lines, total: c.stack.lines.length }));
+  if (c.sentryEvent) {
+    const event = sentryEventLines(c.sentryEvent);
+    parts.push(basecampPre("Sentry event", { shown: event, total: event.length }));
+  }
+  if (c.failedRequests.total > 0) parts.push(basecampPre(failedRequestsLabel(c.failedRequests), c.failedRequests));
+  if (c.consoleErrors.total > 0) parts.push(basecampPre(consoleErrorsLabel(c.consoleErrors), c.consoleErrors));
+  if (c.steps.total > 0) {
+    const rest =
+      c.steps.shown.length < c.steps.total ? `<div>${basecampLink(c.steps.dashboard, `All ${c.steps.total} steps in Tellfix`)}</div>` : "";
+    parts.push(`${basecampPre(stepsLabel(c.steps), { shown: c.steps.shown, total: c.steps.shown.length })}${rest}`);
+  }
+  parts.push(`<div>${c.links.map((l) => basecampLink(l.url, l.label)).join(" · ")}</div>`);
+  return { title: basecampClean(titleFor(ticket)), body: basecampClean(parts.join("\n")) };
+}
+
+/** Without control characters other than tab and line breaks, and without
+ *  half an emoji (a lone surrogate, which a cut at 72 or 20,000 characters
+ *  can leave), as monday.com's are. */
+const basecampClean = mondayClean;
+
+/** What a report's own words may take of a to-do's description. */
+const BASECAMP_TEXT_MAX = 20_000;
+
+function basecampParagraphs(s: string): string {
+  return s
+    .split(/\n\s*\n/)
+    .filter((p) => p.trim())
+    .map((p) => `<div>${lines(p.trim())}</div>`)
+    .join("<br>");
+}
+
+function basecampPre(label: string, items: { shown: string[]; total: number }): string {
+  const more = items.total - items.shown.length;
+  const text = [...items.shown, ...(more > 0 ? [`… and ${more} more`] : [])].join("\n");
+  return `<div><strong>${escapeHtml(label)}</strong></div><pre>${escapeHtml(text)}</pre>`;
+}
+
+/** A link, or its text alone for anything but a web link. */
+function basecampLink(href: string, text: string): string {
+  if (!isWebUrl(href)) return escapeHtml(text);
+  return `<a href="${escapeHtml(href)}">${escapeHtml(text)}</a>`;
+}
+
 // Slack blocks
 
 /** Block Kit's limits: characters in a header, in a section's text and in

@@ -14,6 +14,7 @@ import {
   renderTicketNotion,
   type AdfNode,
   renderTicketMonday,
+  renderTicketBasecamp,
   type SlackBlock,
   type Ticket,
 } from "./ticket.ts";
@@ -1102,6 +1103,27 @@ describe("an app's steps and crash", () => {
     expect(none).not.toContain("steps");
   });
 
+  it("never leaves half an emoji in a Basecamp to-do's title or description where a cut falls", () => {
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    // The title is cut at 72 characters and the words at 20,000, each inside an emoji.
+    const words = `${"a".repeat(70)}😀${"b".repeat(19_926)}😀${"c".repeat(100)}`;
+    const { title, body } = renderTicketBasecamp(ticket({ text: words }));
+    expect(lone.test(title)).toBe(false);
+    expect(lone.test(body)).toBe(false);
+    expect(title.length).toBeLessThanOrEqual(72);
+  });
+
+  it("gives a Basecamp to-do the crash's stack and the last steps", () => {
+    const { body } = renderTicketBasecamp(ticket({ crash: { ...crash, stackHead: "<script>" }, steps }));
+    expect(body).toContain("<div><strong>Stack (first 1 of 120 lines)</strong></div><pre>&lt;script&gt;</pre>");
+    expect(body).toContain("<div><strong>Last 10 of 14 steps</strong></div><pre>");
+    expect(body).not.toContain("Step 3&quot;");
+    expect(body).toContain('<div><a href="https://app.tellfix.app/projects/p1/issues/iss_1">All 14 steps in Tellfix</a></div>');
+    const none = renderTicketBasecamp(ticket({ text: "x" })).body;
+    expect(none).not.toContain("Stack");
+    expect(none).not.toContain("steps");
+  });
+
   it("never leaves half an emoji in a monday.com item's name or update where a cut falls", () => {
     const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
     // The title is cut at 72 characters and the words at 20,000, each inside an emoji.
@@ -1377,6 +1399,55 @@ describe("renderTicketMonday", () => {
 
   it("links nothing but web links", () => {
     const { body } = renderTicketMonday(ticket({ metadata: { ...metadata, url: "javascript:alert(1)", title: "" } }));
+    expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
+    expect(body).not.toContain('href="javascript:');
+  });
+});
+
+describe("renderTicketBasecamp", () => {
+  it("writes the report in Basecamp's rich text: divs, a list of details, pre blocks and links", () => {
+    const { title, body } = renderTicketBasecamp(
+      ticket({
+        text: "Total is wrong\n\nIt shows <b>NaN</b>\nagain",
+        kind: "feature",
+        importance: "critical",
+        links: { dashboard: "https://app.tellfix.app/i/1", crop: "https://api.tellfix.app/f/crop", screenshot: "https://api.tellfix.app/f/shot" },
+        metadata: { ...metadata, consoleErrors: ["TypeError: <x> is undefined"] },
+      }),
+    );
+    expect(title).toBe("Total is wrong");
+    expect(body).toContain('<div><a href="https://api.tellfix.app/f/crop">View the highlighted region</a></div>');
+    expect(body).toContain("<div>Total is wrong</div><br><div>It shows &lt;b&gt;NaN&lt;/b&gt;<br>again</div>");
+    expect(body).toContain("<li><strong>Importance:</strong> Blocking them</li>");
+    expect(body).toContain('<li><strong>Page:</strong> <a href="https://app.example.com/billing">Billing · Example</a></li>');
+    expect(body).toContain("<div><strong>1 console error</strong></div><pre>TypeError: &lt;x&gt; is undefined</pre>");
+    expect(body).toContain('<a href="https://api.tellfix.app/f/shot">Full screenshot</a>');
+    expect(body).toContain('<a href="https://app.tellfix.app/i/1">Open in Tellfix</a>');
+    // Only tags Basecamp keeps.
+    const tags = new Set([...body.matchAll(/<\/?([a-z-]+)/g)].map((m) => m[1]));
+    for (const tag of tags) expect(["div", "br", "strong", "a", "ul", "li", "pre", "blockquote", "bc-attachment"], tag).toContain(tag);
+  });
+
+  it("puts the uploaded screenshot in place with a bc-attachment, captioned", () => {
+    const { body } = renderTicketBasecamp(ticket({ links: { dashboard: "https://app.tellfix.app/i/1", screenshot: "https://api.tellfix.app/f/shot" } }), {
+      imageSgid: 'BAh7"x',
+    });
+    expect(body.startsWith('<bc-attachment sgid="BAh7&quot;x" caption="Screenshot"></bc-attachment>')).toBe(true);
+    expect(body).not.toContain("/f/shot");
+  });
+
+  it("quotes a transcript, links a voice note and a recording, and never links anything but the web", () => {
+    const { body } = renderTicketBasecamp(
+      ticket({
+        transcript: "It <crashed>\nagain",
+        links: { dashboard: "https://app.tellfix.app/i/1", video: "https://api.tellfix.app/f/v", audio: "https://api.tellfix.app/f/a" },
+        metadata: { ...metadata, url: "javascript:alert(1)", title: "" },
+      }),
+    );
+    expect(body).toContain("<div><strong>Voice note</strong></div><blockquote>It &lt;crashed&gt;<br>again</blockquote>");
+    expect(body).toContain('<div><strong>Screen recording:</strong> <a href="https://api.tellfix.app/f/v">Watch the recording</a></div>');
+    expect(body).toContain('<a href="https://api.tellfix.app/f/a">Voice note</a>');
+    // Shown as text, never as a link.
     expect(body).toContain("<li><strong>Page:</strong> javascript:alert(1)</li>");
     expect(body).not.toContain('href="javascript:');
   });

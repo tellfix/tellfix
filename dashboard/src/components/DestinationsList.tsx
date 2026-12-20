@@ -4,6 +4,7 @@ import type { IntegrationProvider, Project } from "@tellfix/shared";
 import { DESTINATION_PROVIDERS, destinationSummary } from "../lib/destinations";
 import { useDestinationData } from "../lib/use-destination-data";
 import { AsanaDestination } from "./AsanaDestination";
+import { BasecampDestination } from "./BasecampDestination";
 import { IntercomDestination } from "./IntercomDestination";
 import { ZendeskDestination } from "./ZendeskDestination";
 import { AzureDevopsDestination } from "./AzureDevopsDestination";
@@ -150,6 +151,16 @@ function DestinationFormPanel({ provider, project }: { provider: IntegrationProv
       return (
         <MondayDestination
           key={`monday:${project.id}`}
+          projectId={project.id}
+          projectName={project.name}
+          teamId={project.team.id}
+          teamName={project.team.name}
+        />
+      );
+    case "basecamp":
+      return (
+        <BasecampDestination
+          key={`basecamp:${project.id}`}
           projectId={project.id}
           projectName={project.name}
           teamId={project.team.id}

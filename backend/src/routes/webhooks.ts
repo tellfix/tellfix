@@ -9,6 +9,7 @@ import {
   mondayChallenge,
   mondayStatusEvent,
   verifyMondayJwt,
+  basecampTodoEvent,
   clickupTaskEvent,
   clickupTaskUrl,
   shortcutStoriesMoved,
@@ -44,6 +45,8 @@ import { openAdoWebhookSecret } from "../integrations/azure-devops.ts";
 import { pullStatusFromAzureDevops } from "../integrations/azure-devops-sync.ts";
 import { mondayWebhookUrl } from "../integrations/monday.ts";
 import { pullStatusFromMonday } from "../integrations/monday-sync.ts";
+import { webhookKeyMatches } from "../integrations/basecamp.ts";
+import { pullStatusFromBasecamp } from "../integrations/basecamp-sync.ts";
 import { appUrlOf as clickupAppUrlOf, openWebhookSecret } from "../integrations/clickup.ts";
 import { pullStatusFromClickup } from "../integrations/clickup-sync.ts";
 import { pullStatusFromGithub } from "../integrations/github-sync.ts";
@@ -961,6 +964,58 @@ export const intercomWebhook = new Hono<AppEnv>()
     }
     return c.json({ received: true });
   });
+
+// A Basecamp destination's webhook, on its project: the path names the
+// connection, the project, and the webhook's key. Basecamp signs nothing, so
+// the key is what proves the event came through that webhook: 32 random
+// bytes made for it, of which the destination keeps only the SHA-256. A key
+// the project's Basecamp destination doesn't keep (a replaced webhook, a
+// destination changed or gone, a guess) is answered 404; Basecamp retries a
+// few times, then turns that webhook off. An event only says which to-do to
+// look at: a to-do Tellfix filed being completed or uncompleted moves its
+// report to the side the to-do is on now, read back from Basecamp
+// (integrations/basecamp-sync.ts): the payload itself is never trusted. The
+// report is found by the to-do's id, among this destination's. Other events
+// are answered 200 and change nothing. Nothing is recorded: a change is
+// applied as the to-do is when it is read, so one handled twice changes
+// nothing. A paused destination still syncs.
+export const basecampWebhook = new Hono<AppEnv>().post("/basecamp/:connectionId/:projectId/:key", async (c) => {
+  const deps = c.get("deps");
+  const settings = deps.integrations.basecamp;
+  if (!settings) {
+    console.error("[webhooks] Basecamp isn't set up (BASECAMP_CLIENT_ID, BASECAMP_CLIENT_SECRET, INTEGRATIONS_ENCRYPTION_KEY) - rejecting");
+    return c.json({ error: "Webhooks not configured" }, 503);
+  }
+  const { connectionId, projectId, key } = c.req.param();
+  const integrations = requireModule(c.get("store"), "integrations");
+  const target = (await integrations.deliveryTargets(projectId, { includePaused: true })).find(
+    (t) => t.destination.provider === "basecamp",
+  );
+  const config = target?.destination.provider === "basecamp" ? target.destination.config : null;
+  if (!target || !config || target.connection.id !== connectionId || !webhookKeyMatches(key, config.webhook?.keyHash)) {
+    return c.json({ error: "Unknown webhook" }, 404);
+  }
+  let payload: unknown;
+  try {
+    payload = await c.req.json();
+  } catch {
+    return c.json({ error: "Invalid JSON" }, 400);
+  }
+  const event = basecampTodoEvent(payload);
+  if (!event) return c.json({ received: true });
+  try {
+    const moved = await pullStatusFromBasecamp(deps, { connectionId, destinationId: target.destination.id, todoId: event.todoId });
+    if (moved) {
+      runInBackground(c, pushStatusEverywhere(deps, moved.from, moved.issue, "basecamp"));
+      runInBackground(c, sendIssueStatusEvents(deps, [moved], { type: "basecamp" }));
+      runInBackground(c, sendResolutionEmailsForMoves(deps, [moved]));
+    }
+  } catch (err) {
+    console.error(`[webhooks] failed to sync Basecamp to-do ${event.todoId}'s status:`, err);
+    return c.json({ error: "Processing failed" }, 500);
+  }
+  return c.json({ received: true });
+});
 
 /**
  * What a Dodo event asks the store to change. Null for events that are only

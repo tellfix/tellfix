@@ -14,13 +14,14 @@ export const DESTINATION_PROVIDERS: ReadonlyArray<{ provider: IntegrationProvide
   { provider: "intercom", name: "Intercom" },
   { provider: "notion", name: "Notion" },
   { provider: "monday", name: "Monday.com" },
+  { provider: "basecamp", name: "Basecamp" },
   { provider: "slack", name: "Slack" },
   { provider: "teams", name: "Microsoft Teams" },
   { provider: "discord", name: "Discord" },
   { provider: "webhook", name: "Webhook" },
 ];
 
-const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday"] as const;
+const OAUTH_PROVIDERS = ["github", "slack", "linear", "gitlab", "jira", "clickup", "trello", "asana", "notion", "zendesk", "intercom", "monday", "basecamp"] as const;
 export type OAuthCallbackProvider = (typeof OAUTH_PROVIDERS)[number];
 
 /** Returns the provider that just redirected back from OAuth, if any. */
@@ -129,6 +130,8 @@ export function destinationSummary(
         target: dest.config.group ? `${dest.config.board.name} / ${dest.config.group.name}` : dest.config.board.name,
         status,
       };
+    case "basecamp":
+      return { target: `${dest.config.project.name} / ${dest.config.todolist.name}`, status };
     case "slack":
       return { target: `#${dest.config.channel.name}`, status };
     case "teams":

@@ -56,6 +56,7 @@ import type {
   ClickupTag,
   TrelloLabel,
   AsanaRef,
+  BasecampRef,
   MondayBoardDetail,
   MondayRef,
   SupportRef,
@@ -488,6 +489,20 @@ export const api = {
     req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-workspaces/${encodeURIComponent(workspaceId)}/projects`),
   asanaSections: (connectionId: string, projectId: string) =>
     req<AsanaRef[]>(`/api/integrations/connections/${connectionId}/asana-projects/${encodeURIComponent(projectId)}/sections`),
+  /** Returns Basecamp's (Launchpad's) authorize url to send the browser to. */
+  startBasecampInstall: (projectId: string) =>
+    req<{ url: string }>("/api/integrations/basecamp/install", {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    }),
+  // What a Basecamp connection offers the destination pickers.
+  basecampAccounts: (connectionId: string) => req<BasecampRef[]>(`/api/integrations/connections/${connectionId}/basecamp-accounts`),
+  basecampProjects: (connectionId: string, accountId: string) =>
+    req<BasecampRef[]>(`/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects`),
+  basecampTodolists: (connectionId: string, accountId: string, projectId: string) =>
+    req<BasecampRef[]>(
+      `/api/integrations/connections/${connectionId}/basecamp-accounts/${encodeURIComponent(accountId)}/projects/${encodeURIComponent(projectId)}/todolists`,
+    ),
   /** Returns monday.com's authorize url to send the browser to. */
   startMondayInstall: (projectId: string) =>
     req<{ url: string }>("/api/integrations/monday/install", {
