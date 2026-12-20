@@ -8,8 +8,9 @@ shape before you spend time on it.
 
 The README's "Work on it" section gets you a running API and dashboard. Then:
 
-- `pnpm verify` must pass before a change is done. It runs lint, the
-  repository's rules (`scripts/`), typecheck, every test and the build.
+- `pnpm verify` must pass before a change is done. It runs format check
+  (`pnpm format:check`, fix with `pnpm format`), lint, the repository's rules
+  (`scripts/`), typecheck, every test and the build.
 - While iterating, `pnpm -F <package> test` runs one package's tests.
 - Backend tests need Postgres. The defaults are in
   `backend/.env.test.example`.
