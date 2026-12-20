@@ -1,6 +1,7 @@
 import { browserApi } from "./browser-api.ts";
 import { ask, type PopupMessage } from "./messages.ts";
 import { createPopupController } from "./popup-controller.ts";
+import { showPopupError } from "./popup-view.ts";
 
 // The toolbar button's popup. Opening it is the click that lets the
 // extension work on the tab (activeTab); everything it does goes through the
@@ -19,17 +20,24 @@ async function targetTab(): Promise<number | undefined> {
   return tab?.id;
 }
 
-void targetTab().then((tabId) => {
-  if (tabId === undefined) {
-    root.textContent = "Open a page to report on, then click the Tellfix button.";
-    return;
-  }
-  const controller = createPopupController({
-    root,
-    tabId,
-    send,
-    openTab: (url) => ext.tabs.create({ url }),
-    close: () => window.close(),
+void targetTab()
+  .then((tabId) => {
+    if (tabId === undefined) {
+      showPopupError(root, "Open a page to report on, then click the Tellfix button.");
+      return;
+    }
+    const controller = createPopupController({
+      root,
+      tabId,
+      send,
+      openTab: (url) => ext.tabs.create({ url }),
+      close: () => window.close(),
+    });
+    void controller.refresh();
+  })
+  .catch((err: unknown) => {
+    showPopupError(
+      root,
+      err instanceof Error ? err.message : "Open a page to report on, then click the Tellfix button.",
+    );
   });
-  void controller.refresh();
-});
